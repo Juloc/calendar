@@ -1,6 +1,10 @@
 # State: where calendar stands (hand-over page)
 
-Updated 2026-11-25 by the building session. Every session updates this page at the end of its work.
+Updated 2026-11-27 by the building session. Every session updates this page at the end of its work.
+
+- **Live since 2026-11-27: version 0.1.0** (milestones 1 to 4). Public repository, image from the release workflow on tag `v0.1.0`, the stack `calendar` deployed through the owner's Compose manager (port 8107, own subnet), behind the owner's reverse proxy with HTTPS; `/api/health` answers ok. See [DEPLOY.md](DEPLOY.md) and [FIRST-RUN.md](FIRST-RUN.md).
+  - **Still to do by the owner:** the first account (setup code in the app's log), the Google project and client (FIRST-RUN.md 1), then entering them in the app; the second person. Then the trusted proxy (the proxy's address as seen in the app's log).
+  - **Not checked yet:** everything with the real Google; the AI (no provider of the hub is released for apps yet: the app runs without AI).
 
 - **Scope agreed** with the owner: [SCOPE.md](SCOPE.md). **Design read by the orchestrator**, his decisions worked in: [ARCHITECTURE.md](ARCHITECTURE.md) (section 11), deviations of the build in [DECISIONS.md](DECISIONS.md).
 - **Milestone 1 is built and checked against a stand-in for Google only** (never a real account, never a real client, no call to Google's servers). Local commits, no push.
