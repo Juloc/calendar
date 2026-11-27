@@ -95,7 +95,7 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
 /// Plans again when something came in (a date, a changed routine or setting: after a quiet minute, so ten changes make one run) and once every morning.
 /// It works without Google. State is in the tables, not in memory.
 /// </summary>
-public sealed class PlanWorker(PlanStore plans, RoutineStore routines, PlanSettingsStore settings, PlanService service, TimeProvider clock, ILogger<PlanWorker> log) : BackgroundService
+public sealed class PlanWorker(PlanStore plans, RoutineStore routines, PlanSettingsStore settings, PlanService service, OverviewService overview, OverviewStore overviews, TimeProvider clock, ILogger<PlanWorker> log) : BackgroundService
 {
     public const int MorningHour = 5;
 
@@ -113,6 +113,7 @@ public sealed class PlanWorker(PlanStore plans, RoutineStore routines, PlanSetti
     public async Task RunOnceAsync(CancellationToken ct)
     {
         await plans.PurgeOldRunsAsync(ct);
+        await overviews.PurgeOldAsync(ct);
         foreach (var user in await plans.DueUsersAsync(ct))
         {
             try { await service.RunAsync(user, "event", ct); }
@@ -128,6 +129,8 @@ public sealed class PlanWorker(PlanStore plans, RoutineStore routines, PlanSetti
                 var day = DateOnly.FromDateTime(local.DateTime);
                 if (local.Hour < MorningHour || await plans.LastMorningAsync(user, ct) is { } last && last >= day) continue;
                 await service.RunAsync(user, "morning", ct);
+                try { await overview.StoreAsync(user, day, ct); }          // the plain overview of the day; if it fails the plan stays and the page makes it on the spot
+                catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The overview failed: {Type}", e.GetType().Name); }
                 await plans.SetMorningAsync(user, day, ct);          // only after it worked: a failed morning run is tried again
             }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The morning plan failed: {Type}", e.GetType().Name); }

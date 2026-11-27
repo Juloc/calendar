@@ -50,6 +50,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<FixedWorker>());
 builder.Services.AddSingleton<Calendar.Plans.RoutineStore>();
 builder.Services.AddSingleton<Calendar.Plans.PlanStore>();
 builder.Services.AddSingleton<Calendar.Plans.PlanService>();
+builder.Services.AddSingleton<Calendar.Plans.OverviewStore>();
+builder.Services.AddSingleton<Calendar.Plans.OverviewService>();
 builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();

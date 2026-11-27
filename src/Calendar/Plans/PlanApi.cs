@@ -79,6 +79,26 @@ internal static class PlanApi
             return Results.Ok(new { unplaced, plannedAt = state?.PlannedAt, waiting = state?.Dirty ?? false });
         });
 
+        // ---------- hints and the overview of a day: plain code, nothing is changed ----------
+        app.MapGet("/api/hints", async (string? from, string? to, HttpContext ctx, OverviewService overview, CancellationToken ct) =>
+        {
+            var v = new Validator();
+            var f = RequiredDate(v, "from", from);
+            var t = RequiredDate(v, "to", to);
+            if (v.Ok && (t < f || t.DayNumber - f.DayNumber >= MaxHintDays)) v.Fail("to", Validator.OutOfRange);
+            if (v.Error is { } error) return error.ToHttp();
+            return Results.Ok(new { warnings = (await overview.HintsAsync(ctx.Person().UserId, f, t, ct)).Select(w => new { kind = w.Kind, day = w.Day.ToString("yyyy-MM-dd"), title = w.Title, other = w.Other, minutes = w.Minutes, buffer = w.Buffer }) });
+        });
+
+        app.MapGet("/api/overview", async (string? day, HttpContext ctx, OverviewService overview, CancellationToken ct) =>
+        {
+            var v = new Validator();
+            var d = RequiredDate(v, "day", day);
+            if (v.Error is { } error) return error.ToHttp();
+            var (madeBy, lines, text, stored) = await overview.GetAsync(ctx.Person().UserId, d, ct);
+            return Results.Ok(new { day = d.ToString("yyyy-MM-dd"), madeBy, stored, lines, text });
+        });
+
         app.MapGet("/api/plan/runs", async (HttpContext ctx, PlanStore plans, CancellationToken ct) => Results.Ok(await plans.RunsAsync(ctx.Person().UserId, 30, ct)));
 
         app.MapGet("/api/plan/runs/{id:guid}", async (Guid id, HttpContext ctx, PlanStore plans, CancellationToken ct) =>
@@ -141,6 +161,14 @@ internal static class PlanApi
         if (value is { Length: 5 } && TimeOnly.TryParseExact(value, "HH:mm", out _)) return value;
         v.Fail(field, value is null ? Validator.Required : Validator.NotValid);
         return "00:00";
+    }
+
+    private const int MaxHintDays = 14;
+
+    private static DateOnly RequiredDate(Validator v, string field, string? value)
+    {
+        if (string.IsNullOrEmpty(value)) { v.Fail(field, Validator.Required); return default; }
+        return Date(v, field, value) ?? default;
     }
 
     private static DateOnly? Date(Validator v, string field, string? value)
