@@ -67,7 +67,7 @@ services:
       retries: 20
 
   app:
-    image: ghcr.io/juloc/calendar:0.1.0
+    image: ghcr.io/juloc/calendar:0.2.0
     restart: unless-stopped
     depends_on:
       db:
