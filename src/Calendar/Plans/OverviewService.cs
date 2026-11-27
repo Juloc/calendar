@@ -48,16 +48,15 @@ public sealed class OverviewService(EntryStore entries, PlanStore plans, PlanSet
     public async Task StoreAsync(Guid userId, DateOnly day, CancellationToken ct) =>
         await store.SetAsync(userId, day, JsonSerializer.Serialize(await BuildAsync(userId, day, ct), Json), "plain", ct);
 
-    /// <summary>What the page shows: the stored overview of the day, or the plain one made on the spot.</summary>
+    /// <summary>
+    /// What the page shows: the AI's wording when one is stored, else the plain overview made on the spot from what is stored now, so a change made after the
+    /// morning run (a moved walk, a new entry) shows at once. The stored plain row stays the record of the morning; <c>Stored</c> says whether there is one.
+    /// </summary>
     public async Task<(string MadeBy, IReadOnlyList<OverviewLine>? Lines, string? Text, bool Stored)> GetAsync(Guid userId, DateOnly day, CancellationToken ct)
     {
-        if (await store.GetAsync(userId, day, ct) is { } s)
-        {
-            if (s.MadeBy == "ai") return ("ai", null, s.Text, true);
-            try { if (JsonSerializer.Deserialize<List<OverviewLine>>(s.Text, Json) is { Count: > 0 } lines) return ("plain", lines, null, true); }
-            catch (JsonException) { }          // a text that cannot be read is made again
-        }
-        return ("plain", await BuildAsync(userId, day, ct), null, false);
+        var s = await store.GetAsync(userId, day, ct);
+        if (s is { MadeBy: "ai" }) return ("ai", null, s.Text, true);
+        return ("plain", await BuildAsync(userId, day, ct), null, s is not null);
     }
 
     private sealed record Loaded(TimeZoneInfo Zone, IReadOnlyList<EntryDto> Mine, IReadOnlyList<PlanWarning> Warnings);

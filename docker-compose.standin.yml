@@ -9,3 +9,31 @@ services:
       ASPNETCORE_ENVIRONMENT: "Development"      # the stand-in switches on only in Development
     ports: !override
       - "127.0.0.1:18028:8080"
+
+  # A stand-in for the hub's AI gateway (made-up answers, no model, no network). In the app, Settings, Hub: address http://hub.localhost:8080, any key of 8
+  # characters. It answers POST /api/ai/v1/chat: a sentence with "?" gets a question back, one starting "move"/"verschieb" moves the first entry (e1) to
+  # tomorrow 17:00, anything else becomes an entry tomorrow 15:00 for an hour. Only for looking at the pages.
+  hub:
+    image: python:3.13-alpine
+    restart: "no"
+    networks:
+      default:
+        aliases: [hub.localhost]
+    command:
+      - python
+      - -c
+      - |
+        import json, datetime
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get('content-length', 0))) or b'{}')
+                user = next((m['content'] for m in body.get('messages', []) if m.get('role') == 'user'), '')
+                wish = user.split('\n', 1)[0].lower()
+                day = (datetime.datetime.utcnow() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+                if '?' in wish: a = {'intent': 'question', 'text': 'Which day do you mean?', 'reason': 'The day is not clear.'}
+                elif wish.startswith(('request: move', 'request: verschieb')): a = {'intent': 'move_entry', 'label': 'e1', 'start': day + 'T17:00', 'reason': 'The evening is free.'}
+                else: a = {'intent': 'add_entry', 'title': 'Dentist (example)', 'start': day + 'T15:00', 'minutes': 60, 'reason': 'Tomorrow at 3 pm is free.'}
+                out = json.dumps({'text': json.dumps(a)}).encode()
+                self.send_response(200); self.send_header('content-type', 'application/json'); self.send_header('content-length', str(len(out))); self.end_headers(); self.wfile.write(out)
+        HTTPServer(('0.0.0.0', 8080), H).serve_forever()

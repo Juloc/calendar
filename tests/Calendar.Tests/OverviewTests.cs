@@ -145,6 +145,12 @@ public class OverviewTests
         Assert.Equal("routines", tomorrow.Body.GetProperty("lines")[0].GetProperty("key").GetString());
         Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from day_overview", Ct));
 
+        // a change after the morning run shows at once: the plain overview is made from what is stored now
+        await w.Db.Data.ExecAsync("update entry set deleted_at = now() where user_id = $1 and origin = 'routine'", Ct, w.Anna.Id);
+        var changed = await w.Anna.Get($"/api/overview?day={today:yyyy-MM-dd}");
+        Assert.True(changed.Body.GetProperty("stored").GetBoolean());
+        Assert.DoesNotContain(changed.Body.GetProperty("lines").EnumerateArray(), l => l.GetProperty("key").GetString() == "routines");
+
         // the other person has no routine: a free day, not Anna's walk
         Assert.Equal("free", (await w.Ben.Get($"/api/overview?day={today:yyyy-MM-dd}")).Body.GetProperty("lines")[0].GetProperty("key").GetString());
 
