@@ -3,6 +3,7 @@ using System.Text;
 using Base.Data;
 using Calendar.Entries;
 using Calendar.Google;
+using Calendar.Planner;
 using Npgsql;
 
 namespace Calendar.Ai;
@@ -35,6 +36,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         var from = range.From; var to = range.To > range.From.AddDays(45) ? range.From.AddDays(45) : range.To;
         if (to <= from) to = from.AddDays(1);
         string Local(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
+        string Clock(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
         string Day(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         var labels = new Dictionary<string, LabelRef>(StringComparer.Ordinal);
@@ -55,7 +57,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         for (var i = 0; i < own.Count; i++)
         {
             var e = own[i];
-            labels["e" + (i + 1)] = new(LabelKind.Own, e.Id, e.Origin, e.Pinned);
+            labels["e" + (i + 1)] = new(LabelKind.Own, e.Id, e.Origin, e.Pinned, e.State);
             var title = e.Kind == "birthday" ? "Birthday" : AiText.Plain(e.Title, MaxTitle);               // the name in a birthday is the name of a person: never sent
             data.Append($"e{i + 1}|{Time(e.AllDay, e.Start, Local, Day)}|{Time(e.AllDay, e.End, Local, Day)}|{(e.AllDay ? "yes" : "no")}|{e.Kind}|{e.Origin}|{e.State}|{title}\n");
         }
@@ -95,6 +97,27 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         {
             labels["f" + (i + 1)] = new(LabelKind.Family, Guid.Empty, "family", true);
             data.Append($"f{i + 1}|{Time(family[i].AllDay, family[i].Start, Local, Day)}|{Time(family[i].AllDay, family[i].End, Local, Day)}|{(family[i].AllDay ? "yes" : "no")}|{(family[i].Title is null ? "Busy" : AiText.Plain(family[i].Title, MaxTitle))}\n");
+        }
+
+        if (purpose == AiPurpose.Parse)
+        {
+            // a short summary of the first day of the range: when the person is free inside the day window (dates of every list above, planner blocks included; skipped blocks do not count)
+            var date = DayPlanner.LocalDate(from, zone);
+            var open = DayPlanner.ToInstant(date, TimeOnly.ParseExact(s.DayStart, "HH:mm", CultureInfo.InvariantCulture), zone);
+            var close = DayPlanner.ToInstant(date, TimeOnly.ParseExact(s.DayEnd, "HH:mm", CultureInfo.InvariantCulture), zone);
+            var busy = own.Where(e => !e.AllDay && e.State != "skipped").Select(e => (e.Start, e.End))
+                .Concat(read.Where(e => !e.AllDay).Select(e => (e.Start, e.End))).Concat(family.Where(e => !e.AllDay).Select(e => (e.Start, e.End))).OrderBy(b => b.Item1).ToList();
+            var free = new List<string>();
+            var at = open;
+            foreach (var (bs, be) in busy)
+            {
+                if (bs > at && bs <= close && (bs - at).TotalMinutes >= 15) free.Add($"{Clock(at)}-{Clock(bs)}");
+                if (be > at) at = be;
+            }
+            if (close > at && (close - at).TotalMinutes >= 15) free.Add($"{Clock(at)}-{Clock(close)}");
+            data.Append($"# free time on {date:yyyy-MM-dd} inside the day window\n{(free.Count == 0 ? "none" : string.Join(", ", free.Take(8)))}\n");
+            var areas = await db.QueryAsync("select name from area where user_id = $1 order by name limit 50", r => r.GetString(0), ct, userId);
+            data.Append("# areas of the person's tasks (names)\n" + string.Join("; ", areas.Select(a => AiText.Plain(a, 50))) + "\n");
         }
 
         if (purpose == AiPurpose.Week)

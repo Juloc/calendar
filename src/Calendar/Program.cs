@@ -90,6 +90,7 @@ app.MapTasks();
 app.MapAppApi();
 app.MapTaskImport();
 app.MapSorting();
+app.MapAiParse();
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();
 return 0;

@@ -10,12 +10,14 @@ public sealed record AiHttp(HttpClient Client);
 /// <summary>The fixed codes of everything that can go wrong with an AI call; each has a text in de.js and en.js as <c>err.&lt;code&gt;</c> (I18N-02).</summary>
 public static class AiCodes
 {
-    public const string Off = "ai_off", Unavailable = "ai_unavailable", UsedUp = "ai_used_up", Limit = "ai_limit", Failed = "ai_failed";
+    public const string Off = "ai_off", Unavailable = "ai_unavailable", UsedUp = "ai_used_up", Limit = "ai_limit", Failed = "ai_failed", Refused = "ai_refused";
 
     // ErrorKind has no 503; the number is what the web layer answers with (Error.Status).
     public static Error Off503() => new((ErrorKind)503, Off, "The AI is off.");
     public static Error Unavailable503() => new((ErrorKind)503, Unavailable, "The AI is not available now.");
     public static Error LimitReached() => new(ErrorKind.TooMany, Limit, "The daily limit of AI calls is used up.");
+    /// <summary>The answer was well formed but asks for something that may not be done (a time in the past, an unknown label); nothing is proposed.</summary>
+    public static Error RefusedAnswer() => new((ErrorKind)422, Refused, "The AI proposed something that cannot be done.");
     public static Error Broken() => new((ErrorKind)502, Failed, "The AI did not give a usable answer.");
 
     /// <summary>The hub's budget is used up for now; <paramref name="resetsAt"/> (when the hub said) is when it comes back. Never retried.</summary>

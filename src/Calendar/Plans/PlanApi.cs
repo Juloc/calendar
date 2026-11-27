@@ -131,7 +131,7 @@ internal static class PlanApi
         });
     }
 
-    private static (Validator V, RoutineInput? Input) Check(RoutineRequest b)
+    internal static (Validator V, RoutineInput? Input) Check(RoutineRequest b)
     {
         var v = new Validator();
         var title = v.Text("title", b.Title, 100);

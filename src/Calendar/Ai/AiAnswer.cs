@@ -69,7 +69,7 @@ public static class AiJson
 /// <summary>What a label of the context stands for. The id stays on the server; the AI only ever sees the label.</summary>
 public enum LabelKind { Own, Read, Family }
 
-public sealed record LabelRef(LabelKind Kind, Guid Id, string Origin, bool Pinned);
+public sealed record LabelRef(LabelKind Kind, Guid Id, string Origin, bool Pinned, string State = "planned");
 
 /// <summary>
 /// The references of an answer (MILESTONE-5.md 7, point 4): the AI names a thing by the label the context gave it, and the server turns the label into one of the
@@ -77,6 +77,12 @@ public sealed record LabelRef(LabelKind Kind, Guid Id, string Origin, bool Pinne
 /// </summary>
 public static class AiRefs
 {
-    public static Guid? Resolve(IReadOnlyDictionary<string, LabelRef> labels, string? label) =>
-        label is not null && labels.TryGetValue(label.Trim(), out var r) && r is { Kind: LabelKind.Own, Pinned: false, Origin: "routine" or "task" } && r.Id != Guid.Empty ? r.Id : null;
+    /// <summary>
+    /// A label to the id of one of the person's own entries, or null. By default only a planner block (origin routine or task) that is not pinned and still planned.
+    /// <paramref name="allowHand"/> (the parse preview only, DECISIONS.md 5c): the person's hand-made entries too, pinned or not, because the person confirms the move
+    /// themself, as if they pressed the button. A done, skipped or cancelled entry never resolves; nor does an event of a read calendar, a fixed date or somebody else's row.
+    /// </summary>
+    public static Guid? Resolve(IReadOnlyDictionary<string, LabelRef> labels, string? label, bool allowHand = false) =>
+        label is not null && labels.TryGetValue(label.Trim(), out var r) && r is { Kind: LabelKind.Own, State: "planned" } && r.Id != Guid.Empty
+            && ((r.Origin is "routine" or "task" && !r.Pinned) || (allowHand && r.Origin == "hand")) ? r.Id : null;
 }

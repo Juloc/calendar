@@ -3,6 +3,7 @@ import { t, locale } from '/base/i18n.js';
 import { h, icon, api, emptyState, toast, errorText } from '/base/base.js';
 import { today, addDays, dayLabel, hhmm } from '/time.js';
 import { loadHints, hintsRow, overviewCard } from '/hints.js';
+import { parseField } from '/ai.js';
 import { loadRange, spanOnDay, kindOf, stateOf, timeText, entryDialog, entryDetail, statusBlock } from '/entries.js';
 
 const ROW = 56;                       // px per hour (set as a variable, the stylesheet draws the lines)
@@ -30,7 +31,7 @@ export async function dayPage(app, ymd) {
   const family = app.prefs.family;
   const entries = await loadRange(ymd, addDays(ymd, 1), zone, family);
   const status = await statusBlock(zone, pages.refresh);
-  const [hints, overview] = await Promise.all([loadHints(ymd, ymd), overviewCard(ymd)]);
+  const [hints, overview, ask] = await Promise.all([loadHints(ymd, ymd), overviewCard(ymd), parseField(app, ymd)]);
   const spans = entries.map((e) => ({ e, ...spanOnDay(e, ymd, zone) })).filter((x) => x.from !== undefined && x.to !== undefined);
   const allDay = spans.filter((s) => s.e.allDay);
   const timed = spans.filter((s) => !s.e.allDay);
@@ -63,7 +64,7 @@ export async function dayPage(app, ymd) {
     h('button', { class: 'btn outline', type: 'button', onclick: () => pages.go('/') }, t('day.today')),
     h('button', { class: 'btn ghost icon-only', type: 'button', 'aria-label': t('day.next'), onclick: () => pages.go('/day/' + addDays(ymd, 1)) }, icon('right')));
 
-  const body = h('div', { class: 'page stack' }, nav, status.el, overview, hintsRow(hints), dayChips,
+  const body = h('div', { class: 'page stack' }, nav, status.el, ask, overview, hintsRow(hints), dayChips,
     timed.length || allDay.length ? h('section', { class: 'card flush tl-card' }, grid)
       : emptyState({ icon: 'clock', title: t('day.nothingTitle'), text: t('day.nothing'), action: status.status.hasOwnCalendar ? { label: t('day.add'), icon: 'plus', run: () => add() } : undefined }));
   function add() { entryDialog({ entry: null, ymd, zone, done: pages.refresh }); }

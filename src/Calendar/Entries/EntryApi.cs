@@ -82,7 +82,7 @@ internal static class EntryApi
         return default;
     }
 
-    private static (Validator V, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string Kind) Check(EntryRequest b)
+    internal static (Validator V, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string Kind) Check(EntryRequest b)
     {
         var v = new Validator();
         var title = v.Text("title", b.Title, 200);
