@@ -1,0 +1,58 @@
+using Calendar.Google;
+
+namespace Calendar.Sync;
+
+/// <summary>What this side knows about an entry when an event from Google arrives.</summary>
+public sealed record LocalState(Guid Id, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string? Etag, bool Pending, bool Deleted);
+
+public enum SyncAction { Ignore, Create, Update, SoftDelete }
+
+/// <summary>The values of a person's own edit that Google's version replaced (shown once to the person).</summary>
+public sealed record LostEdit(string Kind, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay);
+
+public sealed record SyncDecision(SyncAction Action, bool Pin, bool DropPending, LostEdit? Lost);
+
+/// <summary>
+/// The rules of the two-way sync as pure functions (ARCHITECTURE.md 3.3), so they are tested without a database or a network.
+/// Google's version wins when both sides changed; what was lost is returned so the person can see it once.
+/// </summary>
+public static class SyncRules
+{
+    public static SyncDecision Decide(bool ownCalendar, LocalState? local, GoogleEvent incoming)
+    {
+        if (local is null)
+            return incoming.Cancelled ? new(SyncAction.Ignore, false, false, null) : new(SyncAction.Create, ownCalendar, false, null);
+
+        if (incoming.Cancelled)
+        {
+            if (local.Deleted) return new(SyncAction.Ignore, false, local.Pending, null);
+            // somebody deleted it at Google: our pending change (if any) is replaced, and the person is told once
+            var lost = local.Pending && ownCalendar ? new LostEdit("deleted_in_google", local.Title, local.Start, local.End, local.AllDay) : null;
+            return new(SyncAction.SoftDelete, false, local.Pending, lost);
+        }
+
+        if (local.Deleted) return new(SyncAction.Ignore, false, false, null);          // deleted here: our delete is on its way
+        if (local.Etag is not null && local.Etag == incoming.Etag) return new(SyncAction.Ignore, false, false, null);   // our own echo
+
+        var differs = local.Title != incoming.Title || local.Start != incoming.Start || local.End != incoming.End || local.AllDay != incoming.AllDay;
+        var lostEdit = local.Pending && ownCalendar && differs ? new LostEdit("google_won", local.Title, local.Start, local.End, local.AllDay) : null;
+        // an edit in Google's app of an entry in the own calendar pins it: the person has placed it
+        return new(SyncAction.Update, ownCalendar, local.Pending, lostEdit);
+    }
+
+    /// <summary>
+    /// The wait until the next read of a calendar. Own calendar about every minute while the person has the app open, else every ten; read calendars every five or
+    /// thirty. Both double after every read that found nothing (up to a cap) and after a quota answer (ARCHITECTURE.md 3.4).
+    /// </summary>
+    public static TimeSpan Interval(bool own, bool active, int idleStreak, bool rateLimited)
+    {
+        double start = own ? (active ? 60 : 600) : (active ? 300 : 1800);
+        double cap = own ? (active ? 300 : 1800) : (active ? 900 : 3600);
+        var seconds = Math.Min(start * Math.Pow(2, Math.Min(Math.Max(idleStreak, 0), 6)), cap);
+        if (rateLimited) seconds = Math.Min(Math.Max(seconds * 2, 120), cap * 2);
+        return TimeSpan.FromSeconds(seconds);
+    }
+
+    /// <summary>Events further away than this are not stored (the sync token cannot be combined with a time window, so the window is applied here).</summary>
+    public static bool InWindow(DateTimeOffset now, DateTimeOffset start, DateTimeOffset end) => end > now.AddDays(-7) && start < now.AddDays(120);
+}

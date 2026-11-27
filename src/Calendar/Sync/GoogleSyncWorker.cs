@@ -1,0 +1,80 @@
+using Base.Web;
+using Calendar.Entries;
+using Calendar.Google;
+
+namespace Calendar.Sync;
+
+/// <summary>
+/// The background work (ARCHITECTURE.md 3.2 to 3.4): every ten seconds (or at once after a write) it sends what waits in the outbox and reads the calendars that are due.
+/// State lives in the tables, not in memory, so a restart loses nothing. Only fixed codes are logged, never a title, a token or Google's text.
+/// </summary>
+public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, GoogleWriter writer, GoogleSync sync, GoogleService service, PlanSettingsStore plan, HealthState health, TimeProvider clock, ILogger<GoogleSyncWorker> log) : BackgroundService
+{
+    public static readonly TimeSpan Tick = TimeSpan.FromSeconds(10);
+    private readonly SemaphoreSlim _nudge = new(0, 1);
+
+    /// <summary>Wakes the worker now (after a write by the person).</summary>
+    public void Nudge() { try { _nudge.Release(); } catch (SemaphoreFullException) { } }
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try { await RunOnceAsync(stop); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+            catch (Exception e) { log.LogError("Sync round failed: {Type}", e.GetType().Name); }
+            try { await _nudge.WaitAsync(Tick, stop); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    /// <summary>One round for every connected person. Public so tests drive it without waiting.</summary>
+    public async Task RunOnceAsync(CancellationToken ct)
+    {
+        await store.PurgeFlowsAsync(ct);
+        await entries.DropStaleOutboxAsync(ct);
+        // named signals (CONTRACT-01): never made from a call to Google, only from what this app knows about itself
+        health.Set("outbox_stuck", await entries.HasOldOutboxAsync(ct));
+        health.Set("needs_reconnect", await store.AnyNeedsReconnectAsync(ct));
+        await service.RevokeDeletedAsync(ct);                       // tokens of people who were deleted
+        foreach (var userId in await store.ConnectedUsersAsync(ct))
+        {
+            try
+            {
+                await DrainOutboxAsync(userId, ct);
+                var conn = await store.GetConnectionAsync(userId, ct);
+                if (conn is { Status: "connected" } && (conn.CalendarsSyncedAt is null || conn.CalendarsSyncedAt < clock.GetUtcNow().AddHours(-6)))
+                {
+                    try { if (!(await service.RefreshCalendarsAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct)).Ok) await store.DelayCalendarListAsync(userId, ct); }
+                    catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The calendar list failed: {Type}", e.GetType().Name); await store.DelayCalendarListAsync(userId, ct); }
+                }
+                foreach (var cal in await store.DueCalendarsAsync(userId, ct)) await sync.SyncCalendarAsync(cal, ct);     // each calendar catches its own failures
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e) { log.LogError("Sync of one person failed: {Type}", e.GetType().Name); }
+        }
+    }
+
+    private async Task DrainOutboxAsync(Guid userId, CancellationToken ct)
+    {
+        foreach (var row in await entries.DueOutboxAsync(userId, 25, ct))
+        {
+            var (result, code) = await writer.SendAsync(row, ct);
+            switch (result)
+            {
+                case WriteResult.Done or WriteResult.Refused:
+                    await entries.CompleteOutboxAsync(row.EntryId, ct);
+                    if (result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
+                    break;
+                case WriteResult.Conflict:
+                    // Google's version changed or is gone: read the calendar now; the sync decides (Google wins) and drops this row
+                    await entries.FailOutboxAsync(row.EntryId, code ?? "conflict", TimeSpan.FromSeconds(30), ct);
+                    if (await store.OwnCalendarAsync(userId, ct) is { } own) await store.RescheduleAsync(own.Id, clock.GetUtcNow(), ct);
+                    break;
+                default:
+                    await entries.FailOutboxAsync(row.EntryId, code ?? "retry", GoogleWriter.Backoff(row.Attempts), ct);
+                    if (code is "Unavailable" or "RateLimited") return;      // do not hammer a calendar that is failing; the next round tries again
+                    break;
+            }
+        }
+    }
+}

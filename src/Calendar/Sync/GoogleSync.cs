@@ -1,0 +1,119 @@
+using Calendar.Entries;
+using Calendar.Google;
+
+namespace Calendar.Sync;
+
+/// <summary>
+/// Reads one calendar incrementally and applies what changed, by the rules of <see cref="SyncRules"/>. Never writes to Google (that is GoogleWriter's job).
+/// A 410 makes a full read; in a full read, entries that Google no longer lists are treated as deleted there.
+/// </summary>
+public sealed class GoogleSync(GoogleStore store, GoogleTokens tokens, GoogleClient client, EntryStore entries, PlanSettingsStore plan, Calendar.Plans.PlanStore plans, TimeProvider clock, ILogger<GoogleSync> log)
+{
+    public async Task SyncCalendarAsync(CalendarRow cal, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var token = await tokens.AccessAsync(cal.UserId, ct);
+        if (token is null) { await store.RescheduleAsync(cal.Id, now.AddMinutes(5), ct); return; }
+        var conn = await store.GetConnectionAsync(cal.UserId, ct);
+        var active = conn?.ActiveUntil > now;
+        var settings = await plan.GetAsync(cal.UserId, ct);
+        var zone = GoogleWriter.Zone(settings.Zone);
+
+        try
+        {
+            var full = cal.SyncToken is null || cal.SyncState == "needs_full";
+            string? syncToken = full ? null : cal.SyncToken;
+            List<GoogleEvent> events;
+            string? nextToken;
+            try { (events, nextToken) = await ReadAllAsync(token, cal, syncToken, zone, ct); }
+            catch (GoogleException e) when (e.Failure == GoogleFailure.Gone && !full)
+            {
+                full = true;
+                (events, nextToken) = await ReadAllAsync(token, cal, null, zone, ct);
+            }
+
+            var changed = false;
+            foreach (var ev in events) changed |= await ApplyAsync(cal, settings.Zone, ev, now, ct);
+            if (full)
+            {
+                var seen = events.Select(e => e.Id).ToHashSet();
+                foreach (var gone in await entries.LiveOfCalendarAsync(cal.UserId, cal.Id, ct))
+                    if (!seen.Contains(gone.GoogleEventId!))
+                        changed |= await ApplyAsync(cal, settings.Zone, new GoogleEvent(gone.GoogleEventId!, "cancelled", null, null, null, false, true, null, null, null), now, ct);
+            }
+            if (full && cal.IsOwn) await entries.EnqueueUnsentAsync(cal.UserId, cal.Id, ct);          // what the calendar does not hold yet is sent now (after the events it already had were found again)
+            if (changed) await plans.MarkDirtyAsync(cal.UserId, ct);          // a date came in or changed: the plan is made again after a quiet minute
+            var streak = changed ? 0 : cal.IdleStreak + 1;
+            await store.SaveSyncAsync(cal.Id, nextToken, "idle", now + SyncRules.Interval(cal.IsOwn, active, streak, false), streak, ct);
+        }
+        catch (GoogleException e)
+        {
+            // rate limit: wait longer; refused read calendar: mark and try again later; everything else: try again at the normal pace
+            var wait = e.Failure switch
+            {
+                GoogleFailure.RateLimited => SyncRules.Interval(cal.IsOwn, active, cal.IdleStreak, true),
+                GoogleFailure.Forbidden or GoogleFailure.NotFound or GoogleFailure.Other => TimeSpan.FromMinutes(30),
+                _ => SyncRules.Interval(cal.IsOwn, active, cal.IdleStreak, false),
+            };
+            await store.SaveSyncAsync(cal.Id, cal.SyncToken, e.Failure is GoogleFailure.Forbidden or GoogleFailure.NotFound or GoogleFailure.Other ? "error" : cal.SyncState, now + wait, cal.IdleStreak, ct);
+            if (e.Failure == GoogleFailure.Auth) await tokens.AccessAsync(cal.UserId, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // anything else (a value the database refuses, a bug) must not stop the person's other calendars: this one is marked and tried again later
+            log.LogError("Reading a calendar failed: {Type}", e.GetType().Name);
+            await store.SaveSyncAsync(cal.Id, cal.SyncToken, "error", now.AddMinutes(30), cal.IdleStreak, ct);
+        }
+    }
+
+    private async Task<(List<GoogleEvent>, string?)> ReadAllAsync(string token, CalendarRow cal, string? syncToken, TimeZoneInfo zone, CancellationToken ct)
+    {
+        var all = new List<GoogleEvent>();
+        string? page = null, next = null;
+        var pages = 0;
+        do
+        {
+            // a stranger's shared calendar with endless events must not load everything into memory: at most MaxPages pages per read, the rest on the error back-off
+            if (++pages > GoogleClient.MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_events");
+            var p = await client.ListEventsAsync(token, cal.GoogleId, syncToken, page, zone, ct);
+            all.AddRange(p.Events);
+            page = p.NextPageToken;
+            next = p.NextSyncToken ?? next;
+        } while (page is not null);
+        return (all, next);
+    }
+
+    /// <returns>true when something here changed (an echo of our own write or a no-op is not a change).</returns>
+    private async Task<bool> ApplyAsync(CalendarRow cal, string zoneId, GoogleEvent ev, DateTimeOffset now, CancellationToken ct)
+    {
+        // outside the window nothing is stored or looked up (only a cancellation may touch what is there)
+        if (!ev.Cancelled && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value)) return false;
+        var local = await entries.FindByGoogleAsync(cal.UserId, cal.Id, ev.Id, ct);
+        if (local is null && cal.IsOwn && Guid.TryParse(ev.CalEntry, out var mine) && await entries.FindAsync(cal.UserId, mine, ct) is { GoogleEventId: null, CalendarId: { } c } lost && c == cal.Id)
+        {
+            await entries.SetSentAsync(lost.Id, ev.Id, ev.Etag, ev.Updated, ct);       // we made it, the answer was lost: re-attach
+            local = await entries.FindAsync(cal.UserId, mine, ct);
+        }
+
+        var state = local is null ? null : new LocalState(local.Id, local.Title, local.StartsAt, local.EndsAt, local.AllDay, local.Busy, local.GoogleEtag, local.Pending, local.DeletedAt is not null);
+        var d = SyncRules.Decide(cal.IsOwn, state, ev);
+        if (d.Action == SyncAction.Create && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value)) return false;
+        if (d.DropPending) await entries.DropPendingAsync(local!.Id, ct);
+        switch (d.Action)
+        {
+            case SyncAction.Create:
+                await entries.InsertFromGoogleAsync(cal.UserId, cal.Id, cal.IsOwn, zoneId, ev.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, ct);
+                return true;
+            case SyncAction.Update:
+                await entries.UpdateFromGoogleAsync(local!.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, d.Pin, ct);
+                if (d.Lost is { } l) await entries.AddNoticeAsync(cal.UserId, local.Id, l.Kind, new { l.Title, l.Start, l.End, l.AllDay, googleTitle = ev.Title }, ct);
+                return true;
+            case SyncAction.SoftDelete:
+                await entries.SoftDeleteFromGoogleAsync(local!.Id, ct);
+                if (d.Lost is { } l2) await entries.AddNoticeAsync(cal.UserId, local.Id, l2.Kind, new { l2.Title, l2.Start, l2.End, l2.AllDay }, ct);
+                return true;
+            default:
+                return false;
+        }
+    }
+}

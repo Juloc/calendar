@@ -1,0 +1,11 @@
+# Local run against the stand-in for Google (made-up accounts, no network):
+#   docker compose -f docker-compose.yml -f docker-compose.standin.yml up -d --build
+# The page is then at http://127.0.0.1:18028 (another port than the main file, so it can run next to other apps).
+# Never use this file on a real server. The stand-in answers instead of Google; see docs/DECISIONS.md.
+services:
+  app:
+    environment:
+      CALENDAR_GOOGLE_STANDIN: "1"
+      ASPNETCORE_ENVIRONMENT: "Development"      # the stand-in switches on only in Development
+    ports: !override
+      - "127.0.0.1:18028:8080"

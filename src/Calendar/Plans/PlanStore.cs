@@ -1,0 +1,208 @@
+using System.Text.Json;
+using Base.Core;
+using Base.Data;
+using Calendar.Entries;
+using Calendar.Planner;
+using Npgsql;
+
+namespace Calendar.Plans;
+
+public sealed record ExistingRow(Guid EntryId, string Key, Guid RoutineId, DateTimeOffset Start, DateTimeOffset End, string State, bool Pinned, Guid? CalendarId, string Title);
+public sealed record ChangeRow(long Id, Guid EntryId, string Action, JsonElement? Before, JsonElement? After, string Reason, bool Undone);
+public sealed record RunRow(Guid Id, string By, JsonElement Summary, DateTimeOffset CreatedAt, DateTimeOffset? UndoneAt);
+public sealed record StateRow(JsonElement Unplaced, DateTimeOffset? PlannedAt, bool Dirty);
+
+/// <summary>What the planning needs from the database and what it leaves there: the blocks that exist, the dates in the way, the runs and their changes. Every statement names the owner (DATA-03).</summary>
+public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
+{
+    public static readonly TimeSpan Debounce = TimeSpan.FromSeconds(60);
+
+    // ---------- input of a run ----------
+
+    public Task<List<ExistingRow>> ExistingAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default) =>
+        db.QueryAsync("""
+            select id, plan_key, coalesce(routine_id, task_id), starts_at, ends_at, state, pinned, calendar_id, title from entry
+            where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, task_id) is not null and plan_key is not null and starts_at < $3 and ends_at > $2 and (deleted_at is null or state = 'cancelled')
+            """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.Time(3), r.Time(4), r.GetString(5), r.GetBoolean(6), r.IsDBNull(7) ? null : r.GetGuid(7), r.GetString(8)), ct, userId, from, to);
+
+    /// <summary>Blocks whose routine or task is gone (the foreign key was set to null): they have no owner and are swept away by the next run (owner id: empty).</summary>
+    public Task<List<ExistingRow>> OrphansAsync(Guid userId, DateTimeOffset from, CancellationToken ct = default) =>
+        db.QueryAsync("""
+            select id, plan_key, starts_at, ends_at, state, pinned, calendar_id, title from entry
+            where user_id = $1 and origin in ('routine', 'task') and routine_id is null and task_id is null and plan_key is not null and deleted_at is null and starts_at >= $2
+            """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), Guid.Empty, r.Time(2), r.Time(3), r.GetString(4), r.GetBoolean(5), r.IsDBNull(6) ? null : r.GetGuid(6), r.GetString(7)), ct, userId, from);
+
+    /// <summary>Runs and their changes older than ninety days go (the blocks stay).</summary>
+    public Task PurgeOldRunsAsync(CancellationToken ct = default) => db.ExecAsync("delete from plan_run where created_at < now() - interval '90 days'", ct);
+
+    /// <summary>The person's own dates in the range that block time: busy, with a time of day, not made by the planner (those are the "existing" blocks).</summary>
+    public Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default) =>
+        db.QueryAsync("""
+            select starts_at, ends_at, kind from entry
+            where user_id = $1 and origin not in ('routine', 'task') and busy and not all_day and deleted_at is null and state in ('planned', 'done') and starts_at < $3 and ends_at > $2
+            """, r => new BusySpan(r.Time(0), r.Time(1), r.GetString(2) == "appointment" ? "appointment" : "event"), ct, userId, from, to);
+
+    // ---------- applying a run ----------
+
+    public sealed record Created(Guid EntryId, string Key, Guid RoutineId, string Title, string Kind, DateTimeOffset Start, DateTimeOffset End, string Reason, string Origin = "routine");
+    public sealed record Moved(ExistingRow Old, DateTimeOffset Start, DateTimeOffset End, string Reason);
+    public sealed record Removed(ExistingRow Old, string Reason);
+
+    /// <summary>Writes a run: the entries, the queue of writes to Google, the run and every change, and what did not fit, in one transaction (DATA-01).</summary>
+    public Task<Guid?> ApplyAsync(Guid userId, string by, string zone, Guid? ownCalendar, IReadOnlyList<Created> created, IReadOnlyList<Moved> moved, IReadOnlyList<Removed> removed,
+        JsonElement? unplaced, DateTimeOffset startedAt, CancellationToken ct = default) =>
+        db.InTransactionAsync<Guid?>(async (conn, tx) =>
+        {
+            Guid? runId = null; var applied = 0;
+            await LockAsync(conn, tx, userId, ct);          // one run or change of this person at a time: a run cannot undo what the person does in between
+            if (created.Count + moved.Count + removed.Count > 0)
+            {
+                runId = Ids.New();
+                var summary = JsonSerializer.Serialize(new { created = created.Count, moved = moved.Count, removed = removed.Count }, JsonSerializerOptions.Web);
+                await conn.ExecAsync(tx, "insert into plan_run (id, user_id, by, summary) values ($1, $2, $3, $4::jsonb)", ct, runId, userId, by, summary);
+                foreach (var c in created)
+                {
+                    // what it is made for must still be there: a routine deleted or switched off, a task deleted or done meanwhile, makes no block (and no failing insert)
+                    if (c.RoutineId is { } owner)
+                    {
+                        await using var alive = conn.Cmd(tx, c.Origin == "task"
+                            ? "select exists (select 1 from task where user_id = $1 and id = $2 and state = 'open')"
+                            : "select exists (select 1 from routine where user_id = $1 and id = $2 and active)", userId, owner);
+                        if (!(bool)(await alive.ExecuteScalarAsync(ct))!) continue;
+                    }
+                    // a name that is taken already (by a block that is still active) is not made twice
+                    if (await conn.ExecAsync(tx, """
+                        insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, zone, busy, pinned, readonly, routine_id, task_id, plan_key, plan_run_id)
+                        values ($1, $2, $3, $12, $4, $5, $6, $7, $8, true, false, false, $9, $13, $10, $11)
+                        on conflict (user_id, plan_key) where plan_key is not null and deleted_at is null do nothing
+                        """, ct, c.EntryId, userId, ownCalendar, c.Kind, c.Title, c.Start, c.End, zone, c.Origin == "routine" ? c.RoutineId : null, c.Key, runId, c.Origin, c.Origin == "task" ? c.RoutineId : null) == 0) continue;
+                    applied++;
+                    if (ownCalendar is not null) await EntryStore.EnqueueAsync(conn, tx, c.EntryId, userId, "insert", ct);
+                    await Change(conn, tx, runId.Value, userId, c.EntryId, "create", null, Json(c.Title, c.Start, c.End, "planned"), c.Reason, ct);
+                }
+                foreach (var m in moved)
+                {
+                    // only if the block is still as the planner saw it (the person may have moved, finished or deleted it meanwhile)
+                    if (await conn.ExecAsync(tx, "update entry set starts_at = $3, ends_at = $4, plan_run_id = $5, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and starts_at = $6 and ends_at = $7", ct, userId, m.Old.EntryId, m.Start, m.End, runId, m.Old.Start, m.Old.End) == 0) continue;
+                    applied++;
+                    if (m.Old.CalendarId is not null) await EntryStore.EnqueueAsync(conn, tx, m.Old.EntryId, userId, "update", ct);
+                    await Change(conn, tx, runId.Value, userId, m.Old.EntryId, "move", Json(m.Old.Title, m.Old.Start, m.Old.End, "planned"), Json(m.Old.Title, m.Start, m.End, "planned"), m.Reason, ct);
+                }
+                foreach (var r in removed)
+                {
+                    if (await conn.ExecAsync(tx, "update entry set deleted_at = now(), plan_run_id = $3, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and starts_at = $4", ct, userId, r.Old.EntryId, runId, r.Old.Start) == 0) continue;
+                    applied++;
+                    if (r.Old.CalendarId is not null) await EntryStore.EnqueueAsync(conn, tx, r.Old.EntryId, userId, "delete", ct);
+                    await Change(conn, tx, runId.Value, userId, r.Old.EntryId, "remove", Json(r.Old.Title, r.Old.Start, r.Old.End, "planned"), null, r.Reason, ct);
+                }
+            }
+            if (runId is { } rid && applied == 0) { await conn.ExecAsync(tx, "delete from plan_run where id = $1 and user_id = $2", ct, rid, userId); runId = null; }      // everything was skipped: no run
+            if (unplaced is { } u)          // a run of the planner says what did not fit; the removal of a routine's blocks does not
+                await conn.ExecAsync(tx, """
+                    insert into plan_state (user_id, unplaced, planned_at) values ($1, $2::jsonb, now())
+                    on conflict (user_id) do update set unplaced = $2::jsonb, planned_at = now(), dirty_at = case when plan_state.dirty_at <= $3 then null else plan_state.dirty_at end
+                    """, ct, userId, u.GetRawText(), startedAt);
+            return runId;
+        }, ct);
+
+    private static string Json(string title, DateTimeOffset start, DateTimeOffset end, string state) => JsonSerializer.Serialize(new { title, start, end, state }, JsonSerializerOptions.Web);
+
+    private static Task Change(NpgsqlConnection conn, NpgsqlTransaction tx, Guid run, Guid user, Guid entry, string action, string? before, string? after, string reason, CancellationToken ct) =>
+        conn.ExecAsync(tx, "insert into plan_change (run_id, user_id, entry_id, action, before_json, after_json, reason) values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)", ct, run, user, entry, action, before, after, reason);
+
+    // ---------- the state and the runs ----------
+
+    public Task MarkDirtyAsync(Guid userId, CancellationToken ct = default) =>
+        db.ExecAsync("insert into plan_state (user_id, dirty_at) values ($1, now()) on conflict (user_id) do update set dirty_at = now()", ct, userId);
+
+    public Task<List<Guid>> DueUsersAsync(CancellationToken ct = default) =>
+        db.QueryAsync("select s.user_id from plan_state s join users u on u.id = s.user_id where s.dirty_at is not null and s.dirty_at <= $1 and u.state = 'active' order by s.dirty_at limit 10", r => r.GetGuid(0), ct, clock.GetUtcNow() - Debounce);
+
+    public Task<DateOnly?> LastMorningAsync(Guid userId, CancellationToken ct = default) =>
+        db.ScalarAsync<DateTime?>("select last_morning_on from plan_state where user_id = $1", ct, userId).ContinueWith(t => t.Result is { } d ? DateOnly.FromDateTime(d) : (DateOnly?)null);
+
+    public Task SetMorningAsync(Guid userId, DateOnly day, CancellationToken ct = default) =>
+        db.ExecAsync("insert into plan_state (user_id, last_morning_on) values ($1, $2) on conflict (user_id) do update set last_morning_on = $2", ct, userId, day);
+
+    public Task<StateRow?> StateAsync(Guid userId, CancellationToken ct = default) =>
+        db.FirstAsync("select unplaced::text, planned_at, dirty_at is not null from plan_state where user_id = $1", r => new StateRow(JsonDocument.Parse(r.GetString(0)).RootElement.Clone(), r.IsDBNull(1) ? null : r.Time(1), r.GetBoolean(2)), ct, userId);
+
+    public Task<List<RunRow>> RunsAsync(Guid userId, int limit, CancellationToken ct = default) =>
+        db.QueryAsync("select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 order by created_at desc, id desc limit $2",
+            r => new RunRow(r.GetGuid(0), r.GetString(1), JsonDocument.Parse(r.GetString(2)).RootElement.Clone(), r.Time(3), r.IsDBNull(4) ? null : r.Time(4)), ct, userId, limit);
+
+    public Task<RunRow?> RunAsync(Guid userId, Guid id, CancellationToken ct = default) =>
+        db.FirstAsync("select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 and id = $2",
+            r => new RunRow(r.GetGuid(0), r.GetString(1), JsonDocument.Parse(r.GetString(2)).RootElement.Clone(), r.Time(3), r.IsDBNull(4) ? null : r.Time(4)), ct, userId, id);
+
+    public Task<List<ChangeRow>> ChangesAsync(Guid userId, Guid runId, CancellationToken ct = default) =>
+        db.QueryAsync("select id, entry_id, action, before_json::text, after_json::text, reason, undone from plan_change where user_id = $1 and run_id = $2 order by id",
+            r => new ChangeRow(r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.IsDBNull(3) ? null : JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.IsDBNull(4) ? null : JsonDocument.Parse(r.GetString(4)).RootElement.Clone(), r.GetString(5), r.GetBoolean(6)), ct, userId, runId);
+
+    // ---------- taking a run back ----------
+
+    /// <summary>
+    /// Puts back what a run changed, newest first, in one transaction. A change is taken back only if the entry is still as the run left it; anything the person
+    /// edited since is left alone. What the person takes back is their decision: moved or restored blocks are pinned, and a block that is taken back is "cancelled",
+    /// so the planner does not lay it again that day.
+    /// </summary>
+    public Task<(int Undone, int Kept)?> UndoAsync(Guid userId, Guid runId, CancellationToken ct = default) =>
+        db.InTransactionAsync<(int, int)?>(async (conn, tx) =>
+        {
+            await LockAsync(conn, tx, userId, ct);
+            // a run is taken back once: the first to mark it wins, a second one (or a double click) gets nothing
+            if (await conn.ExecAsync(tx, "update plan_run set undone_at = now() where user_id = $1 and id = $2 and undone_at is null", ct, userId, runId) == 0) return null;
+            int undone = 0, kept = 0;
+            var changes = new List<(long Id, Guid Entry, string Action, JsonElement? Before, JsonElement? After)>();
+            await using (var cmd = conn.Cmd(tx, "select id, entry_id, action, before_json::text, after_json::text from plan_change where user_id = $1 and run_id = $2 and not undone order by id desc", userId, runId))
+            await using (var r = await cmd.ExecuteReaderAsync(ct))
+                while (await r.ReadAsync(ct))
+                    changes.Add((r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.IsDBNull(3) ? null : JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.IsDBNull(4) ? null : JsonDocument.Parse(r.GetString(4)).RootElement.Clone()));
+            foreach (var c in changes)
+            {
+                var done = false;
+                switch (c.Action)
+                {
+                    case "create":
+                        done = await conn.ExecAsync(tx, "update entry set state = 'cancelled', deleted_at = now(), updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and starts_at = $3 and ends_at = $4", ct,
+                            userId, c.Entry, c.After!.Value.GetProperty("start").GetDateTimeOffset().ToUniversalTime(), c.After.Value.GetProperty("end").GetDateTimeOffset().ToUniversalTime()) == 1;
+                        if (done && await HasCalendarAsync(conn, tx, userId, c.Entry, ct)) await EntryStore.EnqueueAsync(conn, tx, c.Entry, userId, "delete", ct);
+                        break;
+                    case "move":
+                        done = await conn.ExecAsync(tx, "update entry set starts_at = $5, ends_at = $6, pinned = true, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and starts_at = $3 and ends_at = $4", ct,
+                            userId, c.Entry, c.After!.Value.GetProperty("start").GetDateTimeOffset().ToUniversalTime(), c.After.Value.GetProperty("end").GetDateTimeOffset().ToUniversalTime(), c.Before!.Value.GetProperty("start").GetDateTimeOffset().ToUniversalTime(), c.Before.Value.GetProperty("end").GetDateTimeOffset().ToUniversalTime()) == 1;
+                        if (done && await HasCalendarAsync(conn, tx, userId, c.Entry, ct)) await EntryStore.EnqueueAsync(conn, tx, c.Entry, userId, "update", ct);
+                        break;
+                    case "remove":
+                        // not when a later run has made the same name again (then the block is already there: this change counts as kept)
+                        done = await conn.ExecAsync(tx, "update entry set deleted_at = null, pinned = true, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and deleted_at is not null and (origin not in ('routine', 'task') or routine_id is not null or task_id is not null) and (task_id is null or exists (select 1 from task t where t.id = entry.task_id and t.user_id = entry.user_id and t.state = 'open')) and not exists (select 1 from entry e2 where e2.user_id = entry.user_id and e2.plan_key = entry.plan_key and e2.deleted_at is null and e2.id <> entry.id)", ct, userId, c.Entry) == 1;
+                        if (done && await HasCalendarAsync(conn, tx, userId, c.Entry, ct))
+                        {
+                            // the delete may not have left yet: then it is simply withdrawn; otherwise the event is made again
+                            if (await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2 and op = 'delete'", ct, userId, c.Entry) == 0)
+                            {
+                                await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and id = $2", ct, userId, c.Entry);
+                                await EntryStore.EnqueueAsync(conn, tx, c.Entry, userId, "insert", ct);
+                            }
+                        }
+                        break;
+                }
+                await conn.ExecAsync(tx, "update plan_change set undone = $3 where user_id = $1 and id = $2", ct, userId, c.Id, done);
+                if (done) undone++; else kept++;
+            }
+            return (undone, kept);
+        }, ct);
+
+    /// <summary>One run or change of a person at a time (released with the transaction).</summary>
+    internal static async Task LockAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid userId, CancellationToken ct)
+    {
+        await using var cmd = conn.Cmd(tx, "select pg_advisory_xact_lock(hashtextextended($1::text, 7))", userId.ToString());
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<bool> HasCalendarAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid userId, Guid entryId, CancellationToken ct)
+    {
+        await using var cmd = conn.Cmd(tx, "select calendar_id is not null from entry where user_id = $1 and id = $2", userId, entryId);
+        return await cmd.ExecuteScalarAsync(ct) is true;
+    }
+}

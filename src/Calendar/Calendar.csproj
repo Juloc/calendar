@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>Calendar</AssemblyName>
+    <RootNamespace>Calendar</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The app's own numbered SQL scripts (DATA-02); they run after those of the base -->
+    <EmbeddedResource Include="Migrations\*.sql" LogicalName="migrations/app/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\base\src\Base.Web\Base.Web.csproj" />
+  </ItemGroup>
+</Project>

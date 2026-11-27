@@ -1,0 +1,696 @@
+# Architecture (read by the orchestrator 2026-11-25; the decisions of section 11 are worked in)
+
+Scope: [SCOPE.md](SCOPE.md). No code yet. All names, calendars and events below are made up (`example.com`, "Anna", "Ben").
+Words: **the own calendar** = the calendar this app creates at Google for one person. **Read calendars** = the calendars a person chose for the app to read. **Entry** = one block or date in the app. **Block** = an entry the planner made.
+
+## 0. Shape and the choices that carry the rest
+
+One container plus PostgreSQL, on the base (`users`, sessions, `SecretBox`, settings, doors, `BackgroundService` as the base's own purge worker shows). Plain SQL, numbered migrations, no new package (CODE-02): the Google client is `HttpClient` + `System.Text.Json`; the planner is plain C# with no I/O.
+
+Parts (folders of the app project):
+
+| Part | Does | Touches |
+|---|---|---|
+| `Planner/` | pure functions: input records in, blocks and "did not fit" out | nothing (no DB, no clock, no network) |
+| `Google/` | OAuth flow, token store, Calendar REST client, sync worker, write queue | Google, tables `google_*`, `entry`, `outbox` |
+| `Plans/` | runs a plan (loads input, calls planner, writes blocks and `plan_change` rows in one transaction), undoes a run | DB |
+| `Ai/` | prompts, redaction by visibility, hub gateway client, daily counter | hub, DB |
+| `Api/` | session endpoints for the pages; one **door** `/api/v1` for other apps | DB |
+
+Four decisions (all decided, section 11):
+
+1. **The app's tables are the truth for what the app plans; Google is the truth for what the person did there** (section 3). The own calendar is a mirror we write to, and an input we read back.
+2. **Planning is deterministic and has no AI inside.** The AI proposes entries and moves; the same planner and the same write path apply them (section 5).
+3. **Times are stored as UTC `timestamptz` plus the person's IANA zone**; "a walk at 12:30" is a rule in the person's zone, so a change of summer time does not move it.
+4. **Polling, not push channels, in 1.0** (section 3.4).
+
+## 1. Data (plain SQL, numbered migrations)
+
+People come from the base (`users.id uuid`, roles `admin`/`member`; the owner is `admin`, the second person `member`). Every table below with a `user_id` is read and changed only together with it (DATA-03). Shown as the migration files they will become; each is one `NNN_name.sql`.
+
+### 1.1 `010_google.sql`: the connection, the calendars, what the AI may see
+
+```sql
+-- The one Google client of the installation (decided 2026-11-25): entered once by the admin in the installation settings, see 2.4.
+-- The secret is encrypted with SecretBox (owner id = a fixed constant), is write-only and is never returned by any endpoint.
+create table google_client (
+  id                smallint primary key check (id = 1),
+  client_id         text not null,
+  client_secret_enc text not null,
+  updated_at        timestamptz not null default now()
+);
+
+-- One Google connection per person; each person connects her or his own Google account through the one client above.
+create table google_connection (
+  user_id           uuid primary key references users(id) on delete cascade,
+  google_sub        text,                      -- Google's stable account id, from the id token; shown as the account's mail address only to its own person
+  account_label     text,                      -- e.g. "anna@example.com", for the settings page only
+  refresh_token_enc text,                      -- null = not connected / token lost
+  access_token_enc  text,
+  access_expires_at timestamptz,
+  scopes            text not null default '',  -- space separated, what Google really granted (checked against section 2.1 after consent)
+  status            text not null default 'new'
+                    check (status in ('new','connected','needs_reconnect','revoked')),
+  status_reason     text,                      -- fixed code, never Google's text (e.g. 'invalid_grant', 'scope_missing')
+  connected_at      timestamptz,
+  last_ok_at        timestamptz,
+  created_at        timestamptz not null default now()
+);
+
+-- Short-lived OAuth start records (state is bound to the browser by a cookie as in AUTH-13).
+create table google_oauth_flow (
+  state_hash   text primary key,               -- SHA-256 of state
+  user_id      uuid not null references users(id) on delete cascade,
+  verifier_enc text,                           -- PKCE verifier if used (2.3)
+  created_at   timestamptz not null default now()   -- valid 10 minutes, purged by the worker
+);
+
+-- The calendars of the person's Google account (from calendarList.list), whether chosen, and what the AI may see.
+create table google_calendar (
+  id                uuid primary key,
+  user_id           uuid not null references users(id) on delete cascade,
+  google_id         text not null,             -- calendar id at Google
+  summary           text not null,             -- name as Google shows it (private, never logged)
+  access_role       text not null,             -- freeBusyReader | reader | writer | owner | none
+  is_own            boolean not null default false,   -- the one calendar this app created
+  chosen            boolean not null default false,   -- read it? (always true for the own calendar)
+  ai_visibility     text not null default 'none' check (ai_visibility in ('all','busy','none')),
+  shared_with_family boolean not null default false,  -- the other person's plan may use it, see 1.7
+  family_visibility text not null default 'busy' check (family_visibility in ('all','busy','none')),
+  sync_token        text,                      -- events.list nextSyncToken
+  synced_at         timestamptz,
+  sync_state        text not null default 'idle' check (sync_state in ('idle','needs_full','error')),
+  hidden_at         timestamptz,               -- gone from Google's list
+  unique (user_id, google_id)
+);
+-- Exactly one own calendar per person:
+create unique index google_calendar_one_own on google_calendar(user_id) where is_own;
+-- The AI may never be given a calendar the person did not open to it, and the own calendar is the app's:
+alter table google_calendar add constraint own_is_chosen check (not is_own or chosen);
+```
+
+### 1.2 `011_entries.sql`: entries and where each came from
+
+One table for everything shown on the day and week view and used as planner input. Read-calendar events are stored too (a cache, so the pages and the planner work when Google is away) but flagged `readonly`.
+
+```sql
+create table entry (
+  id             uuid primary key,
+  user_id        uuid not null references users(id) on delete cascade,
+  calendar_id    uuid references google_calendar(id) on delete cascade, -- the calendar it lives in (own or read); null = only in the app (fixed date of 1.6, local)
+  google_event_id text,                         -- event id at Google; null until written
+  google_etag    text,                          -- etag we last saw/wrote
+  google_updated timestamptz,                   -- 'updated' we last saw
+  origin         text not null check (origin in ('hand','routine','task','ai','app','google','fixed')),
+    -- hand: typed or dragged by the person here; routine/task: laid by the planner; ai: made by the AI; app: delivered by another app (1.8);
+    -- google: an event of a read calendar, or an event the person made in the own calendar at Google; fixed: a fixed date of 1.6
+  kind           text not null default 'event' check (kind in ('event','routine','task','buffer','birthday','holiday','other')),
+  title          text not null,
+  note           text,
+  starts_at      timestamptz not null,
+  ends_at        timestamptz not null check (ends_at > starts_at),
+  all_day        boolean not null default false,
+  zone           text not null,                  -- IANA zone of the person at creation
+  busy           boolean not null default true,  -- opaque vs transparent at Google
+  pinned         boolean not null default false, -- true = the planner never moves it (every 'hand' entry; a Google edit of a block pins it)
+  readonly       boolean not null default false, -- true = lives in a read calendar: never written
+  state          text not null default 'planned' check (state in ('planned','done','skipped','cancelled')),
+  routine_id     uuid,                           -- fk added below (table comes in 1.4)
+  task_id        uuid,
+  plan_run_id    uuid,                           -- the run that created/last moved it (null if by hand)
+  source_app     text, source_ref text,          -- 'notes' + the other app's id for it (1.8); unique with user_id
+  deleted_at     timestamptz,                    -- soft delete: gone at Google or removed here; purged after 30 days
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  constraint readonly_has_no_write_origin check (not readonly or origin in ('google','fixed'))
+);
+create index entry_user_time on entry(user_id, starts_at) where deleted_at is null;
+create unique index entry_google on entry(calendar_id, google_event_id) where google_event_id is not null;
+create unique index entry_source on entry(user_id, source_app, source_ref) where source_app is not null;
+
+-- Writes to Google wait here until sent (3.2). One row per wanted change, in order per calendar.
+create table outbox (
+  id          bigserial primary key,
+  user_id     uuid not null references users(id) on delete cascade,
+  entry_id    uuid not null references entry(id) on delete cascade,
+  op          text not null check (op in ('insert','update','delete')),
+  attempts    int not null default 0,
+  next_try_at timestamptz not null default now(),
+  last_error  text,                              -- fixed code only
+  created_at  timestamptz not null default now()
+);
+```
+
+A row of `outbox` can only be made for an entry whose calendar has `is_own` (a trigger-free check in the one function that enqueues, plus a test; see rule "write only the own calendar" in 2.2).
+
+### 1.3 `012_tasks.sql` (milestone 4; written now so the planner's input is clear)
+
+```sql
+create table area (
+  id      uuid primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  name    text not null,                         -- "Health", "House", "Smart home" (the owner's words, set in the app)
+  hue     int  not null default 200,
+  unique (user_id, lower(name))
+);
+
+create table task (
+  id          uuid primary key,
+  user_id     uuid not null references users(id) on delete cascade,
+  area_id     uuid references area(id) on delete set null,
+  title       text not null,
+  note        text,
+  minutes     int not null default 30 check (minutes between 5 and 600),
+  due_on      date,                              -- date it is due, if any
+  not_before  date,
+  priority    int not null default 2 check (priority between 1 and 3),  -- 1 high
+  splittable  boolean not null default false,    -- may be laid in parts of at least min_part_minutes
+  min_part_minutes int not null default 30,
+  state       text not null default 'open' check (state in ('open','done','dropped')),
+  source      text not null default 'hand' check (source in ('hand','google_tasks','app','ai')),
+  source_app  text, source_ref text,             -- 1.8
+  google_task_id text,                           -- only for the one-time read-in of Google Tasks (read only)
+  skip_count  int not null default 0,
+  done_at     timestamptz,
+  created_at  timestamptz not null default now()
+);
+create unique index task_source on task(user_id, source_app, source_ref) where source_app is not null;
+alter table entry add constraint entry_task_fk foreign key (task_id) references task(id) on delete set null;
+```
+
+### 1.4 `013_routines.sql` (milestone 3)
+
+```sql
+create table routine (
+  id            uuid primary key,
+  user_id       uuid not null references users(id) on delete cascade,
+  title         text not null,                   -- "Walk"
+  kind          text not null default 'routine' check (kind in ('routine','break')),
+  minutes       int not null check (minutes between 5 and 480),
+  -- how often: a count per period, or every day
+  per_period    text not null default 'day' check (per_period in ('day','week')),
+  times         int  not null default 1 check (times between 1 and 14),
+  days_of_week  smallint not null default 127,   -- bit mask Mon=1 .. Sun=64, which days it may be laid
+  window_from   time not null,                   -- earliest start, local time of the person
+  window_to     time not null,                   -- latest END (the block must finish by then)
+  flexible      boolean not null default true,   -- false = exactly at window_from (a fixed habit)
+  min_gap_minutes int not null default 0,        -- between two blocks of this routine on one day
+  after_work_minutes int,                        -- "a break after 90 minutes of work": see 4.4; null = not a break rule
+  priority      int not null default 2 check (priority between 1 and 3),
+  active        boolean not null default true,
+  starts_on     date, ends_on date,
+  created_at    timestamptz not null default now()
+);
+alter table entry add constraint entry_routine_fk foreign key (routine_id) references routine(id) on delete set null;
+
+-- Per person: buffers per kind of date, daily limit (one row per person, defaults in code)
+create table plan_settings (
+  user_id             uuid primary key references users(id) on delete cascade,
+  zone                text not null default 'Europe/Berlin',
+  day_start           time not null default '07:00',   -- planning window of a day
+  day_end             time not null default '21:00',
+  max_planned_minutes int  not null default 240,       -- limit of planned (not fixed) minutes per day
+  buffer_event_before int  not null default 10,        -- minutes, by kind of fixed date
+  buffer_event_after  int  not null default 10,
+  buffer_appointment_before int not null default 30,   -- kind 'appointment' (marked by the person on a date): travel
+  buffer_appointment_after  int not null default 15,
+  horizon_days        int  not null default 14,        -- how far ahead the planner lays
+  replan_from_hour    int  not null default 5          -- the morning run
+);
+create table event_kind_rule (                          -- optional per-title override, e.g. "contains 'dentist' -> appointment"
+  id uuid primary key, user_id uuid not null references users(id) on delete cascade,
+  match text not null, kind text not null check (kind in ('event','appointment')), unique (user_id, match)
+);
+```
+
+### 1.5 `014_plans.sql`: planning runs and every change they made
+
+```sql
+create table plan_run (
+  id          uuid primary key,
+  user_id     uuid not null references users(id) on delete cascade,
+  by          text not null check (by in ('person','morning','event','ai','api')),  -- what triggered it
+  range_from  date not null, range_to date not null,
+  input_hash  text not null,                     -- hash of the planner input: the same input gives the same run (idempotent)
+  summary     jsonb not null default '{}',       -- counts, the "did not fit" list with reason codes
+  ai_reason   text,                              -- the AI's reason when by='ai' (plain text, shown to the person)
+  created_at  timestamptz not null default now(),
+  undone_at   timestamptz,
+  undone_by   text                               -- 'person' | 'ai-limit' | 'auto-conflict'
+);
+
+-- One row per entry changed by a run. Enough to put the entry back exactly.
+create table plan_change (
+  id         bigserial primary key,
+  run_id     uuid not null references plan_run(id) on delete cascade,
+  user_id    uuid not null references users(id) on delete cascade,
+  entry_id   uuid not null,                      -- no fk: an entry may be purged later, the history stays
+  action     text not null check (action in ('create','move','resize','retitle','remove')),
+  before     jsonb,                              -- null for 'create': {starts_at, ends_at, title, state, deleted_at}
+  after      jsonb,                              -- null for 'remove'
+  reason     text not null,                      -- fixed code ('fits_window','pushed_by_event','event_removed','ai_request'...) + params; AI adds its words
+  undone     boolean not null default false
+);
+create index plan_change_run on plan_change(run_id);
+
+-- Skips are counted per routine/task and day (section 4.6), kept after the entry is gone.
+create table skip_log (
+  id uuid primary key, user_id uuid not null references users(id) on delete cascade,
+  routine_id uuid references routine(id) on delete cascade, task_id uuid references task(id) on delete cascade,
+  day date not null, reason text,                -- 'skipped' | 'no_room' | 'moved_out'
+  created_at timestamptz not null default now(), unique (user_id, routine_id, task_id, day, reason)
+);
+```
+
+### 1.6 `015_fixed_dates.sql` (milestone 2)
+
+```sql
+create table fixed_source (
+  id        uuid primary key,
+  user_id   uuid not null references users(id) on delete cascade,
+  kind      text not null check (kind in ('ics_link','birthdays')),
+  title     text not null,                       -- "Rubbish collection", "School holidays"
+  url_enc   text,                                -- SecretBox: subscription links often carry a secret in the address
+  buffer_kind text not null default 'event',
+  shared    boolean not null default false,      -- the other person sees these dates too
+  busy      boolean not null default false,      -- holidays and rubbish do not block the planner by default; birthdays never
+  etag      text, fetched_at timestamptz, fetch_error text
+);
+create table birthday (
+  id uuid primary key, user_id uuid not null references users(id) on delete cascade,
+  name text not null, month smallint not null check (month between 1 and 12), day smallint not null check (day between 1 and 31),
+  year smallint                                  -- optional, for "turns 40"
+);
+-- The dates of an ics_link are cached as `entry` rows with origin='fixed', readonly=true, calendar_id=null.
+```
+
+The `.ics` fetch is a plain `GET` of an address the person typed, with the same SSRF care as the hub's `about` fetch (http/https only, no redirects to private ranges, 5 s, 1 MiB, never from the pages' input to an internal address); parsing is our own small reader for `VEVENT` with `DTSTART/DTEND/RRULE` (daily/weekly/monthly/yearly with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `EXDATE`). A feed that needs more is shown as "not supported yet", never half-read.
+
+### 1.7 Who sees what between the two people
+
+One person's plan reads the other's calendars **only** where the other set `shared_with_family` and at most `family_visibility` (default `busy`). The owner's planner receives the second person's shared calendars as busy intervals **without titles** (the query selects only `starts_at, ends_at` for `busy` visibility; titles stay with their owner's rows and never leave that query). The pages show a family entry greyed with "busy" or the title, by the same visibility. Nothing of the other person's data is reachable by id (DATA-03: every statement names the `user_id`; the cross-person read is one query, `SharedEntriesFor(viewer)`, which joins through the flags and is tested).
+
+### 1.8 `016_apps.sql` (milestone 4): what other apps deliver
+
+```sql
+create table app_key (
+  id          uuid primary key,
+  app         text not null unique,              -- 'notes' (slug, as in about)
+  key_hash    text not null,                     -- SHA-256 of a 256-bit key, shown once
+  user_id     uuid not null references users(id) on delete cascade,   -- the person whose tasks/dates it delivers (one key per app AND person, see 7)
+  can         text[] not null default '{task,date}',
+  area_id     uuid references area(id) on delete set null,            -- default area of what it sends
+  enabled     boolean not null default true,
+  last_used_at timestamptz,
+  created_at  timestamptz not null default now()
+);
+-- Uniqueness is (app, user_id); drop the single-column unique above in the real migration.
+```
+
+### 1.9 `017_ai.sql` (milestone 5)
+
+```sql
+create table ai_usage (
+  user_id uuid not null references users(id) on delete cascade, day date not null,
+  calls int not null default 0, tokens_in int not null default 0, tokens_out int not null default 0,
+  primary key (user_id, day)
+);
+create table ai_settings (
+  user_id uuid primary key references users(id) on delete cascade,
+  enabled        boolean not null default false,       -- the person switches the AI on for themself
+  may_enter      boolean not null default false,       -- may it write into the own calendar by itself (else it proposes only)
+  daily_calls    int not null default 20,
+  weekly_plan    boolean not null default true,        -- the Sunday evening plan
+  morning_overview boolean not null default true
+);
+```
+
+Settings that are installation-wide (hub address and AI key come from the base's hub settings; `ai_daily_calls_cap`; the Google client id and secret are the one `google_client` row, written by the admin only) go through the base's settings with a rule each (OPS-03). Nothing of this goes into environment variables.
+
+## 2. The Google connection
+
+### 2.1 The permission scopes
+
+Source: Google's scope list, https://developers.google.com/workspace/calendar/api/auth (read 2026-11-25). Quoted descriptions are Google's.
+
+| Need | Scope | Google's description |
+|---|---|---|
+| List the person's calendars (to let them choose) | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` | "See the list of Google calendars you're subscribed to." |
+| Read the events of the chosen calendars (the owner's own, and the ones the second person shares with the owner) | `https://www.googleapis.com/auth/calendar.events.readonly` | "View events on all your calendars." |
+| Create **one** calendar and write only there | `https://www.googleapis.com/auth/calendar.app.created` | "Make secondary Google calendars, and see, create, change, and delete events on them." |
+
+Together these three can: list calendars, read events of any calendar, create a secondary calendar and write events **in the calendars the app made**. Nothing else is asked: not `calendar` (full), not `calendar.events` (would let the app edit all calendars), not `calendar.events.owned` (write on all own calendars), not the settings, ACL (sharing) or `calendars` scopes. `calendars.insert` and `calendars.delete` are documented to accept `calendar.app.created` (https://developers.google.com/workspace/calendar/api/v3/reference/calendars/insert, `.../calendars/delete`).
+
+Why not `calendar.events.owned.readonly`: it reads only calendars the person *owns*; a shared calendar of the second person on the owner's account is merely subscribed. `calendar.events.readonly` is the narrowest scope that reads those.
+
+**Not confirmed from Google's pages (to be checked by the owner on the consent screen and by the stand-in tests only in so far as they can):**
+
+1. That `calendar.app.created` grants write access **only** to calendars the app created. The scope's wording ("Make secondary Google calendars, and see, create, change, and delete events on them") says so, but no page states the restriction in as many words. The app does not rely on it alone: its client has **one write path** that takes the own calendar's id from `google_calendar where is_own` and refuses anything else (2.2), and the first real run (section 8) tries one write into a read calendar by hand, which Google must refuse (`403`).
+2. The sensitivity class of each scope (non-sensitive, sensitive, restricted). The scope page has no column for it. `calendar.events.readonly` and `calendar.app.created` are probably sensitive; **unconfirmed**. It decides whether Google shows the "unverified app" screen (2.4); the consent screen's *Data Access* page in the console shows the class for each scope when the owner adds them.
+3. Which methods each scope allows is not tabulated on the page; the list above is from the scope descriptions and the two reference pages named.
+
+The app checks, after each consent, the `scope` string Google returns against this list and stores it in `google_connection.scopes`; a missing scope sets `status='needs_reconnect', status_reason='scope_missing'` (the person can untick scopes on the consent screen). An **extra** scope returned makes the connection refuse to start (`scope_too_wide`) and the token is revoked at once.
+
+### 2.2 The one write path
+
+`GoogleWriter` is the only class that sends a `POST/PUT/PATCH/DELETE` to `www.googleapis.com/calendar`. Its calls take an `entry` and resolve the calendar from the person's `is_own` row; there is no parameter for a calendar id. It refuses an entry with `readonly`. Tests: a source scan (as `RuleFileTests` do) that no other class builds a non-GET Google request, and a unit test that an entry of a read calendar cannot reach `outbox`. The AI's tools (section 6) call the same function as the person's pages do, not Google.
+
+Never sent to Google: the person's name, task area names, notes of tasks, AI reasons. An own-calendar event carries title, time, `transparency` and two `extendedProperties.private` keys: `calApp=1` and `calEntry=<entry id>` (so a rebuilt database or a second device can match events to entries). Size limits of `extendedProperties` are **unconfirmed**; two short keys are far below any plausible limit. Titles that would reveal an area ("Dentist (health)") are not added; the title is what the person wrote.
+
+### 2.3 The flow (web server flow, authorization code)
+
+Source: https://developers.google.com/identity/protocols/oauth2/web-server.
+
+1. The admin has entered **Client ID** and **Client secret** once in the installation settings (2.4); until then the Connect button of every person says "The administrator has not set up Google yet". The person opens Settings, Google. The connect page says plainly: "Google lets this app read all calendars of your account. The app reads and stores only the ones you tick, and writes only into the one calendar it creates."
+2. **Connect Google**: the app builds the authorization URL with `response_type=code`, the three scopes, `access_type=offline`, `prompt=consent` (both needed to get a refresh token; documented), `include_granted_scopes=false`, `state` (random 256 bit, stored as hash in `google_oauth_flow`, also bound to the browser by a short-lived `HttpOnly SameSite=Lax` cookie because the return is a cross-site redirect), `redirect_uri=https://<the app's address>/google/callback`. PKCE (`code_challenge` S256): the web-server page does not mention it, **support for web-server clients is unconfirmed**; the design sends it, and the token exchange is written to work without it; if Google rejects it in the real trial it is switched off by one constant.
+3. Google redirects back with `code` and `state`; the callback checks the state hash, the cookie and the person's session, exchanges the code at `https://oauth2.googleapis.com/token` (client secret in the body, never in a URL), checks `scope` (2.1), stores the refresh token encrypted, reads the account's `sub` from the id token if `openid` is added (not asked; `account_label` comes from the primary calendar's id in `calendarList` instead, so no `userinfo` scope is needed).
+4. First run after connecting: `calendarList.list` (fills `google_calendar`; all `chosen=false`, `ai_visibility='none'`), then `calendars.insert` with `summary` = "Plan" (a name the person can change in settings; the name is only ever sent to Google, and rename is a `PATCH`, which `calendar.app.created` allows on calendars the app made; **unconfirmed**, otherwise the name is fixed) and the person's zone. The id goes to `google_calendar` with `is_own=true`. The calendar is created **once**; before creating, the app searches `calendarList` for a calendar carrying our marker in its `description` (`calendar-app:<user id hash>`) so a lost database does not create a second one.
+5. The person ticks the calendars to read and, per calendar, the AI's visibility (everything / only busy / nothing). The page tells plainly: "Nothing is changed in these calendars. The app only reads them."
+
+**Visibility is two switches per calendar, not one**: `chosen` (the app reads it at all) and `ai_visibility`. A calendar with `ai_visibility='none'` is read for the person's own day view and for the planner (the planner is our code, not the AI) but is never part of anything sent to the AI (section 6.2).
+
+### 2.4 What the owner sets up once in Google's console
+
+Sources: https://support.google.com/cloud/answer/15549257 (clients), https://support.google.com/cloud/answer/15549945 (audience, test users), https://support.google.com/cloud/answer/7454865 (unverified apps). The console's exact menu wording was **not verified by us**; the names below are the ones those pages use.
+
+**Decision of the orchestrator (2026-11-25): one Google project for the whole installation**, made once by the owner, published "in production, not verified", client id and secret entered once in the installation settings (admin only). Each person (the owner, the second person) then connects her or his own Google account through it and clicks through Google's warning once. Never Testing mode.
+
+Once, by the owner, signed in to his own Google account in the browser (the app and the sessions never do this):
+
+1. Open the Google Cloud console, create a project ("Family plan", any name).
+2. **APIs & Services, Library**, find "Google Calendar API", **Enable**.
+3. **Google Auth Platform**: *Branding* (app name, support mail, developer mail: his own). *Audience*: user type **External**; then **Publish app** so the status is **In production** (not Testing). *Data Access*: add the three scopes of 2.1.
+4. **Clients, Create client**, type **Web application**, Authorized redirect URI `https://<the app's public address>/google/callback` (https is required; localhost is exempt; raw IP addresses are not allowed; the host's top-level domain must be on the public suffix list; whether a private suffix such as `.home` is refused is **unconfirmed**, so the app needs a normal domain name). Create. Copy **Client ID** and **Client secret**; the secret is shown fully only at creation (later only its last four characters; "Add secret" makes a new one).
+5. Paste both into the app's installation settings, Google (admin only). Then each person presses Connect, sees Google's "unverified app" screen, chooses Advanced, Continue, and ticks the three permissions.
+
+(Menu wording is from the pages named above and was not verified in the console.)
+
+**What Google limits for such a project** (from the three pages above; read 2026-11-25):
+
+| Audience choice | Refresh token | Warning screen | Cap | Fit for two people |
+|---|---|---|---|---|
+| **Testing** (external) | **expires after 7 days** for any scope beyond basic sign-in (documented) | shown | 100 test users, listed by hand | **Bad:** the connection would break every week. Never used. |
+| **In production, not verified** (external) **(chosen)** | no fixed lifetime documented; tokens live until revoked, unused for six months, or a refresh-token cap (100 per account and client) | "unverified app" screen, the person clicks Advanced, Continue | 100 new users over the project's life | **Works** for two. One click-through each. Verification is not needed for two known people (Google's policy page speaks of apps for personal use shared with fewer than 100 people the owner knows personally; the exact bar was **not confirmed**) |
+| **Personal mode** (restricted to the creating Google account, no unverified screen, no 7-day expiry; chosen once at creation, cannot be switched later) | as production | none | the creating account only | **Not usable alone:** it would serve only the owner's account, not the second person's. Not chosen. |
+
+**The one known risk of this choice:** if the console, for a private project, offers only a mode tied to the creating account (the Personal mode above), the second person's account could not connect through the owner's project. Google's pages describe Personal mode as a choice made at creation, not as forced. The first real trial (section 9) shows what the console offers; then the owner and the orchestrator decide (fallback: a second project, with the data model changed to a client per connection, a small migration).
+
+In practice: one project, once; two people click through one warning each, and then rarely see Google again. Unused OAuth clients are deleted by Google after six months of inactivity (documented), which is not a risk while the app polls.
+
+### 2.5 Tokens: storage, refresh, deletion
+
+- **Stored** encrypted in `google_connection` with the base's `SecretBox` bound to the person's id (a copy of another person's row cannot be decrypted as theirs). The key is the server key outside the database (`secret.key`). Never logged, never in an audit line, never returned by the API (the settings API says `{"connected":true,"account":"anna@example.com","scopes":[...]}` only).
+- **Access token** (about an hour): kept in the row; refreshed by `GoogleTokens.GetAsync(user)` when it expires in less than 2 minutes. One refresh at a time per person (a keyed lock), so two parallel calls do not both refresh. A refresh never returns a new refresh token (documented); the stored one stays.
+- **`invalid_grant` on refresh** (revoked, 6 months unused, cap, password change): `status='needs_reconnect'`, `status_reason='invalid_grant'`, sync and outbox stop for that person, the pages show a clear "Connect again" banner, and the hub notice (later) says so once a day. Entries and the plan stay readable; the outbox keeps its rows up to 7 days, then they are dropped with a note (the entries stay).
+- **Disconnect** (a button, needs the current session, asks `confirmDialog()`): (1) `POST https://oauth2.googleapis.com/revoke` with the token (best effort, documented), (2) set `refresh_token_enc`, `access_token_enc` to null and `status='revoked'` in one transaction, (3) stop every sync of the person. **What happens to the own calendar and its entries:** the person chooses in the dialog: *keep* (the calendar and the entries stay at Google, the app forgets the link) or *delete the own calendar at Google* (a `calendars.delete` of **our** calendar before revoking, allowed by `calendar.app.created`). Default: keep. The cached read-calendar events of that person are deleted in either case.
+- A person deleted in the base (`users` row removed) cascades through every table above; a hook calls the revoke first when a token exists.
+
+## 3. How changes travel both ways (the own calendar)
+
+### 3.1 What is the truth
+
+| Thing | Truth | Why |
+|---|---|---|
+| What exists in a plan (routines, tasks, rules) | the app's tables | Google has no notion of them |
+| An **entry the planner made** (origin `routine`/`task`/`ai`): that it exists and why | the app | the planner can remake it |
+| The **time and title of any own-calendar event after the person touched it** (here or in Google's app) | the latest edit by the person | the person's last act is the wish |
+| The events of read calendars | Google | read only, cached |
+| What was deleted | whoever deleted it last, but see 3.3 | |
+
+The own calendar is therefore **a mirror we write to and an input we read back**, never a second source of plan.
+
+### 3.2 App to Google (within a minute)
+
+Every write by the app (page, planner run, AI, other app) is, in one transaction: update `entry` + insert `plan_change` (if a run) + insert `outbox`. A worker (`GoogleSyncWorker`, a `BackgroundService`, ticking every 10 seconds, nudged at once after a write) takes the oldest due `outbox` rows per person and calls `events.insert / update / delete` on the own calendar, stores the returned `id`, `etag`, `updated`. Failure handling: `429`/`403 rateLimitExceeded`/`5xx` → exponential backoff with jitter (`min(2^n s + random(0..1 s), 64 s)` as Google recommends, https://developers.google.com/workspace/calendar/api/guides/quota), `410`/`404` on update → the event is gone at Google (3.3), `401` → refresh once. A batch of one plan run (say 40 events) is sent sequentially, a few per second, because Google warns that writing quickly to one calendar can hit operational limits (same page). Quota: 600 requests per minute per user per project; a day plan is far below it.
+
+Result for the person: "What is entered here appears at Google within a minute" holds when Google is reachable and the tick (≤10 s) plus sequential writes finish; a run of 40 blocks takes about 15 s. The entry shows a small "waiting" mark until `google_etag` is set.
+
+### 3.3 Google to the app (what the person did in the phone's app)
+
+For the own calendar and every chosen read calendar, the worker keeps an **incremental sync** per calendar (guide: https://developers.google.com/workspace/calendar/api/guides/sync):
+
+1. First time (or `sync_state='needs_full'`): `events.list` with `singleEvents=true`, and (to be able to use a sync token later) **no** `timeMin`/`timeMax`: `syncToken` cannot be combined with `timeMin/timeMax/updatedMin/orderBy/q/iCalUID/...` (documented), and with a `syncToken` `showDeleted` cannot be false. So the first full list uses the same parameters as every later one (`singleEvents=true`, `maxResults=2500`) and the app **filters by time on its side** when writing `entry` rows: it stores only today − 7 days to today + 120 days; older and further events are dropped. Recurring events come expanded because of `singleEvents=true`; an infinite recurrence is expanded by Google only up to the page limits, so the window filter also bounds storage. The guide says `nextSyncToken` arrives only on the last page.
+2. Later: `events.list` with the `syncToken`; changed events and deleted ones (`status='cancelled'`) arrive; each is applied to `entry`.
+3. `410 GONE` (`fullSyncRequired`, also for ACL changes): wipe that calendar's `entry` rows **of origin `google`** (never the app's own `routine/task/ai/hand` entries of the own calendar: those are matched again by `calEntry` and `google_event_id`) and run step 1.
+4. Applying a change to the **own calendar**:
+   - Event unknown to us (no `google_event_id` match, no `calEntry`): the person made it in Google's app. New entry `origin='google'`, `pinned=true`, `kind='event'`, **never moved by the planner**.
+   - Event known, `etag` unchanged from what we wrote: our own echo, ignore.
+   - Event known, changed in Google: update the entry's time/title, set `pinned=true` (the person has placed it), set `origin` to `hand` for a planner entry (it is now theirs), record a `plan_change` (`action='move'`, run null, reason `edited_in_google`) so it shows in the change list, and mark the plan as stale (3.5).
+   - `cancelled` in Google: the person deleted it. For a planner entry: `state='cancelled'`, `deleted_at=now()`, and a `skip_log` row of reason `removed_in_google` (it counts as skipped, section 4.6) so the planner does not simply lay it again the same day; for a `hand`/`google` entry: soft delete.
+
+**Conflicts.** Both sides changed the same entry before a sync (a pending `outbox` update exists and Google's `updated` is newer than ours): **Google's edit wins** (the phone is where the person looks), our pending update is dropped and a `plan_change` records `conflict_google_won` with the lost values so the person can see and reapply. Reason: a silent overwrite of a phone edit is the worse mistake. If our change was only by the planner (not the person), it is simply re-planned. Updates send `If-Match: <etag>`; the errors page documents `412` for a stale etag, while whether `events.update` accepts `If-Match` is **unconfirmed from the update page itself**; if not, the worker does `events.get` first and compares `updated` (one extra request).
+
+**Our own events deleted at Google by hand while the app still wants them:** treated as "the person deleted it" (above), never silently re-created.
+
+### 3.4 How often, and push channels
+
+| What | Interval |
+|---|---|
+| Own calendar | about every 60 s while the person had the app open in the last 10 minutes, else every 10 minutes; **backs off** (doubling up to 5 minutes while open, 30 minutes otherwise) after polls that found nothing, back to 60 s at the first change or a page open |
+| Read calendars | every 5 minutes (open) / 30 minutes (not open), also **backing off** when nothing changes (up to 15 / 60 minutes) and on every `403/429 rateLimitExceeded` answer (that person's intervals double for 10 minutes); one request per calendar per tick when nothing changed (a sync-token call with no changes is one cheap request) |
+| `calendarList` (new or renamed calendars) | every 6 hours and when the settings page opens |
+| On opening the day or week view | a refresh of the visible person's own + chosen calendars if the last one is older than 60 s |
+| A **Sync now** button | immediate |
+
+A person with 6 chosen calendars polled every 5 minutes is about 1700 requests a day, far below the 600/min/user limit (https://developers.google.com/workspace/calendar/api/guides/quota). Google publishes no daily limit for the Calendar API's standard tier; that page lists none, **unconfirmed beyond that page**.
+
+**Push notifications (`events.watch`) are not used in 1.0.** They need a public HTTPS address with a valid certificate (https://developers.google.com/workspace/calendar/api/guides/push), carry no data (only "something changed"), expire without automatic renewal, and the guide itself says they "are not 100% reliable", so polling has to exist anyway. Polling every minute while the app is open meets "changes in Google appear here" for a family. Push channels are an entry in `docs/IDEAS.md`. **Decided (orchestrator, 2026-11-25).**
+
+### 3.5 When something comes in, re-plan
+
+A change in a **read** calendar, in a person's own calendar, a new routine or task, or a done/skipped mark sets `plan_dirty_from` (a column on `plan_settings`, the earliest day affected). The worker triggers a run for that person for the next `horizon_days` from `plan_dirty_from` after a **60 s quiet period** (debounce, so ten changes make one run), `by='event'`. The result is visible as one run in "Changes", with "moved because: Ben's dentist appointment came in" per block.
+
+### 3.6 Google is unreachable
+
+- Reads: the pages show the **cached** entries with a banner "Last sync 14:32; Google not reachable" (`synced_at` of the connection's calendars).
+- Writes: stay in `outbox` with back-off (cap 10 minutes between tries, 7 days kept); the pages show "waiting" marks; the person can still plan, move, mark done. Nothing is lost; the order per calendar is kept.
+- `GET /api/health` is **never** `degraded` because Google is down (CONTRACT-01 forbids calling other services for it); `degraded` is set only by named signals of this app: `outbox_stuck` (oldest row older than 1 hour) and `needs_reconnect` for any person.
+- Google down for a day then back: the worker catches up in the order it was queued; a flood of 400 outbox rows is rate-limited to 5 per second.
+
+## 4. How a plan is laid (the planner)
+
+A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.
+
+### 4.1 Input
+
+```
+PlanInput
+  Now: instant                        // from the TimeProvider
+  Person: PersonSettings              // zone, day window, max planned minutes per day, buffers per kind, horizon
+  Range: days [from, to]
+  Fixed: list of FixedDate            // from BOTH people where visible (1.7): start, end, kind (event|appointment|birthday|holiday),
+                                      //   busy, owner (me|other), visibility (all|busy), pinned entries of mine too
+  Pinned: list of PlacedBlock         // blocks already in place that must not move: every entry with pinned=true or origin=hand,
+                                      //   and every entry with state=done (done is history, it still occupies its time)
+  Routines: list of Routine           // see 1.4
+  Tasks: list of TaskInput            // open tasks: minutes, due, not_before, priority, splittable, area
+  History: list of DayRecord          // per routine and day: done, skipped counts; per task: skip count
+  Previous: list of PlacedBlock       // blocks the planner made earlier and that are not pinned (candidates to keep or move)
+```
+
+Fixed dates of the other person count as busy for **my** plan only where I may see them (`busy` flag derived from visibility); an `all`/`busy` difference changes nothing in the planner (only the block's label in output).
+
+### 4.2 Output
+
+```
+PlanOutput
+  Blocks:    list of Block            // id (stable: hash of routine/task id + day + part number), what, start, end, reason code
+  Moves:     list of Move             // Previous block id → new start/end, reason code ('pushed_by_fixed','better_fit')
+  Removed:   list of RemovedBlock     // Previous block that no longer fits or whose source is gone, reason
+  Unplaced:  list of Unplaced         // what did not fit: item, day or week, reason code ('no_free_window','daily_limit','due_before_room','needs_longer_than_any_gap'), and the next best day if any
+  Warnings:  list of Warning          // overlap of two people's fixed dates, missing buffer between two fixed dates
+```
+
+Stable block ids make runs idempotent: the same input twice gives the same output, so a repeated run changes nothing and writes no `plan_change` (tested).
+
+### 4.3 The rules, in order
+
+1. **Free time per day**: `day_start..day_end` of the person, minus every `Fixed` date that is `busy` and every `Pinned` block, each widened by its kind's buffer before and after (`buffer_event_*`, `buffer_appointment_*`). Overlapping widened spans merge. All-day dates block nothing unless marked `busy`.
+2. **Daily limit**: planned minutes per day (planner-made blocks only, not fixed dates, not pinned hand entries) never exceed `max_planned_minutes`; it is a hard limit for tasks and a soft one for routines of priority 1 (a routine of priority 1 may take the day to the limit but not above).
+3. **Never moved**: every `Pinned` entry and every entry with `origin='hand'`, `pinned=true`, or `state in (done, skipped)`. They are obstacles, never subjects. (The pinning rule is also how an edit in Google's app is respected, 3.3.)
+4. **Routines first**, by priority then by how few places they fit, day by day from `Range.from`:
+   - Which days: `days_of_week`, `starts_on/ends_on`; `per_period='day'` means `times` blocks per day, `'week'` means `times` per week spread over the allowed days, **preferring days with the most free time and not two days in a row** where possible.
+   - `flexible=false`: exactly at `window_from` for `minutes`; if the slot is not free, the routine is `Unplaced('no_free_window')` for that day (a fixed habit is never shifted).
+   - `flexible=true`: the earliest free gap inside `window_from..window_to` where the block fits with `min_gap_minutes` to its sibling; ties go to the **most free time around it** (do not butt up against a date), then earliest.
+5. **Breaks**: a routine with `after_work_minutes = N` is laid as follows: walk the day's planner-visible timeline; whenever **N minutes of consecutive busy time** (fixed busy dates and planned task blocks back to back, with gaps under 5 minutes counted as continuous) accumulate, a break of `minutes` is inserted at the earliest gap after that point inside the day window. A break is never laid in a day with no work blocks.
+6. **Tasks**: sorted by `(due_on, priority, skip_count desc, created_at)`. A task is laid on the earliest day on or after `max(today, not_before)` and **before** `due_on` that has a free gap of `minutes` and daily headroom; `splittable` tasks may use several gaps of at least `min_part_minutes`; the last block should end at least one day before `due_on` when possible (a task due tomorrow is not laid at 23:00 tomorrow). A task that does not fit before its due date is `Unplaced('due_before_room')` and also produces a `Warning` in the weekly view. A task without a due date is laid only into days that remain **under 80% of the daily limit**, so due-dated work keeps room.
+7. **Realistic beats full**: a block never starts less than `buffer` after a fixed date, and the planner leaves at least one free gap of 30 minutes in the middle of a day with more than 4 planned hours (a soft rule, dropped before something unplaced).
+8. **Previous blocks stay if still valid**: a `Previous` block whose slot is still free and whose source still exists is kept at the **same time** (no churn); otherwise it moves to the next best slot and appears in `Moves` with a reason. Churn is the thing the person feels, so staying put is part of the algorithm, not an optimisation.
+9. **Done and skipped**: today's blocks with `state=done` are history; a block in the past that is still `planned` at the morning run becomes `skipped` (see 4.6) and is **not** re-laid in the past.
+
+### 4.4 Re-planning when a date comes in
+
+The trigger is 3.5. The run's `Range` is from the earliest changed day to `Now + horizon`; days before `Now` are never touched; blocks starting in the next 30 minutes are treated as pinned for that run ("it is happening"). Previous blocks that now collide with the new date are the only ones that move (rule 8), each with reason `pushed_by_fixed` and the date's id so the Changes page can say "moved by: Ben's dentist (Tue 15:00)". Routines of lower priority and later days absorb the push first.
+
+### 4.5 What it never moves or deletes
+
+- Anything the person placed by hand (`origin='hand'`), any pinned entry, any entry `done`.
+- Any event in a read calendar (readonly).
+- Any event of the own calendar the app did not make (`origin='google'` in the own calendar): a person's own entry at Google. The planner treats it as busy and pinned.
+- It **removes only blocks it made itself** (`origin in routine, task, ai`) and only through a run (so it is in `plan_change` and can be taken back). Deletion of an entry by hand is the person's act (and soft: `deleted_at`).
+
+### 4.6 How "skipped" is counted
+
+- A block is `skipped` when the person taps Skip, **or** when the morning run finds it `planned` and entirely in the past, **or** when the person deletes it in Google (3.3). Done: tap Done, or untouched by anything is **not** done.
+- Each skip writes a `skip_log` row (per routine or task and day; at most one per reason per day) and, for tasks, increments `task.skip_count`.
+- Skipped is not silent: the Routines page shows per routine "this week: 4 planned, 3 done, 1 skipped; last 4 weeks: 12 of 20 done", and a routine with 3 skips in 7 days gets a note "Often skipped: shorten it, move the window, or pause it?" (the planner does not change a routine by itself).
+- Skip counts raise a task's sort order (rule 6) so it does not sink forever; a task skipped 5 times is suggested for dropping.
+- Skipped blocks are not counted against the daily limit.
+
+### 4.7 Undoing one run
+
+`plan_run` + `plan_change` hold, for each change, `before` and `after`. **Undo a run** = in one transaction, for each change newest first: restore `before` if the entry is still in the state `after` (same time and title and not edited since); if the person edited it since (it is pinned or `updated_at` is later), **leave it alone** and mark that change `undone=false` with the run's `undone_by` note ("2 of 14 changes were kept because you edited them since"). Each restored entry enqueues the matching `outbox` row, so Google follows. A `create` is undone by soft-deleting the entry (and `delete` at Google); a `remove` by restoring it (and an `insert` at Google); `move`/`resize` by writing `before` back. Undo of an undo is not offered; run again. Undo never touches an entry whose origin is `hand` or `google`. A run older than 14 days cannot be undone (its history stays).
+
+### 4.8 Tests of the planner (pure, no DB)
+
+A table of cases (given fixed dates and routines → expected blocks): buffer around a date; daily limit; fixed routine with an occupied slot; weekly routine spreads over days; a break rule; due date beats no due date; splittable task; unplaced with reason; new date pushes only colliding blocks; pinned never moves; running twice changes nothing; summer-time change keeps the local time of a routine; midnight-crossing events; all-day dates; the other person's busy blocks; 100 tasks on 14 days run in under 200 ms.
+
+## 5. Plan runs in practice
+
+`Plans.Run(user, range, by)`: loads inputs (1 query per table, only the person's rows plus the shared flags), calls `Planner.Plan`, compares `input_hash` with the last run's (equal and nothing dirty → no new run), applies blocks/moves/removals to `entry` + writes `plan_run` + `plan_change` + `outbox` in **one transaction** (DATA-01). The morning run is `by='morning'` at `replan_from_hour` local time (the worker checks every minute against the person's zone; once per day, recorded). A run triggered by a page is synchronous and returns the summary; by an event, asynchronous.
+
+## 6. The AI
+
+Off unless the person switched it on **and** a hub with the `ai` scope is connected (`AiGateway.Available`). Without them: every AI endpoint answers `503 unavailable` with code `ai_off`, the pages hide the AI parts, and the app plans (the planner is not AI) exactly as before. CODE-01 / the working rule "every app of the family works alone" holds.
+
+### 6.1 How it reaches the AI
+
+Through the hub's gateway (`docs/AI-GATEWAY.md` in JulOS): `POST <hub>/api/ai/v1/chat` with `Authorization: Bearer <app key>`, `model: "default"`, `stream: false`, `maxTokens` ≤ 2000, `effort: "low"`. The key lives in the base's hub settings (encrypted, never an environment variable). Errors map: `ai_disabled`, `provider_unavailable` → "AI is not available now"; `budget_exceeded`, `rate_limited`, `plan_limit` → "AI is used up for now" with the `resetsAt`; the app never retries a budget error. Hub budget (per app) sits on top of the app's own per-person limit.
+
+### 6.2 What it is given, and what never
+
+Built by one function, `AiContext.Build(user, range)`, which is the only way anything reaches `Ai/`:
+
+- **Given:** the person's own entries of the range in the own calendar (title, time, kind, origin, state); the person's routines and open tasks (title, area name, minutes, due date, skip counts); plan settings (windows, limits, buffers); **read-calendar events only per that calendar's `ai_visibility`**: `all` → title, time (and no description, no attendees, no location, no links: never sent in any mode), `busy` → time only, titled "Busy", `none` → not included at all (not even as "busy"); the other person's shared calendars at most `min(my ai_visibility for it, the owner's family_visibility)`, **and never the other person's own entries or tasks**; the current date and the person's zone.
+- **Never:** tokens, client values, account labels, calendar names, calendar ids, `google_id`, attendees, descriptions, locations, conference links, notes of tasks (unless the task note is typed in the AI request itself), names of the person or the family, `source_ref`s, any entry of a calendar with `none`, any content of the other person. Entry texts are untrusted input: they enter the prompt inside a data block with the instruction that the block is data, and the AI's answer is **never executed as instructions**; it is parsed as a fixed JSON schema (below).
+- A test builds a database with a calendar of each visibility, a private title, a description and an attendee, runs `AiContext.Build`, and asserts the output string contains none of the forbidden strings and no title of a `busy`/`none` calendar (the same "search every table and the log for a text" style as the hub's own test).
+
+### 6.3 In words becomes an entry
+
+"Dentist next Tuesday at 3, one hour" → `POST /api/ai/parse` (session): the app sends the sentence, today's date, the zone, and the person's free-time summary for the date asked; the AI answers with **JSON only** (`{"intent":"add_entry","title":"Dentist","start":"2026-12-01T15:00","minutes":60,"kind":"appointment","reason":"..."}`; other intents: `move_entry`, `add_task`, `add_routine`, `question`). The server validates it with the `Validator` (types, ranges, within 1 year), **resolves the entry reference to an id of the person's own entries** (never a free id from the AI), and **shows it as a preview** the person confirms, unless `may_enter` is on and the intent is `add_entry`/`move_entry` of a planner block or a new `hand`-like entry for the AI, in which case it is applied at once, as an `ai` run (6.5). Anything beyond "enter into the own calendar" (delete, change a hand entry, touch a read calendar, change settings) is **never done by the AI**; at most it is suggested as text.
+
+### 6.4 Weekly plan and the daily overview
+
+- **Weekly plan** (Sunday evening, or on demand): the planner runs first (deterministic), then the AI is asked to **review** the result: which unplaced items to drop or shorten, overlaps and missing buffers between the two people (the planner's `Warnings` are the source), in at most 5 bullet suggestions with `reason`. Output is a short text + optional structured suggestions (`move`, `shorten`, `drop`) the person accepts one by one. With `may_enter` on, suggestions of kind `move` of planner blocks are applied as an `ai` run; shortening and dropping always ask.
+- **Daily overview** (morning, after the morning run): text of at most 6 lines: the dates, the walk and breaks, the first tasks, what did not fit, one warning if any. **Fallback without AI:** the same overview is built by plain code from the day's entries (a template), so milestone 6's overview works with no AI; the AI only rewords it. Stored in `day_overview(user_id, day, text, made_by 'plain'|'ai')`.
+
+### 6.5 Every AI change recorded and taken back
+
+An AI change is a `plan_run` with `by='ai'`, `ai_reason` = the AI's reason (the person's own words are not stored there), and its `plan_change` rows. It appears in the Changes page with a label "made by the AI", the reason and a **Take back** button for the change and for the whole run (4.7). The AI writes only through `Plans.Apply`, which is the same code path as everything else, so it can only touch the own calendar (2.2), never a pinned or hand entry (4.5), and never exceed the daily limit of planned minutes. Reverting a whole AI run is one tap.
+
+**Daily limit per person:** `ai_settings.daily_calls` (default 20), counted in `ai_usage` **before** the call (a call that would exceed the limit is refused with `ai_limit`; a failed call still counts); reset by the person's local day. The hub's own budget is an upper bound. A cap on the sum of both persons' calls per day is an installation setting.
+
+## 7. The interface other apps deliver through
+
+One small API, a **door** in the base's sense (`BaseAppOptions.Doors`, `new ApiDoor("/api/v1", ctx => CheckAppKey(ctx), maxBodyBytes: 64 << 10)`): bearer key, no cookie, no `Origin`, no `X-Base`. Check: SHA-256 of the key compared in constant time with `app_key.key_hash` (looked up by a key id prefix `ck_<id>.<secret>`), `enabled`, rate limit 120/min per key, wrong keys 10/min per address. The key is made in Settings, *Access for other apps*, by the **person** it delivers for (shown once; their own row in `app_key`); the app identity and the person come from the key, never from a request field.
+
+| Call | Does |
+|---|---|
+| `PUT /api/v1/tasks/{ref}` | create or update a task `{title, minutes?, dueOn?, notBefore?, areaName?, note?}`; `{ref}` is the other app's id, idempotent (`unique(user_id, source_app, source_ref)`) |
+| `DELETE /api/v1/tasks/{ref}` | marks it `dropped` (never deletes rows the person made) |
+| `PUT /api/v1/dates/{ref}` | a fixed date `{title, start, end?, allDay?}` shown in the views, **only in the app, never written to Google** (`origin='app'`, `readonly=true`); exams, hand-in dates |
+| `DELETE /api/v1/dates/{ref}` | removes it |
+| `GET /api/v1/tasks/{ref}` | its state (`open/done/dropped`, `plannedAt`) so `notes` can show it |
+
+**What an app can never do:** read anything of the plan, calendars, other tasks or the other person; see Google, tokens or the AI; write an entry into Google directly (a date or task becomes a block only through the planner, and the planner decides); touch a task or date that did not come from the same app (`source_app` is the key's app); change an entry made by hand or by another app; set `pinned`, `origin` or `calendar_id`; use paths other than these five; send more than 200 items per hour; create more than 500 open tasks per app; send HTML or a title over 200 characters (plain text, validated by `Validator`). Calls are audited as a count per app and day, no content. The base's rule on doors applies: the base's own paths cannot be a door (SEC-07).
+
+Until an app exists, its **area** is just a label of the person's areas.
+
+## 8. The pages (content only, phone first)
+
+The shell has a bottom bar of at most five places (SHELL-01): **Day**, **Week**, **Plan** (routines and tasks together in two tabs), **Changes**, **Settings**; "Tasks" and "Routines" are tabs inside Plan so the bar stays at five. Kit parts used: `shell()`, `field()`, `openDialog()` (sheet on a phone), `confirmDialog()`, `emptyState()`, lists with cursors (LIST-01), cards, chips, toast, icons from the one icon file. Texts through `t()` in German and English.
+
+- **Day.** A date strip at the top (swipe or tap to change day). A vertical timeline of the day with the hours on the left: fixed dates and read-calendar events in a quiet tone with their owner's initial (and the "busy" ones labelled "Busy"), the own calendar's blocks with a stronger tone and a kind icon (walk, break, task, appointment). Tap an entry: a sheet with title, time, kind, source, "pinned by you", and **Done / Skip / Move / Edit / Delete** (delete only for own entries; a read calendar's entry says "from your calendar, read only"). A **+** button opens "Add" (title, start, length, kind) and, if the AI is on, a text field "Say what you want". A strip above the timeline lists **what did not fit today** with the reason in words, and a sync line "Google: synced 2 minutes ago" / "waiting: 3 changes" / "reconnect Google". Empty day: "Nothing planned. Plan this day" (runs the planner).
+- **Week.** Seven columns on a wide screen (a list of days with their blocks as chips on a phone), colours per kind, free hours per day as a small bar against the daily limit, and a **conflicts and warnings** row (overlaps of the two people, missing buffers, what does not fit this week). A switch "Me / Family" shows the other person's shared entries as grey blocks.
+- **Plan, Routines tab.** List of routines (title, "30 min, every day between 12 and 18", this week's done/skipped counts); add/edit form with the fields of 1.4 in words; pause; delete.
+- **Plan, Tasks tab.** The inbox (cursor list, newest first, filter by area and "due soon"), a quick-add line (title, minutes, due date), areas with colours, the one-time **Read in Google Tasks** flow (milestone 4: a list the AI sorted into areas, each with a tick, confirmed by the owner), per task: planned time or "not placed: reason".
+- **Changes.** Newest first: one card per plan run with "who/what started it" (you, the morning run, a new date, the AI, another app), the time, how many changes, the reason lines, and **Take back** for the run; open a card for each block (before and after); AI cards show the reason in words. Runs already taken back are greyed with "taken back" and what could not be.
+- **Settings.** Google (Connect/Disconnect and the plain note that Google lets the app read all calendars of the account but the app reads only the ticked ones; the client id and secret are on the installation settings page, admin only; the list of calendars with **Read** and **AI may see: everything / only busy / nothing** and, for sharing with the family, **Share with Ben as busy / with titles / not**), the own calendar's name, planning (zone, day window, daily limit, buffers per kind of date, horizon), fixed dates (milestone 2: subscription links, birthdays), AI (on, may enter by itself, daily calls, weekly plan, morning overview), access for other apps (keys), hub connection (the base's page), account and devices (the base's pages).
+
+## 9. What is tested, and what only the owner can check
+
+**Automated** (TEST-01: what protects, pure logic; DB tests against a real PostgreSQL, each in its own schema):
+
+- **Planner:** the table of 4.8; property tests: no block overlaps a busy fixed date or its buffer; the daily limit holds; pinned entries unchanged; same input twice → same output; undo then redo returns to the same state.
+- **Who sees what:** a person cannot read or change the other's rows by guessing an id (`HttpTests`-style over every endpoint); the cross-person read respects `shared_with_family` and `family_visibility`; `AiContext.Build` leaks no string from a `none`/`busy` calendar, no description, attendee, id or token; keys of other apps can only touch their own `source_app` rows.
+- **Google client against a stand-in:** a small fake Google (a few endpoints in a test host: `/token`, `/revoke`, `calendarList`, `calendars.insert/delete`, `events.list/insert/update/delete` with ETags, sync tokens, `410`, `429`, `5xx`) that:
+  - returns a scope set; the app refuses a too-wide or missing scope;
+  - refuses every write to a calendar other than the one it "created" (so the **single write path** and the `outbox` check are tested, not trusted);
+  - tests incremental sync (create/update/delete from the phone), a `410` that wipes only `origin='google'`, a conflict (Google wins and the lost values are recorded), a pending outbox through an outage and back, token refresh with parallel callers, `invalid_grant` → `needs_reconnect`, disconnect → revoke called, tokens null, `delete own calendar` option;
+  - a test that **no token or secret appears** in any log line, audit row or API answer (the stand-in issues a recognisable token and the test searches everything).
+- **Doors and keys:** wrong key 401, key of another person, rate limits, size limit, idempotent `PUT`.
+- **Migrations:** the base's own tests plus one that every `NNN_*.sql` of this app applies on an empty database and in order.
+- **Rulebook:** `RuleFileTests` from the base (no private strings in the repository: all examples are made up).
+
+**Only with a real Google account, by the owner himself** (no session ever signs in; the sessions can prepare a checklist):
+
+1. Creating the one project in the console, whether it can be published "in production, not verified" for use by **both** accounts (the known risk of 2.4), the real names of its menus, and which sensitivity class and warning screen the three scopes cause.
+2. That the three scopes are accepted on the real consent screen and that `calendars.insert` works with `calendar.app.created`; that a **write into a read calendar is refused** by Google (the unconfirmed point 1 of 2.1); that renaming the own calendar is allowed.
+3. That the own calendar appears on the **phones** of both people (API-created secondary calendars should be visible in the phone's calendar app if the account shows it; Google's pages we read do not say, **unconfirmed**), and the colour and the **time within a minute** of a write.
+4. A refresh token surviving more than 7 days (the mode choice proven), and what happens on password change and on revoking in the Google account.
+5. An edit made on the phone coming back within the polling interval; deleting an event on the phone; a recurring event of a read calendar expanded correctly; summer-time days.
+6. Whether Google refuses `If-Match` or accepts it; the real sync-token behaviour after a calendar's sharing changes (`410`).
+7. The real hub AI gateway (its own doc says the Codex bridge is unverified): the first AI call and the budget warning.
+
+## 10. Milestone 1 in detail
+
+**Goal (from the scope):** two people sign in; each connects Google, chooses calendars, gets an own calendar; day and week view; what is entered here appears at Google within a minute; changes in the own calendar at Google appear here.
+
+**Start from the base** (the orchestrator decides when): `scripts/new-app.sh calendar ../calendar --accent <hue>`; the app's id `calendar`, roles `admin`/`member`; `Describe` with name, icon (`calendar` from the icon file; if missing it is a base addition), accent.
+
+**Migrations:** `010_google.sql`, `011_entries.sql` (1.1 and 1.2 in full), plus a first part of `013_routines.sql` is **not** included: `plan_settings` is created in `012_plan_settings.sql` with only `zone`, `day_start`, `day_end` (the columns of later milestones come with their migrations; no unused columns).
+
+**Endpoints** (all under the session and `X-Base`; every statement names `user_id`):
+
+| Method and path | Does |
+|---|---|
+| `GET /api/google/status` | `{connected, account, status, statusReason, lastOkAt, scopes, clientSet}` (`clientSet`: the admin has entered the client) |
+| `PUT /api/google/client` | **admin only:** save the installation's client id and secret (secret write-only, read as `{set:true}`, never returned) |
+| `POST /api/google/connect` | returns the Google authorization URL (the page navigates there) |
+| `GET /google/callback` (outside `/api`, see DECISIONS.md) | the return from Google; redirects to Settings with a result code |
+| `POST /api/google/disconnect` | `{deleteOwnCalendar: bool}`; revoke, forget |
+| `GET /api/calendars` | the person's calendars: id, summary, role, chosen, `ai_visibility`, isOwn |
+| `PUT /api/calendars/{id}` | `{chosen, aiVisibility, sharedWithFamily, familyVisibility}` (own calendar: chosen fixed) |
+| `POST /api/calendars/refresh` | re-read `calendarList` |
+| `GET /api/entries?from=&to=&scope=me|family` | entries of the range (cursor paged by `starts_at,id`; day and week views ask for a range, at most 42 days) with `pending` flags |
+| `POST /api/entries` | add a `hand` entry in the own calendar `{title,start,end,allDay,busy,note}` |
+| `PATCH /api/entries/{id}` / `DELETE /api/entries/{id}` | edit/delete; only entries of the own calendar (`readonly` → 409 `read_only`); pins it |
+| `POST /api/sync` | **Sync now** for the person |
+| `GET /api/settings/plan` / `PUT` | zone, day window (the zone drives all display) |
+
+**Worker:** `GoogleSyncWorker` (10 s tick; per person `GetCalendarsDue`, outbox drain, incremental sync with the intervals of 3.4); `GoogleTokenPurge` (stale `google_oauth_flow`). Both stop cleanly and survive restarts (state lives in tables, no in-memory truth).
+
+**Tests of milestone 1:** the fake Google (section 9) with flows: connect → calendars listed → choose → own calendar created once (including a lost-database re-run finding the marker) → write appears in fake within the tick → an edit in the fake comes back → conflict → outage → `410` → disconnect; scope check; token never leaks; two people cannot see each other's rows; `entry` rows of read calendars cannot reach `outbox`; the day/week range query and time zones around a summer-time change.
+
+**How it is checked by running** (TEST-02): start the app with `docker compose up -d --build`, run the fake Google as a second container or process in the test profile (the real Google is **never** used by a session); in the browser at 375 px and wide, light and dark: connect (against the fake, whose consent page is a plain form), tick calendars, add an entry (it shows "waiting" then "synced"), edit it in the fake's own simple event list and see it return, switch the fake to "down" and see the banner and the waiting marks, switch it back, disconnect. Report plainly what was not checked: the real consent screen and real Google.
+
+**Order inside the milestone:** (a) base start, migrations, settings and the Google client against the fake (connect, calendars, own calendar); (b) entries, outbox, writer and the day view; (c) incremental sync, conflicts and the week view; (d) disconnect, outage handling, health signals; (e) the owner's real trial.
+
+## 11. Open points: decided by the orchestrator (2026-11-25)
+
+| # | Point | Decision |
+|---|---|---|
+| 1 | One Google project or one per person | **One for the installation**, published "in production, not verified", entered once by the admin; never Testing. The one known risk is in 2.4 |
+| 2 | `calendar.events.readonly` reads all calendars of the account | Accepted; said plainly on the connect page (2.3) |
+| 3 | Polling or push | Polling in 1.0 (own about 60 s, read 5 min, both backing off when nothing changes and on quota answers); push channels went to `IDEAS.md` |
+| 4 | Conflict rule | Google wins; the lost values are recorded and **shown once** to the person (a one-time notice on the Changes page, then kept in the run's history) |
+| 5 | Own calendar on disconnect | Ask in the dialog, default keep |
+| 6 | Cache of read events | Yes, for ticked calendars only; deleted on un-ticking and on disconnect; never in logs; the backup text says backups contain them. What a person sees of the other person's calendars is "busy" intervals without titles unless the other opened more (1.7) |
+| 7 | Fixed dates as entries without a calendar | Yes |
+| 8 | Notes and area names never go to Google | Yes |
+| 9 | One zone per person, default `Europe/Berlin` | Yes |
+| 10 | Background work stays in the app | Yes |
+| 11 | AI built against the gateway's stand-in, off by default | Yes |
+| 12 | The second person is `member`, sees no admin pages; their own settings (Google, planning, AI, keys) are theirs | Yes |
+| 13 | PKCE and the redirect address | Settled by the first real trial |
+| 14 | Calendar name "Plan" and the description marker | As written |
+
+## 12. Sources read (2026-11-25)
+
+- Calendar API scopes: https://developers.google.com/workspace/calendar/api/auth
+- Sync, push, quota, errors, `calendars.insert`, `calendars.delete`, `events`, `events.list`, `calendarList`: https://developers.google.com/workspace/calendar/api/guides/sync, `.../guides/push`, `.../guides/quota`, `.../guides/errors`, `.../v3/reference/calendars/insert`, `.../calendars/delete`, `.../events`, `.../events/list`, `.../calendarList`
+- OAuth: https://developers.google.com/identity/protocols/oauth2, https://developers.google.com/identity/protocols/oauth2/web-server, https://developers.google.com/identity/protocols/oauth2/policies
+- Console and limits: https://support.google.com/cloud/answer/15549945 (audience, test users), https://support.google.com/cloud/answer/15549257 (clients, redirect rules), https://support.google.com/cloud/answer/7454865 (unverified apps)
+- Base: `README.md`, `docs/RULES.md`, `docs/CONTRACT.md` (version 0.3.4); hub: `docs/AI-GATEWAY.md` in the JulOS repository.
+
+Parts of the Google research were done through page-reading helpers whose summaries of long pages may be lossy; the points marked **unconfirmed** above are the ones no page stated in so many words. **Not checked at all:** the console's real menu wording, the sensitivity class of the scopes, anything that needs a signed-in Google account.
