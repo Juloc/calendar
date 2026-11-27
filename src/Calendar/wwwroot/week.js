@@ -2,6 +2,7 @@
 import { t, locale } from '/base/i18n.js';
 import { h, icon, switchField } from '/base/base.js';
 import { today, addDays, weekStart, dayLabel } from '/time.js';
+import { loadHints, hintsRow } from '/hints.js';
 import { loadRange, spanOnDay, kindOf, stateOf, timeText, entryDetail, statusBlock } from '/entries.js';
 
 export async function weekPage(app, ymd) {
@@ -9,6 +10,7 @@ export async function weekPage(app, ymd) {
   const monday = weekStart(ymd || today(zone));
   const entries = await loadRange(monday, addDays(monday, 7), zone, app.prefs.family);
   const status = await statusBlock(zone, pages.refresh);
+  const hints = await loadHints(monday, addDays(monday, 6));
   const todayYmd = today(zone);
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
 
@@ -31,6 +33,6 @@ export async function weekPage(app, ymd) {
     h('button', { class: 'btn ghost icon-only', type: 'button', 'aria-label': t('week.next'), onclick: () => pages.go('/week/' + addDays(monday, 7)) }, icon('right')));
   return {
     title: `${t('week.title')} · ${dayLabel(monday, locale(), { day: 'numeric', month: 'short' })}`,
-    body: h('div', { class: 'page stack' }, nav, status.el, family, h('div', { class: 'week' }, cols)),
+    body: h('div', { class: 'page stack' }, nav, status.el, hintsRow(hints, true), family, h('div', { class: 'week' }, cols)),
   };
 }
