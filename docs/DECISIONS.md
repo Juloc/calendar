@@ -83,3 +83,16 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 14. **Also:** the tasks list shows the delivering app; the doc says `withData`.
 15. Tests: two tests were made independent of the time of day / of the stand-in's token count (a block of today that is already over; the second token left by a refused attempt).
 - Not checked: the real consent screen with the tasks scope, Google Tasks' real answers, the real hub gateway, the proposals page with data in a browser.
+
+## Milestone 5, slice 5b (the context and the gateway client)
+
+- **AI code moved** from `Tasks/Sorting.cs` to `Ai/` (namespace `Calendar.Ai`: `AiSettings`, `AiGateway`, `AiHttp`, `AiContext`, `AiJson`, `AiRefs`); the sorter keeps only its prompt and its schema. `AiContext.Build` is `BuildAsync` (async naming).
+- **"My visibility" for the other person's calendars:** a person has no setting for somebody else's calendar, so the limit is the calendar's own `ai_visibility` (what its owner lets an AI see) and its `family_visibility` (what the owner shares with the family): the lower of the two; a title only when both are `all`; busy entries only; never the calendar's name.
+- **Labels:** own entries `e1..`, read-calendar events `r1..`, shared family dates `f1..`; only the `e` labels hold an id; `r` and `f` are nameable but never resolve. An answer's label resolves only for an own entry of origin `routine` or `task` that is not pinned (hand entries, fixed dates and Google entries are dropped).
+- **Birthdays** are sent as "Birthday" (the title carries a person's name).
+- **The cap of both people** is the sum of `ai_usage` rows of the caller's local day (the two people may have different zones, then days differ at the edges); an advisory lock per day makes the check and the count one step. Cap setting range 1 to 1000.
+- **Error status of the codes:** `ai_off` and `ai_unavailable` 503, `ai_used_up` and `ai_limit` 429, `ai_failed` 502 (the base's `ErrorKind` has no 503 or 502, the number is cast). `resetsAt` travels in the error's `fields`. A hub 401, 403, 400 or 413 is `ai_failed` (as the spec says "anything else"); a 5xx is `ai_unavailable` whatever its code.
+- **The sorter's status words** (`not_configured`, `not_enabled`, `limit`, `unavailable`) stay for its page; `ai_used_up` shows as `unavailable` there.
+- **Strict reading changes the sorter:** prose around the array, a fence, a second value or an unknown key (also `id`) now give no AI proposals at all (before: the array was cut out of the text). The test of the old behaviour was changed.
+- **Source scan:** the check of the write path of the write path now exempts `Ai/AiGateway.cs` instead of `Sorting.cs`.
+

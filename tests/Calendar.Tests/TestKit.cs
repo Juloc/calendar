@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Calendar.Tests;
@@ -40,6 +41,22 @@ internal sealed class TestDb : IAsyncDisposable
     }
 }
 
+/// <summary>Keeps every log line of the app in a list.</summary>
+internal sealed class CaptureLog(List<string> lines) : ILoggerProvider
+{
+    public ILogger CreateLogger(string category) => new Line(lines, category);
+    public void Dispose() { }
+    private sealed class Line(List<string> lines, string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? e, Func<TState, Exception?, string> format)
+        {
+            lock (lines) lines.Add(category + ": " + format(state, e) + (e is null ? "" : " " + e));
+        }
+    }
+}
+
 /// <summary>The app as a real server in memory, with the stand-in for Google switched on and reached in memory (no network).</summary>
 internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
 {
@@ -52,6 +69,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
 
     public GoogleStandIn Google => Services.GetRequiredService<GoogleStandIn>();
     public FakeGateway Gateway { get; } = new();
+    public List<string> Log { get; } = [];                                                                  // every log line of the app (to search it for a text that must not be there)
     public GoogleSyncWorker Worker => Services.GetRequiredService<GoogleSyncWorker>();
     public NpgsqlDataSource Db => db.Data;
 
@@ -60,6 +78,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
         builder.UseSetting("BASE_DB", db.ConnectionString);
         builder.UseSetting("BASE_SETUP_CODE", SetupCode);
         builder.UseSetting("BASE_SECRET_KEY", Key);
+        builder.ConfigureLogging(l => l.AddProvider(new CaptureLog(Log)));
         builder.ConfigureServices(s =>
         {
             // the app talks to the stand-in through memory, not through a socket; the background worker is stopped (the tests drive it by hand)
@@ -67,7 +86,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
             s.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>();
             s.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => new Idle());
             s.AddTransient<IStartupFilter, Remote>();
-            s.AddSingleton(new Calendar.Tasks.AiHttp(new HttpClient(Gateway)));                          // the hub's AI gateway: a fake that records what it is sent
+            s.AddSingleton(new Calendar.Ai.AiHttp(new HttpClient(Gateway)));                          // the hub's AI gateway: a fake that records what it is sent
             s.AddSingleton(new Calendar.Fixed.FeedHttp(new HttpClient(new MemoryHandler(this)), AllowLocal: true));      // the stand-in feeds, through memory
         });
     }
@@ -213,13 +232,22 @@ internal sealed class FakeGateway : HttpMessageHandler
     public string? LastAuthorization { get; private set; }
     public string? Answer { get; set; }
     public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    public string? ErrorBody { get; set; }                  // the body of a failed answer (the hub's {"error":{...}})
+    public string? RawBody { get; set; }                    // a 200 answer that is not the hub's JSON
+    public bool Network { get; set; }                       // the connection fails
+    public bool Hang { get; set; }                          // never answers (until the call is cancelled)
+    public TimeSpan Delay { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         lock (Received) { Addresses.Add(request.RequestUri!.ToString()); LastAuthorization = request.Headers.Authorization?.ToString(); }
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
         lock (Received) Received.Add(body);
-        if (Status != HttpStatusCode.OK) return new HttpResponseMessage(Status);
+        if (Network) throw new HttpRequestException("connection refused");
+        if (Hang) await Task.Delay(Timeout.Infinite, ct);
+        if (Delay > TimeSpan.Zero) await Task.Delay(Delay, ct);
+        if (Status != HttpStatusCode.OK) return new HttpResponseMessage(Status) { Content = ErrorBody is null ? null : new StringContent(ErrorBody, System.Text.Encoding.UTF8, "application/json") };
+        if (RawBody is not null) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RawBody) };
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = "req_1", model = "fake/echo", text = Answer ?? "[]", usage = new { inputTokens = 1, outputTokens = 1 } }) };
     }
 }

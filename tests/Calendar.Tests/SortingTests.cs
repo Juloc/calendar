@@ -52,14 +52,18 @@ public class SortingTests
     public void The_answer_is_read_strictly_and_never_names_an_id_or_creates_anything()
     {
         var areas = new[] { "House" };
-        var answer = "Sure! [{\"n\":1,\"area\":\"house\",\"minutes\":45,\"priority\":1,\"due\":\"2026-12-18\",\"reason\":\"a repair\"},{\"n\":2,\"area\":\"Garden shed\",\"minutes\":9999,\"priority\":9,\"due\":\"nonsense\",\"reason\":\"x\"},"
-            + "{\"n\":3,\"id\":\"00000000-0000-0000-0000-000000000001\",\"area\":\"House\"},{\"n\":7,\"area\":\"House\"},{\"n\":1,\"area\":\"Duplicate\"},{\"area\":\"House\"},{\"n\":\"3\",\"area\":\"House\"}]";
+        var answer = "[{\"n\":1,\"area\":\"house\",\"minutes\":45,\"priority\":1,\"due\":\"2026-12-18\",\"reason\":\"a repair\"},{\"n\":2,\"area\":\"Garden shed\",\"minutes\":9999,\"priority\":9,\"due\":\"nonsense\",\"reason\":\"x\"},"
+            + "{\"n\":3,\"area\":\"House\"},{\"n\":7,\"area\":\"House\"},{\"n\":1,\"area\":\"Duplicate\"},{\"area\":\"House\"},{\"n\":\"3\",\"area\":\"House\"}]";
         var good = AiSorting.Parse(answer, 3, areas);
         Assert.Equal(3, good.Count);                                                                          // 1, 2 and 3; 7 is out of range, the duplicate and the ones without a number are ignored
         Assert.Equal(("House", 45, 1, new DateOnly(2026, 12, 18)), (good[0].Area, good[0].Minutes, good[0].Priority, good[0].Due!.Value));    // "house" becomes the person's own spelling
         Assert.Equal(("Garden shed", 30, 2), (good[1].Area, good[1].Minutes, good[1].Priority));              // a new name is only proposed; bad numbers fall back
         Assert.Null(good[1].Due);
         Assert.All(good.Values, p => Assert.Equal("ai", p.MadeBy));
+        Assert.Empty(AiSorting.Parse("Sure! " + answer, 3, areas));                                          // prose around the JSON: nothing at all
+        Assert.Empty(AiSorting.Parse("```json\n" + answer + "\n```", 3, areas));                             // a markdown fence: nothing at all
+        Assert.Empty(AiSorting.Parse(answer + " " + answer, 3, areas));                                      // a second value: nothing at all
+        Assert.Empty(AiSorting.Parse("[{\"n\":3,\"id\":\"00000000-0000-0000-0000-000000000001\",\"area\":\"House\"}]", 3, areas));      // an extra key (an id): nothing at all
         Assert.Empty(AiSorting.Parse("no json here", 3, areas));
         Assert.Empty(AiSorting.Parse("[{\"n\":1,", 3, areas));
         Assert.Empty(AiSorting.Parse(null, 3, areas));
