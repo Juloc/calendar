@@ -1,0 +1,134 @@
+using System.Globalization;
+using System.Text;
+using Base.Data;
+using Calendar.Entries;
+using Calendar.Google;
+using Npgsql;
+
+namespace Calendar.Ai;
+
+/// <summary>What an AI request is for; it decides which parts of the person's data go into the prompt (only what that purpose needs).</summary>
+public enum AiPurpose { Parse, Week, Day }
+
+/// <summary>The range of the request, as instants. It is cut to 45 days.</summary>
+public sealed record AiRange(DateTimeOffset From, DateTimeOffset To);
+
+/// <summary>The data block for a prompt and the table of labels the server resolves answers with (the table never leaves the server).</summary>
+public sealed record AiContextResult(string Text, IReadOnlyDictionary<string, LabelRef> Labels, bool Truncated);
+
+/// <summary>
+/// The ONLY way data reaches a prompt (MILESTONE-5.md 4, ARCHITECTURE.md 6.2). Every statement here names the person (DATA-03) and selects only the columns that may go out;
+/// what a calendar's visibility hides is hidden in SQL, so it never reaches this code. Texts are cleaned (<see cref="AiText"/>), lists are capped.
+/// Never given: tokens, account labels, calendar names or ids, Google ids, attendees, descriptions, locations, links, task notes, source references, app names, the names in birthdays,
+/// and any entry, task, routine or setting of the other person.
+/// </summary>
+public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeProvider clock)
+{
+    public const int MaxEntries = 200, MaxTasks = 100, MaxTitle = 100;
+    private static readonly string[] Days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+    public async Task<AiContextResult> BuildAsync(Guid userId, AiRange range, AiPurpose purpose, CancellationToken ct)
+    {
+        var s = await plan.GetAsync(userId, ct);
+        var zone = GoogleWriter.Zone(s.Zone);
+        var now = clock.GetUtcNow();
+        var from = range.From; var to = range.To > range.From.AddDays(45) ? range.From.AddDays(45) : range.To;
+        if (to <= from) to = from.AddDays(1);
+        string Local(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
+        string Day(DateTimeOffset t) => TimeZoneInfo.ConvertTime(t, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var labels = new Dictionary<string, LabelRef>(StringComparer.Ordinal);
+        var truncated = false;
+        var data = new StringBuilder();
+
+        // the person's own entries: the own calendar's blocks and hand entries, and fixed dates (no calendar of Google behind them)
+        var own = await db.QueryAsync("""
+            select e.id, e.starts_at, e.ends_at, e.all_day, e.kind, e.origin, e.state, e.pinned, e.title
+            from entry e left join google_calendar g on g.id = e.calendar_id
+            where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+              and (g.id is null or (g.user_id = $1 and g.is_own and g.hidden_at is null))
+            order by e.starts_at, e.id limit $4
+            """, r => (Id: r.GetGuid(0), Start: r.Time(1), End: r.Time(2), AllDay: r.GetBoolean(3), Kind: r.GetString(4), Origin: r.GetString(5), State: r.GetString(6), Pinned: r.GetBoolean(7), Title: r.GetString(8)),
+            ct, userId, from, to, MaxEntries + 1);
+        if (own.Count > MaxEntries) { truncated = true; own.RemoveAt(own.Count - 1); }
+        data.Append("# own entries: label|start|end|all day|kind|origin|state|title\n");
+        for (var i = 0; i < own.Count; i++)
+        {
+            var e = own[i];
+            labels["e" + (i + 1)] = new(LabelKind.Own, e.Id, e.Origin, e.Pinned);
+            var title = e.Kind == "birthday" ? "Birthday" : AiText.Plain(e.Title, MaxTitle);               // the name in a birthday is the name of a person: never sent
+            data.Append($"e{i + 1}|{Time(e.AllDay, e.Start, Local, Day)}|{Time(e.AllDay, e.End, Local, Day)}|{(e.AllDay ? "yes" : "no")}|{e.Kind}|{e.Origin}|{e.State}|{title}\n");
+        }
+
+        // events of the read calendars, as far as each calendar's ai_visibility goes; 'none' is not even asked for
+        var room = MaxEntries - own.Count;
+        var read = room <= 0 ? [] : await db.QueryAsync("""
+            select e.starts_at, e.ends_at, e.all_day, case when g.ai_visibility = 'all' then e.title else null end
+            from entry e join google_calendar g on g.id = e.calendar_id
+            where e.user_id = $1 and g.user_id = $1 and not g.is_own and g.chosen and g.hidden_at is null and g.ai_visibility in ('all', 'busy')
+              and (g.ai_visibility = 'all' or e.busy)
+              and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+            order by e.starts_at, e.id limit $4
+            """, r => (Start: r.Time(0), End: r.Time(1), AllDay: r.GetBoolean(2), Title: r.TextOrNull(3)), ct, userId, from, to, room + 1);
+        if (read.Count > room) { truncated = true; read.RemoveAt(read.Count - 1); }
+        room -= read.Count;
+        data.Append("# events of other calendars: label|start|end|all day|title\n");
+        for (var i = 0; i < read.Count; i++)
+        {
+            labels["r" + (i + 1)] = new(LabelKind.Read, Guid.Empty, "google", true);                           // nameable, never resolvable; no id is kept
+            data.Append($"r{i + 1}|{Time(read[i].AllDay, read[i].Start, Local, Day)}|{Time(read[i].AllDay, read[i].End, Local, Day)}|{(read[i].AllDay ? "yes" : "no")}|{(read[i].Title is null ? "Busy" : AiText.Plain(read[i].Title, MaxTitle))}\n");
+        }
+
+        // the other person's shared calendars: at most what the owner lets their AI see AND what the owner shares with the family; busy entries only
+        var family = room <= 0 ? [] : await db.QueryAsync("""
+            select e.starts_at, e.ends_at, e.all_day,
+                   case when g.ai_visibility = 'all' and g.family_visibility = 'all' then e.title else null end
+            from entry e join google_calendar g on g.id = e.calendar_id
+            where e.user_id <> $1 and g.user_id = e.user_id and g.shared_with_family and g.chosen and g.hidden_at is null and not g.is_own
+              and g.family_visibility in ('all', 'busy') and g.ai_visibility in ('all', 'busy')
+              and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+            order by e.starts_at, e.id limit $4
+            """, r => (Start: r.Time(0), End: r.Time(1), AllDay: r.GetBoolean(2), Title: r.TextOrNull(3)), ct, userId, from, to, room + 1);
+        if (family.Count > room) { truncated = true; family.RemoveAt(family.Count - 1); }
+        data.Append("# shared dates of the family: label|start|end|all day|title\n");
+        for (var i = 0; i < family.Count; i++)
+        {
+            labels["f" + (i + 1)] = new(LabelKind.Family, Guid.Empty, "family", true);
+            data.Append($"f{i + 1}|{Time(family[i].AllDay, family[i].Start, Local, Day)}|{Time(family[i].AllDay, family[i].End, Local, Day)}|{(family[i].AllDay ? "yes" : "no")}|{(family[i].Title is null ? "Busy" : AiText.Plain(family[i].Title, MaxTitle))}\n");
+        }
+
+        if (purpose == AiPurpose.Week)
+        {
+            var routines = await db.QueryAsync("""
+                select title, kind, minutes, per_period, times, days_of_week, to_char(window_from, 'HH24:MI'), to_char(window_to, 'HH24:MI')
+                from routine where user_id = $1 and active order by id limit 50
+                """, r => (Title: r.GetString(0), Kind: r.GetString(1), Minutes: r.GetInt32(2), Per: r.GetString(3), Times: r.GetInt32(4), Mask: (int)r.GetInt16(5), From: r.GetString(6), To: r.GetString(7)), ct, userId);
+            data.Append("# routines: title|kind|minutes|times|per|days|window\n");
+            foreach (var r in routines)
+                data.Append($"{AiText.Plain(r.Title, MaxTitle)}|{r.Kind}|{r.Minutes}|{r.Times}|{r.Per}|{string.Join(',', Days.Where((_, d) => (r.Mask & (1 << d)) != 0))}|{r.From}-{r.To}\n");
+        }
+
+        if (purpose is AiPurpose.Week or AiPurpose.Day)
+        {
+            var tasks = await db.QueryAsync("""
+                select t.title, a.name, t.minutes - t.minutes_done, t.due_on, t.skip_count
+                from task t left join area a on a.id = t.area_id and a.user_id = t.user_id
+                where t.user_id = $1 and t.state = 'open'
+                order by t.due_on nulls last, t.priority, t.id limit $2
+                """, r => (Title: r.GetString(0), Area: r.TextOrNull(1), Minutes: r.GetInt32(2), Due: r.IsDBNull(3) ? (DateOnly?)null : r.GetFieldValue<DateOnly>(3), Skips: r.GetInt32(4)), ct, userId, MaxTasks + 1);
+            if (tasks.Count > MaxTasks) { truncated = true; tasks.RemoveAt(tasks.Count - 1); }
+            data.Append("# open tasks: title|area|minutes left|due|skipped\n");
+            foreach (var t in tasks)
+                data.Append($"{AiText.Plain(t.Title, MaxTitle)}|{AiText.Plain(t.Area, 50)}|{Math.Max(0, t.Minutes)}|{(t.Due is { } d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "")}|{t.Skips}\n");
+        }
+
+        var local = TimeZoneInfo.ConvertTime(now, zone);
+        var head = new StringBuilder()
+            .Append($"Today: {local:yyyy-MM-dd} ({local.DayOfWeek}), now {local:HH:mm}, time zone {zone.Id}. Times below are local times.\n")
+            .Append($"Plan settings: day {s.DayStart}-{s.DayEnd}, at most {s.MaxPlannedMinutes} planned minutes a day, buffer around events {s.BufferEventBefore}/{s.BufferEventAfter} minutes, around appointments {s.BufferAppointmentBefore}/{s.BufferAppointmentAfter} minutes, planning {s.HorizonDays} days ahead.\n")
+            .Append($"Range: {Day(from)} to {Day(to)}.{(truncated ? " The lists are cut: not everything is shown." : "")}\n");
+        return new(head + "<data>\n" + data + "</data>", labels, truncated);
+    }
+
+    private static string Time(bool allDay, DateTimeOffset t, Func<DateTimeOffset, string> local, Func<DateTimeOffset, string> day) => allDay ? day(t) : local(t);
+}
