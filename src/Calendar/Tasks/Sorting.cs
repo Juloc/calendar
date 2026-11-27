@@ -99,7 +99,7 @@ internal static class SortingApi
         app.MapPut("/api/ai/gateway", async (GatewayRequest body, AiSettings ai, CancellationToken ct) =>
         {
             var v = new Validator();
-            var url = HubUrl.Normalize(body.Url);
+            var url = HubUrl.Normalize(AiCodes.HubRoot(body.Url));                       // the hub names its AI address ".../api/ai/v1"; the app keeps the root and adds the path itself
             if (url is null) v.Fail("url", Validator.NotValid);
             var key = v.Text("key", body.Key, 300, 8);
             if (v.Error is { } e) return e.ToHttp();

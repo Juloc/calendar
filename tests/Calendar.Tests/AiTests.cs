@@ -313,6 +313,14 @@ public class AiTests
     }
 
     [Theory]
+    [InlineData("https://hub.example.org", "https://hub.example.org")]
+    [InlineData("https://hub.example.org/api/ai/v1", "https://hub.example.org")]
+    [InlineData(" https://hub.example.org/api/ai/v1/ ", "https://hub.example.org")]
+    [InlineData("https://hub.example.org/other", null)]
+    public void The_hub_address_may_be_typed_as_the_root_or_as_the_AI_address_the_hub_shows(string typed, string? stored) =>
+        Assert.Equal(stored, Base.Web.HubUrl.Normalize(AiCodes.HubRoot(typed)));
+
+    [Theory]
     [InlineData(429, "budget_exceeded", "ai_used_up")]
     [InlineData(429, "rate_limited", "ai_used_up")]
     [InlineData(429, "too_many_requests", "ai_used_up")]
@@ -321,6 +329,7 @@ public class AiTests
     [InlineData(503, "provider_off", "ai_unavailable")]
     [InlineData(503, "provider_unverified", "ai_unavailable")]
     [InlineData(503, "provider_not_ready", "ai_unavailable")]
+    [InlineData(503, "not_signed_in", "ai_unavailable")]
     [InlineData(503, "provider_unavailable", "ai_unavailable")]
     [InlineData(502, "provider_error", "ai_unavailable")]
     [InlineData(504, "timeout", "ai_unavailable")]

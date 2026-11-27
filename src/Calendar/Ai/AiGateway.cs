@@ -24,11 +24,18 @@ public static class AiCodes
     public static Error Used(DateTimeOffset? resetsAt) => new(ErrorKind.TooMany, UsedUp, "The AI is used up for now.",
         resetsAt is { } t ? new Dictionary<string, string> { ["resetsAt"] = t.ToUniversalTime().ToString("o") } : null);
 
+    /// <summary>The address as typed, without a trailing "/api/ai/v1" (the form the hub shows for its AI gateway), so the root and the full form both work.</summary>
+    public static string? HubRoot(string? input)
+    {
+        var text = (input ?? "").Trim().TrimEnd('/');
+        return text.EndsWith("/api/ai/v1", StringComparison.OrdinalIgnoreCase) ? text[..^"/api/ai/v1".Length] : text;
+    }
+
     /// <summary>The hub's error code (and its HTTP status) as one of ours.</summary>
     public static Error FromHub(int status, string? hubCode, DateTimeOffset? resetsAt)
     {
         if (hubCode is "budget_exceeded" or "rate_limited" or "too_many_requests" or "plan_limit") return Used(resetsAt);
-        if (hubCode is "ai_disabled" or "provider_off" or "provider_unverified" or "provider_not_ready" or "provider_unavailable" or "provider_error" or "timeout" || status >= 500) return Unavailable503();
+        if (hubCode is "ai_disabled" or "provider_off" or "provider_unverified" or "provider_not_ready" or "not_signed_in" or "provider_unavailable" or "provider_error" or "timeout" || status >= 500) return Unavailable503();
         return Broken();
     }
 }

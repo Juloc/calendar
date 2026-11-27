@@ -39,7 +39,7 @@ The app is one Compose stack (the app, PostgreSQL, a one-time `init` step; one v
 
 - *Settings, Installation, Google:* paste **Client ID** and **Client secret**. The page shows only the last four characters afterwards.
 - *Settings, Google:* **Connect**, choose your account, Advanced, Continue, keep all permissions ticked. Tick the calendars to read. The app makes one calendar of its own in your Google account and writes only there.
-- *Optional, the AI:* *Settings, Hub:* the hub address and the key the hub made for this app (JulOS, Settings, AI, Apps). Without it the app plans as usual; the AI parts stay hidden.
+- *Optional, the AI:* *Settings, Hub:* the hub address (its root, or the AI address the hub shows, `https://<hub>/api/ai/v1`; both work) and the key the hub made for this app (JulOS, Settings, AI, Apps). Without it the app plans as usual; the AI parts stay hidden.
 - *Settings, People:* add the second person (an invitation or a one-time code, as the base does it).
 
 ## 4. What the second person does
