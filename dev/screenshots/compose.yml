@@ -1,0 +1,16 @@
+# Only for the README pictures (dev/screenshots.sh), on top of docker-compose.yml and docker-compose.standin.yml, under its own project name.
+# The app publishes no port here (nothing can clash with another stack); the runner shares the app's network, so for the browser the app is
+# http://127.0.0.1:8080, the address the stand-in for Google sends it back to.
+services:
+  app:
+    ports: !reset []
+
+  shots:
+    profiles: [shots]
+    build: ./dev/screenshots
+    network_mode: "service:app"
+    environment:
+      HOME: /tmp
+    volumes:
+      - ./dev/screenshots/playwright.config.mjs:/opt/shots/playwright.config.mjs:ro
+      - ./dev/screenshots/screenshots.spec.mjs:/opt/shots/screenshots.spec.mjs:ro
