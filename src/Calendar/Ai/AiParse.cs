@@ -60,43 +60,43 @@ public static class AiParse
         if (!root.Ok) return root.Error!;
         var o = root.Value;
         if (o.ValueKind != JsonValueKind.Object || !o.TryGetProperty("intent", out var iv) || iv.ValueKind != JsonValueKind.String || !Keys.TryGetValue(iv.GetString()!, out var keys) || !AiJson.KeysOk(o, keys))
-            return AiCodes.Broken();
+            return AiCodes.FailedError();
         var intent = iv.GetString()!;
         var reason = AiJson.Text(o, "reason", MaxReason);
-        if (o.TryGetProperty("reason", out var rv) && rv.ValueKind != JsonValueKind.String) return AiCodes.Broken();
+        if (o.TryGetProperty("reason", out var rv) && rv.ValueKind != JsonValueKind.String) return AiCodes.FailedError();
 
         switch (intent)
         {
             case "question":
             {
                 var text = Str(o, "text", 300);
-                return text is { Length: > 0 } ? new ParsePreview(intent, reason, text, null, null, null, null, null) : AiCodes.Broken();
+                return text is { Length: > 0 } ? new ParsePreview(intent, reason, text, null, null, null, null, null) : AiCodes.FailedError();
             }
             case "add_entry":
             {
                 if (Str(o, "title", 200) is not { Length: > 0 } title || !Whole(o, "minutes", out var minutes) || !Instant(o, "start", env, out var start)) return Bad(o, "title", "start", "minutes");
-                if (minutes is < 5 or > 1440) return AiCodes.RefusedAnswer();
+                if (minutes is < 5 or > 1440) return AiRefused.Error();
                 var end = start.AddMinutes(minutes);
                 var req = new EntryRequest(title, start.ToString("o"), end.ToString("o"), false, true, "event");
-                return EntryApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiCodes.RefusedAnswer();
+                return EntryApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();
             }
             case "move_entry":
             {
                 if (!o.TryGetProperty("label", out var lv) || lv.ValueKind != JsonValueKind.String || !Instant(o, "start", env, out var start)) return Bad(o, "label", "start");
-                if (AiRefs.Resolve(env.Labels, lv.GetString(), allowHand: true) is not { } id) return AiCodes.RefusedAnswer();             // unknown, read-calendar, fixed, pinned planner block, done, skipped
-                if (await findEntry(id) is not { DeletedAt: null, Readonly: false, AllDay: false, State: "planned" } row) return AiCodes.RefusedAnswer();
+                if (AiRefs.Resolve(env.Labels, lv.GetString(), allowHand: true) is not { } id) return AiRefused.Error();             // unknown, read-calendar, fixed, pinned planner block, done, skipped
+                if (await findEntry(id) is not { DeletedAt: null, Readonly: false, AllDay: false, State: "planned" } row) return AiRefused.Error();
                 var minutes = (int)Math.Round((row.EndsAt - row.StartsAt).TotalMinutes);
-                if (o.TryGetProperty("minutes", out var mv) && mv.ValueKind != JsonValueKind.Null) { if (!Whole(o, "minutes", out minutes)) return AiCodes.Broken(); }
-                if (minutes is < 5 or > 1440) return AiCodes.RefusedAnswer();
+                if (o.TryGetProperty("minutes", out var mv) && mv.ValueKind != JsonValueKind.Null) { if (!Whole(o, "minutes", out minutes)) return AiCodes.FailedError(); }
+                if (minutes is < 5 or > 1440) return AiRefused.Error();
                 var req = new EntryRequest(row.Title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), false, row.Busy, row.Origin == "hand" ? row.Kind : "event");     // a planner block keeps its own kind on the server
-                return EntryApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, id, req, row.StartsAt, row.EndsAt, null) : AiCodes.RefusedAnswer();
+                return EntryApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, id, req, row.StartsAt, row.EndsAt, null) : AiRefused.Error();
             }
             case "add_task":
             {
                 if (Str(o, "title", 200) is not { Length: > 0 } title || !Whole(o, "minutes", out var minutes)) return Bad(o, "title", "minutes");
-                if (!Day(o, "dueOn", out var due) || !Day(o, "notBefore", out var notBefore)) return AiCodes.Broken();
+                if (!Day(o, "dueOn", out var due) || !Day(o, "notBefore", out var notBefore)) return AiCodes.FailedError();
                 var today = DayPlanner.LocalDate(env.Now, env.Zone);
-                if (minutes is < 5 or > 600 || (due is { } d && (d < today || d > today.AddYears(2))) || (due is { } d2 && notBefore is { } n && d2 < n)) return AiCodes.RefusedAnswer();
+                if (minutes is < 5 or > 600 || (due is { } d && (d < today || d > today.AddYears(2))) || (due is { } d2 && notBefore is { } n && d2 < n)) return AiRefused.Error();
                 AreaRow? area = null;
                 if (o.TryGetProperty("area", out var av) && av.ValueKind == JsonValueKind.String && Str(o, "area", 50) is { Length: > 0 } name)
                     area = env.Areas.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));              // only an area the person has; no area is ever made from an answer
@@ -107,28 +107,28 @@ public static class AiParse
             {
                 if (Str(o, "title", 100) is not { Length: > 0 } title || !Whole(o, "minutes", out var minutes) || !Whole(o, "times", out var times)) return Bad(o, "title", "minutes", "times");
                 if (!o.TryGetProperty("perPeriod", out var pp) || pp.ValueKind != JsonValueKind.String || !o.TryGetProperty("windowFrom", out var wf) || wf.ValueKind != JsonValueKind.String
-                    || !o.TryGetProperty("windowTo", out var wt) || wt.ValueKind != JsonValueKind.String) return AiCodes.Broken();
+                    || !o.TryGetProperty("windowTo", out var wt) || wt.ValueKind != JsonValueKind.String) return AiCodes.FailedError();
                 var mask = 127;
                 if (o.TryGetProperty("days", out var dv) && dv.ValueKind != JsonValueKind.Null)
                 {
-                    if (dv.ValueKind != JsonValueKind.Array || dv.GetArrayLength() is 0 or > 7) return AiCodes.Broken();
+                    if (dv.ValueKind != JsonValueKind.Array || dv.GetArrayLength() is 0 or > 7) return AiCodes.FailedError();
                     mask = 0;
                     foreach (var x in dv.EnumerateArray())
                     {
                         var i = x.ValueKind == JsonValueKind.String ? Array.IndexOf(DayNames, x.GetString()) : -1;
-                        if (i < 0) return AiCodes.Broken();
+                        if (i < 0) return AiCodes.FailedError();
                         mask |= 1 << i;
                     }
                 }
                 var req = new RoutineRequest(title, "routine", minutes, pp.GetString(), times, mask, wf.GetString(), wt.GetString(), true, null, null, 2, true, null, null);
-                return PlanApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiCodes.RefusedAnswer();     // the same bounds as the routine editor
+                return PlanApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();     // the same bounds as the routine editor
             }
         }
-        return AiCodes.Broken();
+        return AiCodes.FailedError();
     }
 
     // a missing or wrongly typed value is a broken answer
-    private static Result<ParsePreview> Bad(JsonElement o, params string[] keys) => keys.All(k => o.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null) ? AiCodes.RefusedAnswer() : AiCodes.Broken();
+    private static Result<ParsePreview> Bad(JsonElement o, params string[] keys) => keys.All(k => o.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null) ? AiRefused.Error() : AiCodes.FailedError();
 
     /// <summary>A string value, cleaned for a title or a text (no data-block characters, no control characters, cut); null when the key is missing or not a string.</summary>
     private static string? Str(JsonElement o, string key, int max) =>
@@ -174,7 +174,7 @@ internal static class AiParseApi
 {
     public static void MapAiParse(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/ai/parse", async (ParseRequest body, HttpContext ctx, AiGateway gateway, AiContext context, PlanSettingsStore plan, EntryStore entries, TaskStore tasks, TimeProvider clock, CancellationToken ct) =>
+        app.MapPost("/api/ai/parse", async (ParseRequest body, HttpContext ctx, HubAi ai, AiContext context, PlanSettingsStore plan, EntryStore entries, TaskStore tasks, TimeProvider clock, CancellationToken ct) =>
         {
             var me = ctx.Person().UserId;
             var v = new Validator();
@@ -183,13 +183,13 @@ internal static class AiParseApi
             DateOnly day = default;
             if (!DateOnly.TryParseExact(body.Day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || day.Year is < 2000 or > 2100) v.Fail("day", body.Day is null ? Validator.Required : Validator.NotValid);
             if (v.Error is { } invalid) return invalid.ToHttp();
-            if (!await gateway.AvailableAsync(me, ct)) return AiCodes.Off503().ToHttp();                       // switch off or no hub key: nothing is asked, nothing counted
+            if (!await ai.AvailableAsync(me, ct)) return AiCodes.OffError().ToHttp();                       // switch off or no hub key: nothing is asked, nothing counted
 
             var s = await plan.GetAsync(me, ct);
             var zone = Google.GoogleWriter.Zone(s.Zone);
             var from = DayPlanner.ToInstant(day, TimeOnly.MinValue, zone);
             var data = await context.BuildAsync(me, new AiRange(from, DayPlanner.ToInstant(day.AddDays(1), TimeOnly.MinValue, zone)), AiPurpose.Parse, ct);
-            var answer = await gateway.AskAsync(me, "parse", AiParse.System(lang), AiParse.Prompt(text, data.Text), ct, maxTokens: 600);   // counts first; the fixed codes of a failure pass on
+            var answer = await ai.AskAsync(ctx.Person(), "calendar.parse", AiParse.System(lang), AiParse.Prompt(text, data.Text), ct, maxTokens: 600);   // counts first; the fixed codes of a failure pass on
             if (!answer.Ok) return answer.Error!.ToHttp();
 
             var env = new ParseEnv(data.Labels, zone, clock.GetUtcNow(), s.HorizonDays, await tasks.AreasAsync(me, ct));

@@ -119,7 +119,7 @@ public class OverviewTests
     {
         await using var w = await StartAsync();
         // a zone where it is already past five in the morning
-        var zone = new[] { "Pacific/Kiritimati", "Asia/Dhaka", "Atlantic/South_Georgia" }.First(z => TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(z)).Hour is >= 5 and <= 22);
+        var zone = new[] { "Pacific/Kiritimati", "Asia/Dhaka", "Atlantic/South_Georgia" }.First(z => TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(z)).Hour is >= 5 and <= 17);
         var tz = TimeZoneInfo.FindSystemTimeZoneById(zone);
         var today = DayPlanner.LocalDate(DateTimeOffset.UtcNow, tz);
         await w.Anna.Put("/api/settings/plan", new { zone, dayStart = "00:00", dayEnd = "23:59" });

@@ -6,6 +6,7 @@ using Base.Data;
 using Calendar.Google;
 using Calendar.Sync;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -86,7 +87,6 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
             s.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>();
             s.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => new Idle());
             s.AddTransient<IStartupFilter, Remote>();
-            s.AddSingleton(new Calendar.Ai.AiHttp(new HttpClient(Gateway)));                          // the hub's AI gateway: a fake that records what it is sent
             s.AddSingleton(new Calendar.Fixed.FeedHttp(new HttpClient(new MemoryHandler(this)), AllowLocal: true));      // the stand-in feeds, through memory
         });
     }
@@ -112,6 +112,15 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
         private HttpMessageInvoker? _inner;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
             (_inner ??= new HttpMessageInvoker(app.Server.CreateHandler())).SendAsync(request, ct);
+    }
+
+    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) Gateway.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+
+    /// <summary>Connects the app to the fake hub and switches the AI on for the given people (what an administrator and the people do on the settings page).</summary>
+    public static async Task ConnectHubAsync(TestApp app, Person admin, params Person[] people)
+    {
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.Put("/api/hub-connection", new { url = app.Gateway.Url, key = FakeGateway.AppKey })).Status);
+        foreach (var p in people) Assert.Equal(HttpStatusCode.NoContent, (await p.Put("/api/settings/ai.enabled", new { value = true })).Status);
     }
 
     public HttpClient Http() => CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false, BaseAddress = new Uri(Origin) });
@@ -224,30 +233,44 @@ internal static class TestPeople
     }
 }
 
-/// <summary>The hub's AI gateway as the tests need it: it records what it was sent (so a test can search the prompt) and answers as the test says. No network.</summary>
-internal sealed class FakeGateway : HttpMessageHandler
+/// <summary>
+/// The hub's AI gateway as a small server on loopback (the base's client talks to a real address, so a handler in memory does not reach it): it records what it is sent
+/// and answers what a test says. <see cref="Url"/> is what the test types into the Connections card.
+/// </summary>
+internal sealed class FakeGateway : IAsyncDisposable
 {
+    public const string AppKey = "secret-key-example";
     public List<string> Received { get; } = [];
     public List<string> Addresses { get; } = [];
     public string? LastAuthorization { get; private set; }
     public string? Answer { get; set; }
     public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
     public string? ErrorBody { get; set; }                  // the body of a failed answer (the hub's {"error":{...}})
-    public string? RawBody { get; set; }                    // a 200 answer that is not the hub's JSON
     public bool Network { get; set; }                       // the connection fails
-    public bool Hang { get; set; }                          // never answers (until the call is cancelled)
     public TimeSpan Delay { get; set; }
+    public string Url { get; }
 
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    private readonly WebApplication _app;
+
+    public FakeGateway()
     {
-        lock (Received) { Addresses.Add(request.RequestUri!.ToString()); LastAuthorization = request.Headers.Authorization?.ToString(); }
-        var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
-        lock (Received) Received.Add(body);
-        if (Network) throw new HttpRequestException("connection refused");
-        if (Hang) await Task.Delay(Timeout.Infinite, ct);
-        if (Delay > TimeSpan.Zero) await Task.Delay(Delay, ct);
-        if (Status != HttpStatusCode.OK) return new HttpResponseMessage(Status) { Content = ErrorBody is null ? null : new StringContent(ErrorBody, System.Text.Encoding.UTF8, "application/json") };
-        if (RawBody is not null) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RawBody) };
-        return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = "req_1", model = "fake/echo", text = Answer ?? "[]", usage = new { inputTokens = 1, outputTokens = 1 } }) };
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        _app = builder.Build();
+        _app.MapPost("/api/ai/v1/chat", async (HttpContext ctx) =>
+        {
+            using var reader = new StreamReader(ctx.Request.Body);
+            var body = await reader.ReadToEndAsync();
+            lock (Received) { Addresses.Add(ctx.Request.Path.ToString()); LastAuthorization = ctx.Request.Headers.Authorization.ToString(); Received.Add(body); }
+            if (Network) { ctx.Abort(); return Results.Empty; }
+            if (Delay > TimeSpan.Zero) await Task.Delay(Delay, ctx.RequestAborted);
+            if (Status != HttpStatusCode.OK) return Results.Text(ErrorBody ?? "", "application/json", statusCode: (int)Status);
+            return Results.Json(new { id = "req_1", model = "fake/echo", text = Answer ?? "[]", usage = new { inputTokens = 1, outputTokens = 1 } });
+        });
+        _app.StartAsync().GetAwaiter().GetResult();
+        Url = _app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.First().TrimEnd('/');
     }
+
+    public async ValueTask DisposeAsync() { await _app.StopAsync(); await _app.DisposeAsync(); }
 }

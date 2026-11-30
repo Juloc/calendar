@@ -93,8 +93,8 @@ public class SortingTests
 
     private static async Task ConfigureAi(World w, bool enable = true)
     {
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/ai/gateway", new { url = "http://localhost", key = "secret-key-example" })).Status);
-        if (enable) Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/ai/enabled", new { enabled = true })).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/hub-connection", new { url = w.App.Gateway.Url, key = FakeGateway.AppKey })).Status);
+        if (enable) Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/settings/ai.enabled", new { value = true })).Status);
     }
 
     /// <summary>The text the AI was given (the request body is JSON, so the characters are escaped in it).</summary>
@@ -130,13 +130,13 @@ public class SortingTests
         await ConfigureAi(w, enable: false);
         Assert.Equal("not_enabled", (await w.Anna.Post("/api/tasks/import/propose", new { useAi = true })).Body.GetProperty("ai").GetString());
         Assert.Empty(w.Gateway.Received);
-        Assert.Equal(HttpStatusCode.Forbidden, (await w.Ben.Put("/api/ai/gateway", new { url = "http://localhost", key = "another-key-1" })).Status);      // administrator only
-        var state = (await w.Anna.Get("/api/ai/state")).Body;
+        Assert.Equal(HttpStatusCode.Forbidden, (await w.Ben.Put("/api/hub-connection", new { url = w.App.Gateway.Url, key = "another-key-1" })).Status);      // administrator only
+        var state = (await w.Anna.Get("/api/account/ai")).Body;
         Assert.True(state.GetProperty("configured").GetBoolean());
         Assert.DoesNotContain("secret-key-example", state.GetRawText());                                      // the key is write-only
         Assert.DoesNotContain("secret-key-example", await w.Db.Data.ScalarAsync<string>("select string_agg(value::text, ' ') from instance_settings", Ct));    // and encrypted at rest
-        Assert.False((await w.Ben.Get("/api/ai/state")).Body.GetProperty("enabled").GetBoolean());             // the switch is the person's own
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Put("/api/ai/gateway", new { url = "http://evil.example.com", key = "another-key-1" })).Status);   // https only (plain http for this machine)
+        Assert.False((await w.Ben.Get("/api/account/ai")).Body.GetProperty("enabled").GetBoolean());             // the switch is the person's own
+        Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Put("/api/hub-connection", new { url = "http://evil.example.com", key = "another-key-1" })).Status);   // https only (plain http for this machine)
     }
 
     [Fact]
@@ -155,7 +155,7 @@ public class SortingTests
             Assert.DoesNotContain(forbidden, sent);
         Assert.Contains("Fix the leaking tap (example)", sent);
         Assert.Equal("Bearer secret-key-example", w.Gateway.LastAuthorization);
-        Assert.Equal("http://localhost/api/ai/v1/chat", Assert.Single(w.Gateway.Addresses));
+        Assert.Equal("/api/ai/v1/chat", Assert.Single(w.Gateway.Addresses));
         Assert.Contains("\"stream\":false", sent);
         Assert.True(r.Body.GetProperty("aiMade").GetInt32() >= 1);
 
@@ -165,7 +165,7 @@ public class SortingTests
         Assert.Contains(rows, x => x.GetProperty("pMadeBy").GetString() == "rules");
         Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from task where user_id = $1", Ct, w.Anna.Id));
         Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from area", Ct));                    // no area was made by the AI
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<int>("select calls from ai_usage where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<int>("select calls from ai_calls where user_id = $1", Ct, w.Anna.Id));
     }
 
     [Fact]
@@ -192,10 +192,10 @@ public class SortingTests
         var r = await w.Anna.Post("/api/tasks/import/propose", new { useAi = true });
         Assert.Equal("unavailable", r.Body.GetProperty("ai").GetString());
         Assert.Equal(4, (await Rows(w.Anna, "proposed")).Count);                                                // the rules still sorted everything
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<int>("select calls from ai_usage where user_id = $1", Ct, w.Anna.Id));   // a failed call counts
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<int>("select calls from ai_calls where user_id = $1", Ct, w.Anna.Id));   // a failed call counts
 
         w.Gateway.Status = HttpStatusCode.OK;
-        await w.Db.Data.ExecAsync("update ai_usage set calls = 20", Ct);
+        await w.Db.Data.ExecAsync("update ai_calls set calls = 20", Ct);
         await Task.Delay(5200);
         Assert.Equal("limit", (await w.Anna.Post("/api/tasks/import/propose", new { useAi = true })).Body.GetProperty("ai").GetString());
         Assert.Single(w.Gateway.Received);                                                                         // nothing more was sent

@@ -235,7 +235,7 @@ public class IntegrationTests
     {
         var src = Path.Combine(Root(), "src", "Calendar");
         var files = Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)).ToArray();
-        foreach (var f in files.Where(f => !f.EndsWith("GoogleClient.cs") && !f.EndsWith("GoogleStandIn.cs") && !f.EndsWith("AiGateway.cs")))       // AiGateway.cs: the one POST to the hub's AI gateway, never to Google
+        foreach (var f in files.Where(f => !f.EndsWith("GoogleClient.cs") && !f.EndsWith("GoogleStandIn.cs")))
         {
             var text = File.ReadAllText(f);
             Assert.DoesNotContain("HttpMethod.Post", text);      // only GoogleClient sends anything but a read

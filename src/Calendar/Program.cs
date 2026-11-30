@@ -23,13 +23,14 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Icon = "clock",
     AccentHue = 28,                                  // the same number as --accent-hue in wwwroot/app.css
     Start = "/",
+    ShellPaths = ["/time.js", "/entries.js", "/day.js", "/week.js", "/hints.js", "/ai.js", "/settings.js", "/fixed.js", "/plan.js", "/tasks.js", "/import.js", "/changes.js"],     // the offline shell (SEC-08)
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),
         new AppRole("member", new Localized("Member", "Mitglied")),
     ],
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
-    Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk), .. AiSettings.Rules],
+    Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
     Doors = [new ApiDoor("/api/v1", ctx => ctx.RequestServices.GetRequiredService<AppKeys>().CheckAsync(ctx), 64 << 10)],
 });
 
@@ -58,10 +59,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.Pla
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
 builder.Services.AddSingleton<Calendar.Tasks.AppKeys>();
 builder.Services.AddSingleton<Calendar.Tasks.TaskImportStore>();
-builder.Services.AddSingleton<Calendar.Ai.AiSettings>();
-builder.Services.AddSingleton<Calendar.Ai.AiGateway>();
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();
-builder.Services.AddSingleton(new AiHttp(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(70) }));
 builder.Services.AddSingleton<Calendar.Tasks.TaskImportService>();
 builder.Services.AddSingleton<GoogleStore>();
 builder.Services.AddSingleton<Throttle>();
@@ -71,6 +69,8 @@ builder.Services.AddSingleton<GoogleWriter>();
 builder.Services.AddSingleton<GoogleSync>();
 builder.Services.AddSingleton<EntryStore>();
 builder.Services.AddSingleton<PlanSettingsStore>();
+// A person's AI day is their own local day (AI-01): the zone of their plan settings, as every other day in this app.
+builder.Services.AddSingleton<PersonZone>(sp => { var plan = sp.GetRequiredService<PlanSettingsStore>(); return async (id, ct) => GoogleWriter.Zone((await plan.GetAsync(id, ct)).Zone); });
 builder.Services.AddSingleton<GoogleSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<GoogleSyncWorker>());
 

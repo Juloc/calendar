@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Base.Data;
+using Base.Web;
 using Base.Web.Settings;
 using Calendar.Ai;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,9 +17,8 @@ public class AiTests
     {
         public async ValueTask DisposeAsync() { App.Dispose(); await Db.DisposeAsync(); }
         public FakeGateway Gateway => App.Gateway;
-        public AiGateway Ai => App.Services.GetRequiredService<AiGateway>();
+        public HubAi Ai => App.Services.GetRequiredService<HubAi>();
         public AiContext Context => App.Services.GetRequiredService<AiContext>();
-        public AiSettings Settings => App.Services.GetRequiredService<AiSettings>();
         public SettingsStore Store => App.Services.GetRequiredService<SettingsStore>();
         public static AiRange Range => new(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(8));
     }
@@ -32,8 +32,8 @@ public class AiTests
         var w = new World(db, app, anna, ben);
         if (hub)
         {
-            Assert.Equal(HttpStatusCode.NoContent, (await anna.Put("/api/ai/gateway", new { url = "http://localhost", key = "secret-key-example" })).Status);
-            foreach (var p in new[] { anna, ben }) Assert.Equal(HttpStatusCode.NoContent, (await p.Put("/api/ai/enabled", new { enabled = true })).Status);
+            Assert.Equal(HttpStatusCode.NoContent, (await anna.Put("/api/hub-connection", new { url = app.Gateway.Url, key = FakeGateway.AppKey })).Status);
+            foreach (var p in new[] { anna, ben }) Assert.Equal(HttpStatusCode.NoContent, (await p.Put("/api/settings/ai.enabled", new { value = true })).Status);
         }
         return w;
     }
@@ -205,7 +205,7 @@ public class AiTests
         w.Gateway.Status = HttpStatusCode.OK; w.Gateway.Network = true;
         Assert.False((await w.Ai.AskAsync(w.Anna.Id, "parse", "system text", "PROMPT-TEXT-MARKER-4711", Ct)).Ok);
         var tables = await w.Db.Data.QueryAsync("select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'", r => r.GetString(0), Ct);
-        Assert.Contains("ai_usage", tables);
+        Assert.Contains("ai_calls", tables);
         foreach (var t in tables)
         {
             var dump = await w.Db.Data.ScalarAsync<string>($"select coalesce(string_agg(x::text, ' '), '') from \"{t}\" x", Ct) ?? "";
@@ -214,10 +214,10 @@ public class AiTests
         }
         string[] log; lock (w.App.Log) log = [.. w.App.Log];
         Assert.DoesNotContain(log, l => l.Contains("MARKER-4711") || l.Contains("secret-key-example") || l.Contains("system text"));
-        Assert.Contains(log, l => l.Contains("AI call week: ok"));
-        Assert.Contains(log, l => l.Contains("AI call day: ai_used_up"));
-        Assert.Contains(log, l => l.Contains("AI call parse: ai_unavailable"));
-        Assert.Equal(3, await w.Db.Data.ScalarAsync<int>("select calls from ai_usage where user_id = $1", Ct, w.Anna.Id));
+        Assert.Contains(log, l => l.Contains("AI week: ok"));
+        Assert.Contains(log, l => l.Contains("AI day: ai_used_up"));
+        Assert.Contains(log, l => l.Contains("AI parse: ai_unavailable"));
+        Assert.Equal(3, await w.Db.Data.ScalarAsync<int>("select calls from ai_calls where user_id = $1", Ct, w.Anna.Id));
     }
 
     // ---------- the limit ----------
@@ -231,7 +231,7 @@ public class AiTests
         Assert.Equal("ai_limit", refused.Error!.Code);
         Assert.Equal(429, refused.Error.Status);
         Assert.Equal(20, w.Gateway.Received.Count);                                                             // nothing was sent
-        Assert.Equal(20, await w.Settings.UsedTodayAsync(w.Anna.Id, Ct));
+        Assert.Equal(20, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));
         Assert.True((await w.Ai.AskAsync(w.Ben.Id, "day", "s", "his own count", Ct)).Ok);                       // the limit is per person
 
         // the person's own limit is a setting (1 to 100) and the sorter uses the same counter
@@ -240,7 +240,7 @@ public class AiTests
         Assert.Equal(HttpStatusCode.NoContent, (await w.Ben.Put("/api/settings/ai.daily_calls", new { value = 2 })).Status);
         Assert.True((await w.Ai.AskAsync(w.Ben.Id, "day", "s", "second", Ct)).Ok);
         Assert.Equal("ai_limit", (await w.Ai.AskAsync(w.Ben.Id, "day", "s", "third", Ct)).Error!.Code);
-        Assert.Equal(2, (await w.Ben.Get("/api/ai/state")).Body.GetProperty("limit").GetInt32());
+        Assert.Equal(2, (await w.Ben.Get("/api/account/ai")).Body.GetProperty("limit").GetInt32());
         Assert.Equal(HttpStatusCode.Forbidden, (await w.Ben.Put("/api/instance-settings/ai.daily_calls_cap", new { value = 5 })).Status);      // the cap is the administrator's
         Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/instance-settings/ai.daily_calls_cap", new { value = 500 })).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Put("/api/instance-settings/ai.daily_calls_cap", new { value = 0 })).Status);
@@ -250,20 +250,20 @@ public class AiTests
     public async Task Parallel_calls_never_go_over_the_limit_or_the_cap_of_both_people()
     {
         await using var w = await StartAsync();
-        await w.Store.SetAsync(w.Anna.Id, AiSettings.CallsKey, "5", Ct);
+        await w.Store.SetAsync(w.Anna.Id, HubAi.CallsKey, "5", Ct);
         var results = await Task.WhenAll(Enumerable.Range(0, 14).Select(i => w.Ai.AskAsync(w.Anna.Id, "day", "s", "u" + i, Ct)));
         Assert.Equal(5, results.Count(r => r.Ok));
         Assert.All(results.Where(r => !r.Ok), r => Assert.Equal("ai_limit", r.Error!.Code));
         Assert.Equal(5, w.Gateway.Received.Count);
-        Assert.Equal(5, await w.Settings.UsedTodayAsync(w.Anna.Id, Ct));
+        Assert.Equal(5, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));
 
         // the cap for both together: 8 in all, Anna has used 5
-        await w.Store.SetInstanceAsync(AiSettings.CapKey, "8", Ct);
-        await w.Store.SetAsync(w.Anna.Id, AiSettings.CallsKey, "50", Ct);
+        await w.Store.SetInstanceAsync(HubAi.CapKey, "8", Ct);
+        await w.Store.SetAsync(w.Anna.Id, HubAi.CallsKey, "50", Ct);
         var both = await Task.WhenAll(Enumerable.Range(0, 12).SelectMany(i => new[] { w.Ai.AskAsync(w.Anna.Id, "day", "s", "a" + i, Ct), w.Ai.AskAsync(w.Ben.Id, "day", "s", "b" + i, Ct) }));
         Assert.Equal(3, both.Count(r => r.Ok));
         Assert.Equal(8, w.Gateway.Received.Count);
-        Assert.Equal(8, await w.Db.Data.ScalarAsync<long>("select sum(calls) from ai_usage", Ct));
+        Assert.Equal(8, await w.Db.Data.ScalarAsync<long>("select sum(calls) from ai_calls", Ct));
         Assert.Equal("ai_limit", (await w.Ai.AskAsync(w.Ben.Id, "day", "s", "again", Ct)).Error!.Code);
         Assert.Equal("ai_limit", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "again", Ct)).Error!.Code);
     }
@@ -275,8 +275,8 @@ public class AiTests
         await w.Db.Data.ExecAsync("insert into plan_settings (user_id, zone) values ($1, 'Pacific/Kiritimati')", Ct, w.Anna.Id);       // UTC+14
         Assert.True((await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Ok);
         var expected = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Pacific/Kiritimati")).DateTime);
-        Assert.Equal(expected, await w.Db.Data.ScalarAsync<DateOnly>("select day from ai_usage where user_id = $1", Ct, w.Anna.Id));
-        Assert.Equal(1, await w.Settings.UsedTodayAsync(w.Anna.Id, Ct));
+        Assert.Equal(expected, await w.Db.Data.ScalarAsync<DateOnly>("select day from ai_calls where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal(1, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));
     }
 
     [Fact]
@@ -298,86 +298,35 @@ public class AiTests
     // ---------- the gateway client ----------
 
     [Fact]
-    public async Task The_request_to_the_hub_is_one_plain_call_with_the_key_and_the_fixed_options()
+    public async Task The_request_to_the_hub_is_one_plain_call_with_the_key_through_the_base_client()
     {
         await using var w = await StartAsync();
-        Assert.True((await w.Ai.AskAsync(w.Anna.Id, "day", "the system", "the user", Ct, maxTokens: 99_999)).Ok);
+        Assert.True((await w.Ai.AskAsync(w.Anna.Id, "calendar.day", "the system", "the user", Ct, maxTokens: 99_999)).Ok);
         var body = JsonDocument.Parse(Assert.Single(w.Gateway.Received)).RootElement;
-        Assert.Equal("default", body.GetProperty("model").GetString());
         Assert.False(body.GetProperty("stream").GetBoolean());
-        Assert.Equal("low", body.GetProperty("effort").GetString());
-        Assert.Equal(2000, body.GetProperty("maxTokens").GetInt32());                                           // never more than 2000
-        Assert.Equal("Bearer secret-key-example", w.Gateway.LastAuthorization);
-        Assert.Equal("http://localhost/api/ai/v1/chat", Assert.Single(w.Gateway.Addresses));
+        Assert.Equal("Bearer " + FakeGateway.AppKey, w.Gateway.LastAuthorization);
+        Assert.Equal("/api/ai/v1/chat", Assert.Single(w.Gateway.Addresses));
         Assert.Equal(2, body.GetProperty("messages").GetArrayLength());
+        Assert.Equal("the system", body.GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.Equal("the user", body.GetProperty("messages")[1].GetProperty("content").GetString());
     }
-
-    [Theory]
-    [InlineData("https://hub.example.org", "https://hub.example.org")]
-    [InlineData("https://hub.example.org/api/ai/v1", "https://hub.example.org")]
-    [InlineData(" https://hub.example.org/api/ai/v1/ ", "https://hub.example.org")]
-    [InlineData("https://hub.example.org/other", null)]
-    public void The_hub_address_may_be_typed_as_the_root_or_as_the_AI_address_the_hub_shows(string typed, string? stored) =>
-        Assert.Equal(stored, Base.Web.HubUrl.Normalize(AiCodes.HubRoot(typed)));
 
     [Theory]
     [InlineData(429, "budget_exceeded", "ai_used_up")]
-    [InlineData(429, "rate_limited", "ai_used_up")]
-    [InlineData(429, "too_many_requests", "ai_used_up")]
-    [InlineData(429, "plan_limit", "ai_used_up")]
-    [InlineData(503, "ai_disabled", "ai_unavailable")]
     [InlineData(503, "provider_off", "ai_unavailable")]
-    [InlineData(503, "provider_unverified", "ai_unavailable")]
-    [InlineData(503, "provider_not_ready", "ai_unavailable")]
-    [InlineData(503, "not_signed_in", "ai_unavailable")]
-    [InlineData(503, "provider_unavailable", "ai_unavailable")]
-    [InlineData(502, "provider_error", "ai_unavailable")]
-    [InlineData(504, "timeout", "ai_unavailable")]
     [InlineData(500, "something_new", "ai_unavailable")]
-    [InlineData(502, null, "ai_unavailable")]
-    [InlineData(401, "invalid_key", "ai_failed")]
-    [InlineData(401, "missing_key", "ai_failed")]
-    [InlineData(403, "app_disabled", "ai_failed")]
+    [InlineData(401, "invalid_key", "ai_unavailable")]               // a refused key is the administrator's to fix: the person only sees "not available" (the base's decision 110)
     [InlineData(400, "bad_request", "ai_failed")]
-    [InlineData(413, "request_too_large", "ai_failed")]
-    [InlineData(429, "something_new", "ai_failed")]
-    public async Task Every_error_of_the_hub_becomes_one_of_our_fixed_codes_and_a_failed_call_counts_and_is_never_retried(int status, string? hubCode, string expected)
+    public async Task A_failure_of_the_hub_reaches_the_caller_as_one_of_the_fixed_codes_and_the_call_counts(int status, string hubCode, string expected)
     {
-        await using var w = await StartAsync();
+        await using var w = await StartAsync();                                                                  // the full table of codes is the base's to test (HubAiTests)
         w.Gateway.Status = (HttpStatusCode)status;
-        if (hubCode is not null) w.Gateway.ErrorBody = "{\"error\":{\"code\":\"" + hubCode + "\",\"message\":\"text of the hub\",\"scope\":\"day\",\"resetsAt\":\"2026-12-01T00:00:00Z\"}}";
-        var r = await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct);
+        w.Gateway.ErrorBody = "{\"error\":{\"code\":\"" + hubCode + "\",\"message\":\"text of the hub\",\"scope\":\"day\"}}";
+        var r = await w.Ai.AskAsync(w.Anna.Id, "calendar.day", "s", "u", Ct);
         Assert.Equal(expected, r.Error!.Code);
-        Assert.Single(w.Gateway.Received);                                                                       // never retried
-        Assert.Equal(1, await w.Settings.UsedTodayAsync(w.Anna.Id, Ct));                                          // a failed call counts
-        if (expected == "ai_used_up") Assert.Equal(DateTimeOffset.Parse("2026-12-01T00:00:00Z"), DateTimeOffset.Parse(r.Error.Fields!["resetsAt"]));
+        Assert.Single(w.Gateway.Received);
+        Assert.Equal(1, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));
         Assert.DoesNotContain("text of the hub", r.Error.Message);
-        Assert.Equal(expected == "ai_used_up" ? 429 : expected == "ai_unavailable" ? 503 : 502, r.Error.Status);
-    }
-
-    [Fact]
-    public async Task A_network_failure_a_timeout_a_broken_answer_and_a_huge_answer_each_end_in_a_code_and_a_cancelled_call_is_cancelled()
-    {
-        await using var w = await StartAsync();
-        await w.Store.SetAsync(w.Anna.Id, AiSettings.CallsKey, "100", Ct);
-        w.Gateway.Network = true;
-        Assert.Equal("ai_unavailable", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);
-        w.Gateway.Network = false; w.Gateway.Hang = true; w.Ai.Timeout = TimeSpan.FromMilliseconds(300);
-        Assert.Equal("ai_unavailable", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);
-        w.Gateway.Hang = false; w.Ai.Timeout = TimeSpan.FromSeconds(60);
-        foreach (var raw in new[] { "this is not json", "{\"nope\":1}", "{\"text\":\"\"}", "{\"text\":42}", "[1,2]" })
-        {
-            w.Gateway.RawBody = raw;
-            Assert.Equal("ai_failed", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);
-        }
-        w.Gateway.RawBody = "{\"text\":\"" + new string('x', 250_000) + "\"}";
-        Assert.Equal("ai_failed", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);            // read with a cap
-        w.Gateway.RawBody = null;
-        Assert.Equal("ai_failed", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", new string('y', 250_000), Ct)).Error!.Code);   // too big to send: nothing sent, nothing counted
-        Assert.Equal(8, w.Gateway.Received.Count);
-        w.Gateway.Delay = TimeSpan.FromSeconds(30);
-        using var cts = new CancellationTokenSource(200);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", cts.Token));
     }
 
     [Fact]
@@ -388,14 +337,14 @@ public class AiTests
         Assert.Equal("ai_off", r.Error!.Code);
         Assert.Equal(503, r.Error.Status);
         Assert.False(await w.Ai.AvailableAsync(w.Anna.Id, Ct));
-        await w.Anna.Put("/api/ai/gateway", new { url = "http://localhost", key = "secret-key-example" });
+        await w.Anna.Put("/api/hub-connection", new { url = w.App.Gateway.Url, key = FakeGateway.AppKey });
         Assert.Equal("ai_off", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);              // a hub, but this person's switch is off
-        await w.Anna.Put("/api/ai/enabled", new { enabled = true });
+        await w.Anna.Put("/api/settings/ai.enabled", new { value = true });
         Assert.True(await w.Ai.AvailableAsync(w.Anna.Id, Ct));
-        await w.Anna.Delete("/api/ai/gateway");
+        await w.Anna.Delete("/api/hub-connection");
         Assert.Equal("ai_off", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);
         Assert.Empty(w.Gateway.Received);
-        Assert.Equal(0, await w.Settings.UsedTodayAsync(w.Anna.Id, Ct));                                         // nothing counted either
+        Assert.Equal(0, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));                                         // nothing counted either
 
         // the day and the week without any AI
         var day = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd");
@@ -484,6 +433,8 @@ public class AiTests
             keys[lang] = [.. System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir!.FullName, "src", "Calendar", "wwwroot", "i18n", lang + ".js")), @"^\s*'([^']+)':", System.Text.RegularExpressions.RegexOptions.Multiline).Select(m => m.Groups[1].Value)];
         Assert.Empty(keys["de"].Except(keys["en"]));
         Assert.Empty(keys["en"].Except(keys["de"]));
-        foreach (var code in new[] { AiCodes.Off, AiCodes.Unavailable, AiCodes.UsedUp, AiCodes.Limit, AiCodes.Failed }) Assert.Contains("err." + code, keys["en"]);
+        Assert.Contains("err." + AiRefused.Code, keys["en"]);                                                    // the texts of the base's five codes are the base's (ui/i18n)
+        foreach (var code in new[] { AiCodes.Off, AiCodes.Unavailable, AiCodes.UsedUp, AiCodes.Limit, AiCodes.Failed })
+            foreach (var lang in new[] { "de", "en" }) Assert.Contains($"'err.{code}':", File.ReadAllText(Path.Combine(dir!.FullName, "base", "ui", "i18n", lang + ".js")));
     }
 }

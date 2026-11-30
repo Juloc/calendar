@@ -1,12 +1,11 @@
 /* Settings: the Google connection, the calendars, the planning day and (for the administrator) the installation's Google client. */
 import { t, hasKey } from '/base/i18n.js';
 import { h, icon, api, openDialog, confirmDialog, toast, field, switchField, formValues, showErrors, clearErrors, notice, badge, errorText, ApiError, copyText } from '/base/base.js';
-import { appearanceCard, securityCard, devicesCard, historyCard, installationCard, aboutCard } from '/base/account.js';
+import { appearanceCard, securityCard, devicesCard, historyCard, installationCard, aboutCard, aiCard } from '/base/account.js';
 import { peopleCard } from '/base/people.js';
-import { hubCard } from '/base/hub.js';
+import { hubCard, connectionsCard } from '/base/hub.js';
 import { fixedCard, birthdaysCard, ownAddressesCard } from '/fixed.js';
 import { areasCard, appKeysCard } from '/tasks.js';
-import { aiCard } from '/import.js';
 
 /**
  * The way back from Google arrives as ?google=...; it is shown once and removed from the address. "pending" means Google sent the code back and the app
@@ -30,11 +29,11 @@ export async function settingsPage(app) {
   const [status, calendars, plan] = await Promise.all([api('GET', '/api/google/status'), api('GET', '/api/calendars'), api('GET', '/api/settings/plan')]);
   const isAdmin = me.roles.includes('admin');
 
-  const body = h('div', { class: 'page narrow stack l' },
-    googleCard(status, pages), calendarsCard(calendars, status, pages), await fixedCard(pages), await birthdaysCard(pages), await areasCard(pages), await appKeysCard(pages), await aiCard(me), planCard(plan, pages),
+  const body = h('div', { class: 'page columns' },
+    googleCard(status, pages), calendarsCard(calendars, status, pages), await fixedCard(pages), await birthdaysCard(pages), await areasCard(pages), await appKeysCard(pages), aiCard(), planCard(plan, pages),
     isAdmin ? clientCard(pages) : null, isAdmin ? ownAddressesCard() : null,
     appearanceCard(), securityCard(me), devicesCard(), historyCard(),
-    isAdmin ? peopleCard(me) : null, isAdmin ? hubCard(me) : null, isAdmin ? installationCard() : null, aboutCard(me));
+    isAdmin ? peopleCard(me) : null, isAdmin ? hubCard(me) : null, isAdmin ? connectionsCard() : null, isAdmin ? installationCard() : null, aboutCard(me));
   return { title: t('settings.title'), body };
 }
 
@@ -77,13 +76,11 @@ function calendarsCard(list, st, pages) {
       onchange: async (e) => { await save(c, { chosen: e.target.checked }); pages.refresh(); } });
     if (c.isOwn) read.querySelector('input').disabled = true;
     read.classList.remove('reverse');
-    const ai = field({ label: t('cal.ai'), name: 'ai', type: 'select', value: c.aiVisibility, options: [['none', t('cal.ai.none')], ['busy', t('cal.ai.busy')], ['all', t('cal.ai.all')]] });
-    ai.querySelector('select').addEventListener('change', (e) => save(c, { aiVisibility: e.target.value }));
-    ai.querySelector('select').disabled = !c.chosen;
+    const ai = field({ label: t('cal.ai'), name: 'ai', type: 'select', value: c.aiVisibility, options: [['none', t('cal.ai.none')], ['busy', t('cal.ai.busy')], ['all', t('cal.ai.all')]],
+      disabled: !c.chosen, onchange: (v) => save(c, { aiVisibility: v }) });
     const shareValue = !c.sharedWithFamily ? 'off' : c.familyVisibility === 'all' ? 'all' : 'busy';
-    const share = field({ label: t('cal.share'), name: 'share', type: 'select', value: shareValue, options: [['off', t('cal.share.off')], ['busy', t('cal.share.busy')], ['all', t('cal.share.all')]] });
-    share.querySelector('select').addEventListener('change', (e) => save(c, e.target.value === 'off' ? { sharedWithFamily: false } : { sharedWithFamily: true, familyVisibility: e.target.value }));
-    share.querySelector('select').disabled = !c.chosen;
+    const share = field({ label: t('cal.share'), name: 'share', type: 'select', value: shareValue, options: [['off', t('cal.share.off')], ['busy', t('cal.share.busy')], ['all', t('cal.share.all')]],
+      disabled: !c.chosen, onchange: (v) => save(c, v === 'off' ? { sharedWithFamily: false } : { sharedWithFamily: true, familyVisibility: v }) });
     return h('li', { class: 'cal-row stack s' }, read, h('div', { class: 'cluster' }, ai, share));
   });
   const refresh = h('button', { class: 'btn outline', type: 'button', onclick: async () => {

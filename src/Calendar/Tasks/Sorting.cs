@@ -81,42 +81,12 @@ public static class AiSorting
 }
 
 public sealed record ProposeRequest(bool? UseAi, bool? IncludeNotes);
-public sealed record GatewayRequest(string? Url, string? Key);
-public sealed record EnabledRequest(bool? Enabled);
 
 internal static class SortingApi
 {
     public static void MapSorting(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/ai/state", async (HttpContext ctx, AiSettings ai, CancellationToken ct) =>
-        {
-            var me = ctx.Person().UserId;
-            var (url, key) = await ai.GatewayAsync(ct);
-            return Results.Ok(new { configured = url is not null && key is not null, host = url is null ? null : new Uri(url).Host, enabled = await ai.EnabledAsync(me, ct), usedToday = await ai.UsedTodayAsync(me, ct), limit = await ai.LimitAsync(me, ct) });
-        });
-
-        // the connection to the hub's gateway: administrator only; the key is write-only
-        app.MapPut("/api/ai/gateway", async (GatewayRequest body, AiSettings ai, CancellationToken ct) =>
-        {
-            var v = new Validator();
-            var url = HubUrl.Normalize(AiCodes.HubRoot(body.Url));                       // the hub names its AI address ".../api/ai/v1"; the app keeps the root and adds the path itself
-            if (url is null) v.Fail("url", Validator.NotValid);
-            var key = v.Text("key", body.Key, 300, 8);
-            if (v.Error is { } e) return e.ToHttp();
-            await ai.SaveGatewayAsync(url!, key, ct);
-            return Results.NoContent();
-        }).RequireRole("admin");
-
-        app.MapDelete("/api/ai/gateway", async (AiSettings ai, CancellationToken ct) => { await ai.ClearGatewayAsync(ct); return Results.NoContent(); }).RequireRole("admin");
-
-        // a person switches the AI on or off for themself (the setting is theirs)
-        app.MapPut("/api/ai/enabled", async (EnabledRequest body, HttpContext ctx, SettingsStore settings, CancellationToken ct) =>
-        {
-            await settings.SetAsync(ctx.Person().UserId, AiSettings.PersonKey, (body.Enabled ?? false) ? "true" : "false", ct);
-            return Results.NoContent();
-        });
-
-        app.MapPost("/api/tasks/import/propose", async (ProposeRequest body, HttpContext ctx, TaskImportStore imports, TaskStore tasks, AiSettings ai, AiGateway gateway, Throttle throttle, CancellationToken ct) =>
+        app.MapPost("/api/tasks/import/propose", async (ProposeRequest body, HttpContext ctx, TaskImportStore imports, TaskStore tasks, HubAi ai, Throttle throttle, CancellationToken ct) =>
         {
             var me = ctx.Person().UserId;
             if (throttle.Check(me, "propose", TimeSpan.FromSeconds(5)) is > 0 and var wait) return Error.TooMany(wait).ToHttp();
@@ -128,13 +98,13 @@ internal static class SortingApi
             string? aiStatus = null;
             if (body.UseAi == true)
             {
-                var (url, key) = await ai.GatewayAsync(ct);
-                if (url is null || key is null) aiStatus = "not_configured";
-                else if (!await ai.EnabledAsync(me, ct)) aiStatus = "not_enabled";
+                var state = await ai.StateAsync(me, ct);
+                if (!state.Configured) aiStatus = "not_configured";
+                else if (!state.Enabled) aiStatus = "not_enabled";
                 else
                     foreach (var batch in rows.Chunk(AiSorting.Batch))
                     {
-                        var answer = await gateway.AskAsync(me, "sort", AiSorting.System, AiSorting.Prompt(areas, batch, body.IncludeNotes == true), ct);      // counts the call first; a failed call counts too
+                        var answer = await ai.AskAsync(ctx.Person(), "calendar.sort", AiSorting.System, AiSorting.Prompt(areas, batch, body.IncludeNotes == true), ct);      // counts the call first; a failed call counts too
                         if (!answer.Ok) { aiStatus = answer.Error!.Code == AiCodes.Limit ? "limit" : "unavailable"; break; }
                         foreach (var (i, p) in AiSorting.Parse(answer.Value, batch.Length, areas)) proposals[batch[i].Id] = p;     // a task the answer did not cover keeps its rule proposal
                         aiStatus = "ok";

@@ -1,8 +1,16 @@
 using System.Text.Json;
 using Base.Core;
+using Base.Web;
 using Calendar.Fixed;
 
 namespace Calendar.Ai;
+
+/// <summary>The one code of calendar's own beside the base's five (AI-01): the answer was well formed but asks for something that may not be done (a time in the past, an unknown label); nothing is proposed. Its text is <c>err.ai_refused</c> (I18N-02).</summary>
+public static class AiRefused
+{
+    public const string Code = "ai_refused";
+    public static Error Error() => new((ErrorKind)422, Code, "The AI proposed something that cannot be done.");
+}
 
 /// <summary>Text that goes into a prompt: one line, none of the characters of the data block, no control characters, cut (MILESTONE-5.md 7, point 2).</summary>
 public static class AiText
@@ -20,13 +28,13 @@ public static class AiJson
 
     public static Result<JsonElement> Root(string? answer)
     {
-        if (string.IsNullOrWhiteSpace(answer) || answer.Length > MaxChars) return AiCodes.Broken();
+        if (string.IsNullOrWhiteSpace(answer) || answer.Length > MaxChars) return AiCodes.FailedError();
         try
         {
             using var doc = JsonDocument.Parse(answer.Trim(), new JsonDocumentOptions { MaxDepth = 8 });      // a second value or text around it makes the parser throw
             return doc.RootElement.Clone();
         }
-        catch (JsonException) { return AiCodes.Broken(); }
+        catch (JsonException) { return AiCodes.FailedError(); }
     }
 
     /// <summary>The answer as one object with only the given keys.</summary>
@@ -34,7 +42,7 @@ public static class AiJson
     {
         var root = Root(answer);
         if (!root.Ok) return root;
-        return KeysOk(root.Value, keys) ? root : AiCodes.Broken();
+        return KeysOk(root.Value, keys) ? root : AiCodes.FailedError();
     }
 
     /// <summary>The answer as one array of objects with only the given keys (the shape of the task sorter).</summary>
@@ -42,11 +50,11 @@ public static class AiJson
     {
         var root = Root(answer);
         if (!root.Ok) return root.Error!;
-        if (root.Value.ValueKind != JsonValueKind.Array || root.Value.GetArrayLength() > max) return AiCodes.Broken();
+        if (root.Value.ValueKind != JsonValueKind.Array || root.Value.GetArrayLength() > max) return AiCodes.FailedError();
         var items = new List<JsonElement>();
         foreach (var o in root.Value.EnumerateArray())
         {
-            if (!KeysOk(o, keys)) return AiCodes.Broken();
+            if (!KeysOk(o, keys)) return AiCodes.FailedError();
             items.Add(o);
         }
         return items;

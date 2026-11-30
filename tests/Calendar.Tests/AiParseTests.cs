@@ -42,8 +42,8 @@ public class AiParseTests
         Assert.Equal("ok", await ben.ConnectAsync());
         if (hub)
         {
-            Assert.Equal(HttpStatusCode.NoContent, (await anna.Put("/api/ai/gateway", new { url = "http://localhost", key = "secret-key-example" })).Status);
-            foreach (var p in new[] { anna, ben }) Assert.Equal(HttpStatusCode.NoContent, (await p.Put("/api/ai/enabled", new { enabled = true })).Status);
+            Assert.Equal(HttpStatusCode.NoContent, (await anna.Put("/api/hub-connection", new { url = app.Gateway.Url, key = FakeGateway.AppKey })).Status);
+            foreach (var p in new[] { anna, ben }) Assert.Equal(HttpStatusCode.NoContent, (await p.Put("/api/settings/ai.enabled", new { value = true })).Status);
         }
         var own = await db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_own", Ct, anna.Id);
         return new World(db, app, anna, ben, own);
@@ -377,11 +377,11 @@ public class AiParseTests
         var (s, b) = await w.Parse(w.Anna, AddEntry());
         Assert.Equal(HttpStatusCode.ServiceUnavailable, s);
         Assert.Equal("ai_off", Code(b));
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/ai/gateway", new { url = "http://localhost", key = "secret-key-example" })).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/hub-connection", new { url = w.App.Gateway.Url, key = FakeGateway.AppKey })).Status);
         (s, b) = await w.Parse(w.Anna, AddEntry());                                                             // a hub, but the person's switch is off
         Assert.Equal((HttpStatusCode.ServiceUnavailable, "ai_off"), (s, Code(b)));
         Assert.Empty(w.Gateway.Received);
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from ai_usage", Ct));
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from ai_calls", Ct));
         Assert.Equal(HttpStatusCode.Unauthorized, (await new Person(w.App, "nobody", Guid.NewGuid(), "x=y").Post("/api/ai/parse", new { text = "x", day = World.Day })).Status);   // behind the guard
     }
 
@@ -389,7 +389,7 @@ public class AiParseTests
     public async Task The_hubs_errors_and_the_limit_pass_through_with_their_codes()
     {
         await using var w = await StartAsync();
-        await w.App.Services.GetRequiredService<Base.Web.Settings.SettingsStore>().SetAsync(w.Anna.Id, AiSettings.CallsKey, "2", Ct);
+        await w.App.Services.GetRequiredService<Base.Web.Settings.SettingsStore>().SetAsync(w.Anna.Id, Base.Web.HubAi.CallsKey, "2", Ct);
         Assert.Equal(HttpStatusCode.OK, (await w.Parse(w.Anna, AddEntry())).Status);
         w.Gateway.Status = HttpStatusCode.TooManyRequests;
         w.Gateway.ErrorBody = """{"error":{"code":"budget_exceeded","message":"x","scope":"day","resetsAt":"2026-12-01T00:00:00Z"}}""";
@@ -426,15 +426,15 @@ public class AiParseTests
         var after = await Dump();
         foreach (var t in tables)
         {
-            if (t == "ai_usage") continue;
+            if (t == "ai_calls") continue;
             Assert.True(before[t] == after[t], $"table {t} changed by a parse");
             Assert.DoesNotContain("MARKER-8842", after[t]);
         }
-        Assert.Equal(5, await w.Db.Data.ScalarAsync<int>("select calls from ai_usage where user_id = $1", Ct, w.Anna.Id));
-        Assert.DoesNotContain("MARKER-8842", after["ai_usage"]);
+        Assert.Equal(5, await w.Db.Data.ScalarAsync<int>("select calls from ai_calls where user_id = $1", Ct, w.Anna.Id));
+        Assert.DoesNotContain("MARKER-8842", after["ai_calls"]);
         string[] log; lock (w.App.Log) log = [.. w.App.Log];
         Assert.DoesNotContain(log, l => l.Contains("MARKER-8842") || l.Contains("secret-key-example"));
-        Assert.Contains(log, l => l.Contains("AI call parse: ok"));
+        Assert.Contains(log, l => l.Contains("AI calendar.parse: ok"));
     }
 
     [Fact]

@@ -6,7 +6,7 @@ import { local, hhmm } from '/time.js';
 
 /** Whether the AI can be used by this person now (a hub is set up and the person switched it on). Anything that fails reads as "no": the field is simply not shown. */
 async function available() {
-  try { const s = await api('GET', '/api/ai/state'); return !!(s.configured && s.enabled); } catch { return false; }
+  try { const s = await api('GET', '/api/account/ai'); return !!(s.configured && s.enabled); } catch { return false; }
 }
 
 /** The field above the views, or null when the AI is not available. `ymd` is the day the sentence is about (the day shown). */
