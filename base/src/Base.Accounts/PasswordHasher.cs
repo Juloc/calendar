@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Base.Core;
 using Konscious.Security.Cryptography;
 
 namespace Base.Accounts;
@@ -63,6 +64,14 @@ public sealed class PasswordHasher
                 return argon.GetBytes(length);
             });
         }
-        finally { Gate.Release(); }
+        finally
+        {
+            // the 64 MiB of the computation are garbage now; with no other computation running, give them back at once: an idle app makes no new
+            // garbage, so without this the next collection (and the memory) would wait for the next burst of work (measured on caddy: +63 MB after one sign-in, kept)
+            if (Gate.Release() == 2) GiveBack();
+        }
     }
+
+    // 0.4.7: in the aggressive mode, which also decommits the freed regions, and with malloc_trim (Memory.GiveBack); a forced collection alone kept them
+    private static void GiveBack() => Memory.GiveBack();
 }

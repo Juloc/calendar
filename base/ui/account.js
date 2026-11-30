@@ -1,9 +1,10 @@
 /* =====================================================================
- * The parts of the settings page that are the same in every app: appearance, account and safety, devices, history, the installation, about.
+ * The parts of the settings page that are the same in every app: appearance, account and safety, devices, history, the installation, about,
+ * and the person's own switch for the AI through the centre (aiCard, 0.5.0).
  * Each function returns a card; the app puts them on its settings page and adds its own cards in between.
  * ===================================================================== */
 import { t, tp, LANG_CHOICES, getPref, setPref, fmtAgo, fmtDate } from './i18n.js';
-import { h, icon, api, field, passwordField, submit, formValues, showErrors, clearErrors, segmented, openDialog, confirmDialog, toast, theme, prefs, badge, skeleton, notice, errorText, ApiError } from './base.js';
+import { h, icon, api, field, passwordField, switchField, submit, formValues, showErrors, clearErrors, segmented, openDialog, confirmDialog, toast, theme, prefs, badge, skeleton, notice, errorText, ApiError } from './base.js';
 import { authenticator, recoveryCodes } from './auth.js';
 import { roleName } from './people.js';
 
@@ -13,7 +14,7 @@ const flushCard = (title, action, body) => h('section', { class: 'card flush' },
 /** Light or dark and the language. Both are kept on the server, so they follow the person to every device. */
 export function appearanceCard() {
   const lang = field({ label: t('settings.language'), name: 'lang', type: 'select', value: getPref(), options: LANG_CHOICES });
-  lang.querySelector('select').addEventListener('change', async (e) => {
+  lang.querySelector('input[name=lang]').addEventListener('change', async (e) => {
     setPref(e.target.value);
     try { await prefs.set('lang', e.target.value); } catch { /* kept locally */ }
     location.reload();
@@ -30,7 +31,7 @@ export function appearanceCard() {
 export function securityCard(me) {
   const left = h('span', { class: 'row-sub', text: '' });
   api('GET', '/api/auth/sessions').then((r) => { left.textContent = tp('account.recoveryLeft', r.recoveryLeft); }).catch(() => {});
-  const row = (ic, title, sub, label, run) => h('li', null, h('div', { class: 'row' },
+  const row = (ic, title, sub, label, run) => h('li', null, h('div', { class: 'row wrap' },
     h('span', { class: 'row-lead' }, icon(ic)),
     h('div', { class: 'row-main' }, h('span', { class: 'row-title', text: title }), typeof sub === 'string' ? h('span', { class: 'row-sub', text: sub }) : sub),
     h('button', { class: 'btn outline', type: 'button', text: label, onclick: run })));
@@ -173,6 +174,34 @@ export function installationCard() {
   return card(t('install.title'), form);
 }
 
+/**
+ * The AI through the centre, for the signed-in person (AI-01): on or off (off until they switch it on), their calls a day (1 to 100) and how many are used today.
+ * Without a connected centre it says the AI is not available, and nothing else (CODE-01). state: { configured, enabled, usedToday, limit } for the catalogue.
+ * onchange(state) is called after the person switched it on or off, so an AI feature on the same page can follow at once.
+ */
+export function aiCard({ state: given, onchange } = {}) {
+  const body = h('div', { class: 'stack' }, skeleton(2));
+  const draw = (s) => {
+    if (!s.configured) { body.replaceChildren(notice(t('ai.notAvailable'))); return; }
+    const today = h('p', { class: 'field-hint', text: t('ai.today', { used: s.usedToday, limit: s.limit }) });
+    const save = (k, value) => (given ? Promise.resolve() : prefs.set(k, value));
+    const on = switchField({ label: t('ai.enable'), hint: t('ai.enableHint'), name: 'aiEnabled', checked: s.enabled,
+      onchange: (e) => { save('ai.enabled', e.target.checked).then(() => { s.enabled = e.target.checked; limit.hidden = !s.enabled; onchange?.({ ...s }); }).catch((err) => { e.target.checked = !e.target.checked; toast(errorText(err), { kind: 'danger' }); }); } });
+    const limit = field({ label: t('ai.limit'), name: 'aiLimit', type: 'number', min: 1, max: 100, inputmode: 'numeric', value: String(s.limit), hint: t('ai.limitHint') });
+    limit.hidden = !s.enabled;
+    limit.querySelector('input').addEventListener('change', async (e) => {
+      const n = Number(e.target.value);
+      if (!Number.isInteger(n) || n < 1 || n > 100) { e.target.value = String(s.limit); toast(t('ai.limitHint'), { kind: 'danger' }); return; }
+      try { await save('ai.daily_calls', n); s.limit = n; today.textContent = t('ai.today', { used: s.usedToday, limit: n }); toast(t('common.saved'), { kind: 'ok' }); }
+      catch (err) { toast(errorText(err), { kind: 'danger' }); }
+    });
+    body.replaceChildren(on, limit, today);
+  };
+  if (given) draw(given);
+  else api('GET', '/api/account/ai').then(draw).catch((e) => body.replaceChildren(notice(errorText(e), 'danger')));
+  return card(t('ai.title'), h('p', { class: 'muted', text: t('ai.intro') }), body);
+}
+
 /** Name and versions of the app, and the way to the catalogue of the look. */
 export function aboutCard(me) {
   return card(t('about.title'), h('dl', { class: 'facts' },
@@ -180,4 +209,78 @@ export function aboutCard(me) {
     h('dt', { text: t('about.version') }), h('dd', { class: 'mono', text: me.app.version + (me.app.commit ? ` (${me.app.commit})` : '') }),
     h('dt', { text: t('about.base') }), h('dd', { class: 'mono', text: me.app.base })),
     h('div', null, h('a', { class: 'btn outline', href: '/base/catalog.html', target: '_blank', rel: 'noopener' }, icon('external'), t('about.catalog'))));
+}
+
+/* ---------- "confirm it is you" (0.4.7, AUTH-15) ---------- */
+
+/**
+ * Asks the person to confirm it is them before a dangerous step of the app (a bank key, the keys of a DNS provider). The server says how:
+ * the password (a person with an own account), a code of the authenticator (a person of the hub with one here), or a new sign-in at the hub.
+ * Resolves true once confirmed (at once when a confirmation of the last five minutes still stands), false when the person cancels.
+ * For the hub the page leaves for the hub and comes back to `back` (default: this page) with the proof; the promise does not resolve then,
+ * the person presses the button again and the step passes. purpose: a short key that stands in the account's history ('bank.key').
+ */
+export async function confirmIdentity({ purpose, text, back = location.hash, state: given } = {}) {
+  const state = given || await api('GET', '/api/auth/step-up');      // given: { way, fresh, hub } instead of asking (the catalogue)
+  if (state.fresh) return true;
+  if (state.way === 'hub') {
+    return new Promise((resolve) => {
+      let going = false;
+      openDialog({
+        title: t('stepup.title'), size: 's',
+        body: h('div', { class: 'stack' }, text ? h('p', { text }) : null, h('p', { class: 'muted', text: state.hub ? t('stepup.hub', { hub: state.hub }) : t('stepup.hubOff') })),
+        actions: [
+          { label: t('common.cancel'), kind: 'ghost' },
+          state.hub ? { label: t('stepup.hubGo', { hub: state.hub }), icon: 'external', kind: 'primary', run: async () => {
+            const { url } = await api('POST', '/api/auth/hub/confirm', { purpose, back });
+            going = true;
+            location.assign(url);
+            return false;
+          } } : null,
+        ].filter(Boolean),
+        onClose: () => { if (!going) resolve(false); },
+      });
+    });
+  }
+  const totp = state.way === 'totp';
+  const input = totp
+    ? field({ label: t('stepup.code'), name: 'proof', class: 'input code', inputmode: 'numeric', autocomplete: 'one-time-code', required: true })
+    : passwordField({ label: t('account.current'), name: 'proof', autocomplete: 'current-password', required: true });
+  const form = h('form', { class: 'form' }, text ? h('p', { text }) : null, h('p', { class: 'muted', text: t(totp ? 'stepup.totp' : 'stepup.password') }), input);
+  return new Promise((resolve) => {
+    let ok = false;
+    openDialog({
+      title: t('stepup.title'), size: 's', body: form,
+      actions: [
+        { label: t('common.cancel'), kind: 'ghost' },
+        { label: t('stepup.confirm'), icon: 'shield', kind: 'primary', enter: true, run: async () => {
+          clearErrors(form);
+          try { await api('POST', '/api/auth/step-up', { proof: formValues(form).proof, purpose }); }
+          catch (e) {
+            if (!(e instanceof ApiError)) throw e;
+            // the field of the answer is "current" or "code"; here both are the one field "proof"
+            e.fields = { proof: e.fields ? Object.values(e.fields)[0] : e.code };
+            showErrors(form, e);
+            return false;
+          }
+          ok = true;
+        } },
+      ],
+      onClose: () => resolve(ok),
+    });
+  });
+}
+
+/**
+ * Runs a request that needs a confirmation (an endpoint with .RequireStepUp() on the server): when the server answers stepup.needed, asks with
+ * confirmIdentity() and tries once more. Resolves to what fn resolves to, or undefined when the person cancels.
+ *   await withStepUp(() => api('PUT', '/api/bank/key', body), { purpose: 'bank.key' })
+ */
+export async function withStepUp(fn, options = {}) {
+  try { return await fn(); }
+  catch (e) {
+    if (!(e instanceof ApiError) || e.code !== 'stepup.needed') throw e;
+    if (!await confirmIdentity(options)) return undefined;
+    return fn();
+  }
 }

@@ -42,11 +42,37 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// <summary>The colour of the app as an angle on the colour wheel (0 to 359): the same number as <c>--accent-hue</c> in its stylesheet (COLOR-01).</summary>
     public int AccentHue { get; init; } = 250;
 
+    /// <summary>
+    /// The colour of the app as a colour <c>#rrggbb</c>: the same as <c>--accent-color</c> in its stylesheet, when the app names a colour and not only a hue. The icon and the
+    /// theme colour of the installed app come from it (else from <see cref="AccentHue"/>).
+    /// </summary>
+    public string? AccentColor { get; init; }
+
+    /// <summary>
+    /// More static files the offline shell keeps (SEC-08), besides the page, <c>app.css</c>, <c>app.js</c>, <c>/base/</c> and <c>/i18n/</c>: paths that begin with a slash,
+    /// a folder ends with one. Never a page or an answer that needs a session.
+    /// </summary>
+    public IReadOnlyList<string> ShellPaths { get; init; } = [];
+
     /// <summary>Where the app starts, a path on its own address.</summary>
     public string Start { get; init; } = "/";
 
     /// <summary>The roles of the app: a small fixed list, one per person, always with "admin" (SEC-03). Default: admin and member.</summary>
     public IReadOnlyList<AppRole> Roles { get; init; } = AppRoles.Default;
+
+    /// <summary>
+    /// The app may be shown inside a window of the connected hub (contract: <c>about.embed.hub</c>). Only while a hub is connected and switched on does the base then
+    /// allow that one origin as frame ancestor (SEC-01, SEC-02); otherwise nobody may frame the app. Declared in code, so the answer belongs to a version.
+    /// </summary>
+    public bool Embeddable { get; init; }
+
+    /// <summary>
+    /// An app with live data shows a page "Keine Verbindung" when a page is opened without a network (0.4.8, JulOS), instead of the kept start page whose every
+    /// request would then fail. The worker keeps that page (<c>/offline.html</c>, made by the base from the app's name and icon; a file of the same name in the
+    /// app's <c>wwwroot</c> wins) with the files it needs at its install, and answers every page navigation from the network, else with it (SEC-08: static only).
+    /// Off by default: the kept start page stays the fallback.
+    /// </summary>
+    public bool OfflinePage { get; init; }
 
     /// <summary>Paths under /api that accept large bodies (uploads); each of them checks its own limit.</summary>
     public IReadOnlyList<string> LargeBodyPaths { get; init; } = [];
@@ -65,7 +91,7 @@ public sealed record ApiDoor(string Prefix, Func<HttpContext, ValueTask<bool>> C
     /// <summary>The first segment under /api that the base itself serves; a door cannot sit on any of them.</summary>
     public static readonly IReadOnlySet<string> ReservedFirstSegments = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "auth", "setup", "invite", "account", "health", "about", "people", "settings", "instance-settings", "hub-settings",
+        "auth", "setup", "invite", "account", "health", "about", "people", "settings", "instance-settings", "hub-settings", "hub-connection",
     };
 
     /// <summary>

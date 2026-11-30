@@ -7,7 +7,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace Base.Web;
 
 /// <summary>The checked statements of an ID token.</summary>
-public sealed record HubIdToken(string Sub, string Sid, string? Name, string? Role);
+public sealed record HubIdToken(string Sub, string Sid, string? Name, string? Role, DateTimeOffset? AuthTime = null);
 
 /// <summary>The checked statements of a logout token.</summary>
 public sealed record HubLogoutToken(string? Sub, string? Sid, string Jti, DateTimeOffset ExpiresAt);
@@ -78,7 +78,9 @@ public sealed class HubTokens(HubDirectory directory, TimeProvider clock)
             if (p.Text("nonce") is not { } nonce || !FixedEquals(nonce, expectedNonce)) return Invalid;
             if (p.Text("sub") is not { } sub || p.Text("sid") is not { } sid) return Invalid;
             // one role as a text; anything else (a list, a number) is no role at all
-            return new HubIdToken(sub, sid, p.Text("preferred_username") ?? p.Text("name"), p.Text("role"));
+            // when the person last signed in at the hub (AUTH-15); a hub that does not say gives no proof of a fresh sign-in
+            var authTime = p.Number("auth_time") is { } at && at > 0 && at < 253402300799 ? DateTimeOffset.FromUnixTimeSeconds(at) : (DateTimeOffset?)null;
+            return new HubIdToken(sub, sid, p.Text("preferred_username") ?? p.Text("name"), p.Text("role"), authTime);
         }
     }
 

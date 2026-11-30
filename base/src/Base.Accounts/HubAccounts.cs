@@ -3,8 +3,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Base.Accounts;
 
-/// <summary>What the central sign-in vouched for: who (<c>sub</c>, stable), for which of its sessions (<c>sid</c>), the name and the role in this app.</summary>
-public sealed record HubIdentity(string Sub, string Sid, string? Name, string? Role, string? Hint = null);
+/// <summary>What the central sign-in vouched for: who (<c>sub</c>, stable), for which of its sessions (<c>sid</c>), the name and the role in this app.
+/// <c>AuthTime</c> is when the person last signed in at the hub (its <c>auth_time</c>), the time of their proof here (AUTH-15).</summary>
+public sealed record HubIdentity(string Sub, string Sid, string? Name, string? Role, string? Hint = null, DateTimeOffset? AuthTime = null);
+
+/// <summary>A sign-in at the hub that only confirms the person of a session (AUTH-15): whose session asked. Their new session takes the place of that one.</summary>
+public sealed record HubConfirm(Guid UserId, Guid SessionId, string? Purpose);
 
 /// <summary>
 /// The accounts side of "Sign in through the hub" (AUTH-13): the person of the centre becomes a person here, by <c>sub</c> only (never by name or mail),
@@ -13,9 +17,17 @@ public sealed record HubIdentity(string Sub, string Sid, string? Name, string? R
 public sealed class HubAccounts(UserStore users, SessionStore sessions, AuditStore audit, AppRoles roles, ILogger<HubAccounts> log)
 {
     private static readonly Error NoAccess = Error.Forbidden("hub.no_access", "The central sign-in gave no role this app knows.");
+    private static readonly Error Other = Error.Forbidden("hub.other", "The hub signed in another person than the one who asked to confirm.");
 
-    public async Task<Result<SignedIn>> SignInAsync(HubIdentity who, string ip, string? userAgent, CancellationToken ct = default)
+    /// <param name="confirm">set when the sign-in only confirms the person of a session (AUTH-15): the hub must have signed in that same person, and their old
+    /// session is replaced by the new one</param>
+    public async Task<Result<SignedIn>> SignInAsync(HubIdentity who, string ip, string? userAgent, CancellationToken ct = default, HubConfirm? confirm = null)
     {
+        if (confirm is not null && (await users.FindByHubSubAsync(who.Sub, ct))?.Id != confirm.UserId)
+        {
+            log.LogWarning("Central confirmation refused: the hub signed in another person");
+            return Other;
+        }
         if (!roles.Knows(who.Role))
         {
             log.LogWarning("Central sign-in refused: the role '{Role}' is not known to this app", Truncate(who.Role));
@@ -45,7 +57,14 @@ public sealed class HubAccounts(UserStore users, SessionStore sessions, AuditSto
                 who = who with { Role = user.Role };
             }
         }
-        var token = await sessions.CreateAsync(user.Id, ip, userAgent, ct, hubSid: who.Sid, hubHint: who.Hint);
+        var token = await sessions.CreateAsync(user.Id, ip, userAgent, ct, hubSid: who.Sid, hubHint: who.Hint, confirmedAt: who.AuthTime);
+        if (confirm is not null)
+        {
+            await sessions.DeleteByIdAsync(user.Id, confirm.SessionId, ct);
+            await AuditAsync(user.Name, "stepup.hub", ip, confirm.Purpose);
+            log.LogInformation("Confirmed through the central sign-in: {User} from {Ip}", user.Name, ip);
+            return new SignedIn(user.Name, [who.Role!], token, 0);
+        }
         await AuditAsync(user.Name, "hub.login", ip);
         log.LogInformation("Signed in through the central sign-in: {User} from {Ip}", user.Name, ip);
         return new SignedIn(user.Name, [who.Role!], token, 0);

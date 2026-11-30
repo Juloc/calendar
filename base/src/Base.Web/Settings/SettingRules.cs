@@ -65,11 +65,12 @@ public sealed class SettingRules
 
     public SettingRule? Find(SettingScope scope, string key) => _rules.GetValueOrDefault((scope, key));
 
-    /// <summary>The settings every app has: language and light or dark per person, the trusted proxies for the installation.</summary>
+    /// <summary>The settings every app has: language and light or dark per person, the trusted proxies for the installation, and those of the AI (<see cref="HubAi.Rules"/>).</summary>
     public static IReadOnlyList<SettingRule> OfTheBase =>
     [
         SettingRule.OneOf("lang", SettingScope.Person, "de", "en", "system"),
         SettingRule.OneOf("scheme", SettingScope.Person, "auto", "light", "dark"),
         SettingRule.TextList(ProxyTrust.SettingKey, SettingScope.Instance, maxItems: 20, maxLength: 50, itemOk: s => ProxyTrust.TryParseNetwork(s, out _)),
+        .. HubAi.Rules,
     ];
 }

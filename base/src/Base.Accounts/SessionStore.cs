@@ -40,13 +40,24 @@ public sealed class SessionStore(NpgsqlDataSource db)
 
     private static readonly string Valid = $"s.created_at > now() - interval '{MaxDays} days' and s.last_seen > now() - interval '{IdleDays} days' and u.state = 'active' and (u.totp_confirmed or u.hub_sub is not null)";
 
-    public async Task<string> CreateAsync(Guid userId, string? ip, string? userAgent, CancellationToken ct = default, string? hubSid = null, string? hubHint = null)
+    /// <param name="confirmedAt">when the person last proved who they are (AUTH-15): the time of a sign-in with password and code, or the hub's <c>auth_time</c></param>
+    public async Task<string> CreateAsync(Guid userId, string? ip, string? userAgent, CancellationToken ct = default, string? hubSid = null, string? hubHint = null, DateTimeOffset? confirmedAt = null)
     {
         var token = SessionTokens.New();
-        await db.ExecAsync("insert into sessions (id, hash, user_id, created_at, last_seen, rotated_at, user_agent, ip, hub_sid, hub_hint) values ($1, $2, $3, now(), now(), now(), $4, $5, $6, $7)", ct,
-            Ids.New(), SessionTokens.Hash(token), userId, userAgent is { Length: > 200 } ? userAgent[..200] : userAgent, ip, hubSid, hubHint);
+        await db.ExecAsync("insert into sessions (id, hash, user_id, created_at, last_seen, rotated_at, user_agent, ip, hub_sid, hub_hint, confirmed_at) values ($1, $2, $3, now(), now(), now(), $4, $5, $6, $7, $8)", ct,
+            Ids.New(), SessionTokens.Hash(token), userId, userAgent is { Length: > 200 } ? userAgent[..200] : userAgent, ip, hubSid, hubHint, confirmedAt);
         return token;
     }
+
+    /// <summary>When the person behind this session last proved who they are (AUTH-15), or null.</summary>
+    public async Task<DateTimeOffset?> ConfirmedAtAsync(Guid sessionId, CancellationToken ct = default)
+    {
+        var at = await db.QueryAsync("select confirmed_at from sessions where id = $1 and confirmed_at is not null", r => r.Time(0), ct, sessionId);
+        return at.Count == 1 ? at[0] : null;
+    }
+
+    public Task SetConfirmedAsync(Guid sessionId, DateTimeOffset at, CancellationToken ct = default) =>
+        db.ExecAsync("update sessions set confirmed_at = $2 where id = $1", ct, sessionId, at);
 
     /// <param name="rotate">False where no new cookie can be sent back (a WebSocket handshake, a stream).</param>
     public async Task<SessionIdentity?> ResolveAsync(string token, bool rotate, CancellationToken ct = default)

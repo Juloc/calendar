@@ -13,6 +13,16 @@ public sealed record SetupStart(string Secret, string Uri, string[] Recovery);
 
 public sealed record TotpStart(string Secret, string Uri);
 
+/// <summary>How the person of a session confirms it is them (AUTH-15): <c>password</c>, <c>totp</c> (a person of the hub with an authenticator here) or <c>hub</c> (a fresh
+/// sign-in at the hub). <c>Fresh</c> is true while a proof of the last <see cref="AccountService.StepUpWindow"/> stands, until <c>Until</c>.</summary>
+public sealed record StepUpState(string Way, bool Fresh, DateTimeOffset? Until);
+
+/// <summary>The ways of <see cref="StepUpState"/>.</summary>
+public static class StepUpWays
+{
+    public const string Password = "password", Totp = "totp", Hub = "hub";
+}
+
 /// <summary>
 /// First setup, sign-in, sessions and the account of a signed-in person. An answer never tells whether the user name, the password or the code was wrong (AUTH-08).
 /// Every failure counts against the address and the account (AUTH-05); every change of an account is written to the history (AUTH-10).
@@ -76,7 +86,7 @@ public sealed class AccountService(UserStore users, SessionStore sessions, Passw
 
         await users.ConfirmAsync(pending.Id, ct);
         setupCode.MarkUsed();
-        var token = await sessions.CreateAsync(pending.Id, ip, userAgent, ct);
+        var token = await sessions.CreateAsync(pending.Id, ip, userAgent, ct, confirmedAt: clock.GetUtcNow());
         log.LogInformation("First setup finished, account {User} created.", pending.Name);
         await AuditAsync(pending.Name, "setup.done", ip);
         return new SignedIn(pending.Name, pending.Roles, token, RecoveryCodes.Count);
@@ -125,7 +135,7 @@ public sealed class AccountService(UserStore users, SessionStore sessions, Passw
 
         if (needsRehash) await users.SetPasswordAsync(user.Id, await hasher.HashAsync(password), endSessions: false, ct);
         limiter.Succeed("user:" + user.Name);
-        var token = await sessions.CreateAsync(user.Id, ip, userAgent, ct);
+        var token = await sessions.CreateAsync(user.Id, ip, userAgent, ct, confirmedAt: clock.GetUtcNow());
         log.LogInformation("Signed in: {User} from {Ip}{Recovery}", user.Name, ip, byRecovery ? " (recovery code)" : "");
         await AuditAsync(user.Name, "login.ok", ip, byRecovery ? "recovery code" : null);
         return new SignedIn(user.Name, user.Roles, token, await users.RecoveryLeftAsync(user.Id, ct));
@@ -226,6 +236,97 @@ public sealed class AccountService(UserStore users, SessionStore sessions, Passw
         await AuditAsync(who.UserName, "totp.changed", ip);
         return plain;
     }
+
+    // ---- "Confirm it is you" before a dangerous step of an app (AUTH-15) ----
+
+    /// <summary>So long a proof stands for the session it was given in: a sign-in, the password, a code, or a sign-in at the hub of the last five minutes.</summary>
+    public static readonly TimeSpan StepUpWindow = TimeSpan.FromMinutes(5);
+    /// <summary>The clocks of the hub and the app may differ by this much (the same allowance as for its tokens).</summary>
+    private static readonly TimeSpan Skew = TimeSpan.FromMinutes(1);
+
+    private static readonly Error StepUpNeeded = Error.Forbidden("stepup.needed", "Confirm it is you first.");
+    private static readonly Error StepUpHub = Error.Forbidden("stepup.hub", "Confirm it is you with a new sign-in at the hub.");
+
+    private static string StepUpWay(UserRow user) =>
+        user.HubSub is null ? StepUpWays.Password : user.TotpConfirmed && user.TotpSecret.Length > 0 ? StepUpWays.Totp : StepUpWays.Hub;
+
+    /// <summary>How the person of this session confirms, and whether a proof of the last minutes stands. Null when the session's person is gone.</summary>
+    public async Task<StepUpState?> StepUpStateAsync(SessionIdentity who, CancellationToken ct = default)
+    {
+        if (await users.FindByIdAsync(who.UserId, ct) is not { } user) return null;
+        var at = await sessions.ConfirmedAtAsync(who.Id, ct);
+        var fresh = IsFresh(at);
+        return new StepUpState(StepUpWay(user), fresh, fresh ? at!.Value + StepUpWindow : null);
+    }
+
+    private bool IsFresh(DateTimeOffset? at)
+    {
+        if (at is not { } t) return false;
+        var now = clock.GetUtcNow();
+        return t <= now + Skew && now - t <= StepUpWindow;
+    }
+
+    /// <summary>
+    /// The person confirms it is them: with the current password, or (a person of the hub with an authenticator here) a code; a person of the hub without one
+    /// confirms with a fresh sign-in at the hub instead (<c>stepup.hub</c> until then). Failures count per account and per address like a sign-in (AUTH-05);
+    /// success and failure are written to the account's history with the purpose. The proof then stands for this session for <see cref="StepUpWindow"/>.
+    /// </summary>
+    /// <param name="purpose">what it is for, a short key of the app (<c>bank.key</c>); it stands in the history</param>
+    public async Task<Result> ConfirmAsync(SessionIdentity who, string? proof, string ip, string? purpose = null, CancellationToken ct = default)
+    {
+        var why = CleanPurpose(purpose);
+        if (await users.FindByIdAsync(who.UserId, ct) is not { } user) return Error.Unauthorized();
+        switch (StepUpWay(user))
+        {
+            case StepUpWays.Password:
+            {
+                var verified = await VerifyCurrentAsync(who, proof, ip, ct);
+                if (!verified.Ok)
+                {
+                    if (verified.Error!.Code == "password.current") await AuditAsync(user.Name, "stepup.failed", ip, why);
+                    return verified.Error!;
+                }
+                limiter.Succeed("acct:" + user.Id);
+                break;
+            }
+            case StepUpWays.Totp:
+            {
+                string[] keys = ["acct:" + who.UserId, "ip:" + ip];
+                if (limiter.WaitSeconds(keys) is > 0 and var wait) return Error.TooMany(wait);
+                if (string.IsNullOrWhiteSpace(proof) || proof.Length > 40) return Field("code", "input", "The input is not valid.");
+                var step = Totp.Check(user.TotpSecret, Clean(proof), user.TotpLastStep, clock.GetUtcNow());
+                if (step is null || !await users.TryAdvanceTotpStepAsync(user.Id, step.Value, ct))
+                {
+                    foreach (var k in keys) limiter.Fail(k);
+                    await AuditAsync(user.Name, "stepup.failed", ip, why);
+                    return Field("code", "totp.wrong", "The code is not right.");
+                }
+                limiter.Succeed("acct:" + user.Id);
+                break;
+            }
+            default:
+                // nothing to type here: only the hub can ask this person again (HubSignIn, a flow that confirms)
+                return IsFresh(await sessions.ConfirmedAtAsync(who.Id, ct)) ? Result.Success : StepUpHub;
+        }
+        await sessions.SetConfirmedAsync(who.Id, clock.GetUtcNow(), ct);
+        log.LogInformation("Confirmed: {User} from {Ip} for {Purpose}", user.Name, ip, why ?? "-");
+        await AuditAsync(user.Name, "stepup.ok", ip, why);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// The check before a dangerous step of an app (AUTH-15): with a proof (the password or a code sent with the request) it confirms first; without one it
+    /// passes only while a proof of the last <see cref="StepUpWindow"/> stands for this session, else <c>stepup.needed</c> (403): the page asks with
+    /// <c>confirmIdentity()</c> and tries again.
+    /// </summary>
+    public async Task<Result> RequireConfirmedAsync(SessionIdentity who, string? proof, string ip, string purpose, CancellationToken ct = default)
+    {
+        if (!string.IsNullOrEmpty(proof)) return await ConfirmAsync(who, proof, ip, purpose, ct);
+        return IsFresh(await sessions.ConfirmedAtAsync(who.Id, ct)) ? Result.Success : StepUpNeeded;
+    }
+
+    private static string? CleanPurpose(string? purpose) =>
+        purpose is null ? null : new string([.. purpose.Where(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-').Take(60)]) is { Length: > 0 } p ? p : null;
 
     // ---- Sessions (the list of devices) ----
 

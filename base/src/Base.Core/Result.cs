@@ -11,6 +11,10 @@ public enum ErrorKind
     TooLarge = 413,
     TooMany = 429,
     Failed = 500,
+    /// <summary>Another server (the hub) gave no usable answer.</summary>
+    BadGateway = 502,
+    /// <summary>Something this needs is off or away for now (the AI without a hub).</summary>
+    Unavailable = 503,
 }
 
 /// <summary>

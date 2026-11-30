@@ -27,6 +27,7 @@
     <span class="grow"></span>
     <div class="cat-tools">
       <label class="cat-hue">--accent-hue <input type="range" id="cat-hue" min="0" max="359" value="299" aria-label="Accent hue"> <code id="cat-hue-value">299</code></label>
+      <label class="cat-hue">--accent-color <input type="color" id="cat-color" value="#00e5ff" aria-label="Accent colour"> <button class="btn mini" type="button" id="cat-color-off">Hue only</button></label>
       <div id="cat-scheme"></div>
     </div>
   </header>
@@ -36,10 +37,10 @@
 
       <section class="cat-item" id="start">
         <h2 class="h1">How to use the kit</h2>
-        <p class="muted">Three files in the head, nothing to build (CODE-06). The app sets its colour with one variable in its own stylesheet (COLOR-01) and builds its pages from the parts below. Everything is served under <code class="mono">/base/</code> by the base itself.</p>
+        <p class="muted">Three files in the head, nothing to build (CODE-06). The app sets its colour with one variable in its own stylesheet, a colour or a hue (COLOR-01) and builds its pages from the parts below. Everything is served under <code class="mono">/base/</code> by the base itself.</p>
         <pre class="cat-code" data-static>&lt;script src="/base/boot.js"&gt;&lt;/script&gt;
 &lt;link rel="stylesheet" href="/base/base.css"&gt;
-&lt;link rel="stylesheet" href="/app.css"&gt;        /* :root { --accent-hue: 152; } */
+&lt;link rel="stylesheet" href="/app.css"&gt;        /* :root { --accent-color: #00e5ff; } or { --accent-hue: 152; } */
 &lt;script type="module" src="/app.js"&gt;&lt;/script&gt;
 
 // app.js
@@ -55,14 +56,16 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
           <table class="look-map">
             <thead><tr><th>Material 3 role (JulOS)</th><th>Kit token</th></tr></thead>
             <tbody>
-              <tr><td>primary, on-primary</td><td><code class="mono">--accent</code>, <code class="mono">--on-accent</code></td></tr>
+              <tr><td>primary, on-primary (the colour of the app itself; text on it is black or white)</td><td><code class="mono">--accent</code>, <code class="mono">--on-accent</code></td></tr>
+              <tr><td>primary as ink: links, icons, lines, rings (dark ink of the same hue)</td><td><code class="mono">--accent-ink</code></td></tr>
               <tr><td>primary-container, on-primary-container</td><td><code class="mono">--accent-soft</code>, <code class="mono">--on-accent-soft</code></td></tr>
               <tr><td>secondary-container (chips, selected items, default button)</td><td><code class="mono">--secondary-soft</code>, <code class="mono">--on-secondary-soft</code></td></tr>
               <tr><td>tertiary-container (the hue turned by 55 degrees)</td><td><code class="mono">--tertiary-soft</code>, <code class="mono">--on-tertiary-soft</code></td></tr>
               <tr><td>surface, surface-container-lowest / low / container / high / highest</td><td><code class="mono">--bg</code>, <code class="mono">--surface</code>, <code class="mono">--surface-1</code> to <code class="mono">--surface-4</code></td></tr>
               <tr><td>on-surface, on-surface-variant, outline-variant, outline</td><td><code class="mono">--text</code>, <code class="mono">--text-2</code>, <code class="mono">--line</code>, <code class="mono">--line-strong</code></td></tr>
               <tr><td>error-container, glass, scrim</td><td><code class="mono">--danger-soft</code>, <code class="mono">--glass</code> / <code class="mono">--glass-strong</code> / <code class="mono">--glass-edge</code>, <code class="mono">--scrim</code></td></tr>
-              <tr><td>shape: tile and card 20, sheet 28, buttons round</td><td><code class="mono">--r-l</code>, <code class="mono">--r-xl</code>, <code class="mono">--r-full</code></td></tr>
+              <tr><td>shape: tile and card 20, sheet 28, buttons 14, row buttons 11</td><td><code class="mono">--r-l</code>, <code class="mono">--r-xl</code>, <code class="mono">--r-btn</code>, <code class="mono">--r-row</code></td></tr>
+              <tr><td>fine line between rows (7 % of the text colour)</td><td><code class="mono">--hair</code></td></tr>
               <tr><td>type scale (Roboto Flex, then the system font) and motion</td><td><code class="mono">--font</code>, <code class="mono">--text-*</code>; <code class="mono">--dur*</code>, <code class="mono">--ease*</code></td></tr>
             </tbody>
           </table>
@@ -76,8 +79,22 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
 
       <section class="cat-item" id="colours">
         <h2 class="h1">Colours</h2>
-        <p class="muted">Only these tokens; never a colour value in an app (COLOR-01). Each pair that carries text is tested for contrast AA in light and dark, for every hue (COLOR-02). Move the slider above: the whole page follows one variable.</p>
+        <p class="muted">Only these tokens; never a colour value in an app (COLOR-01). An app names a colour (<code class="mono">--accent-color: #00e5ff</code>) or only a hue (<code class="mono">--accent-hue: 152</code>); pick either above and the whole page follows. The fill (<code class="mono">--accent</code>) is the colour itself and is for switches that are on, the brand mark and charts; links, icons, lines and rings use <code class="mono">--accent-ink</code>; the selection (current page, chosen segment, primary button) is soft (<code class="mono">--accent-soft</code> with <code class="mono">--on-accent-soft</code>). Faults are red, warnings soft amber; money that comes in is the stronger green <code class="mono">--income</code> (at least 4.5:1 on the page and the cards).</p>
+        <div class="cat-demo" data-nocode><div class="cluster" id="cat-presets"></div></div>
         <div class="cat-demo" data-nocode><div class="swatches" id="cat-swatches"></div></div>
+        <div class="cat-demo">
+          <div class="cluster">
+            <a class="btn ghost" href="#colours">A link in ink</a>
+            <span class="badge accent">accent soft</span><span class="badge danger">danger</span><span class="badge warn">warn</span><span class="badge ok">ok</span>
+            <b class="income">+ 1.250,00 €</b><span class="muted">money that comes in: <code class="mono">class="income"</code> (<code class="mono">--income</code>)</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="cat-item wide" id="categories">
+        <h2 class="h1">Category colours</h2>
+        <p class="muted">Ten colours for things an app sorts into kinds (a category of spending, a kind of event): <code class="mono">--cat-0</code> to <code class="mono">--cat-9</code>, the same in every app and not tied to the accent (decision 87). Neighbours differ, so take them in order; <code class="mono">chart()</code> does that when a series has no colour. <code class="mono">class="cat-3"</code> names the colour for what is inside: <code class="mono">.cat-dot</code> is a dot before a name, <code class="mono">.cat-soft</code> the soft surface with its text (on a chip, a badge or the icon square <code class="mono">.cat-mark</code>). A colour never stands alone: a category also has its name and, where there is room, its icon. <code class="mono">.cat-mark</code> is a rounded square; an app may draw its marks round instead, but one list never mixes round and square marks.</p>
+        <div class="cat-demo on-surface" data-run="categories" data-inline></div>
       </section>
 
       <section class="cat-item" id="type">
@@ -97,10 +114,10 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
 
       <section class="cat-item" id="buttons">
         <h2 class="h1">Button</h2>
-        <p class="muted">One primary button per view. The label says what happens ("Delete entry", not "OK"). A finger needs 44 px (MOBILE-01); the height comes from <code class="mono">--control-h</code>.</p>
+        <p class="muted">One primary button per view. The label says what happens ("Delete entry", not "OK"). A finger needs 44 px (MOBILE-01); the height comes from <code class="mono">--control-h</code>. Text is bold and the radius is 14 px; a button keeps its shape and colour when pressed. The primary button is the soft accent (the same surface as the current menu entry); the bright accent is for switches, rings and charts.</p>
         <div class="cat-demo">
           <div class="cluster">
-            <button class="btn primary" type="button">Filled (primary)</button>
+            <button class="btn primary" type="button">Soft accent (primary)</button>
             <button class="btn" type="button">Tonal (default)</button>
             <button class="btn outline" type="button">Outline</button>
             <button class="btn ghost" type="button">Text (ghost)</button>
@@ -117,11 +134,25 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
             <a class="btn outline" href="#buttons"><span data-icon="external"></span>A link as a button</a>
           </div>
         </div>
+        <h3 class="h3" id="row-buttons">Row button (mini)</h3>
+        <p class="muted">The small button in a row of a list or a table: <code class="mono">.btn.mini</code>, 34 px high, radius 11, bold. Tonal (soft accent) by default, <code class="mono">.strong</code> is the accent fill, <code class="mono">.quiet</code> has no surface, <code class="mono">.danger</code> is raspberry; <code class="mono">.icon-only</code> for a symbol. The target stays 44 px for a finger.</p>
+        <div class="cat-demo">
+          <div class="list lines">
+            <div class="row"><span class="row-main"><span class="row-title">example.com</span><span class="row-sub">192.0.2.10</span></span>
+              <span class="row-end">
+                <button class="btn mini strong" type="button">Apply</button>
+                <button class="btn mini" type="button">Edit</button>
+                <button class="btn mini quiet" type="button">Details</button>
+                <button class="btn mini danger" type="button">Delete</button>
+                <button class="btn mini quiet icon-only" type="button" aria-label="More"><span data-icon="more"></span></button>
+              </span></div>
+          </div>
+        </div>
       </section>
 
       <section class="cat-item" id="fields">
         <h2 class="h1">Field</h2>
-        <p class="muted">Every control has a visible label (FORM-01). A hint below explains, the error replaces guessing (FORM-02). In JavaScript: <code class="mono">field({ label, name, hint })</code>, <code class="mono">passwordField()</code>.</p>
+        <p class="muted">Every control has a visible label (FORM-01), short and above the field; what the field wants goes into its placeholder, a hint below explains more, the error replaces guessing (FORM-02). The input is 48 px high with a faint edge, a soft shadow and a soft ring in the ink of the accent when focused. In JavaScript: <code class="mono">field({ label, name, placeholder, hint })</code>, <code class="mono">passwordField()</code>.</p>
         <div class="cat-demo on-surface">
           <div class="form">
             <div class="field">
@@ -143,10 +174,6 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
               <textarea class="textarea" id="cat-f4" rows="3">Line breaks are kept.</textarea>
             </div>
             <div class="field">
-              <label for="cat-f5">Language</label>
-              <select class="select" id="cat-f5"><option>Deutsch</option><option>English</option><option>System</option></select>
-            </div>
-            <div class="field">
               <label for="cat-f6">One-time code</label>
               <input class="input code" id="cat-f6" type="text" inputmode="numeric" value="123 456">
             </div>
@@ -154,9 +181,25 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
         </div>
       </section>
 
+      <section class="cat-item" id="dropdown">
+        <h2 class="h1">Dropdown</h2>
+        <p class="muted">Our own instead of the browser's select: <code class="mono">field({ type: 'select', options })</code> or <code class="mono">dropdown()</code> alone. The list is styled, the chosen entry tinted with a check. With <code class="mono">search</code> (on by default above ten entries) a field at the top filters as one types. Keyboard: Enter, Space and the arrows open; arrows, Home, End and PageUp/PageDown move; Enter chooses; Escape closes; typing jumps to a match. Screen readers get a combobox with a listbox and <code class="mono">aria-activedescendant</code>. On a phone the list is a sheet from below, on a wide screen it hangs at the button and fits the window; it closes on a click outside and when the page changes. A form reads the value as before (<code class="mono">formValues</code>): a hidden input with the name carries it and fires <code class="mono">change</code>.</p>
+        <div class="cat-demo on-surface" data-run="dropdown" data-inline></div>
+        <div class="cat-demo on-surface" data-run="dropdownSearch" data-inline></div>
+        <p class="muted">The browser's own select remains for markup written by hand (the class <code class="mono">select</code>, the same look); prefer <code class="mono">dropdown()</code>.</p>
+        <div class="cat-demo on-surface">
+          <div class="field">
+            <label for="cat-f5">Native select</label>
+            <select class="select" id="cat-f5"><option>Deutsch</option><option>English</option><option>System</option></select>
+          </div>
+        </div>
+      </section>
+
       <section class="cat-item" id="choices">
-        <h2 class="h1">Switch, checkbox, segmented choice</h2>
-        <p class="muted">A switch applies at once; a checkbox waits for "Save". Two to four options side by side: the segmented choice.</p>
+        <h2 class="h1">Switch, checkbox, segmented choice, choice tiles</h2>
+        <p class="muted">A switch (46 × 28, a white knob, the accent when on) applies at once; a checkbox waits for "Save". The checkbox is our own drawing on a real <code class="mono">&lt;input type="checkbox"&gt;</code> (keyboard, forms and screen readers as before): a 22 px box with a 44 px target, filled with the ink of the accent and a tick when on, a dash when <code class="mono">indeterminate</code> (the head of a table when some rows are chosen). <code class="mono">&lt;label class="check"&gt;</code> with a text, <code class="mono">.t-check</code> alone in a table cell; both look the same. Two to four short options side by side: the segmented choice, the chosen part white on a light track. Two to four options that each need a sentence: <code class="mono">choiceTiles()</code>, the chosen tile tinted with an ink border (radio buttons inside, so the arrow keys work).</p>
+        <div class="cat-demo on-surface" data-run="choiceTiles" data-inline></div>
+        <div class="cat-demo on-surface" data-run="checks" data-inline></div>
         <div class="cat-demo on-surface">
           <div class="stack">
             <label class="switch reverse">
@@ -176,7 +219,7 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
 
       <section class="cat-item" id="capsules">
         <h2 class="h1">Capsule and chip</h2>
-        <p class="muted">A capsule holds a group in one round outline, the chosen part is a filled pill inside it (from Jularr). <code class="mono">segmented()</code> makes one for choices; <code class="mono">capsule({ label, items })</code> makes one for places, for example in the head of a page. A chip is a rounded rectangle with a fine edge for categories and filters; it can be a button (<code class="mono">aria-pressed</code>), a link or plain text.</p>
+        <p class="muted">A capsule holds a group in one round outline, the chosen part is a soft accent pill inside it (from Jularr), as the current menu entry and the chosen tab. <code class="mono">segmented()</code> makes one for choices; <code class="mono">capsule({ label, items })</code> makes one for places, for example in the head of a page. A chip is a rounded rectangle with a fine edge for categories and filters; it can be a button (<code class="mono">aria-pressed</code>), a link or plain text.</p>
         <div class="cat-demo">
           <div class="stack">
             <nav class="capsule" aria-label="Kinds">
@@ -184,6 +227,10 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
               <a class="capsule-item" href="#capsules">Read</a>
               <a class="capsule-item" href="#capsules">Listen</a>
             </nav>
+            <div class="tabbar" role="tablist" aria-label="Plain markup">
+              <button class="tabbar-item" type="button" role="tab" aria-selected="true">One</button>
+              <button class="tabbar-item" type="button" role="tab" aria-selected="false">Two</button>
+            </div>
             <div class="chips">
               <button class="chip on" type="button" aria-pressed="true"><span data-icon="check"></span>Action</button>
               <button class="chip" type="button" aria-pressed="false">Comedy</button>
@@ -219,8 +266,11 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
       </section>
 
       <section class="cat-item" id="floatbar">
-        <h2 class="h1">Page head and floating bar</h2>
-        <p class="muted">The head of a page is made by <code class="mono">shell()</code> from the view: <code class="mono">{ title, sub, actions }</code> (big title, a second line, the main action at the right; <code class="mono">back</code> adds the way back). A place of <code class="mono">nav</code> with <code class="mono">foot: true</code> goes into a second group at the bottom of the side list. For what waits for a decision ("Apply changes") a floating bar of glass stays above the content: <code class="mono">floatBar({ text, actions })</code>.</p>
+        <h2 class="h1">Page head and bars</h2>
+        <p class="muted">The head of a page is made by <code class="mono">shell()</code> from the view: <code class="mono">{ title, sub, actions }</code> (big title, a second line, the main action at the right; <code class="mono">back</code> adds the way back). A place of <code class="mono">nav</code> with <code class="mono">foot: true</code> goes into a second group at the bottom of the side list.</p>
+        <p class="muted">For what waits for a decision ("Apply changes (3)") the action bar: a white card centred above the menu on a phone, at the bottom of the content on a wide screen, one or two buttons, <code class="mono">update()</code> changes its words in place. <code class="mono">floatBar()</code> is the old name of the same bar. While rows are selected the dark selection bar takes its place: "3 selected", the actions that work on them and a button to clear the selection.</p>
+        <div class="cat-demo" data-run="actionBar"></div>
+        <div class="cat-demo" data-run="selectionBar"></div>
         <div class="cat-demo" data-run="floatBar"></div>
       </section>
 
@@ -232,6 +282,14 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
             <h2 class="card-title">Appearance</h2>
             <p class="muted">A card with a title and free content.</p>
           </section>
+        </div>
+      </section>
+
+      <section class="cat-item" id="panel">
+        <h2 class="h1">Panel</h2>
+        <p class="muted">The white card of 0.4 (radius 22, a soft shadow, <code class="mono">--shadow-card</code>): what the table, the chart, the feed and the folding card are made of. Use it for a block of your own that stands beside them.</p>
+        <div class="cat-demo">
+          <div class="panel pad"><p class="small">A panel holds anything; <code class="mono">.pad</code> gives it padding.</p></div>
         </div>
       </section>
 
@@ -277,9 +335,121 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
         </div>
       </section>
 
+      <section class="cat-item wide" id="tables-rich">
+        <h2 class="h1">Table() and the tree</h2>
+        <p class="muted"><code class="mono">table({ label, columns, rows | groups, actions, active, detail, selection })</code> (<code class="mono">/base/parts.js</code>) makes a white table: a small grey head, 50 px rows, one action column at the right (at most one tonal text button, then quiet icon buttons; the switch is always last). Wide it is a real table; on a phone every row has two lines, the switch or the main action stays at the right and the other actions move into a menu. A row folds open to a detail (several at once); rows with <code class="mono">children</code> fold as a tree (0.4.5): the children lie in a soft, rounded block in the accent tint that begins at the children, a deeper level is a smaller block inside it, no lines, the same on a phone; <code class="mono">groups</code> have a head with the count, <code class="mono">+</code>, <code class="mono">&#8942;</code> and a switch that greys every row below. Check boxes drive the selection bar; on a phone press "Select" or hold a row.</p>
+        <div class="cat-demo" data-run="tableFold" data-inline></div>
+        <div class="cat-demo" data-run="tableTree" data-inline></div>
+        <div class="cat-demo" data-run="tableTreeDeep" data-inline></div>
+        <h3 class="h3">Choosing only after "Select"</h3>
+        <p class="muted">With <code class="mono">selection: { mode: 'button' }</code> (0.4.5) the rows are plain until "Select" turns choosing on (or a long press on a phone, or <code class="mono">choose(true)</code> from the app). Then a row's tap ticks it and the selection bar takes the place of the action bar. Esc, "Done", the × of the bar or unticking the last row turn it off. <code class="mono">button: false</code> leaves the button out for an app that puts "Select" into its own bar. With <code class="mono">shape: 'round'</code> the tick is round like the avatars.</p>
+        <div class="cat-demo" data-run="tableChoose" data-inline></div>
+        <h3 class="h3">Columns by the table's own width</h3>
+        <p class="muted">Since 0.4.5 the layout follows the width of the table's own panel (a container query), not the window: a table beside a card or in a dialog gets the layout of the room it has. Below 640 px the rows have two lines; a column with <code class="mono">from: 'm'</code>, <code class="mono">'l'</code> or <code class="mono">'xl'</code> shows only from 800, 1000 or 1200 px of that width. Drag the corner of the box.</p>
+        <div class="cat-demo" data-run="tableRoom" data-inline></div>
+      </section>
+
+      <section class="cat-item" id="avatar">
+        <h2 class="h1">Avatar</h2>
+        <p class="muted"><code class="mono">avatar({ name, image, icon, cat, size, shape, label })</code> (<code class="mono">/base/parts.js</code>, 0.4.5) is the mark of who or what a row is about: a picture if it loads, else a symbol on the soft colour of its category (<code class="mono">cat: 0</code> … <code class="mono">9</code>), else the initial. Sizes: <code class="mono">'s'</code> 32 px (the menu), <code class="mono">'row'</code> 40 px, <code class="mono">'head'</code> 64 px. Round by default; <code class="mono">shape: 'square'</code> is a rounded square. One list never mixes the two: <code class="mono">table({ shape })</code> and <code class="mono">dayList({ shape })</code> give every mark inside them one shape. Without <code class="mono">label</code> it is decoration beside the name.</p>
+        <div class="cat-demo" data-run="avatars" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="tabs">
+        <h2 class="h1">Tabs and chips</h2>
+        <p class="muted"><code class="mono">tabs()</code> is a white bar with the chosen tab soft (for switching what a page shows, also for periods with <code class="mono">size: 's'</code>); <code class="mono">capsule()</code> has the same look for links to places; <code class="mono">chips()</code> is a row of filters. On a phone each is one row you swipe sideways, with a soft edge where there is more.</p>
+        <div class="cat-demo" data-run="tabs" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="numbers">
+        <h2 class="h1">Number box</h2>
+        <p class="muted"><code class="mono">numberBox({ icon, value, label, change })</code>: a tonal icon square, a big number, a small label, an optional change (an arrow and a text). <code class="mono">numberStrip()</code> lays them in a grid; on a phone it is a strip you swipe. <code class="mono">ring(value, max, state)</code> is a ring with a number for days left.</p>
+        <div class="cat-demo" data-run="numbers" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="chart">
+        <h2 class="h1">Chart</h2>
+        <p class="muted"><code class="mono">chart({ title, series, data })</code>: a stacked area chart in SVG without a library. Smooth layers with a thin line in the colour of the card between them, three faint guide lines, the axis below. Click a name in the legend to hide that series; hover (or tap, or use the arrow keys) for a dark box with every value. The colours are given by the app (any CSS colour); a series without one takes the category colours in order (<code class="mono">--cat-0</code>, <code class="mono">--cat-1</code>, …), as in the second example. A sentence that sums the chart up is there for a screen reader.</p>
+        <div class="cat-demo" data-run="chart" data-inline></div>
+        <div class="cat-demo" data-run="chartCategories" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="feed">
+        <h2 class="h1">Live feed</h2>
+        <p class="muted"><code class="mono">liveFeed({ title, max })</code>: rows arrive at the top with <code class="mono">add()</code> without anything being rebuilt, each with a colour dot; the button pauses it (the rows wait and are counted) and resumes it. No toast for such events.</p>
+        <div class="cat-demo" data-run="feed" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="timeline">
+        <h2 class="h1">Timeline</h2>
+        <p class="muted"><code class="mono">timeline({ days })</code>: day headings, cards on a line, each with a round node that is green, amber or raspberry (and says it in words for a screen reader).</p>
+        <div class="cat-demo" data-run="timeline" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="daylist">
+        <h2 class="h1">Day list (endless)</h2>
+        <p class="muted"><code class="mono">dayList({ label, load, day, row, dayValue, selection, shape })</code> (0.4.5) is the endless list by day: a white card per day whose band (the date, and at the right a value such as the day's sum or the balance at its end) sticks flush under the top bar while the day is read, turns to glass and is pushed away by the next day. Scrolling down loads older days, scrolling up newer ones; the page keeps its place when rows come in above. <code class="mono">load({ dir, cursor, limit })</code> answers like a list of the server, <code class="mono">{ items, next }</code>. With <code class="mono">selection</code>, "Select" turns choosing on: the round tick takes the place of the avatar and a tap ticks a row. Expected rows (<code class="mono">quiet</code>) are in italics. The example has 30 days back and 10 ahead. Since 0.4.7 the default label of a day is <code class="mono">dayLabelOf(day)</code>, so an app can add keys of its own and keep "Heute", "Gestern" and the weekday (<code class="mono">dayLabel: (d) =&gt; d === 'none' ? t('app.noDate') : dayLabelOf(d)</code>), and <code class="mono">onChoose(on)</code> is called when choosing starts or ends, so an app's own button can turn "Auswählen" into "Fertig" (the example uses its own button above the list).</p>
+        <div class="cat-demo" data-run="dayList" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="toolbar">
+        <h2 class="h1">Toolbar</h2>
+        <p class="muted"><code class="mono">toolbar({ label, search, filters, menu, chips })</code> (0.4.8): the bar above a long list. A big search field, filter buttons and a ⋯ at the right; the active filters below as chips with ×. Frosted glass, as wide as the list, sticky under the shell's head (on a wide screen at the top of the window). On a phone a filter button shows only its symbol and its count. <code class="mono">setChips(list)</code> changes the chips, <code class="mono">setCount(i, n)</code> the number on a filter, <code class="mono">height()</code> is what a list under it adds to its own top (<code class="mono">dayList({ top })</code>).</p>
+        <div class="cat-demo" data-run="toolbar" data-inline></div>
+      </section>
+
+      <section class="cat-item" id="flowsteps">
+        <h2 class="h1">Steps of a flow</h2>
+        <p class="muted"><code class="mono">flowSteps({ label, items: [{ key, label }], value, onSelect })</code> (0.4.8): where a flow such as an import stands. Done steps carry a check (and, with <code class="mono">onSelect</code>, lead back), the current one is filled and is <code class="mono">aria-current="step"</code>, the rest wait with their number. <code class="mono">set(key)</code> moves on. On a phone the row scrolls sideways and keeps the current step in view.</p>
+        <div class="cat-demo" data-run="flowSteps" data-inline></div>
+      </section>
+
+      <section class="cat-item" id="filedrop">
+        <h2 class="h1">File drop field</h2>
+        <p class="muted"><code class="mono">fileDrop({ title, hint, accept, multiple, onFiles })</code> (0.4.8): drag files onto it or choose them with its button; the chosen files are listed with their size and a ×. A file that does not match <code class="mono">accept</code> is refused with a message. Nothing is read or sent: the app gets the <code class="mono">File</code> objects. The button and the × are reached with the keyboard.</p>
+        <div class="cat-demo" data-run="fileDrop" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="tablechoice">
+        <h2 class="h1">Table with a choice per column</h2>
+        <p class="muted"><code class="mono">table({ columns: [{ key, label, choice: { options, value, onchange } }] })</code> (0.4.8): a dropdown in the head of a column says what the column means (finance's CSV mapping). Such a table stays a real table at every width and scrolls sideways on a phone; <code class="mono">choices()</code> reads every head.</p>
+        <div class="cat-demo" data-run="tableChoice" data-inline></div>
+      </section>
+
+      <section class="cat-item" id="spark">
+        <h2 class="h1">Spark line</h2>
+        <p class="muted"><code class="mono">spark(values, { label, cat, tone, min })</code> (0.4.8, from caddy): a small line with a soft area under it, for a table cell or a card. It fills its box (<code class="mono">.spark</code> is 100 % wide and 32 px high; set your own size). The colour is the accent's ink, a category (<code class="mono">cat</code>) or a state (<code class="mono">tone</code>). With a <code class="mono">label</code> it is an image a screen reader names; without, decoration. <code class="mono">update(values)</code> changes only the line.</p>
+        <div class="cat-demo" data-run="spark" data-inline></div>
+      </section>
+
+      <section class="cat-item" id="meter">
+        <h2 class="h1">Meter</h2>
+        <p class="muted"><code class="mono">meter({ value, max, label, text, cat, tone, bare })</code> (0.4.8, caddy built it three times): a value of a total as a bar with its label and a text at the right (default: the percent). <code class="mono">bare</code> is only the bar, for a table cell. The width is set from the script (CSSOM), never as a style attribute (SEC-02); <code class="mono">role="meter"</code> with its numbers. <code class="mono">set(value, max, text)</code> changes it.</p>
+        <div class="cat-demo" data-run="meter" data-inline></div>
+      </section>
+
+      <section class="cat-item" id="formats">
+        <h2 class="h1">Dates and times</h2>
+        <p class="muted">From <code class="mono">i18n.js</code>, in the format of the person's language: <code class="mono">fmtDate(v)</code> (date and time), <code class="mono">fmtDay(v)</code> (the date), <code class="mono">fmtTime(v)</code> (the time of day, "18:37", 0.4.7), <code class="mono">fmtDayLabel(v)</code> ("Heute", "Gestern", "Morgen", else the date with its weekday, 0.4.7) and <code class="mono">fmtAgo(v)</code> ("vor 5 Minuten"). An invalid value gives an empty text.</p>
+        <div class="cat-demo" data-run="formats" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="foldcard">
+        <h2 class="h1">Folding card</h2>
+        <p class="muted"><code class="mono">foldCard({ title, sub, lead, actions, body })</code>: a card whose head opens its body (the body can be made on first opening). The head is a button with <code class="mono">aria-expanded</code>; actions sit beside it.</p>
+        <div class="notice accent" role="note"><span data-icon="info"></span><div class="notice-text"><b>New in 0.4.7:</b> the chevron stands <b>before</b> the name (until 0.4.6 it stood at the right end, after the text). It points right while the card is closed and down while it is open, like the fold button of a table row. Every app's folding cards change with this.</div></div>
+        <div class="cat-demo" data-run="foldCard" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="flash">
+        <h2 class="h1">Event in place</h2>
+        <p class="muted"><code class="mono">flash(element)</code>: the row or card lights up briefly in the soft accent. Use it for what happens on the page (a new request, a renewed certificate) instead of a toast; toasts stay for "saved" and the failure of an action. With reduced motion it is a still tint that goes away.</p>
+        <div class="cat-demo" data-run="flash" data-inline></div>
+      </section>
+
       <section class="cat-item" id="badges">
         <h2 class="h1">Badge and notice</h2>
-        <p class="muted">A badge marks a state in a word. A notice is a message that stays in the page; colour is never the only signal, there is always an icon or a word (A11Y-01).</p>
+        <p class="muted">A badge marks a state in a word. A notice is a message that stays in the page.</p>
         <div class="cat-demo">
           <div class="cluster">
             <span class="badge">Neutral</span>
@@ -309,9 +479,18 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
 
       <section class="cat-item" id="dialogs">
         <h2 class="h1">Dialog</h2>
-        <p class="muted">A window that does not block the page: it can be moved by its title, the page behind stays usable; on a phone it is a sheet from below (DIALOG-01). Escape closes it and the focus returns (DIALOG-01). Before something that cannot be undone, ask, and name the action on the button (DIALOG-01).</p>
+        <p class="muted">Big and centred on a wide screen (720 px; <code class="mono">size: 'l'</code> up to 940 px, <code class="mono">size: 's'</code> 480 px for a question), a sheet from below on a phone with its buttons fixed at the bottom. Solid, never see-through, a faint scrim behind. It does not block the page and can be moved by its title (DIALOG-01), yet only one is open at a time: opened from the page it replaces the open one, the same button pressed again only brings that one forward, and a question asked from inside a dialog stands above it; Escape closes it and the focus returns. <strong>It closes when the page changes</strong> (the router calls <code class="mono">closeDialogs()</code>). Buttons: cancel and the main action bottom right, delete and deactivate bottom left with <code class="mono">side: 'start'</code>; an action may carry an <code class="mono">icon</code> (0.4.5), and <code class="mono">enter: true</code> runs it on Enter in a field. On a phone the start-side buttons keep symbol and name and stand side by side in a row of their own above cancel and the main action (0.4.7; until then they showed only the symbol). A main action with alternatives is a split button: <code class="mono">{ label, kind: 'primary', run, more: [{ label, icon, run }] }</code>; the arrow shows every alternative as a button of the same shape, width and height, stacked directly above the main button, the first one nearest (0.4.7; until then a small menu with a check mark). Arrow keys move between them, Escape and a click outside close them (the second dialog). Outside a dialog <code class="mono">splitButton({ label, icon, kind, run, more })</code>; high on a page the alternatives open below. Two columns: a <code class="mono">.dialog-cols</code> with a <code class="mono">.dialog-col</code> in each column. Before something that cannot be undone, ask, and name the action on the button (DIALOG-01).</p>
         <div class="cat-demo" data-run="dialog"></div>
+        <div class="cat-demo" data-run="dialogColumns"></div>
+        <div class="cat-demo" data-run="split" data-inline></div>
         <div class="cat-demo" data-run="ask"></div>
+      </section>
+
+      <section class="cat-item" id="stepup">
+        <h2 class="h1">Confirm it is you</h2>
+        <p class="muted"><code class="mono">confirmIdentity({ purpose, text })</code> of <code class="mono">account.js</code> (0.4.7, AUTH-15) asks before a dangerous step (a bank key, the keys of a DNS provider). The server says how: the password, a code of the authenticator (a person of the hub with one here), or a new sign-in at the hub, which leaves the page and comes back to it. It resolves true once confirmed, at once while a confirmation of the last five minutes stands on this device. On the server an endpoint says <code class="mono">.RequireStepUp("bank.key")</code> (403 <code class="mono">stepup.needed</code> until confirmed); <code class="mono">withStepUp(() =&gt; api(...), { purpose })</code> asks and tries again by itself. Here the way is given; in an app the server answers (the button then really checks).</p>
+        <div class="cat-demo" data-run="stepUp"></div>
+        <div class="cat-demo" data-run="stepUpHub"></div>
       </section>
 
       <section class="cat-item" id="menus">
@@ -354,6 +533,14 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
         </div>
       </section>
 
+      <section class="cat-item" id="connections">
+        <h2 class="h1">Connections and the AI</h2>
+        <p class="muted">The AI through the centre (0.5.0, AI-01). <code class="mono">connectionsCard()</code> of <code class="mono">hub.js</code> is for the role admin: the address of the centre and the app key it made for this app (pasted by hand, stored encrypted, never shown again), "Check connection" (asks the centre for its models), the level (a model of the centre and an effort) and the calls a day for everybody. <code class="mono">aiCard()</code> of <code class="mono">account.js</code> is the person's own: on or off (off until switched on), their calls a day and how many are used today; without a centre it only says the AI is not available. On the server the app asks in one line: <code class="mono">await ai.AskAsync(ctx.Person(), "tasks.sort", system, text)</code> (<code class="mono">HubAi</code>), which gives the text or <code class="mono">ai_off</code>, <code class="mono">ai_limit</code>, <code class="mono">ai_used_up</code>, <code class="mono">ai_unavailable</code>, <code class="mono">ai_failed</code>. Here the state is given; in an app the cards ask the server.</p>
+        <div class="cat-demo" data-run="connections" data-inline></div>
+        <div class="cat-demo" data-run="aiCardOn" data-inline></div>
+        <div class="cat-demo" data-run="aiCardOff" data-inline></div>
+      </section>
+
       <section class="cat-item" id="states">
         <h2 class="h1">Empty and loading</h2>
         <p class="muted">An empty list says what belongs here and offers the first step (LIST-02). While something loads: a spinner for a moment, grey lines for a page.</p>
@@ -373,12 +560,38 @@ import { start } from '/base/auth.js';      // setup assistant and sign-in, then
         </div>
       </section>
 
+      <section class="cat-item wide" id="authcard">
+        <h2 class="h1">Sign-in card</h2>
+        <p class="muted"><code class="mono">authCard({ icon, title, line, target?, step?, body, foot })</code> (from <code class="mono">/base/gate.js</code>): the door of every app is one white card in the middle of the page (radius 28, soft shadow; on a phone it fills the width with a 16 px margin): the mark of the app, a title, one line, then what the page needs, and language and light or dark as quiet text buttons at the bottom. The sign-in, the first setup (with <code class="mono">step: { n: 1, of: 3 }</code>) and the invitation of the base are made with it. An app with pages of its own around a sign-in (a gate in front of other sites) uses the same call; <code class="mono">target: { host, note? }</code> adds the soft box "you go straight there afterwards". Fields on the card have their label for the screen reader only (<code class="mono">labelHidden</code>) and say what they want in the placeholder; the main button is the soft one, the hub button is <code class="mono">.btn.neutral</code>. <code class="mono">mountAuth(card)</code> puts the card on an empty page.</p>
+        <div class="cat-demo" data-run="authCard" data-inline></div>
+        <div class="cat-demo" data-run="authTarget" data-inline></div>
+      </section>
+
+      <section class="cat-item wide" id="statecard">
+        <h2 class="h1">State card</h2>
+        <p class="muted"><code class="mono">stateCard({ icon, tone, title, text, actions })</code>: the same card for one state, with a round mark, one sentence and one or two buttons. <code class="mono">tone</code> is <code class="mono">'run'</code> (the mark turns, "you are being sent on"), <code class="mono">'ok'</code> or <code class="mono">'danger'</code> ("not allowed", "link expired"). The first action is the main one, a second is quiet; an action has <code class="mono">href</code> or <code class="mono">run</code>.</p>
+        <div class="cat-demo" data-run="stateRun" data-inline></div>
+        <div class="cat-demo" data-run="stateDenied" data-inline></div>
+        <div class="cat-demo" data-run="stateExpired" data-inline></div>
+      </section>
+
+      <section class="cat-item" id="statuslines">
+        <h2 class="h1">Offline line and new version</h2>
+        <p class="muted"><code class="mono">pwa()</code> (from <code class="mono">/base/base.js</code>, called once at the start of an app) registers the service worker and keeps two quiet lines at the top of the window: <b>offline</b> when the device has no connection or a request did not get through (the shell still loads from the cache, the data says it is offline in words), and <b>new version, reload</b> when a new worker waits (nothing is replaced behind the person's back). They hang on the root element, so a change of the page does not remove them. The base serves the manifest, the icons (SVG and PNG, from the app's name, icon and colour in <code class="mono">BaseAppOptions</code>) and the worker; see the README.</p>
+        <div class="cat-demo on-surface">
+          <div class="stack">
+            <div class="status-line"><span data-icon="cloud"></span><span>Offline: no connection to the server. What is shown was loaded last.</span></div>
+            <div class="status-line"><span data-icon="refresh"></span><span>New version</span><button class="quiet" type="button">Reload</button></div>
+          </div>
+        </div>
+      </section>
+
       <section class="cat-item" id="shell">
         <h2 class="h1">Shell</h2>
-        <p class="muted">The frame of every app (SHELL-01): on a phone a head and a bar of up to five places at the bottom, thought of first (MOBILE-02); on a wide screen the menu on the left. The person menu (settings, light or dark, sign out) is the same everywhere (SHELL-01). <a href="/">Open the app</a> to see it live.</p>
+        <p class="muted">The frame of every app (SHELL-01): on a phone a head and a floating white pill at the bottom that holds all places and is swiped sideways (the current one is scrolled to the middle, the edges fade), thought of first (MOBILE-02); on a wide screen the menu on the left. A dot or a count on a place: <code class="mono">navBadge(path, value)</code>. The person menu (settings, light or dark, sign out) is the same everywhere (SHELL-01). <a href="/">Open the app</a> to see it live.</p>
         <div class="cat-demo" data-nocode>
           <div class="shell-sketch">
-            <div class="sketch sketch-phone"><div class="sk-head">head · title · person</div><div class="sk-main">page</div><div class="sk-tabs">places</div></div>
+            <div class="sketch sketch-phone"><div class="sk-head">head · title · person</div><div class="sk-main">page</div><div class="sk-tabs">menu pill: all places, swipe</div></div>
             <div class="sketch sketch-wide"><div class="sk-side">menu<br>person</div><div class="sk-col"><div class="sk-head">title · actions</div><div class="sk-main">page</div></div></div>
           </div>
         </div>
@@ -393,9 +606,15 @@ router({ '/': listPage, '/notes/:id': notePage, '/settings': settingsPage }, fra
 // a page returns { title, body, back, actions }</pre>
       </section>
 
+      <section class="cat-item" id="navbadge">
+        <h2 class="h1">Dot and count on a menu place</h2>
+        <p class="muted"><code class="mono">navBadge('/routes', true)</code> puts an accent dot on a place (something new there), <code class="mono">navBadge('/routes', 3)</code> or <code class="mono">navBadge('/routes', '!')</code> a raspberry count or mark (it needs a look); <code class="mono">false</code> or <code class="mono">0</code> takes it away. It reaches the side menu and the pill. Below, a pill with seven places as the shell makes it.</p>
+        <div class="cat-demo" data-run="navBadge" data-inline></div>
+      </section>
+
       <section class="cat-item" id="icons">
         <h2 class="h1">Icons</h2>
-        <p class="muted">One file, one style (KIT-01): <code class="mono">icon('name')</code> in JavaScript, <code class="mono">&lt;span data-icon="name"&gt;</code> in markup. An icon alone on a button needs an <code class="mono">aria-label</code> (A11Y-01).</p>
+        <p class="muted">One file, one style (KIT-01): <code class="mono">icon('name')</code> in JavaScript, <code class="mono">&lt;span data-icon="name"&gt;</code> in markup. Give an icon alone on a button an <code class="mono">aria-label</code>. Since 0.4.4 there are icons for the everyday categories of money (shopping, eating, transport, home, health, family, income and saving).</p>
         <div class="cat-demo on-surface" data-nocode><div class="icon-grid" id="cat-icons"></div></div>
       </section>
 

@@ -96,6 +96,25 @@ export function fmtDate(v, opts = { dateStyle: 'medium', timeStyle: 'short' }) {
   return isNaN(d) ? '' : d.toLocaleString(locale(), opts);
 }
 export const fmtDay = (v, opts = { dateStyle: 'medium' }) => { const d = v instanceof Date ? v : new Date(v); return isNaN(d) ? '' : d.toLocaleDateString(locale(), opts); };
+/** The time of day ("18:37") in the format of the language (0.4.7, from caddy); an invalid input gives an empty text. */
+export function fmtTime(v, opts = { hour: '2-digit', minute: '2-digit' }) {
+  const d = v instanceof Date ? v : new Date(v);
+  return isNaN(d) ? '' : d.toLocaleTimeString(locale(), opts);
+}
+/**
+ * The day of a time in words (0.4.7, from caddy): "Heute", "Gestern", "Morgen", else the date (by default with the weekday, "Donnerstag, 26. November 2026").
+ * For the heading of a day in a timeline, or with fmtTime: `${fmtDayLabel(at)}, ${fmtTime(at)}`. dayList() labels its keys with dayLabelOf() of parts.js.
+ */
+export function fmtDayLabel(v, opts = { dateStyle: 'full' }, now = new Date()) {
+  const d = v instanceof Date ? v : new Date(v);
+  if (isNaN(d)) return '';
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(now)) / 86400000);
+  if (diff === 0) return t('day.today');
+  if (diff === -1) return t('day.yesterday');
+  if (diff === 1) return t('day.tomorrow');
+  return fmtDay(d, opts);
+}
 /** "5 minutes ago", "yesterday": the distance from now in words; older than a week gives the date. */
 export function fmtAgo(v, now = Date.now()) {
   const d = v instanceof Date ? v : new Date(v);

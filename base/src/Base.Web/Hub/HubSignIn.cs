@@ -16,7 +16,7 @@ namespace Base.Web;
 /// Failures go back to the page as a fixed code (<c>?hub_error=</c>) and are explained in the log, never to the person.
 /// </summary>
 public sealed class HubSignIn(HubSettingsStore settings, HubDirectory directory, HubTokens tokens, HubFlowStore flows, HubAccounts accounts, SessionCookie cookie,
-    AppInfo app, HealthState health, RateLimit limit, ILogger<HubSignIn> log)
+    AppInfo app, HealthState health, RateLimit limit, TimeProvider clock, ILogger<HubSignIn> log)
 {
     public const string Scope = "openid profile";
     private const string Off = "hub.off";
@@ -29,7 +29,9 @@ public sealed class HubSignIn(HubSettingsStore settings, HubDirectory directory,
 
     // ---- begin: the page asks (POST), the answer is the address of the hub to go to ----
 
-    public async Task<Result<string>> BeginAsync(HttpContext ctx)
+    /// <param name="confirm">set when a signed-in person of the hub confirms it is them (AUTH-15): the hub is asked to sign them in again
+    /// (<c>prompt=login</c>, <c>max_age=0</c>), and afterwards the page goes to <paramref name="back"/></param>
+    public async Task<Result<string>> BeginAsync(HttpContext ctx, HubConfirm? confirm = null, string? back = null)
     {
         if (!limit.Allow("hub-begin", ctx.ClientIp(), 20, out var wait)) return Error.TooMany(wait);
         var cfg = await settings.GetAsync(ctx.RequestAborted);
@@ -41,7 +43,7 @@ public sealed class HubSignIn(HubSettingsStore settings, HubDirectory directory,
 
         var state = Ids.Token(32); var nonce = Ids.Token(32); var verifier = Ids.Token(32); var browser = Ids.Token(32);
         var redirect = RedirectUri(ctx);
-        await flows.CreateAsync(state, browser, nonce, verifier, redirect, ctx.RequestAborted);
+        await flows.CreateAsync(state, browser, nonce, verifier, redirect, ctx.RequestAborted, confirm, back);
         // Lax, not Strict: the hub sends the person back with a top-level GET from another site, and the cookie must come with it
         ctx.Response.Cookies.Append(FlowCookie(ctx.Request.IsHttps), browser, new CookieOptions
         {
@@ -53,6 +55,8 @@ public sealed class HubSignIn(HubSettingsStore settings, HubDirectory directory,
             ["response_type"] = "code", ["client_id"] = cfg.ClientId!, ["redirect_uri"] = redirect, ["scope"] = Scope, ["state"] = state, ["nonce"] = nonce,
             ["code_challenge"] = challenge, ["code_challenge_method"] = "S256",
         };
+        // to confirm, the hub must ask the person again, not pass a sign-in of hours ago through (OpenID Connect: prompt=login, and max_age so it says auth_time)
+        if (confirm is not null) { query["prompt"] = "login"; query["max_age"] = "0"; }
         return meta.Value.AuthorizationEndpoint + "?" + string.Join('&', query.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value)}"));
     }
 
@@ -76,35 +80,44 @@ public sealed class HubSignIn(HubSettingsStore settings, HubDirectory directory,
         ctx.Response.Cookies.Delete(FlowCookie(ctx.Request.IsHttps), new CookieOptions { Secure = ctx.Request.IsHttps, Path = "/", SameSite = SameSiteMode.Lax, HttpOnly = true });
         if (flow is null || string.IsNullOrEmpty(browser) || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(HubFlowStore.Hash(browser)), Encoding.ASCII.GetBytes(flow.BrowserHash)))
             return Fail("hub.state", "state unknown, used, expired, or the browser is not the one that began", ip);
-        if (error.Length > 0) return Fail("hub.denied", "the hub answered error=" + Clean(error), ip);
-        if (code.Length == 0) return Fail("hub.failed", "no code", ip);
+        if (error.Length > 0) return Fail("hub.denied", "the hub answered error=" + Clean(error), ip, flow.Back);
+        if (code.Length == 0) return Fail("hub.failed", "no code", ip, flow.Back);
 
         var meta = await directory.DiscoverAsync(cfg.Url!, ctx.RequestAborted);
         Reach(meta.Ok || meta.Error!.Code != "hub.unreachable");
-        if (!meta.Ok) return Fail(meta.Error!.Code, meta.Error.Message, ip);
+        if (!meta.Ok) return Fail(meta.Error!.Code, meta.Error.Message, ip, flow.Back);
         // RFC 9207: a hub that says who answered must be the hub we asked
-        if (iss.Length > 0 && iss.TrimEnd('/') != meta.Value.Issuer) return Fail("hub.failed", "the answer names another issuer", ip);
+        if (iss.Length > 0 && iss.TrimEnd('/') != meta.Value.Issuer) return Fail("hub.failed", "the answer names another issuer", ip, flow.Back);
 
         var exchanged = await directory.ExchangeAsync(meta.Value, cfg.ClientId!, cfg.Secret!, code, flow.RedirectUri, flow.Verifier, ctx.RequestAborted);
         Reach(exchanged.Ok || exchanged.Error!.Code != "hub.unreachable");
-        if (!exchanged.Ok) return Fail(exchanged.Error!.Code, exchanged.Error.Message, ip);
+        if (!exchanged.Ok) return Fail(exchanged.Error!.Code, exchanged.Error.Message, ip, flow.Back);
 
         var id = await tokens.ValidateIdTokenAsync(exchanged.Value, meta.Value, cfg.ClientId!, flow.Nonce, ctx.RequestAborted);
-        if (!id.Ok) return Fail("hub.failed", id.Error!.Message, ip);
+        if (!id.Ok) return Fail("hub.failed", id.Error!.Message, ip, flow.Back);
 
-        var signedIn = await accounts.SignInAsync(new HubIdentity(id.Value.Sub, id.Value.Sid, id.Value.Name, id.Value.Role, exchanged.Value), ip, ctx.Request.Headers.UserAgent, ctx.RequestAborted);
-        if (!signedIn.Ok) return Fail(signedIn.Error!.Code, signedIn.Error.Message, ip);
+        // a confirmation counts only when the hub really asked the person a moment ago (AUTH-15); an old sign-in it let through confirms nothing
+        if (flow.Confirm is not null && (id.Value.AuthTime is not { } at || at > clock.GetUtcNow() + TimeSpan.FromMinutes(1) || clock.GetUtcNow() - at > AccountService.StepUpWindow))
+            return Fail("hub.stale", "the hub did not sign the person in again (auth_time missing or old)", ip, flow.Back);
+
+        var signedIn = await accounts.SignInAsync(new HubIdentity(id.Value.Sub, id.Value.Sid, id.Value.Name, id.Value.Role, exchanged.Value, id.Value.AuthTime), ip, ctx.Request.Headers.UserAgent, ctx.RequestAborted, flow.Confirm);
+        if (!signedIn.Ok) return Fail(signedIn.Error!.Code, signedIn.Error.Message, ip, flow.Back);
         cookie.Write(ctx, signedIn.Value.Token);
-        return "/";
+        return flow.Confirm is null ? "/" : "/?stepup=ok" + (flow.Back ?? "");
     }
 
-    private static readonly HashSet<string> Shown = ["hub.off", "hub.state", "hub.denied", "hub.no_access", "hub.unreachable"];
+    /// <summary>Where a confirming flow may send the page back to: a hash of the app's own page (<c>#/accounts/3</c>), nothing that leaves it.</summary>
+    public static string? SafeBack(string? back) =>
+        back is { Length: > 1 and <= 200 } && back[0] == '#' && back.All(c => char.IsAsciiLetterOrDigit(c) || "#/-_.~=&%?:".Contains(c)) ? back : null;
 
-    private string Fail(string code, string why, string ip)
+    private static readonly HashSet<string> Shown = ["hub.off", "hub.state", "hub.denied", "hub.no_access", "hub.unreachable", "hub.other", "hub.stale"];
+
+    private string Fail(string code, string why, string ip, string? back = null)
     {
         if (!Shown.Contains(code)) code = "hub.failed";                 // the person sees one of a few fixed texts; the reason is in the log
         log.LogWarning("Central sign-in failed ({Code}) from {Ip}: {Why}", code, ip, why);
-        return "/?hub_error=" + code;
+        // a confirmation that failed leaves the person signed in as before: back to their page, which says why
+        return "/?hub_error=" + code + (back ?? "");
     }
 
     private static string Clean(string s) => new([.. s.Where(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-').Take(40)]);

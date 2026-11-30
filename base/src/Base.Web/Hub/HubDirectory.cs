@@ -47,7 +47,8 @@ public sealed class HubDirectory : IDisposable
         return true;
     }
 
-    private static async ValueTask<Stream> GuardedConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
+    /// <summary>Connects only to addresses that are allowed (never link-local, multicast or "any"): also used by the AI client (<see cref="HubAi"/>).</summary>
+    internal static async ValueTask<Stream> GuardedConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
     {
         var addresses = (await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct)).Where(Allowed).ToArray();
         if (addresses.Length == 0) throw new HttpRequestException("The address of the hub is not allowed.");

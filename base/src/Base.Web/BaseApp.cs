@@ -13,7 +13,7 @@ namespace Base.Web;
 /// The four calls that turn a plain ASP.NET Core program into an app of the family: <see cref="AddBase"/> (services), <see cref="StartBaseAsync"/>
 /// (database and first-setup code), <see cref="UseBase"/> (headers, the look, the guard), <see cref="MapBase"/> (health, sign-in, settings).
 /// The app adds only what is its own. Configuration from outside is small on purpose (OPS-02, OPS-03):
-///   BASE_DB                 connection to PostgreSQL (required)
+///   BASE_DB                 connection to PostgreSQL (default: the service db of the app's own stack, see DefaultConnection; 0.4.12)
 ///   BASE_DB_PASSWORD_FILE   file with the database password (the Compose file of every app uses it)
 ///   BASE_DATA               folder for the server's own key file (default: data)
 /// Everything else is a setting in the app. Only for tests and for working on the look: BASE_SECRET_KEY, BASE_SETUP_CODE (fixed values instead of
@@ -21,6 +21,10 @@ namespace Base.Web;
 /// </summary>
 public static class BaseApp
 {
+    /// <summary>The database when <c>BASE_DB</c> is not set: the service <c>db</c> of the app's own stack, with the defaults of the postgres image and the
+    /// password of the minimal Compose file (OPS-02). The database has no port outside the stack (OPS-01), so a fixed password here opens nothing.</summary>
+    public const string DefaultConnection = "Host=db;Username=postgres;Password=app;Database=postgres";
+
     public static AppInfo AddBase(this WebApplicationBuilder builder, BaseAppOptions options)
     {
         var cfg = builder.Configuration;
@@ -29,9 +33,10 @@ public static class BaseApp
         // not every request in the log (only warnings and errors of the framework); our own lines such as sign-ins stay visible
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
-        var connection = cfg["BASE_DB"] ?? throw new InvalidOperationException("BASE_DB is missing (the connection to PostgreSQL, see docker-compose.yml).");
+        var connection = cfg["BASE_DB"] is { Length: > 0 } given ? given : DefaultConnection;     // the minimal Compose file sets nothing (OPS-02)
         var info = AppInfo.From(options);
         Describe.Check(options);
+        Pwa.Check(options);
         ApiDoor.Validate(options.Doors, [.. ApiGuard.BasePublicPaths, .. options.PublicPaths, .. options.LargeBodyPaths]);
         services.AddSingleton(options);
         services.AddSingleton(info);
@@ -40,12 +45,15 @@ public static class BaseApp
         services.AddSingleton(TimeProvider.System);
         services.AddBaseAccounts(options.Name, SecretBox.ResolveKey(cfg["BASE_SECRET_KEY"], cfg["BASE_DATA"] ?? "data"), cfg["BASE_SETUP_CODE"], options.Roles);
         services.AddSingleton<HealthState>();
+        services.AddHostedService<IdleTrim>();   // memory back after work, once the app is quiet (0.4)
         services.AddSingleton<RateLimit>();
         services.AddBaseHub();
+        services.AddBaseAi();
         services.AddSingleton(new SettingRules([.. SettingRules.OfTheBase, .. options.Settings]));
         services.AddSingleton<SettingsStore>();
         services.AddSingleton<ProxyTrust>();
         services.AddSingleton<SessionCookie>();
+        services.AddSingleton<StepUp>();
         services.AddSingleton<UiFiles>();
         services.ConfigureHttpJsonOptions(o =>
         {
@@ -79,6 +87,7 @@ public static class BaseApp
         var proxies = app.Services.GetRequiredService<ProxyTrust>();
         (await app.Services.GetRequiredService<SettingsStore>().GetInstanceAsync()).TryGetValue(ProxyTrust.SettingKey, out var trusted);
         proxies.Apply(trusted);
+        await app.Services.GetRequiredService<HubSettingsStore>().RefreshAsync();
         if (proxies.Unset)
             log.LogInformation("Trusted proxies are not set: X-Forwarded-* is believed from every private network. Behind a reverse proxy, restrict it in the app (Settings, Installation).");
 
@@ -92,7 +101,9 @@ public static class BaseApp
         var proxies = app.Services.GetRequiredService<ProxyTrust>();
         app.UseWhen(ctx => proxies.IsTrusted(ctx.Connection.RemoteIpAddress), branch => branch.UseForwardedHeaders());
         app.UseMiddleware<ErrorBoundary>();
-        app.Use((ctx, next) => { SecurityHeaders.Apply(ctx); return next(ctx); });
+        var embeddable = app.Services.GetRequiredService<BaseAppOptions>().Embeddable;
+        var hub = app.Services.GetRequiredService<HubSettingsStore>();
+        app.Use((ctx, next) => { SecurityHeaders.Apply(ctx, embeddable ? hub.ActiveOrigin : null); return next(ctx); });
 
         // While working on the look itself: BASE_UI_DIR points at the folder ui/ and files are read from disk, without a rebuild
         if (app.Configuration["BASE_UI_DIR"] is { Length: > 0 } uiDir && Directory.Exists(uiDir))
@@ -124,17 +135,22 @@ public static class BaseApp
             }
             catch (Exception) { /* database not reachable: ok = false */ }
             var status = !dbOk ? "down" : state.Degraded ? "degraded" : "ok";
-            return Results.Json(new Health(dbOk, dbOk, info.Id, info.Version, info.BaseVersion, status, AppInfo.ContractVersion, clock.GetUtcNow()), statusCode: dbOk ? 200 : 503);
+            return Results.Json(new Health(dbOk, dbOk, info.Id, info.Version, info.BaseVersion, status, AppInfo.ContractVersion,
+                clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture)), statusCode: dbOk ? 200 : 503);
         });
         app.MapAbout(info, options);
+        app.MapPwa(info, options, app.Services.GetRequiredService<UiFiles>());
         app.MapBasePeople();
         app.MapBaseHub();
+        app.MapBaseAi();
         app.MapBaseAuth();
+        app.MapBaseStepUp();
         app.MapBaseSettings();
     }
 
     /// <summary>
-    /// The health check of the container: <c>dotnet App.dll health</c> asks the running server (the runtime image has no curl).
+    /// The health check of the container as it was until 0.4.6: <c>dotnet App.dll health</c> asks the running server (the runtime image has no curl).
+    /// Since 0.4.7 the Dockerfile asks with bash instead (starting a runtime every 30 seconds cost more than the app idle); this stays for apps that have not changed theirs.
     /// Returns null when the arguments are not this command, else the exit code.
     /// </summary>
     public static async Task<int?> RunCommandAsync(string[] args)
