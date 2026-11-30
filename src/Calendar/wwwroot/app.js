@@ -1,6 +1,6 @@
 /* Calendar: the plan of the day. The frame, the routes and the shared state (the person's zone and day window); the pages are in day.js, week.js and settings.js. */
 import { addMessages, t } from '/base/i18n.js';
-import { h, icon, api, shell, router } from '/base/base.js';
+import { h, icon, api, pwa, shell, router } from '/base/base.js';
 import { start } from '/base/auth.js';
 import de from '/i18n/de.js';
 import en from '/i18n/en.js';
@@ -14,7 +14,7 @@ import { changesPage, runPage } from '/changes.js';
 
 addMessages('de', de);
 addMessages('en', en);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it */ });
+pwa();
 
 start({ icon: 'clock', onSignedIn: run });
 
