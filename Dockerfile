@@ -21,9 +21,16 @@ RUN dotnet publish ${APP_DIR}/Calendar.csproj -c Release -o /app -p:SourceRevisi
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
-# BASE_DATA: the folder for the server's own key file; a volume in the Compose file, so it survives an update (AUTH-04)
+# BASE_DATA: the folder for the server's own key file; the volume data in the Compose file, so it survives an update (AUTH-04)
 ENV ASPNETCORE_HTTP_PORTS=8080 BASE_DATA=/data
+# Little memory (base start app, 0.4): the workstation collector without a background thread, conserve memory, a hard heap ceiling of 192 MB, a small first
+# generation, no dynamic profile-guided optimisation.
+ENV DOTNET_gcServer=0 DOTNET_gcConcurrent=0 DOTNET_GCConserveMemory=7 DOTNET_GCHeapHardLimit=0xC000000 DOTNET_GCgen0size=0x400000 DOTNET_TieredPGO=0
+# What the Compose file does not say lives here (OPS-02): the user, the owner of the data folder, the health check, the start command.
 RUN mkdir /data && chown $APP_UID /data
 USER $APP_UID
 EXPOSE 8080
+# healthy means the server answers /api/health with 200, which needs the database too (OPS-04). The runtime image has no curl or wget, so bash asks over
+# its /dev/tcp: a few milliseconds of CPU, where "dotnet Calendar.dll health" started a whole runtime every 30 seconds.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && read -r -t 5 _ status _ <&3 && [ \"$status\" = 200 ]"]
 ENTRYPOINT ["dotnet", "Calendar.dll"]

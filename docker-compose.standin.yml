@@ -10,7 +10,7 @@ services:
     ports: !override
       - "127.0.0.1:18028:8080"
 
-  # A stand-in for the hub's AI gateway (made-up answers, no model, no network). In the app, Settings, Hub: address http://hub.localhost:8080, any key of 8
+  # A stand-in for the hub's AI gateway (made-up answers, no model, no network). In the app, Settings, Connections: address http://hub.localhost:8080, any key of 8
   # characters. It answers POST /api/ai/v1/chat: a sentence with "?" gets a question back, one starting "move"/"verschieb" moves the first entry (e1) to
   # tomorrow 17:00, anything else becomes an entry tomorrow 15:00 for an hour. Only for looking at the pages.
   hub:
