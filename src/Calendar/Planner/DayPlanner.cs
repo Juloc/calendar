@@ -99,7 +99,10 @@ public static class DayPlanner
                 {
                     // a week that the horizon cuts off is not demanded in full: it is planned when the horizon reaches its end (the current week is always planned)
                     if (monday.AddDays(6) > last && monday > Monday(today)) continue;
-                    var need = r.Times - WeekCount(r, monday, blocks, input, previous, zone);
+                    // a week the routine has not begun (or has ended) is not its week; in the week of its start or end date only the days it runs count toward its quota (so nothing "did not fit" for days it never had)
+                    var runs = Enumerable.Range(0, 7).Count(i => Allowed(r, monday.AddDays(i)));
+                    if (runs == 0) continue;
+                    var need = Math.Min(r.Times, runs) - WeekCount(r, monday, blocks, input, previous, zone);
                     if (need <= 0) continue;
                     var candidates = Enumerable.Range(0, 7).Select(i => monday.AddDays(i)).Where(d => days.ContainsKey(d) && Allowed(r, d)
                         && Count(r.Id, d) == 0 && !blocks.Any(b => b.RoutineId == r.Id && LocalDate(b.Start, zone) == d)).ToList();

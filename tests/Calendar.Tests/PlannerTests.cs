@@ -206,6 +206,34 @@ public class PlannerTests
         Assert.Equal(3, seven.Blocks.Count);                                                       // the current week is planned even when the horizon is shorter than the week
     }
 
+    [Fact]
+    public void A_weekly_routine_is_not_planned_into_a_week_before_its_start_date_nor_reported_as_not_fitting()
+    {
+        // 21 days from Monday; the routine starts on the Monday of the third week: the first two weeks are not its weeks
+        var o = DayPlanner.Plan(Input([Routine(per: "week", times: 3, starts: Mon.AddDays(14))], days: 21));
+        Assert.Equal(3, o.Blocks.Count);
+        Assert.All(o.Blocks, b => Assert.True(DayOf(b) >= Mon.AddDays(14)));
+        Assert.Empty(o.Unplaced);                                                                  // the current week is not "did not fit" for a routine that has not begun
+        var far = DayPlanner.Plan(Input([Routine(per: "week", times: 3, starts: Mon.AddDays(60))], days: 14));
+        Assert.Empty(far.Blocks);
+        Assert.Empty(far.Unplaced);
+        var ended = DayPlanner.Plan(Input([Routine(per: "week", times: 3, ends: Mon.AddDays(-1))], days: 14));          // the same at the other end
+        Assert.Empty(ended.Blocks);
+        Assert.Empty(ended.Unplaced);
+    }
+
+    [Fact]
+    public void In_the_week_that_holds_the_start_date_only_the_days_from_it_count()
+    {
+        var wed = DayPlanner.Plan(Input([Routine(per: "week", times: 3, starts: Mon.AddDays(2))], days: 7));
+        Assert.Equal([Mon.AddDays(2), Mon.AddDays(4), Mon.AddDays(6)], wed.Blocks.Select(DayOf).OrderBy(d => d));     // spread over Wednesday to Sunday, none before the start
+        Assert.All(wed.Blocks, b => Assert.True(DayOf(b) >= Mon.AddDays(2)));
+        Assert.Empty(wed.Unplaced);
+        var sat = DayPlanner.Plan(Input([Routine(per: "week", times: 3, starts: Mon.AddDays(5))], days: 7));           // only two days left in that week: two blocks, nothing "did not fit"
+        Assert.Equal([Mon.AddDays(5), Mon.AddDays(6)], sat.Blocks.Select(DayOf).OrderBy(d => d));
+        Assert.Empty(sat.Unplaced);
+    }
+
     // ---------- breaks ----------
 
     [Fact]
