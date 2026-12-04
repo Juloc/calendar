@@ -45,46 +45,14 @@ public class IntegrationTests
 
     // ---------- who sees what ----------
 
+    // The entry halves of "who sees what" (own rows only, what the family shares) are in EntryTests, asked of the services. What stays here is the calendar of Google (it moves with work package 7).
     [Fact]
-    public async Task A_person_sees_and_changes_only_their_own_rows()
+    public async Task A_person_changes_only_their_own_calendars()
     {
         await using var w = await StartAsync();
-        var made = await w.Anna.Post("/api/entries", Entry("Annas dentist (example)", Tomorrow(10)));
-        Assert.Equal(HttpStatusCode.OK, made.Status);
-        var id = made.Body.GetProperty("id").GetString()!;
         var annasCalendar = await OwnCalendarIdAsync(w.Anna);
-
-        var list = await w.Ben.Get("/api/entries?" + Range + "&scope=family");
-        Assert.DoesNotContain("Annas dentist", list.Body.GetRawText());                                  // not in his list, not as family while unshared
-        Assert.Equal(HttpStatusCode.NotFound, (await w.Ben.Put("/api/entries/" + id, Entry("Hijack", Tomorrow(11)))).Status);
-        Assert.Equal(HttpStatusCode.NotFound, (await w.Ben.Delete("/api/entries/" + id)).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await w.Ben.Put("/api/calendars/" + annasCalendar, new { chosen = false, aiVisibility = "all", sharedWithFamily = true })).Status);
         Assert.DoesNotContain(annasCalendar, (await w.Ben.Get("/api/calendars")).Body.GetRawText());
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Delete("/api/entries/" + id)).Status);        // and she can
-    }
-
-    [Fact]
-    public async Task What_a_person_shares_reaches_the_other_as_busy_without_a_title_unless_everything_is_opened()
-    {
-        await using var w = await StartAsync();
-        await w.Anna.Post("/api/entries", Entry("Private appointment (example)", Tomorrow(10)));
-        var own = await OwnCalendarIdAsync(w.Anna);
-
-        await w.Anna.Put("/api/calendars/" + own, new { sharedWithFamily = true, familyVisibility = "busy" });
-        var busy = await w.Ben.Get("/api/entries?" + Range + "&scope=family");
-        var family = busy.Body.GetProperty("family").EnumerateArray().ToList();
-        Assert.Single(family);
-        Assert.DoesNotContain("Private appointment", busy.Body.GetRawText());                            // the title never left the database
-        Assert.False(family[0].TryGetProperty("title", out _));                                           // no title in the answer at all
-
-        await w.Anna.Put("/api/calendars/" + own, new { familyVisibility = "all" });
-        Assert.Contains("Private appointment", (await w.Ben.Get("/api/entries?" + Range + "&scope=family")).Body.GetRawText());
-
-        await w.Anna.Put("/api/calendars/" + own, new { familyVisibility = "none" });
-        Assert.Empty((await w.Ben.Get("/api/entries?" + Range + "&scope=family")).Body.GetProperty("family").EnumerateArray());
-        await w.Anna.Put("/api/calendars/" + own, new { familyVisibility = "all", sharedWithFamily = false });
-        Assert.Empty((await w.Ben.Get("/api/entries?" + Range + "&scope=family")).Body.GetProperty("family").EnumerateArray());
-        Assert.Empty((await w.Ben.Get("/api/entries?" + Range)).Body.GetProperty("family").EnumerateArray());   // without scope=family nothing of hers is asked for
     }
 
     [Fact]

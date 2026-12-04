@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Base.Accounts;
+using Base.Core;
 using Base.Data;
+using Base.Service;
 using Calendar.Google;
 using Calendar.Sync;
 using Microsoft.AspNetCore.Builder;
@@ -67,6 +69,9 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
     public const string SetupCode = "TEST-CODE-0000", Password = "correct horse battery";
     public static readonly string Key = Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray());
     public const string Origin = "http://localhost";
+
+    /// <summary>The service of that class, as the app has registered it.</summary>
+    public T Svc<T>() where T : class, IService => Services.GetServices<IService>().OfType<T>().Single();
 
     public GoogleStandIn Google => Services.GetRequiredService<GoogleStandIn>();
     public FakeGateway Gateway { get; } = new();
@@ -146,6 +151,16 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         return (res.StatusCode, string.IsNullOrEmpty(text) ? default : JsonDocument.Parse(text).RootElement.Clone());
     }
 
+    /// <summary>Calls a service as this person, the way a page does: through the request scope, which checks the permission, the input and the owner's session before the service runs.</summary>
+    public async Task<Result<TOut>> Run<TIn, TOut>(Service<TIn, TOut> service, TIn input)
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var rs = scope.ServiceProvider.GetRequiredService<RequestScope>();
+        rs.Enter();
+        await rs.ResolveCallerAsync(Cookie[(Cookie.IndexOf('=') + 1)..], default);
+        return await rs.Run(service, input, default);
+    }
+
     public Task<(HttpStatusCode Status, JsonElement Body)> Get(string url) => SendAsync(HttpMethod.Get, url);
     public Task<(HttpStatusCode Status, JsonElement Body)> Post(string url, object? body = null) => SendAsync(HttpMethod.Post, url, body ?? new { });
     public Task<(HttpStatusCode Status, JsonElement Body)> Put(string url, object body) => SendAsync(HttpMethod.Put, url, body);
@@ -215,6 +230,14 @@ internal static class TestPeople
         var cookie = finish.Headers.GetValues("Set-Cookie").First().Split(';')[0];
         var id = await app.Db.ScalarAsync<Guid>("select id from users where lower(name) = $1", CancellationToken.None, name);
         return new Person(app, name, id, cookie);
+    }
+
+    /// <summary>A person with a session and a role, made through the stores of the base (no password matches: nobody can sign in with it).</summary>
+    public static async Task<Person> PersonAsync(TestApp app, string name, string role)
+    {
+        var user = await app.Services.GetRequiredService<UserStore>().CreateAsync(name, "!no-password-matches-this", "made-up-secret", confirmed: true, [], [role], replacePending: false);
+        var token = await app.Services.GetRequiredService<SessionStore>().CreateAsync(user.Id, "192.0.2.7", "test agent");
+        return new Person(app, name, user.Id, Cookies.SessionName(new AppId("calendar"), false) + "=" + token);
     }
 
     public static async Task<Person> MemberAsync(TestApp app, string cookieName, string name)
