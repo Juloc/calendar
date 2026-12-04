@@ -133,3 +133,10 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 - No task tools, not even reading, because tasks belong to todo and the AI should use todo's tools for them (17:00 round).
 - `undo_run` is a write tool but not `Dangerous`, because a run only moves blocks the planner made and can be planned again (17:00 round).
 - The words sheet shows the sentence and the AI's suggestion side by side, so the owner sees what was read before it is saved (17:00 round).
+
+## Full speed to 1.0 (the owner's new way of working, 2026-12-04 evening, via the JulOS chief)
+
+- The 13 mock pages in the UI Designer are the design; pages are built from them without another mock round, and the owner changes what he sees live. Reason: his rule, no small rounds.
+- Build order: every page first, then the tool check, Google last. Reason: Google waits for base 1.5, so it must not block the rest.
+- Gaps of the kit (the date field follows the browser's language, short blocks in DayRail, no all-day row in WeekGrid and no titles under 600 px) are built here as marked stopgaps naming the base (C-14) and swapped when the base has them. Reason: the base chief knows them; nothing waits.
+- The morning overview stands at the top of the day page; a notice through the hub comes only once the base offers one (base 1.4.0 has none). Reason: SCOPE milestone 6 says "once the hub offers that".
