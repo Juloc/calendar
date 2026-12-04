@@ -480,3 +480,15 @@ entry.when = {date}, {from} to {to}
 entry.details = Entry
 week.grid = Week schedule
 notice.more = and {n} more changes from Google
+# The Plan, Run and Changes pages
+err.routine.days = Choose at least one day.
+routine.paused_title = {title} (paused)
+change.last = {by}: {c} new, {m} moved.
+run.box = This run
+run.by = Started by
+run.when = When
+run.result = Result
+run.blocks = Blocks
+run.back = Changes
+day.to_plan = To the plan
+change.runs = Runs

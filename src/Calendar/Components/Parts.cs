@@ -59,6 +59,30 @@ public sealed class ItemList(IReadOnlyList<string> items, int more) : IComponent
     }
 }
 
+/// <summary>How long ago a moment was ("4 hours ago"), in the person's language, as old as the page.</summary>
+public sealed class Ago(DateTimeOffset at) : IComponent
+{
+    public void Write(ref Html h) => h.Ago(at);
+}
+
+/// <summary>The title of a row of a list as a link to the page of the thing (the row cannot be one link as a whole when it holds a button of its own, such as "Pause"). The words are encoded by the writer.</summary>
+public sealed class TitleLink(string href, string text) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.A); h.Set(Attr.Href, href); h.Text(text); h.Close(Tag.A);
+    }
+}
+
+/// <summary>A line of small words under the title of a row (<c>rm</c>), for a row that has more than the one second line of <see cref="ListRow"/> (how it went lately, a hint).</summary>
+public sealed class RowNote(IComponent words) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.Span); h.Class("rm"u8); words.Write(ref h); h.Close(Tag.Span);
+    }
+}
+
 /// <summary>The sentence for one hint about the plan (what the 0.x page wrote in <c>hintText</c>): a busy time without a title has no name.</summary>
 public sealed class HintLine(HintDto w) : IComponent
 {

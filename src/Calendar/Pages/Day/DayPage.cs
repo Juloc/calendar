@@ -26,7 +26,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day;
-    private bool _family, _canAdd, _canPlan;
+    private bool _family, _canAdd, _canPlan, _canPlanRead;
     private string _here = "/";
     private IReadOnlyList<EntryDto> _entries = [];
     private OverviewView? _overview;
@@ -39,6 +39,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
+        _canPlanRead = c.Allows("plans.read");
         _here = c.Here;
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
@@ -81,7 +82,11 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         var allDay = Rail.AllDay(_entries, _day, _zone);
         page.Add(Hero(timed));
         if (Overview() is { } overview) page.Add(overview);
-        foreach (var hint in _hints.Take(MaxHints)) page.Add(new Notice("warn", new HintLine(hint)));
+        foreach (var hint in _hints.Take(MaxHints))
+            // what did not fit leads to the Plan page, where it is listed and the routine can be changed (the mock's "Zum Plan")
+            page.Add(hint.Kind == "unplaced" && _canPlanRead
+                ? new Notice("warn", new HintLine(hint), new El(Tag.Div, new LinkButton("/plan", "day.to_plan", ButtonKind.Outline)).Class("cluster"))
+                : new Notice("warn", new HintLine(hint)));
         if (_hints.Count > MaxHints) page.Add(new Muted(new Say("hint.more", ("n", (_hints.Count - MaxHints).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
             page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),

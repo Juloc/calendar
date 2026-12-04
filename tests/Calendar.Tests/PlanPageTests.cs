@@ -1,0 +1,57 @@
+using System.Net;
+using Base.Core;
+using Base.Data;
+using Calendar.Services;
+
+namespace Calendar.Tests;
+
+/// <summary>
+/// The guard of the Plan, Changes and Run pages and of the pages of a routine: a person sees only their own routines and runs there, and another person's routine or run is not found (404, never "forbidden": the page does not say that it
+/// exists). The pages are asked as a browser would ask: with the session cookie, and what comes back is the page's HTML.
+/// </summary>
+public class PlanPageTests
+{
+    private static async Task<(HttpStatusCode Status, string Html)> GetAsync(Person p, string url)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Add("Cookie", p.Cookie);
+        var res = await p.Http.SendAsync(req);
+        return (res.StatusCode, await res.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_person_sees_only_their_own_routines_and_runs_and_cannot_open_another_persons()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var annas = await w.AddRoutine(w.Anna, PlanWorld.Walk("Annas walk (example)"));
+        var bens = await w.AddRoutine(w.Ben, PlanWorld.Walk("Bens swim (example)"));
+        await w.Run(w.Anna);                                                                         // a run of Anna's, with changes behind it
+        var run = PlanWorld.Ok(await w.Anna.Run(w.Svc<ReadPlanRuns>(), new None())).Single();
+
+        // the Plan page lists her routine and not his; his page the other way round
+        var (status, html) = await GetAsync(w.Anna, "/plan");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("Annas walk (example)", html);
+        Assert.DoesNotContain("Bens swim", html);
+        (status, html) = await GetAsync(w.Ben, "/plan");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("Bens swim (example)", html);
+        Assert.DoesNotContain("Annas walk", html);
+
+        // the Changes page: her run is listed for her, and he has none
+        Assert.Contains("/plan/runs/" + run.Id, (await GetAsync(w.Anna, "/changes")).Html);
+        Assert.DoesNotContain("/plan/runs/" + run.Id, (await GetAsync(w.Ben, "/changes")).Html);
+
+        // the pages of her routine and of her run: found for her, not found for him (a post to change or delete would be as little found)
+        foreach (var url in new[] { "/routines/" + annas.Id, "/routines/" + annas.Id + "/delete", "/plan/runs/" + run.Id })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(w.Anna, url)).Status);
+            Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(w.Ben, url)).Status);
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(w.Anna, "/routines/" + bens.Id)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(w.Ben, "/routines/new")).Status);
+
+        // what the pages did not touch
+        Assert.Equal("Annas walk (example)", await w.Db.Data.ScalarAsync<string>("select title from routine where id = $1", PlanWorld.Ct, annas.Id));
+    }
+}

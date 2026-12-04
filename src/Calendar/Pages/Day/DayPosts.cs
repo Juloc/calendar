@@ -38,7 +38,8 @@ public sealed class UndoRunPage(UndoRun undo) : Page
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var result = await c.Run(undo, c.RouteGuid("id") ?? Guid.Empty);
-        return result.Ok ? PageResult.Redirect("/", "day.hint.undone", [("n", result.Value.Undone)]) : PageResult.From(result.Error!);
+        var next = RequestChecks.LocalOrNull(form.Get("next")) ?? RequestChecks.LocalOrNull(c.Query("next")) ?? "/";      // the Changes page and the page of a run say where the person was
+        return result.Ok ? PageResult.Redirect(next, "day.hint.undone", [("n", result.Value.Undone)]) : PageResult.From(result.Error!);
     }
 }
 
