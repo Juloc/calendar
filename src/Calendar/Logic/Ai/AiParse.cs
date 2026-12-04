@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json;
 using Base.Core;
 using Base.Web;
-using Base.Web.Auth;
 using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
@@ -10,11 +9,8 @@ using Calendar.Tasks;
 
 namespace Calendar.Ai;
 
-public sealed record ParseRequest(string? Text, string? Day, string? Lang);
-
 /// <summary>
-/// What the person is shown before anything is made (MILESTONE-5.md 2A). <c>Request</c> is exactly the body of the normal endpoint of that thing (POST /api/entries,
-/// PUT /api/entries/{id}, POST /api/tasks, POST /api/routines): the page sends it on confirm, so every normal rule applies and nothing new can write.
+/// What the person is shown before anything is made (MILESTONE-5.md 2A). <c>Request</c> is exactly the input of the normal service of that thing (AddEntry, MoveEntry, AddTask, AddRoutine): the page sends it on confirm, so every normal rule applies and nothing new can write.
 /// </summary>
 public sealed record ParsePreview(string Kind, string Reason, string? Question, Guid? Id, object? Request, DateTimeOffset? OldStart, DateTimeOffset? OldEnd, string? AreaName);
 
@@ -77,8 +73,8 @@ public static class AiParse
                 if (Str(o, "title", 200) is not { Length: > 0 } title || !Whole(o, "minutes", out var minutes) || !Instant(o, "start", env, out var start)) return Bad(o, "title", "start", "minutes");
                 if (minutes is < 5 or > 1440) return AiRefused.Error();
                 var end = start.AddMinutes(minutes);
-                var req = new EntryRequest(title, start.ToString("o"), end.ToString("o"), false, true, "event");
-                return EntryApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();
+                var req = new EntryInput(title, start.ToString("o"), end.ToString("o"), false, true, "event");
+                return EntryRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();
             }
             case "move_entry":
             {
@@ -88,8 +84,8 @@ public static class AiParse
                 var minutes = (int)Math.Round((row.EndsAt - row.StartsAt).TotalMinutes);
                 if (o.TryGetProperty("minutes", out var mv) && mv.ValueKind != JsonValueKind.Null) { if (!Whole(o, "minutes", out minutes)) return AiCodes.FailedError(); }
                 if (minutes is < 5 or > 1440) return AiRefused.Error();
-                var req = new EntryRequest(row.Title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), false, row.Busy, row.Origin == "hand" ? row.Kind : "event");     // a planner block keeps its own kind on the server
-                return EntryApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, id, req, row.StartsAt, row.EndsAt, null) : AiRefused.Error();
+                var req = new EntryInput(row.Title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), false, row.Busy, row.Origin == "hand" ? row.Kind : "event");     // a planner block keeps its own kind on the server
+                return EntryRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, id, req, row.StartsAt, row.EndsAt, null) : AiRefused.Error();
             }
             case "add_task":
             {
@@ -121,7 +117,7 @@ public static class AiParse
                     }
                 }
                 var req = new RoutineRequest(title, "routine", minutes, pp.GetString(), times, mask, wf.GetString(), wt.GetString(), true, null, null, 2, true, null, null);
-                return PlanApi.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();     // the same bounds as the routine editor
+                return RoutineRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();     // the same bounds as the routine editor
             }
         }
         return AiCodes.FailedError();
@@ -167,34 +163,5 @@ public static class AiParse
     {
         var today = DayPlanner.LocalDate(env.Now, env.Zone);
         return start >= env.Now && start < DayPlanner.ToInstant(today.AddDays(env.HorizonDays), TimeOnly.MinValue, env.Zone);
-    }
-}
-
-internal static class AiParseApi
-{
-    public static void MapAiParse(this IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/ai/parse", async (ParseRequest body, HttpContext ctx, HubAi ai, AiContext context, PlanSettingsStore plan, EntryStore entries, TaskStore tasks, TimeProvider clock, CancellationToken ct) =>
-        {
-            var me = ctx.Person().UserId;
-            var v = new Validator();
-            var text = v.Text("text", body.Text, AiParse.MaxText);
-            var lang = body.Lang is null ? "en" : v.OneOf("lang", body.Lang, ["de", "en"]);
-            DateOnly day = default;
-            if (!DateOnly.TryParseExact(body.Day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || day.Year is < 2000 or > 2100) v.Fail("day", body.Day is null ? Validator.Required : Validator.NotValid);
-            if (v.Error is { } invalid) return invalid.ToHttp();
-            if (!await ai.AvailableAsync(me, ct)) return AiCodes.OffError().ToHttp();                       // switch off or no hub key: nothing is asked, nothing counted
-
-            var s = await plan.GetAsync(me, ct);
-            var zone = Google.GoogleWriter.Zone(s.Zone);
-            var from = DayPlanner.ToInstant(day, TimeOnly.MinValue, zone);
-            var data = await context.BuildAsync(me, new AiRange(from, DayPlanner.ToInstant(day.AddDays(1), TimeOnly.MinValue, zone)), AiPurpose.Parse, ct);
-            var answer = await ai.AskAsync(ctx.Person(), "calendar.parse", AiParse.System(lang), AiParse.Prompt(text, data.Text), ct, maxTokens: 600);   // counts first; the fixed codes of a failure pass on
-            if (!answer.Ok) return answer.Error!.ToHttp();
-
-            var env = new ParseEnv(data.Labels, zone, clock.GetUtcNow(), s.HorizonDays, await tasks.AreasAsync(me, ct));
-            var preview = await AiParse.ReadAsync(answer.Value, env, async id => await entries.FindAsync(me, id, ct), ct);       // FindAsync names the person: somebody else's id finds nothing
-            return preview.Ok ? Results.Ok(preview.Value) : preview.Error!.ToHttp();                            // nothing is written here, whatever the answer was
-        });
     }
 }

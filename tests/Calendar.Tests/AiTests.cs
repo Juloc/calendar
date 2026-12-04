@@ -1,14 +1,18 @@
 using System.Net;
 using System.Text.Json;
 using Base.Data;
+using Base.Service;
 using Base.Web;
 using Base.Web.Settings;
 using Calendar.Ai;
+using Calendar.Plans;
+using Calendar.Services;
+using Calendar.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
 
-/// <summary>Milestone 5b: what the AI is given (and never), the limit per person and in total, the hub's errors as our codes, and the strict reading of an answer.</summary>
+/// <summary>Work package 5 (docs/migration-1.0.md), the tests of milestone 5b: what the AI is given (and never), the limit per person and in total, the hub's errors as our codes, and the strict reading of an answer.</summary>
 public class AiTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
@@ -27,14 +31,10 @@ public class AiTests
     {
         var db = await TestDb.CreateAsync();
         var app = new TestApp(db);
-        var anna = await TestPeople.AdminAsync(app, "anna");
-        var ben = await TestPeople.MemberAsync(app, anna.Cookie.Split('=')[0], "ben");
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        var ben = await TestPeople.PersonAsync(app, "ben", "member");
         var w = new World(db, app, anna, ben);
-        if (hub)
-        {
-            Assert.Equal(HttpStatusCode.NoContent, (await anna.Put("/api/hub-connection", new { url = app.Gateway.Url, key = FakeGateway.AppKey })).Status);
-            foreach (var p in new[] { anna, ben }) Assert.Equal(HttpStatusCode.NoContent, (await p.Put("/api/settings/ai.enabled", new { value = true })).Status);
-        }
+        if (hub) await TestApp.ConnectHubAsync(app, anna, anna, ben);                                           // what the base's pages do: the address and key of the hub, the switch of each person
         return w;
     }
 
@@ -234,16 +234,11 @@ public class AiTests
         Assert.Equal(20, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));
         Assert.True((await w.Ai.AskAsync(w.Ben.Id, "day", "s", "his own count", Ct)).Ok);                       // the limit is per person
 
-        // the person's own limit is a setting (1 to 100) and the sorter uses the same counter
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Ben.Put("/api/settings/ai.daily_calls", new { value = 0 })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Ben.Put("/api/settings/ai.daily_calls", new { value = 101 })).Status);
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Ben.Put("/api/settings/ai.daily_calls", new { value = 2 })).Status);
+        // the person's own limit is a setting; its bounds (1 to 100), the cap that is the administrator's and the card of the settings page are the base's pages now (tested in the base)
+        await w.Store.SetAsync(w.Ben.Id, HubAi.CallsKey, "2", Ct);
         Assert.True((await w.Ai.AskAsync(w.Ben.Id, "day", "s", "second", Ct)).Ok);
         Assert.Equal("ai_limit", (await w.Ai.AskAsync(w.Ben.Id, "day", "s", "third", Ct)).Error!.Code);
-        Assert.Equal(2, (await w.Ben.Get("/api/account/ai")).Body.GetProperty("limit").GetInt32());
-        Assert.Equal(HttpStatusCode.Forbidden, (await w.Ben.Put("/api/instance-settings/ai.daily_calls_cap", new { value = 5 })).Status);      // the cap is the administrator's
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Put("/api/instance-settings/ai.daily_calls_cap", new { value = 500 })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Put("/api/instance-settings/ai.daily_calls_cap", new { value = 0 })).Status);
+        Assert.Equal(2, (await w.Ai.StateAsync(w.Ben.Id, Ct)).Limit);
     }
 
     [Fact]
@@ -283,15 +278,12 @@ public class AiTests
     public async Task The_task_sorter_counts_in_the_same_limit()
     {
         await using var w = await StartAsync();
-        await w.Anna.Put("/api/google/client", new { clientId = Calendar.Google.GoogleStandIn.ClientId, clientSecret = Calendar.Google.GoogleStandIn.ClientSecret });
-        Assert.Equal("ok", await w.Anna.ConnectAsync());
-        Assert.Equal("ok", await w.Anna.ConnectTasksAsync());
-        await w.Anna.Post("/api/tasks/import/run", new { });
-        await w.Anna.Put("/api/settings/ai.daily_calls", new { value = 1 });
-        Assert.Equal("ok", (await w.Anna.Post("/api/tasks/import/propose", new { useAi = true })).Body.GetProperty("ai").GetString());
+        await ImportKit.ReadAsync(w.Db, w.Anna);                                                                // the rows the read-in of Google Tasks makes (it needs the Google token: package 7)
+        await w.Store.SetAsync(w.Anna.Id, HubAi.CallsKey, "1", Ct);
+        Assert.Equal("ok", (await w.Anna.Run(w.App.Svc<ProposeTaskImport>(), new ProposeInput(true, null))).Value.Ai);
         Assert.Equal("ai_limit", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);              // the sorter's call used the one call of the day
         await Task.Delay(5200);
-        Assert.Equal("limit", (await w.Anna.Post("/api/tasks/import/propose", new { useAi = true })).Body.GetProperty("ai").GetString());
+        Assert.Equal("limit", (await w.Anna.Run(w.App.Svc<ProposeTaskImport>(), new ProposeInput(true, null))).Value.Ai);
         Assert.Single(w.Gateway.Received);
     }
 
@@ -337,20 +329,21 @@ public class AiTests
         Assert.Equal("ai_off", r.Error!.Code);
         Assert.Equal(503, r.Error.Status);
         Assert.False(await w.Ai.AvailableAsync(w.Anna.Id, Ct));
-        await w.Anna.Put("/api/hub-connection", new { url = w.App.Gateway.Url, key = FakeGateway.AppKey });
+        var keys = w.App.Services.GetRequiredService<HubKeyStore>();
+        await keys.SaveAsync(w.App.Gateway.Url, null, FakeGateway.AppKey);
         Assert.Equal("ai_off", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);              // a hub, but this person's switch is off
-        await w.Anna.Put("/api/settings/ai.enabled", new { value = true });
+        await w.Store.SetAsync(w.Anna.Id, HubAi.EnabledKey, "true", Ct);
         Assert.True(await w.Ai.AvailableAsync(w.Anna.Id, Ct));
-        await w.Anna.Delete("/api/hub-connection");
+        await keys.ClearAsync();
         Assert.Equal("ai_off", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);
         Assert.Empty(w.Gateway.Received);
         Assert.Equal(0, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));                                         // nothing counted either
 
         // the day and the week without any AI
         var day = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd");
-        Assert.Equal(HttpStatusCode.OK, (await w.Anna.Get("/api/overview?day=" + day)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await w.Anna.Post("/api/plan/run")).Status);
-        Assert.Equal(HttpStatusCode.OK, (await w.Anna.Get($"/api/hints?from={day}&to={day}")).Status);
+        Assert.True((await w.Anna.Run(w.App.Svc<ReadOverview>(), new DayInput(day))).Ok);
+        Assert.True((await w.Anna.Run(w.App.Svc<PlanNow>(), new None())).Ok);
+        Assert.True((await w.Anna.Run(w.App.Svc<ReadHints>(), new HintRange(day, day))).Ok);
         Assert.Empty(w.Gateway.Received);
     }
 
@@ -428,13 +421,16 @@ public class AiTests
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "CLAUDE.md"))) dir = dir.Parent;
-        var keys = new Dictionary<string, HashSet<string>>();
+        HashSet<string> Keys(string file) => [.. File.ReadAllLines(file).Where(l => l.Contains(" = ") && !l.StartsWith('#')).Select(l => l[..l.IndexOf(" = ", StringComparison.Ordinal)])];
+        var app = new Dictionary<string, HashSet<string>>();
+        foreach (var lang in new[] { "de", "en" }) app[lang] = Keys(Path.Combine(dir!.FullName, "src", "Calendar", "Texts", lang + ".txt"));
+        Assert.Empty(app["de"].Except(app["en"]));
+        Assert.Empty(app["en"].Except(app["de"]));
+        Assert.Contains("err." + AiRefused.Code, app["en"]);                                                     // the one code of this app; the texts of the base's five codes are the base's
         foreach (var lang in new[] { "de", "en" })
-            keys[lang] = [.. System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir!.FullName, "src", "Calendar", "wwwroot", "i18n", lang + ".js")), @"^\s*'([^']+)':", System.Text.RegularExpressions.RegexOptions.Multiline).Select(m => m.Groups[1].Value)];
-        Assert.Empty(keys["de"].Except(keys["en"]));
-        Assert.Empty(keys["en"].Except(keys["de"]));
-        Assert.Contains("err." + AiRefused.Code, keys["en"]);                                                    // the texts of the base's five codes are the base's (ui/i18n)
-        foreach (var code in new[] { AiCodes.Off, AiCodes.Unavailable, AiCodes.UsedUp, AiCodes.Limit, AiCodes.Failed })
-            foreach (var lang in new[] { "de", "en" }) Assert.Contains($"'err.{code}':", File.ReadAllText(Path.Combine(dir!.FullName, "base", "ui", "i18n", lang + ".js")));
+        {
+            var baseKeys = Keys(Path.Combine(dir!.FullName, "base", "src", "Base.Web", "Texts", lang + ".txt"));
+            foreach (var code in new[] { AiCodes.Off, AiCodes.Unavailable, AiCodes.UsedUp, AiCodes.Limit, AiCodes.Failed }) Assert.Contains("err." + code, baseKeys);
+        }
     }
 }
