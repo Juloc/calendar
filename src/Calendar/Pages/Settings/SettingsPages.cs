@@ -148,7 +148,7 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, Text
         var cal = _calendar;
         page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
         var fields = new List<IComponent>(4);
-        if (!cal.IsOwn) fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen, "cal.read_hint"));
+        if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); fields.Add(new Muted("cal.read_hint")); }       // the hint under the switch is cut to one line on a phone
         fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
         if (_canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });

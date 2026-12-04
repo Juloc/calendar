@@ -521,3 +521,14 @@ fixed.birthday_year = {day} {y}
 bd.new = Neuer Geburtstag
 bd.empty_title = Noch keine Geburtstage
 bd.more = {n} weitere Geburtstage werden hier nicht gezeigt.
+
+# Das Wortblatt und sein Feld auf der Tagesseite
+ai.words.title = Worte werden ein Eintrag
+ai.words.intro = Sag in einem Satz, was du vorhast. Die KI schlägt einen Eintrag vor; es wird nichts angelegt, bevor du bestätigst.
+ai.words.said = Du hast gesagt: „{text}“
+ai.words.by_hand = Von Hand eintragen
+ai.words.routine_by_hand = Die Routine von Hand anlegen
+ai.words.task_note = Aufgaben liegen in der todo-App. Hier wurde nichts angelegt.
+ai.words.routine_note = Eine Routine wird auf der Plan-Seite angelegt. Hier wurde nichts angelegt.
+fixed.birthday_remove_title = Diesen Geburtstag entfernen?
+fixed.birthday_remove_text = „{name}“ verschwindet aus der Liste und aus den Tagen. Sonst wird nichts geändert.

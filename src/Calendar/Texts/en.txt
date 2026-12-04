@@ -521,3 +521,14 @@ fixed.birthday_year = {day} {y}
 bd.new = New birthday
 bd.empty_title = No birthdays yet
 bd.more = {n} more birthdays are not shown here.
+
+# The Words sheet and its field on the Day page
+ai.words.title = Words become an entry
+ai.words.intro = Say what you plan in one sentence. The AI proposes an entry; nothing is made until you confirm.
+ai.words.said = You said: “{text}”
+ai.words.by_hand = Enter it by hand
+ai.words.routine_by_hand = Make the routine by hand
+ai.words.task_note = Tasks are kept in the todo app. Nothing was made here.
+ai.words.routine_note = A routine is made on the Plan page. Nothing was made here.
+fixed.birthday_remove_title = Remove this birthday?
+fixed.birthday_remove_text = “{name}” disappears from the list and from the days. Nothing else is changed.

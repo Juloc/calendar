@@ -43,6 +43,21 @@ public sealed class AnchoredCard(string id, string titleKey, params IComponent[]
     }
 }
 
+/// <summary>
+/// STOPGAP until base fixes: <c>LinkButton</c> has no small size (<c>PostButton</c> has <c>Mini</c>), so a row with a small icon button that posts (read again) and one that only leads on (remove, after its question) has two sizes and wraps on a
+/// phone. This is the small, quiet, icon-only link button of the kit's classes (<c>btn ghost icon-only sm</c>); <paramref name="danger"/> tints it red.
+/// </summary>
+public sealed class MiniIconLink(string href, string labelKey, string icon, bool danger = false) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.A); h.Class("btn"u8); h.Class("ghost"u8); if (danger) h.Class("dgo"u8); h.Class("icon-only"u8); h.Class("sm"u8); h.Set(Attr.Href, href);
+        h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey);
+        Icon.Write(ref h, icon);
+        h.Close(Tag.A);
+    }
+}
+
 /// <summary>One line of <see cref="WeekAgenda"/>: the time ("09:00–10:00"), the title, the colour and where it leads (null: nowhere).</summary>
 public readonly record struct AgendaRow(string Time, string Title, int Cat, string? Href);
 

@@ -115,8 +115,8 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
             var id = s.Id.ToString("D");
             var failed = s.Error is { Length: > 0 };
             IComponent[] end = _canWrite
-                ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, Mini = false, IconOnly = true, IconName = Ic.Refresh },
-                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true }]
+                ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
+                   new MiniIconLink("/settings/fixed/links/" + id + "/delete", "common.delete", Ic.Trash, danger: true)]
                 : [];
             rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
         }
@@ -136,7 +136,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         var rows = new List<IComponent>(_birthdays.Count + 1);
         foreach (var b in _birthdays.Take(MaxBirthdayRows))
             rows.Add(new ListRow(new Lead(Ic.Calendar), new Text(b.Name), new Text(FixedWords.Birthday(_texts, b)),
-                _canWrite ? [new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true }] : []));
+                _canWrite ? [new MiniIconLink("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", Ic.Trash, danger: true)] : []));
         if (_birthdays.Count > MaxBirthdayRows) rows.Add(new ListRow(null, new Say("bd.more", ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture))), null));
         if (_canWrite) rows.Add(new AddRow("#new-birthday", "bd.add"));
         return new AnchoredCard("birthdays", "bd.title", new Muted("bd.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "bd.empty_title", "bd.empty") : new RowList(rows));
