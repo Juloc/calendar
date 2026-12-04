@@ -1,0 +1,13 @@
+/* The Week page only (found by the name of the page class). */
+
+/* STOPGAP until base fixes: WeekGrid hides the titles of its blocks below 600 px, so a phone also gets the days as a list (the WeekAgenda part): hidden from 600 px on, where the grid shows the titles itself. */
+.wk-agenda { display: none; }
+@media (max-width: 599px) {
+  .wk-agenda { display: grid; gap: var(--s4); padding-top: var(--s2); }
+}
+.wk-ag-day h3 { margin: 0 0 var(--s1); font-size: var(--text-s); font-weight: 600; }
+.wk-ag-day h3 a { color: var(--text-2); text-decoration: none; }
+.wk-ag-day ul { display: grid; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
+.wk-ag-row { display: flex; align-items: center; gap: var(--s2); min-height: 32px; }
+.wk-ag-time { flex: none; color: var(--text-2); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.wk-ag-title { min-width: 0; overflow: hidden; color: var(--text); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }

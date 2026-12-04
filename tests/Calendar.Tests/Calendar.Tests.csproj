@@ -11,6 +11,10 @@
     <Compile Remove="TaskImportGoogleTests.cs" />
   </ItemGroup>
   <ItemGroup>
+    <!-- the rows behind the page budget test (PageBudgetTests) -->
+    <None Include="budget-seed.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>

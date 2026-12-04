@@ -1,3 +1,9 @@
 /* The app's own styles. The look comes from the base; here stands only what is special to this app.
  * The colour of the app is ONE variable (COLOR-01): --accent-hue (an angle on the colour wheel, 0 to 360) or --accent-color (any colour, e.g. #00e5ff). */
 :root { --accent-hue: 28; }
+
+/* STOPGAP until base fixes: a block of the time rail of 15 or 30 minutes is one or two rows high (12 or 24 px), too low for a title over a time. In the Day and the Week such a block puts the title and the time on one line. */
+.tg-block.tg-s-1, .tg-block.tg-s-2 { flex-direction: row; align-items: center; gap: var(--s2); padding-top: 0; padding-bottom: 0; }
+.tg-block.tg-s-1 { font-size: 11px; line-height: 1; }
+.tg-block.tg-s-1 > span, .tg-block.tg-s-2 > span { flex: none; }
+.tg-week .tg-block.tg-s-1, .tg-week .tg-block.tg-s-2 { gap: 0; }

@@ -21,6 +21,12 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Icon = "clock",
     AccentHue = 28,                                  // the same number as --accent-hue in wwwroot/app.css
     Start = "/",
+    // the menu: the day (the start page) and the week; the other places come with their pages (docs/migration-1.0.md)
+    Places =
+    [
+        new("/", "nav.day", "calendar", "entries.read"),
+        new("/week", "nav.week", "grid", "entries.read"),
+    ],
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),

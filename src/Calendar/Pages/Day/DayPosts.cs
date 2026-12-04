@@ -1,0 +1,73 @@
+using Base.Core;
+using Base.Service;
+using Base.Ui;
+using Calendar.Entries;
+using Calendar.Services;
+
+namespace Calendar.Pages;
+
+// The pages of the Day that only take a post (a get answers 405): they have no page of their own, the answer is the page the person came from (SEC-04: the origin and the form token are checked before any of this runs).
+
+/// <summary>"Plan now": makes the plan and goes back with the toast "The plan: 9 new, 2 moved. Undo" (the undo is one tap, a post to <see cref="UndoRunPage"/>). A second press within five seconds is told to wait.</summary>
+[Page("/plan/now", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class PlanNowPage(PlanNow plan) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/";
+        var result = await c.Run(plan, new None());
+        if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect(next, "day.hint.wait") : PageResult.From(result.Error);
+        var run = result.Value;
+        if (run.RunId is not { } id) return PageResult.Redirect(next, "day.hint.same");
+        return PageResult.Redirect(next, "day.hint.planned", [("made", run.Created), ("moved", run.Moved)], new HintAction("/plan/runs/" + id.ToString("D") + "/undo", "day.undo", Post: true));
+    }
+}
+
+/// <summary>Takes a run of the planner back (what the toast of "Plan now" offers). Goes to the start page: the run does not say which day the person was on.</summary>
+[Page("/plan/runs/{id:guid}/undo", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class UndoRunPage(UndoRun undo) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(undo, c.RouteGuid("id") ?? Guid.Empty);
+        return result.Ok ? PageResult.Redirect("/", "day.hint.undone", [("n", result.Value.Undone)]) : PageResult.From(result.Error!);
+    }
+}
+
+/// <summary>Ticks a block of a routine or task off, skips it, or opens it again (<c>state</c> is <c>done</c>, <c>skipped</c> or <c>planned</c>); goes back to the page it came from (<c>next</c>).</summary>
+[Page("/entries/{id:guid}/state", "entries.write", PostOnly = true, MaxBody = 4096)]
+public sealed class BlockStatePage(SetBlockState set) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(set, new BlockStateInput(c.RouteGuid("id") ?? Guid.Empty, form.Get("state")));
+        return result.Ok ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? "/", "entry.saved") : PageResult.From(result.Error!);
+    }
+}
+
+/// <summary>The person has read a notice of an edit that Google replaced: it is not shown again.</summary>
+[Page("/notices/{id:guid}/seen", "entries.write", PostOnly = true, MaxBody = 4096)]
+public sealed class NoticeSeenPage(WriteNoticeSeen seen) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(seen, c.RouteGuid("id") ?? Guid.Empty);
+        return result.Ok || result.Error!.Kind == ErrorKind.NotFound ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? "/") : PageResult.From(result.Error!);
+    }
+}
