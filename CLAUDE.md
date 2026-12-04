@@ -14,7 +14,7 @@ An app of the owner's family: the plan of the day. It reads the family's calenda
 
 ## Rules of the base
 
-Built on the shared base of the app family. base version: **1.4.0** (the copy in `base/`). The copy is never edited here (CODE-07); the rulebook is [base/RULES.md](base/RULES.md). Our rules above come first and win where they differ.
+Built on the shared base of the app family. base version: **1.4.0 plus base dev at 9e0b755** (the copy in `base/`, synced with `sync-base.sh --head` from base dev for the outside accounts; base releases 2.0.0 at the end). The copy is never edited here (CODE-07); the rulebook is [base/RULES.md](base/RULES.md). Our rules above come first and win where they differ.
 
 10. **The rulebook is [base/RULES.md](base/RULES.md).** Every rule there applies here; cite the numbers (`AUTH-03`) in comments and reviews. A SHOULD rule that this app does not follow is written down with its reason in `docs/DECISIONS.md`.
 11. **`base/` is a copy and is never edited here** (CODE-07). A change to it goes into the base repository and comes back with its `scripts/sync-base.sh`; `scripts/check-app.sh` shows drift. After a sync, the version above changes with it.

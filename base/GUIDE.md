@@ -397,6 +397,48 @@ if (link is not null) { /* send link.Key, as Bearer, only to link.Base; link.Sco
 - **Errors are words, never the other side's text:** an expired link, a denial, an answer from another address than the one you asked, a refusal, an answer that is not valid, a side that cannot be reached; each is a sentence in the person's language and the form to start again is on the same page.
 - **For tests of your own app:** `new ConnectClient(handler)` takes a handler that reaches the other side in memory; register it before `AddBase` (it is `TryAdd`). `tests/Base.Tests/ConnectAskTests.cs` runs two hosts of the base against each other.
 
+## Connect an outside account: Google and others (decision 367)
+
+An app that works for a person at another service (Google Tasks, a calendar, a bank) lets the person connect their account there. The base does the whole OAuth 2 flow with PKCE `S256` and keeps the tokens; the app names the provider and uses the token. Nothing of this is mapped until the app names a provider.
+
+**1. Name the provider** in `BaseAppOptions.Outside`. The hook says which account a fresh grant is for: it gets the access token once and answers a label that is the same for the same account every time (an account id, a default list's id). Without a label nothing is kept and the grant is revoked, because "one account per person and one person per account" cannot be checked.
+
+```csharp
+Outside = new OutsideOptions([OutsideProviders.Google(
+    scopes: ["https://www.googleapis.com/auth/tasks"],          // exactly what the app needs: a grant with more or less is refused and revoked
+    returnPath: "/settings/google",                               // a local path of the app: where the person lands after the callback
+    readAccount: async (r, ct) => await ReadDefaultListIdAsync(r.AccessToken, r.Http, ct) is { } id ? new OutsideIdentity(id) : null,
+    permission: "items.write")])                                  // who may connect (default: any signed-in person)
+```
+
+**2. An administrator enters the client** (the id and the secret from the provider's console) with `SaveOutsideClient` (`base.settings`, behind a step-up; the secret is sealed and never shown again). In the console the redirect address is `https://<address>/outside/google/callback` (`http://localhost:<port>/outside/google/callback` for a real client on your machine).
+
+**3. The page of the app** carries a form that posts to `/outside/google/connect` (a button with the session's form token, like any form of a page). The person goes to the provider, comes back, and lands on the return path with `?outside=google&result=ready` (or `denied`, `failed`, `noclient`: a fixed word, never a word of the provider's). On `ready` the page shows a button that runs `FinishOutsideConnect` (`new OutsideProviderInput("google")`, answer: the label and whether it replaced another account) under the person's own session. `ReadOutsideAccount` gives the state to show (`none`, `connected`, `needs_reconnect`, the label, the scopes; never a token), `DisconnectOutside` takes the connection back (the token is revoked at the provider; a revoke that is not answered is tried again for up to a week).
+
+**4. The workers of the app** ask for a token: `await tokens.AccessTokenAsync(person, "google", ct)` (`OutsideTokens`): null when the person is not connected or must connect again, an `OutsideException` when the provider could not be asked (back off). When the provider answers 401, `await tokens.RejectedAsync(person, "google", token, ct)` says `Retry` (ask for a token again, once) or `Reconnect` (the connection ended: stop for this person). Never log a token or put it in an address.
+
+**5. When the app must do more than the base's services** (keep rows for the account, read its lists, drop them on another account): write its own service that calls `OutsideConnect.FinishAsync(caller, provider, client, ct)` / `DisconnectAsync` and then does its own work; the app's own tables reference `users` with `on delete cascade` (AUTH-12), and `OutsideStore.ForgetAsync(tx, person, provider, ct)` forgets the connection inside the app's own transaction. A deleted person's tokens are queued for revoking by a trigger. A revoke that a live connection of the same account has overtaken is dropped (a provider revokes by grant); in a request use `OutsideRevoker.TryRunDueAsync(person, ct)`, which never waits behind the worker.
+
+**6. Test without any account** with the stand-in: in `Development` only, set `BASE_OUTSIDE_STANDIN` to the origin of the app (`http://localhost:8080`, or `1`) in the local Compose file for development or in a test; the provider's addresses become the stand-in's, only a client whose id starts with `standin-` (and the secret `standin-secret`) is taken, and `OutsideStandInState` (a singleton) lets a test change what the provider does (the account the next consent signs in, the scope it grants, no refresh token, a revoke or a refresh that fails once). Never name the variable in a Compose file of a deployment: a test of the base fails for it, and so should one of the app.
+
+**Todo switches from its stopgap** (Todo's names on the left):
+
+| Todo (stopgap) | base |
+|---|---|
+| `GoogleDoors` (`/google/connect`, `/google/callback`) | `/outside/google/connect`, `/outside/google/callback` (the redirect address in the console changes) |
+| `GoogleStore` client rows (`google_client`) and `SaveGoogleClient` | `outside_clients` and `SaveOutsideClient` |
+| `google_oauth_flow` and `GoogleFlow` | `outside_flows` and `OutsideRules.SessionHash/StateHash` (no code of the app) |
+| `google_connection` tokens, `status`, `account_label` | `outside_accounts` (`state`, `account_label`); the sync's own columns (cursor, `next_sync_at`, `fail_streak`) stay in a table of the app that references `users` |
+| `GoogleTokens.AccessAsync` | `OutsideTokens.AccessTokenAsync(person, "google", ct)`; a 401 goes to `RejectedAsync` |
+| `GoogleClient.ExchangeCodeAsync/RefreshAsync/RevokeAsync`, `Pkce` | `OutsideClient` (the app keeps only its Tasks calls) |
+| `GoogleRevoker`, `google_revoke_queue`, the trigger `google_person_deleted` | `OutsideRevoker`, `outside_revoke_queue`, `outside_person_deleted` (the app's trigger keeps deleting its own outbox rows) |
+| `GoogleStandIn`, `GoogleStandInGuard`, `TODO_GOOGLE_STANDIN`, `StandInState` | `OutsideStandIn`, `OutsideStandInGuard`, `BASE_OUTSIDE_STANDIN`, `OutsideStandInState` |
+| `FinishGoogle` | its own thin service around `OutsideConnect.FinishAsync` (it also reads the lists), or `FinishOutsideConnect` when nothing else is needed |
+| `DisconnectGoogle` | `DisconnectOutside`, or its own service that deletes its rows and calls `OutsideStore.ForgetAsync(tx, ...)` |
+| the check "another person holds one of the account's lists" | stays in the app: it is the app's own table; the hook can also fail (null) when the account cannot be told |
+
+Move the existing rows by a migration of the app: `google_connection` to `outside_accounts` needs the tokens sealed again for the person (open with the old store, seal with `SecretBox` bound to the person's id: the same format, so the values are valid as they are when Todo used `SecretBox` bound to the user id, which it did), `google_client` to `outside_clients` (sealed for the provider's owner id, so enter the client again), `google_revoke_queue` rows with their provider `google`.
+
 ## The JSON door of a service, formats, counts in texts and the live channel (1.0, step 7d)
 
 - **`[ServiceEndpoint("GET", "/api/v1/items")]`** on a service that something other than a page calls (a phone app): the host maps it with the guard of a page (session and permission; for a changing request the `Origin` of the app and `X-Base: 1`; a body of 64 KiB, more only behind the session; a step-up the service declares answers `403 stepup.needed` with its purpose). Input and output are JSON (`System.Text.Json`, camel case); a GET reads its input from the query. A path may carry route values (`/api/routes/{id}`): each is a whole segment that binds to the property of the same name (any case) of the input record, typed by it (string, `Guid`, whole numbers, `decimal`, `bool`, `DateOnly`, an enum by its name); a value that does not parse is a `404`, a body or query that names it too must carry the same value (else `400`), and a `{name}` with no such property stops the start. The list a test compares keeps the plain pattern (`PUT /api/routes/{id}`). An error is `{"error": code, "message": English, "fields": ...}`. A service of the area `Door` (`ServiceInfo.Door(op)`) runs only behind a key of `BaseAppOptions.Doors` (no cookie, no `Origin`); a `System` service is only called from inside and never mapped (the attribute on it stops the start). Every mapped address is on the list a test compares (`RawDoors`, `ServiceEndpoints.Declared`, `LiveStreams.Mapped`).

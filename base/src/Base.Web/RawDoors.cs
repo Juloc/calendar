@@ -58,8 +58,19 @@ public static class RawDoors
         new("DELETE", ConnectPaths.Me, DoorProof.Key),
     ];
 
-    /// <summary>The raw doors this app maps: always the first list, the connect doors only with <c>BaseAppOptions.Connect</c>.</summary>
-    public static IReadOnlyList<RawDoor> Of(BaseAppOptions options) => options.Connect is { Enabled: true } ? [.. All, .. Connect] : All;
+    /// <summary>
+    /// The two doors of the connect of an outside account (decision 367), mapped only while the app names a provider (<c>BaseAppOptions.Outside</c>); without one they are not there. They lie OUTSIDE <c>/api</c>: the callback is a navigation from the provider,
+    /// and the session cookie is <c>SameSite=Strict</c>. The path holds the provider's name as a route value; an unknown name is a 404.
+    /// </summary>
+    public static readonly IReadOnlyList<RawDoor> Outside =
+    [
+        new("POST", OutsidePaths.ConnectPattern, DoorProof.Session),
+        new("GET", OutsidePaths.CallbackPattern, DoorProof.State),
+    ];
+
+    /// <summary>The raw doors this app maps: always the first list, the connect doors only with <c>BaseAppOptions.Connect</c>, the doors of the outside accounts only with a provider in <c>BaseAppOptions.Outside</c>.</summary>
+    public static IReadOnlyList<RawDoor> Of(BaseAppOptions options) =>
+        [.. All, .. (options.Connect is { Enabled: true } ? Connect : []), .. (options.Outside is { Enabled: true } ? Outside : [])];
 
     /// <summary>Every path the base may serve below /api: what no own door and no declared endpoint may lie on, whether the app offers connect or not.</summary>
     public static IEnumerable<string> Reserved => All.Concat(Connect).Select(d => d.Path);

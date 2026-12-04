@@ -38,6 +38,7 @@ public static class AccountsModule
         services.AddSingleton<ConnectedApps>();
         services.AddSingleton<AppConnectionStore>();       // the asking half: the connects this app started and what they made (CONTRACT-03)
         services.AddSingleton<AppConnections>();
+        services.AddSingleton<OutsideStore>();            // outside accounts: the clients, the flows, the connections and the queue of tokens to revoke (decision 367)
         services.AddHostedService<SessionPurgeWorker>();
         return services;
     }
