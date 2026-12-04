@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Fixed: a routine that runs "N times a week" is no longer planned into a week before its start date (or after its end date) and no longer shows up as "did not fit" there; in the week of its start date only the days from it count.
 - Moved to the shared base 0.5.0: the AI now goes through the base's one client, with the same messages as before. The hub's address and key are entered in the new "Connections" card of the settings (an administrator); the key you stored before moves over by itself. Each person switches the AI on and sets the daily limit in the base's AI card.
 - A person's AI calls are counted by their own day (their time zone from the plan settings), not by the day in UTC. The count of the day of the update starts again from zero.
 - The settings page shows its cards in two columns on a wide screen; the choices in the calendar list (AI visibility, sharing) are the new drop-down lists.

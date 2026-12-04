@@ -1,15 +1,15 @@
-using System.Net;
-using System.Text.Json;
+using Base.Core;
 using Base.Data;
+using Base.Service;
 using Calendar.Entries;
-using Calendar.Google;
 using Calendar.Planner;
 using Calendar.Plans;
+using Calendar.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
 
-/// <summary>Slice 5a: the hints about the plan and the plain overview of a day (pure rules), and what is stored and shown (database).</summary>
+/// <summary>The hints about the plan and the plain overview of a day (pure rules), and what is stored and shown (the services ReadHints and ReadOverview against a database).</summary>
 public class OverviewTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
@@ -96,36 +96,18 @@ public class OverviewTests
 
     // ---------- stored, shown, and kept apart ----------
 
-    private sealed record World(TestDb Db, TestApp App, Person Anna, Person Ben) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync() { App.Dispose(); await Db.DisposeAsync(); }
-    }
-
-    private static async Task<World> StartAsync()
-    {
-        var db = await TestDb.CreateAsync();
-        var app = new TestApp(db);
-        var anna = await TestPeople.AdminAsync(app, "anna");
-        var ben = await TestPeople.MemberAsync(app, anna.Cookie.Split('=')[0], "ben");
-        await anna.Put("/api/google/client", new { clientId = GoogleStandIn.ClientId, clientSecret = GoogleStandIn.ClientSecret });
-        foreach (var p in new[] { anna, ben }) Assert.Equal("ok", await p.ConnectAsync());
-        return new World(db, app, anna, ben);
-    }
-
-    private static object Walk() => new { title = "Walk (example)", kind = "routine", minutes = 30, perPeriod = "day", times = 1, daysOfWeek = 127, windowFrom = "07:00", windowTo = "20:00", flexible = true, priority = 2 };
-
     [Fact]
-    public async Task The_morning_run_stores_the_plain_overview_and_the_endpoint_shows_it_or_makes_it()
+    public async Task The_morning_run_stores_the_plain_overview_and_the_service_shows_it_or_makes_it()
     {
-        await using var w = await StartAsync();
+        await using var w = await PlanWorld.StartAsync();
         // a zone where it is already past five in the morning
         var zone = new[] { "Pacific/Kiritimati", "Asia/Dhaka", "Atlantic/South_Georgia" }.First(z => TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(z)).Hour is >= 5 and <= 17);
         var tz = TimeZoneInfo.FindSystemTimeZoneById(zone);
         var today = DayPlanner.LocalDate(DateTimeOffset.UtcNow, tz);
-        await w.Anna.Put("/api/settings/plan", new { zone, dayStart = "00:00", dayEnd = "23:59" });
-        await w.Anna.Post("/api/routines", Walk());
+        await w.SetSettings(w.Anna, s => s with { Zone = zone, DayStart = "00:00", DayEnd = "23:59" });
+        await w.AddRoutine(w.Anna, PlanWorld.Walk(from: 7, to: 20));
         await w.Db.Data.ExecAsync("update plan_state set dirty_at = null", Ct);
-        await w.App.Services.GetRequiredService<PlanWorker>().RunOnceAsync(Ct);
+        await w.Planner.RunOnceAsync(Ct);
 
         var row = await w.Db.Data.FirstAsync("select made_by, text from day_overview where user_id = $1 and day = $2", r => Tuple.Create(r.GetString(0), r.GetString(1)), Ct, w.Anna.Id, today);
         Assert.NotNull(row);
@@ -133,66 +115,72 @@ public class OverviewTests
         Assert.Contains("routines", row.Item2);
         Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from day_overview where user_id = $1", Ct, w.Ben.Id));       // only for the person it is made for
 
-        var shown = await w.Anna.Get($"/api/overview?day={today:yyyy-MM-dd}");
-        Assert.Equal(HttpStatusCode.OK, shown.Status);
-        Assert.True(shown.Body.GetProperty("stored").GetBoolean());
-        Assert.Equal("plain", shown.Body.GetProperty("madeBy").GetString());
-        Assert.Equal("routines", shown.Body.GetProperty("lines")[0].GetProperty("key").GetString());
+        async Task<OverviewView> Overview(Person p, DateOnly d) => PlanWorld.Ok(await p.Run(w.Svc<ReadOverview>(), new DayInput(d.ToString("yyyy-MM-dd"))));
+        var shown = await Overview(w.Anna, today);
+        Assert.True(shown.Stored);
+        Assert.Equal("plain", shown.MadeBy);
+        Assert.Equal("routines", shown.Lines![0].Key);
 
         // a day without a stored overview is made on the spot, and nothing is written
-        var tomorrow = await w.Anna.Get($"/api/overview?day={today.AddDays(1):yyyy-MM-dd}");
-        Assert.False(tomorrow.Body.GetProperty("stored").GetBoolean());
-        Assert.Equal("routines", tomorrow.Body.GetProperty("lines")[0].GetProperty("key").GetString());
+        var tomorrow = await Overview(w.Anna, today.AddDays(1));
+        Assert.False(tomorrow.Stored);
+        Assert.Equal("routines", tomorrow.Lines![0].Key);
         Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from day_overview", Ct));
 
         // a change after the morning run shows at once: the plain overview is made from what is stored now
         await w.Db.Data.ExecAsync("update entry set deleted_at = now() where user_id = $1 and origin = 'routine'", Ct, w.Anna.Id);
-        var changed = await w.Anna.Get($"/api/overview?day={today:yyyy-MM-dd}");
-        Assert.True(changed.Body.GetProperty("stored").GetBoolean());
-        Assert.DoesNotContain(changed.Body.GetProperty("lines").EnumerateArray(), l => l.GetProperty("key").GetString() == "routines");
+        var changed = await Overview(w.Anna, today);
+        Assert.True(changed.Stored);
+        Assert.DoesNotContain(changed.Lines!, l => l.Key == "routines");
 
         // the other person has no routine: a free day, not Anna's walk
-        Assert.Equal("free", (await w.Ben.Get($"/api/overview?day={today:yyyy-MM-dd}")).Body.GetProperty("lines")[0].GetProperty("key").GetString());
+        Assert.Equal("free", (await Overview(w.Ben, today)).Lines![0].Key);
 
         // a second morning run the same day changes nothing; the stored row is replaced, not doubled
         await w.Db.Data.ExecAsync("update plan_state set last_morning_on = null", Ct);
-        await w.App.Services.GetRequiredService<PlanWorker>().RunOnceAsync(Ct);
+        await w.Planner.RunOnceAsync(Ct);
         Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from day_overview", Ct));
     }
 
     [Fact]
-    public async Task The_overview_and_the_hints_check_their_input_and_need_a_session()
+    public async Task The_overview_and_the_hints_check_their_input_and_need_the_permission()
     {
-        await using var w = await StartAsync();
-        foreach (var bad in new[] { "/api/overview", "/api/overview?day=", "/api/overview?day=tomorrow", "/api/overview?day=1999-01-01", "/api/hints", "/api/hints?from=2026-03-10", "/api/hints?from=2026-03-10&to=2026-03-01", "/api/hints?from=2026-03-01&to=2026-04-30" })
-            Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Get(bad)).Status);
-        var anonymous = w.App.Http();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/overview?day=2026-03-10")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/hints?from=2026-03-10&to=2026-03-11")).StatusCode);
+        await using var w = await PlanWorld.StartAsync();
+        foreach (var bad in new[] { "", "tomorrow", "1999-01-01", "2026-3-10" })
+            Assert.Equal(ErrorKind.Invalid, (await w.Anna.Run(w.Svc<ReadOverview>(), new DayInput(bad))).Error!.Kind);
+        Assert.Equal(ErrorKind.Invalid, (await w.Anna.Run(w.Svc<ReadOverview>(), new DayInput(null!))).Error!.Kind);
+        foreach (var (from, to) in new[] { ("", ""), ("2026-03-10", ""), ("", "2026-03-10"), ("2026-03-10", "2026-03-01"), ("2026-03-01", "2026-04-30") })
+            Assert.Equal(ErrorKind.Invalid, (await w.Anna.Run(w.Svc<ReadHints>(), new HintRange(from, to))).Error!.Kind);
+        Assert.True((await w.Anna.Run(w.Svc<ReadHints>(), new HintRange("2026-03-01", "2026-03-14"))).Ok);                 // fourteen days are the most
+
+        var nobody = await TestPeople.PersonAsync(w.App, "nobody", "guest");                                                // a role without the permission
+        Assert.Equal(ErrorKind.Forbidden, (await nobody.Run(w.Svc<ReadOverview>(), new DayInput("2026-03-10"))).Error!.Kind);
+        Assert.Equal(ErrorKind.Forbidden, (await nobody.Run(w.Svc<ReadHints>(), new HintRange("2026-03-10", "2026-03-11"))).Error!.Kind);
     }
 
     [Fact]
     public async Task A_date_put_on_a_block_shows_as_a_hint_for_that_person_only()
     {
-        await using var w = await StartAsync();
-        await w.Anna.Post("/api/routines", Walk());
-        Assert.Equal(HttpStatusCode.OK, (await w.Anna.Post("/api/plan/run")).Status);
-        var range = $"from={Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(-1).ToString("o"))}&to={Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(10).ToString("o"))}";
-        var block = (await w.Anna.Get("/api/entries?" + range)).Body.GetProperty("mine").EnumerateArray().First(e => e.GetProperty("origin").GetString() == "routine");
-        Assert.Equal(HttpStatusCode.OK, (await w.Anna.Post("/api/entries", new { title = "Visit (example)", start = block.GetProperty("start").GetString(), end = block.GetProperty("end").GetString(), kind = "appointment" })).Status);
-        var zone = GoogleWriter.Zone((await w.Anna.Get("/api/settings/plan")).Body.GetProperty("zone").GetString()!);
-        var day = DayPlanner.LocalDate(block.GetProperty("start").GetDateTimeOffset(), zone);
+        await using var w = await PlanWorld.StartAsync();
+        await w.AddRoutine(w.Anna, PlanWorld.Walk(from: 7, to: 20));
+        await w.Run(w.Anna);
+        var block = (await w.Blocks(w.Anna)).First();
+        Assert.True((await w.AddEntry(w.Anna, "Visit (example)", block.Start, block.End, "appointment")).Ok);
+        var zone = GoogleZone(await w.App.Services.GetRequiredService<PlanSettingsStore>().GetAsync(w.Anna.Id, Ct));
+        var day = DayPlanner.LocalDate(block.Start, zone);
+        var range = new HintRange(day.ToString("yyyy-MM-dd"), day.ToString("yyyy-MM-dd"));
 
-        var hints = await w.Anna.Get($"/api/hints?from={day:yyyy-MM-dd}&to={day:yyyy-MM-dd}");
-        Assert.Equal(HttpStatusCode.OK, hints.Status);
-        var first = hints.Body.GetProperty("warnings")[0];
-        Assert.Equal("overlap", first.GetProperty("kind").GetString());
-        Assert.Equal("Walk (example)", first.GetProperty("title").GetString());
-        Assert.Equal("Visit (example)", first.GetProperty("other").GetString());
-        Assert.Equal(0, (await w.Ben.Get($"/api/hints?from={day:yyyy-MM-dd}&to={day:yyyy-MM-dd}")).Body.GetProperty("warnings").GetArrayLength());
+        var hints = PlanWorld.Ok(await w.Anna.Run(w.Svc<ReadHints>(), range));
+        var first = hints.Warnings[0];
+        Assert.Equal("overlap", first.Kind);
+        Assert.Equal("Walk (example)", first.Title);
+        Assert.Equal("Visit (example)", first.Other);
+        Assert.Empty(PlanWorld.Ok(await w.Ben.Run(w.Svc<ReadHints>(), range)).Warnings);
 
         // and it is the one warning of the day's overview
-        var lines = (await w.Anna.Get($"/api/overview?day={day:yyyy-MM-dd}")).Body.GetProperty("lines").EnumerateArray().ToList();
-        Assert.Equal("warning", lines[^1].GetProperty("key").GetString());
+        var lines = PlanWorld.Ok(await w.Anna.Run(w.Svc<ReadOverview>(), new DayInput(range.From))).Lines!;
+        Assert.Equal("warning", lines[^1].Key);
     }
+
+    private static TimeZoneInfo GoogleZone(PlanSettings s) => Calendar.Google.GoogleWriter.Zone(s.Zone);
 }

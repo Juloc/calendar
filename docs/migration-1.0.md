@@ -995,7 +995,9 @@ Built as `Service/Entries/EntryServices.cs` (the table below is the plan; the na
 | `POST /api/notices/{id}/seen` | `WriteNoticeSeen` | Service | [NoTool("clears a screen notice")] |
 | `POST /api/entries/{id}/state` | `WriteEntryState` | Service | [Tool(Main = true)] mark_block_done / skip_block (one tool each over the same service, or one with a state field: decide when writing) |
 
-### Package 2 Plans / Planner (11)
+### Package 2 Plans / Planner (11): DONE (2026-12-04)
+
+Built as `Service/Plans/PlanServices.cs` (names that are tools follow the tool names: `AddRoutine` instead of `WriteRoutine`, `PlanNow` instead of `WritePlanRun`, `UndoRun` instead of `WritePlanRunUndo`), `Logic/Plans/` (`RoutineRules`, `PlanService`, `OverviewService`), `Data/Plans/` (`RoutineStore`, `PlanStore`, `OverviewStore`), `Workers/PlanWorker.cs`; permissions `plans.read`, `plans.write` (member). Marks: `[Tool]` read_routines, add_routine, read_hints, read_overview; `[Tool(Main = true)]` plan_now, undo_run; the other five `[NoTool]`; `DeleteRoutine` is `Danger.Dangerous`. `PlanNow`, `UndoRun` and `DeleteRoutine` are Execute services (the planner and the undo write in transactions of their own, stopgap until the Tasks and Google packages hand a transaction in); `ReadHints` and `ReadOverview` read through the stores' own connections. Tests: `PlanTests` (19), `OverviewTests` (9), `PlannerTests` (34, two new for the start date). Left for later: the plan tests that need the Google sign-in (package 7) and the checks of the plan settings page (package 6); `TaskPlanTests` changes with package 4; `Old/Ai/AiParse.cs` uses `PlanApi.Check` and `RoutineRequest`, which are `RoutineRules.Check` and `RoutineRequest` (namespace `Calendar.Plans`) now (package 5).
 
 | Endpoint today | Service | Layer | Tool proposal |
 |---|---|---|---|
