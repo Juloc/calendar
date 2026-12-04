@@ -6,21 +6,13 @@ using Calendar.Sync;
 
 namespace Calendar.Google;
 
-public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOwn, bool Chosen, string AiVisibility, bool SharedWithFamily, string FamilyVisibility, DateTimeOffset? SyncedAt, string SyncState)
-{
-    public static CalendarDto From(CalendarRow c) => new(c.Id, c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState);
-}
-
 public sealed record ClientRequest(string? ClientId, string? ClientSecret);
 public sealed record DisconnectRequest(bool? DeleteOwnCalendar);
-public sealed record CalendarRequest(bool? Chosen, string? AiVisibility, bool? SharedWithFamily, string? FamilyVisibility);
 public sealed record FinishRequest(string? State);
-public sealed record PlanSettingsRequest(string? Zone, string? DayStart, string? DayEnd, int? MaxPlannedMinutes, int? BufferEventBefore, int? BufferEventAfter, int? BufferAppointmentBefore, int? BufferAppointmentAfter, int? HorizonDays);
 
 /// <summary>The endpoints of the Google connection, the calendar list and the person's planning settings. Every statement names the signed-in person (DATA-03).</summary>
 internal static class GoogleApi
 {
-    private static readonly string[] Visibilities = ["all", "busy", "none"];
     public static readonly TimeSpan ActiveFor = TimeSpan.FromMinutes(10);
 
     public static string FlowCookieName(HttpRequest r) => r.IsHttps ? "__Host-calendar-flow" : "calendar-flow";
@@ -85,23 +77,7 @@ internal static class GoogleApi
         });
 
         // ---------- calendars ----------
-        app.MapGet("/api/calendars", async (HttpContext ctx, GoogleStore store, CancellationToken ct) =>
-            Results.Ok((await store.ListCalendarsAsync(ctx.Person().UserId, ct)).Select(CalendarDto.From)));
-
-        app.MapPut("/api/calendars/{id:guid}", async (Guid id, CalendarRequest body, HttpContext ctx, GoogleStore store, CancellationToken ct) =>
-        {
-            var me = ctx.Person().UserId;
-            var v = new Validator();
-            if (body.AiVisibility is not null) v.OneOf("aiVisibility", body.AiVisibility, Visibilities);
-            if (body.FamilyVisibility is not null) v.OneOf("familyVisibility", body.FamilyVisibility, Visibilities);
-            if (v.Error is { } error) return error.ToHttp();
-            var cal = await store.FindCalendarAsync(me, id, ct);
-            if (cal is null) return Error.NotFound().ToHttp();
-            await store.SetCalendarFlagsAsync(me, id, body.Chosen, body.AiVisibility, body.SharedWithFamily, body.FamilyVisibility, ct);
-            // un-ticking forgets what was read from the calendar, and the AI loses it too
-            if (body.Chosen == false && !cal.IsOwn) { await store.ForgetCalendarContentAsync(me, id, ct); await store.SetCalendarFlagsAsync(me, id, null, "none", false, null, ct); }
-            return Results.Ok(CalendarDto.From((await store.FindCalendarAsync(me, id, ct))!));
-        });
+        // GET /api/calendars and PUT /api/calendars/{id}: ReadCalendars and UpdateCalendar (Service/Settings/SettingsServices.cs, package 6)
 
         app.MapPost("/api/calendars/refresh", async (HttpContext ctx, GoogleService google, PlanSettingsStore plan, Throttle throttle, CancellationToken ct) =>
         {
@@ -117,38 +93,6 @@ internal static class GoogleApi
             worker.Nudge();
             return Results.NoContent();
         });
-
-        // ---------- the person's planning settings ----------
-        app.MapGet("/api/settings/plan", async (HttpContext ctx, PlanSettingsStore plan, CancellationToken ct) => Results.Ok(await plan.GetAsync(ctx.Person().UserId, ct)));
-
-        app.MapPut("/api/settings/plan", async (PlanSettingsRequest body, HttpContext ctx, PlanSettingsStore plan, Calendar.Plans.PlanStore planStore, CancellationToken ct) =>
-        {
-            var me = ctx.Person().UserId;
-            var now = await plan.GetAsync(me, ct);                       // what is not sent stays as it is
-            var v = new Validator();
-            var zone = v.Text("zone", body.Zone, 64);
-            if (v.Ok && !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _)) v.Fail("zone", Validator.NotValid);
-            var from = Time(v, "dayStart", body.DayStart);
-            var to = Time(v, "dayEnd", body.DayEnd);
-            if (v.Ok && string.CompareOrdinal(to, from) <= 0) v.Fail("dayEnd", Validator.OutOfRange);
-            var max = v.Int("maxPlannedMinutes", body.MaxPlannedMinutes ?? now.MaxPlannedMinutes, 30, 960);
-            var eb = v.Int("bufferEventBefore", body.BufferEventBefore ?? now.BufferEventBefore, 0, 240);
-            var ea = v.Int("bufferEventAfter", body.BufferEventAfter ?? now.BufferEventAfter, 0, 240);
-            var ab = v.Int("bufferAppointmentBefore", body.BufferAppointmentBefore ?? now.BufferAppointmentBefore, 0, 240);
-            var aa = v.Int("bufferAppointmentAfter", body.BufferAppointmentAfter ?? now.BufferAppointmentAfter, 0, 240);
-            var horizon = v.Int("horizonDays", body.HorizonDays ?? now.HorizonDays, 1, 42);
-            if (v.Error is { } error) return error.ToHttp();
-            await plan.SetAsync(me, new PlanSettings(zone, from, to, max, eb, ea, ab, aa, horizon), ct);
-            await planStore.MarkDirtyAsync(me, ct);                      // the plan is made again with the new rules
-            return Results.Ok(await plan.GetAsync(me, ct));
-        });
-    }
-
-    private static string Time(Validator v, string field, string? value)
-    {
-        if (value is { Length: 5 } && TimeOnly.TryParseExact(value, "HH:mm", out _)) return value;
-        v.Fail(field, Validator.NotValid);
-        return "00:00";
     }
 
     /// <summary>

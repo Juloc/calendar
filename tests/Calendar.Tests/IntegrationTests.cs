@@ -35,9 +35,6 @@ public class IntegrationTests
         return w;
     }
 
-    private static async Task<string> OwnCalendarIdAsync(Person p) =>
-        (await p.Get("/api/calendars")).Body.EnumerateArray().First(c => c.GetProperty("isOwn").GetBoolean()).GetProperty("id").GetString()!;
-
     private static object Entry(string title, DateTimeOffset start, int minutes = 60) => new { title, start = start.ToString("o"), end = start.AddMinutes(minutes).ToString("o"), busy = true };
 
     private static DateTimeOffset Tomorrow(int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(hour), TimeSpan.Zero);
@@ -45,15 +42,7 @@ public class IntegrationTests
 
     // ---------- who sees what ----------
 
-    // The entry halves of "who sees what" (own rows only, what the family shares) are in EntryTests, asked of the services. What stays here is the calendar of Google (it moves with work package 7).
-    [Fact]
-    public async Task A_person_changes_only_their_own_calendars()
-    {
-        await using var w = await StartAsync();
-        var annasCalendar = await OwnCalendarIdAsync(w.Anna);
-        Assert.Equal(HttpStatusCode.NotFound, (await w.Ben.Put("/api/calendars/" + annasCalendar, new { chosen = false, aiVisibility = "all", sharedWithFamily = true })).Status);
-        Assert.DoesNotContain(annasCalendar, (await w.Ben.Get("/api/calendars")).Body.GetRawText());
-    }
+    // The entry halves of "who sees what" are in EntryTests, the choices about the calendars are in SettingsTests (package 6).
 
     [Fact]
     public async Task The_client_is_for_the_administrator_and_the_secret_is_write_only()
@@ -392,16 +381,6 @@ public class IntegrationTests
         Assert.Equal("needs_reconnect", status.GetProperty("status").GetString());
         Assert.Equal("invalid_grant", status.GetProperty("reason").GetString());
         Assert.Equal("connected", (await w.Ben.Get("/api/google/status")).Body.GetProperty("status").GetString());   // the other person is unaffected
-    }
-
-    [Fact]
-    public async Task The_planning_settings_are_checked()
-    {
-        await using var w = await StartAsync(connect: false);
-        Assert.Equal(HttpStatusCode.OK, (await w.Anna.Put("/api/settings/plan", new { zone = "Europe/Berlin", dayStart = "06:30", dayEnd = "22:00" })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Put("/api/settings/plan", new { zone = "Mars/Olympus", dayStart = "06:30", dayEnd = "22:00" })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Put("/api/settings/plan", new { zone = "Europe/Berlin", dayStart = "22:00", dayEnd = "06:30" })).Status);
-        Assert.Equal("07:00", (await w.Ben.Get("/api/settings/plan")).Body.GetProperty("dayStart").GetString());   // his are his own
     }
 
     // ---------- from the security review ----------
