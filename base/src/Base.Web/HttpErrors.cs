@@ -30,21 +30,3 @@ public static class HttpErrors
         public Task ExecuteAsync(HttpContext httpContext) => WriteAsync(httpContext, error);
     }
 }
-
-/// <summary>Catches what nobody expected: logs it and answers with the usual error shape, never with a stack trace.</summary>
-internal sealed class ErrorBoundary(RequestDelegate next, ILogger<ErrorBoundary> log)
-{
-    public async Task InvokeAsync(HttpContext ctx)
-    {
-        try { await next(ctx); }
-        catch (BadHttpRequestException e) when (!ctx.Response.HasStarted)
-        {
-            await HttpErrors.WriteAsync(ctx, new Error(e.StatusCode == 413 ? ErrorKind.TooLarge : ErrorKind.Invalid, e.StatusCode == 413 ? "too_large" : "input", "The request is not valid."));
-        }
-        catch (Exception e) when (e is not OperationCanceledException && !ctx.Response.HasStarted)
-        {
-            log.LogError(e, "Unexpected error in {Method} {Path}", ctx.Request.Method, ctx.Request.Path);
-            await HttpErrors.WriteAsync(ctx, new Error(ErrorKind.Failed, "failed", "Something went wrong on the server."));
-        }
-    }
-}

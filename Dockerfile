@@ -12,7 +12,6 @@ WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY ${BASE_DIR}/VERSION ${BASE_DIR}/VERSION
 COPY ${BASE_DIR}/src ${BASE_DIR}/src
-COPY ${BASE_DIR}/ui ${BASE_DIR}/ui
 COPY ${APP_DIR} ${APP_DIR}
 # The commit comes from the caller (CI); it only shows in "About". The version stands in Directory.Build.props.
 ARG COMMIT=

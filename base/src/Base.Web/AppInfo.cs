@@ -6,6 +6,25 @@ using Base.Web.Settings;
 
 namespace Base.Web;
 
+/// <summary>The groups of the base's own pages an app may leave out (1.0).</summary>
+[Flags]
+public enum BasePageSet
+{
+    None = 0,
+    /// <summary>The account of the person: password, authenticator, devices and the history (<c>/account</c>).</summary>
+    Account = 1,
+    /// <summary>The people of the app and the invitation behind a link (<c>/people</c>, <c>/invite</c>).</summary>
+    People = 2,
+    /// <summary>The settings every app has: the person's appearance and the installation's settings (<c>/settings/appearance</c>, <c>/settings/installation</c>).</summary>
+    Settings = 4,
+    /// <summary>The AI through the hub or at its own address: the cards of it on <c>/settings/connections</c> and the page <c>/settings/ai</c>. An app that is itself the AI gateway leaves it out (the hub's sign-in card stays; the app's own <c>AiCard</c> and pages are the app's to leave out).</summary>
+    Ai = 8,
+    All = Account | People | Settings | Ai,
+}
+
+/// <summary>The groups of the base's pages the app shows (for the pages that adapt to it).</summary>
+internal sealed record ShownPages(BasePageSet Set);
+
 /// <summary>What an app tells the base about itself.</summary>
 /// <param name="Id">Short technical name (lower case, digits, dash): names the session cookie, so two apps on one host do not collide.</param>
 /// <param name="Name">The name people see; also shown by authenticator apps.</param>
@@ -30,14 +49,27 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// <summary>The app's own settings (the base brings language, light or dark and the trusted proxies).</summary>
     public IReadOnlyList<SettingRule> Settings { get; init; } = [];
 
-    /// <summary>Paths under /api that answer without a session. Keep this list short; every entry is a door (SEC-03).</summary>
-    public IReadOnlyList<string> PublicPaths { get; init; } = [];
+    /// <summary>
+    /// A line under the sign-in card for one visit ("Afterwards you go on to {host}"): the app answers with a HOST NAME its own server made for this visit (from a cookie it set, a memory of its own; NEVER from the address as it stands: the
+    /// sign-in page does not trust the address for what it says). The text is the fixed key <c>auth.go_on</c>; the host is written encoded, and only a plain host name (letters, digits, dots, dashes, an optional port) is shown at all, anything else is
+    /// dropped. Null: no line. The call must be quick and in memory (the page waits for it).
+    /// </summary>
+    public Func<Microsoft.AspNetCore.Http.HttpRequest, string?>? SignInHost { get; init; }
 
     /// <summary>What the app is, in a sentence people read (English required, German expected). The app's name when not given.</summary>
     public Localized? Description { get; init; }
 
-    /// <summary>The icon of the app: a name from the icon file of the base (<c>ui/icons.js</c>).</summary>
+    /// <summary>The icon of the app: a name from the icon file of the base (<c>Base.Ui/Kit/icons.svg</c>).</summary>
     public string Icon { get; init; } = "grid";
+
+    /// <summary>
+    /// The places of the app's menu (SHELL-01): path, text key, icon, permission. A place the signed-in person may not open is not shown; the place with <c>Foot</c> is the
+    /// settings (in the person menu and at the bottom of the side list). Empty means a shell without places.
+    /// </summary>
+    public IReadOnlyList<Base.Ui.Place> Places { get; init; } = [];
+
+    /// <summary>The icon pack of the whole app, named once (KIT-01): <c>outline</c> (the default) or <c>filled</c>. The two are never mixed on a page.</summary>
+    public string IconPack { get; init; } = "outline";
 
     /// <summary>The colour of the app as an angle on the colour wheel (0 to 359): the same number as <c>--accent-hue</c> in its stylesheet (COLOR-01).</summary>
     public int AccentHue { get; init; } = 250;
@@ -49,10 +81,15 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     public string? AccentColor { get; init; }
 
     /// <summary>
-    /// More static files the offline shell keeps (SEC-08), besides the page, <c>app.css</c>, <c>app.js</c>, <c>/base/</c> and <c>/i18n/</c>: paths that begin with a slash,
-    /// a folder ends with one. Never a page or an answer that needs a session.
+    /// The app can be installed on a phone or a computer (1.0): its pages link the manifest and the icons and register the worker with one small module, and the base serves <c>/manifest.webmanifest</c>, the icons, <c>/sw.js</c> and
+    /// <c>/offline.html</c>. On by default. An app that must not be installed says so with false and its pages carry no script at all unless a part needs one.
     /// </summary>
-    public IReadOnlyList<string> ShellPaths { get; init; } = [];
+    public bool Installable { get; init; } = true;
+
+    /// <summary>
+    /// Which of the base's own pages the app shows (1.0): by default all of them. A page the app does not show is not there (404) and not in its menu. The pages of the door and the confirm page that a step with a step-up leads to are always there.
+    /// </summary>
+    public BasePageSet BaseApp { get; init; } = BasePageSet.All;
 
     /// <summary>Where the app starts, a path on its own address.</summary>
     public string Start { get; init; } = "/";
@@ -67,15 +104,16 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     public bool Embeddable { get; init; }
 
     /// <summary>
-    /// An app with live data shows a page "Keine Verbindung" when a page is opened without a network (0.4.8, JulOS), instead of the kept start page whose every
-    /// request would then fail. The worker keeps that page (<c>/offline.html</c>, made by the base from the app's name and icon; a file of the same name in the
-    /// app's <c>wwwroot</c> wins) with the files it needs at its install, and answers every page navigation from the network, else with it (SEC-08: static only).
-    /// Off by default: the kept start page stays the fallback.
+    /// The app offers to connect other apps to itself (CONTRACT-03, the granting half of the connect protocol): an app of the family asks at <c>GET /connect</c>, an administrator allows it there (with a fresh proof), and the asking app's server fetches its
+    /// key with a one-time code. The scopes are the app's own, declared once here, each with the text the consent page shows. Null (the default): <c>/connect</c> and <c>/api/connect/…</c> are not mapped at all, and a request to them is a 404.
+    /// The key an app gets is checked by the app's own doors with <see cref="ConnectedApps"/> (SEC-07).
     /// </summary>
-    public bool OfflinePage { get; init; }
+    public ConnectOptions? Connect { get; init; }
 
-    /// <summary>Paths under /api that accept large bodies (uploads); each of them checks its own limit.</summary>
-    public IReadOnlyList<string> LargeBodyPaths { get; init; } = [];
+    /// <summary>
+    /// The limits of the tool door <c>POST /api/mcp/v1</c> that every app has (TOOL-02, TOOL-05): the requests of a token a minute, the size of an answer and of a request, the tools of a page of the list. The defaults suit an app; a value out of range stops the start.
+    /// </summary>
+    public ToolDoorOptions Tools { get; init; } = new();
 }
 
 /// <summary>
@@ -88,10 +126,23 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
 /// <param name="MaxBodyBytes">The largest body a request under the door may have.</param>
 public sealed record ApiDoor(string Prefix, Func<HttpContext, ValueTask<bool>> Check, long MaxBodyBytes)
 {
+    /// <summary>
+    /// Writes the body of a refusal in the app's own shape (for a gateway: its contract's <c>{"error":{"code","message"}}</c>); null (the default) keeps base's shape (<c>{"error","message","fields"}</c>). The guard calls it for its own refusals (401 when the
+    /// check says no, 413 for a body over the limit) and a <c>[ServiceEndpoint]</c> of the area Door for its own (an invalid input, an error result, no such address): the whole door speaks one shape. The STATUS is never the writer's: it is the guard's
+    /// (<c>error.Status</c>, with <c>Retry-After</c>), set before the writer runs and restored after it; the writer sets the content type and writes the body. A writer that throws is no way in and no 500: the refusal is answered in base's shape.
+    /// </summary>
+    public Func<HttpContext, Error, Task>? Refuse { get; init; }
+
+    /// <summary>
+    /// Who counts as ONE caller of this door when the streams of a door are counted (<c>ServiceEndpointAttribute.MaxOpen</c>): the id of the key the check accepted (a stable text that is not the key itself). REQUIRED for a door that has a service with
+    /// <c>Stream = true</c> (the start stops without it: a guess from a header can be dodged by varying the header). It runs after the check passed; null, empty, longer than 200 characters or a throw means "no identity" and the stream is refused (401).
+    /// </summary>
+    public Func<HttpContext, string?>? Key { get; init; }
+
     /// <summary>The first segment under /api that the base itself serves; a door cannot sit on any of them.</summary>
     public static readonly IReadOnlySet<string> ReservedFirstSegments = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "auth", "setup", "invite", "account", "health", "about", "people", "settings", "instance-settings", "hub-settings", "hub-connection",
+        "auth", "setup", "invite", "account", "health", "about", "people", "settings", "instance-settings", "hub-settings", "hub-connection", "connect",
     };
 
     /// <summary>

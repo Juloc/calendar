@@ -10,6 +10,6 @@
     <EmbeddedResource Include="Migrations\*.sql" LogicalName="migrations/accounts/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Base.Data\Base.Data.csproj" />
+    <ProjectReference Include="..\Base.Service\Base.Service.csproj" />
   </ItemGroup>
 </Project>

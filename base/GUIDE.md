@@ -1,0 +1,453 @@
+# How an app uses the base
+
+What a developer of an app needs beyond the README: how to make an app of 1.0, how a page, a service, a component and the texts are written, how a part arrives late, the budgets,
+the tools, and the parts that come without writing a file. The rules are in [RULES.md](RULES.md); the parts of the interface with their code are at `/base/catalog` of every running app.
+Every file of the start project is an example of what is written here.
+
+Where this guide says "step 7d" and the like, it means the order of work in [DESIGN-1.0.md](DESIGN-1.0.md) section 8: steps 0 to 10 are done (1.0.0 is released), step 11 (the other apps) is open.
+
+## Make an app
+
+```bash
+scripts/new-app.sh notes ../notes --accent 152
+```
+
+That writes a complete repository: the app's own project (`src/Notes/`, a copy of the start project under its new name), a copy of the base (`base/`), its tests (`tests/Notes.Tests/`, with the page budgets),
+the Dockerfile and Compose file, the CI workflow, the agent rules (`CLAUDE.md`), a README and `docs/`. Names are kebab-case (`notes`, `school-notes`) for the repository, the folder, the image and the Compose
+project; the name people see is free: `--title "School Notes"`. Then, in the new folder:
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+docker compose logs app
+```
+
+Open `http://localhost:8080`, enter the setup code from the log, create the first account. The app runs. Now replace the example feature (a list of things to remember: list, detail, form, settings) by what
+the app is for, and keep the pattern. `--accent` is the colour of the app as an angle on the colour wheel (0 to 359), or `--color '#00e5ff'` a colour itself; `--title "..."` the name people see. Write what the app is
+for in `Description` of its definition: the sign-in card, `/api/about` and the manifest show it.
+
+## What an app is made of
+
+```
+my-app/
+  base/                    the copy of the base: never edited (CODE-07)
+  src/MyApp/
+    MyAppHost.cs           the app's definition and the four calls
+    Data/Items/            records: parameters, inputs, rows; an input checks itself
+    Logic/                 writes and rules that are more than one statement; takes a Tx
+    Service/Items/         one class per operation: the only door into the data
+    Pages/Items/           one class per page, with its .css and .js beside it when it needs them
+    Components/            the app's own parts (a stopgap until the base has them, CODE-07)
+    Integrations/          only when needed: code that talks to another system (the hub, another app, an outside service)
+    Workers/               only when needed: work without a request (background and timed jobs)
+    Texts/de.txt en.txt    every text a person reads, in both languages
+    Migrations/NNN_name.sql
+    Assets/app.css         the colour of the app (one variable) and what is special to this app
+  tests/MyApp.Tests/       the page budget test and the app's own tests
+  scripts/  dev/  docs/  Dockerfile  docker-compose.yml
+```
+
+Dependencies point one way: a page calls services; a service calls logic; nothing in `Pages/` or `Components/` touches the database. `base/` knows no app.
+
+**The layout (decision 330 D).** The top folders are the layers; inside a layer, one folder per topic (`Data/Items/`, `Service/Items/`, `Pages/Items/`). A layer that holds more than eight files directly in it, with no topic folder, is too flat: make the topic folders. Below that, keep the files flat; a topic folder for three or four files is fine too (the start app has them, so a new topic has a place to go). **The namespace follows the topic, not the folder path:** `namespace MyApp.Items;` in `Service/Items/ReadItems.cs`, `Pages/Items/ItemsPage.cs` and `Data/Items/ItemRow.cs` alike, so a topic is one namespace across its layers and moving a file between folders changes no `using`. `Integrations/` holds every `HttpClient` (the hub, another app, an outside service: they fail by the network, so they time out and are retried there, not in a service or a page); `Workers/` holds every `BackgroundService` and timed job (they run without a person, so they take their own scope and never a request's caller). An app that has neither kind of code has neither folder. `scripts/check-app.sh` **warns** about: a top folder that is none of the layers, `Integrations`, `Workers`, `Properties`, `bin`, `obj`; a layer folder with more than eight files and no topic folder; an `HttpClient` or `IHttpClientFactory` outside `Integrations/`; a `BackgroundService` or `IHostedService` outside `Workers/` (base's own parts under `base/` are not looked at). The warnings do not fail the check until base 1.2, so an app that is half moved is not red; **with base 1.2 they become findings.** The missing layer folders and a database touch in `Pages/` or `Components/` fail already.
+
+### The four calls
+
+The app's definition (id, name, colour, menu, roles with their permissions, settings, migrations) is one `BaseAppOptions`; the base does the rest in four calls:
+
+```csharp
+var builder = WebApplication.CreateSlimBuilder(args);
+builder.AddBase(MyAppHost.Options);      // the data sources, accounts, the door, the guard, headers, texts and files
+var app = builder.Build();
+app.UseBase();                           // the pipeline
+app.MapBase();                           // the pages and services of the base and of the app
+await app.StartBaseAsync();              // migrations, the setup code in the log while there is no account
+await app.StartAsync();
+```
+
+The roles and their permissions are the one table of SEC-03: a person has one role, a page and a service name a permission, `admin` holds all of them.
+
+## A page
+
+A page loads, then renders (PAGE-02): all data is there before the first byte is written, and rendering awaits nothing. It calls a service, never SQL.
+
+```csharp
+[Page("/items/{id:guid}", "items.read")]
+public sealed class ItemPage(ReadItem read) : Page
+{
+    private ItemRow _item = default!;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var result = await c.Run(read, c.RouteGuid("id") ?? Guid.Empty);     // one service call; the permission was checked before the page was made
+        if (!result.Ok) { c.Fail(result.Error!); return; }                    // 404, 403 or the error card
+        _item = result.Value;
+    }
+
+    public override void Define(PageBody page)                               // the frame: a few dozen objects
+    {
+        page.Title("items.title");
+        page.Add(new Card("items.list", new Table<ItemRow>(_rows, Columns, "items.empty")));
+    }
+}
+```
+
+A form is a `Form` of fields (`FormControl`, `FormSelect`, `FormCheck`, ...) that posts to the same page: override `Post(PageContext, FormData)`, call the service, answer `PageResult.Redirect("/", "hint.saved")` or `PageResult.From(error)`, which shows the form again with every wrong field named (FORM-02). An error that belongs to no field ("this name is taken": `PageResult.Again(error)`) shows at the top of the first form of the page as a notice with the text `err.<code>` (else `err.failed`); a page that wants to place it itself reads `Form.Problem` and the forms write nothing of their own. A step that needs a proof (`StepUp`) leads to the confirm page and back. By default the form is empty when the person returns; a page that wants the plain text they typed back names those fields on purpose: `[Page("/hosts/new", "hosts.write", KeepOnStepUp = ["name", "note"])]`. Only named fields are kept (an allowlist, no guess by name); a password, a `NoEcho` control or a hidden field can never be named (the page fails when it is written), so a secret is typed again and the page says so before it asks. What is kept lives in the server's memory for ten minutes, for that session and that page, and is taken once; never in the address or the browser. **One press is enough (1.2):** a post that needs a proof is run again after it. When a post is refused with `stepup.needed`, the server keeps the whole post (path, query, route values and every field, a secret too, in its memory only) for that session, two minutes, once, and leads to `/confirm?...&resume=<id>`; after the proof it runs your page's `Post` again with the kept form and the answer is that post's own (its redirect and hint), so the person presses once. Nothing to do in a page. Three things to know: during the run after the proof `c.Request` shows the original path, query, route values and form (the headers and cookies are the confirm request's); a page that cannot be run again (an upload, a header only the first request had) says `ResumeOnStepUp = false` and the person presses again as before; and a `Post` that WRITES before it reaches the step-up repeats that write on the run after the proof, so put the service with the step-up first, or opt out. Cancel on the confirm page drops the kept post. When the kept post is gone (too old, the server started again) the confirm page says "press again" and links back. The person of the hub without an authenticator confirms with a new sign-in at the hub, which replaces the session, and presses again.
+**Leaving for another server (1.4):** `return PageResult.RedirectOut(new Uri(authorizationUrl), "bank.example.com");` sends the person to an address the server only knew after its own call (a provider's authorization page). The hosts are written in the code of the page or service, never taken from a request. The address must be absolute, `https`, on the default port, without a user, and its host must equal a listed host exactly (case does not matter, a Unicode host and its punycode are the same; no wildcard, no subdomain, no trailing dot); an empty list or anything else is a 500 and a log line with the host and the path only, never the query or the fragment. The answer is a page that moves on by itself (`GoOn`), not a 303: a browser refuses a 303 that answers a form to another server (`form-action 'self'`). The session stays as it is; the cookie is `SameSite=Strict`, so a page that the provider sends the person back to is marked `BounceCrossSite = true`. For a fake provider in development: only when the host environment is Development, a loopback host in the list (`"localhost"`, `"127.0.0.1"` or `"::1"`) may use `http` and any port (`http://localhost:5199/authorize`); a non-loopback host never may, and in Production nothing changes.
+What a post leaves the page with (read from the host): `PageResult.Redirect` leaves for another request, which loads as a visit. `PageResult.Again(error)` and `PageResult.From(error)` with fields (`ShowAgain`) render the same page object again with what was entered, and run `Load` once for it (after `Post`, never before it; a post does not load first), so a field that `Post` set stays set, and `Load` may overwrite it. `PageResult.Render()` runs **no** `Load`: the page is written as `Post` left it, so what the answer needs (a code to show once, the row just made) must be in the page's own fields, set by `Post`; nothing is kept for a later request. A page that answers a post with `Render` and reads its list in `Load` shows an empty list unless `Post` filled it.
+A page works without script (PAGE-01): links lead somewhere and forms can be sent. A file `ItemPage.css` or `ItemPage.js` beside the class is linked exactly when the page is shown; a script only improves a page that already works.
+
+**The look (Lavender crisp, 1.1).** A lavender gradient, frosted cards with accent lines, round buttons, Inter Tight bundled in the base (nothing is asked from another server), and on a phone one floating pill with the places, the "+" (the primary link of the page's `ActionBar`) and the "⋯" (its other actions). An app changes none of it except its colour (`--accent-color` or `--accent-hue`, COLOR-01); `--font` and `--font-head` are tokens, not something to set. A row button with the check icon (`RowKind.Main`, `Ic.Check`) is a round tick left of the title on a phone, `RowKind.Done` is the same ticked, for a done row. The main button of a row of buttons is the last one, at the right.
+
+Look at `/base/catalog` for the parts: `PageHead`, `Card`, `Table`, `Form`, `EmptyState`, `Pager`, `Badge`, `Capsule`, `Tabs`, `ActionBar`, `DialogCard`, `Confirm` and more. A permission a page names must exist in the table of roles; a role the table does not know has none.
+
+## A service
+
+One class, one operation. The framework checks the input, takes the caller, checks the permission in memory, runs a read on the request's one read connection or a write in a transaction of its own (one call, one transaction), commits and counts the call and its trips.
+
+```csharp
+public sealed record NewItem(string Title, string Note);
+
+public sealed class CreateItem : Service<NewItem, Guid>
+{
+    public override ServiceInfo Info => new(Op.Write, "items.write");
+
+    protected override Error? Validate(NewItem input) => ItemInput.Clean(input.Title, input.Note).Check.Error;
+
+    protected override async ValueTask<Result<Guid>> Run(Call<NewItem> c)
+    {
+        var id = Ids.New();
+        await c.Tx.ExecAsync("insert into items (id, user_id, title, note) values ($1, $2, $3, $4)", c.Ct, id, c.UserId, c.In.Title, c.In.Note);
+        return id;
+    }
+}
+```
+
+The order of a call: the caller, the permission, then the input check (`Validate`), then the step-up proof if the service declares one, then the work: a wrong input never asks for a proof. `c.Client` has the address key (`Address`, an IPv6 as its /64, for limits) and the real address (`Ip`, as `ProxyTrust` resolved it: the forwarded address only from a trusted proxy; for "this would block you out"). A write service is told to the live listeners by the framework after its commit; an `Op.Execute` service that wrote through its own transaction calls `c.Wrote()` after the commit. `PersonRequestNotifier.Subscribe(async r => ...)` is the one hook after the request of a signed-in person (`r.UserId`, `r.Client`): it runs after the answer from a queue of the host, with its own time limit and try, with no scope of the request, so it adds no trip and can never fail or slow the request (a full queue drops the news and counts it in `Dropped`).
+
+**Danger and tools (SVC-02, TOOL-01).** A service has a danger, one property, `Info.Danger`: a read is `None`, a write or execute is `Routine` unless it says `{ Danger = Danger.Dangerous }` (a delete, a block, a change of rights or of where traffic goes), and a service with a step-up is `Critical` by itself (declaring less stops the start). A service whose answer or work shows a secret says `Secret = true`. Every service of the areas User and Admin also carries one mark: `[Tool]` lets the owner's AI call it through the tool door, as the person it works for, with the same checks as a page (`[Tool(Main = true)]` for the about ten main ones, at most 15; every tool needs a line in `Texts/tools.en.txt`, see "The tool door" below); `[NoTool("why")]` says it never will. `check-app.sh` warns for a service with neither. A service of the area Public, Door or System, one with a step-up, one marked secret and every service of the accounts can never be a tool: `[Tool]` on one stops the start. The tool's name is the class name in snake case (`SaveItem` is `save_item`, at most 48 characters, unique in the app).
+
+```csharp
+[Tool(Main = true)]
+public sealed class DeleteItem : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "items.write") { Danger = Danger.Dangerous };
+```
+
+SQL stands in the service or in a `Logic/` method it calls (DATA-01); every statement names the owner (DATA-03). A list is one bounded page by cursor (LIST-01: the server clamps the size, the next page is a link with the key of the last row). LIST-01 says nothing about counts; what it avoids is a count over all rows of a list that grows, asked on every request (its cost grows with the list). A count the page needs for a few groups (`TableGroup.Count`, a number beside a group's title) may come from one grouped count in the page's own read (`select group_id, count(*) ... group by group_id` in the same batch as the rows), not from a service call per group. Expected failures are a `Result`, not an exception (CODE-04). A page that needs several facts reads them in one service, whose statements travel as one batch.
+
+## A component of your own
+
+A part the base lacks is built in `Components/` as a stopgap, and the base chief is told at once (CODE-07). A component writes into the answer's buffer, so a row of a list is never an object:
+
+```csharp
+public sealed class Rating(string labelKey, string stars) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.Span); h.Class("rating"u8);
+        h.T(labelKey);                      // a text of the Texts files, encoded once at start
+        h.Text(stars);                      // a value: encoded when it is written
+        h.Close(Tag.Span);
+    }
+}
+```
+
+No LINQ and no string building on the write path. The writer encodes every value and refuses an `on...` attribute, a `style` and an unsafe address, so a page cannot be written against SEC-02. Sizes and colours come from classes and the tokens; the colour of the app is one variable in `Assets/app.css` (COLOR-01).
+
+## Texts
+
+`Texts/de.txt` and `Texts/en.txt`, lines `key = value`, lower-case keys (letters, digits, dots, dashes), `#` for a comment. Both files hold exactly the same keys (the start fails and `check-app.sh` says so otherwise); German is the default. Use `h.T("key")` or the key where a component takes one; a number or a word goes in as `{name}`. A key that the base has too stops the start, naming the key and both files; take a new name, or write `#! override` on the line above the key in both files to replace the base's text on purpose. A code the server sends (`Error.Invalid("too_many", ...)`) needs `err.too_many` in both files (I18N-02).
+
+## A part that arrives late
+
+What a page cannot afford in its own request (a count, a slow query) is a `Part`, a component of its own address, and the page holds its room with `Deferred` of a fixed height:
+
+```csharp
+[Part("/items/counts", "items.read")]
+public sealed class ItemCountsPart(CountItems count) : Part { /* Load calls the service, Define returns the component */ }
+
+page.Add(new Deferred("/items/counts", 40, 40));      // 40 px for one row of numbers (B2 draws them as text, a label over a value), on a wide screen and on a phone: a multiple of 40
+```
+
+The part is asked after the page, counted as its own request, and has 100 ms. Without script its place is a plain link to the part's address (PAGE-01). The page never jumps when it arrives (SHELL-02).
+
+## Budgets
+
+Every page has four: service calls, trips to the database, HTML size, and server time.
+
+| Budget | Default | Guarded by |
+|---|---|---|
+| Service calls | 3 | `PageBudgetTests`, in CI |
+| Trips to the database | 3 (the session with the shell, two for the page) | `PageBudgetTests`, in CI |
+| HTML, uncompressed | 100 kB | `PageBudgetTests`, in CI |
+| Server time, warm | 30 ms (a part 100 ms) | the walkthrough of `check.sh`: named, never a gate |
+
+**Every connection is counted.** `X-Base-Counts` ends with `conns=` (every connection the request took from a pool) and `fconns=` (those the framework did not open: a service declared `Execute` that opens its own, for example one that wraps an old store while the app moves from 0.x). Their statements and trips are in `trips=` and `statements=`. `Execute` is for work outside the database (a password hash, a call to the hub or the AI); if the service reaches the database, make it a `Read` or a `Write`, or declare the page's `[Budget]` with the reason as a comment (`X-Base-Budget` then says `declared=1`). A page with `fconns` above 0 and no declared budget is red in `PageBudgetTests`. The renewal of the session (every 10 minutes of use) shows as `rtrips=` and is not part of the budget. Work outside a request (start, background jobs) is not counted.
+
+A page that really needs more declares it, with the reason as a comment: `[Budget(Calls = 5, Trips = 4)]` on the class. `tests/MyApp.Tests/PageBudgetTests.cs` asks every page with a fixed address as an administrator with 10 000 made-up rows behind it (`budget-seed.sql`: put the rows of each new list there) and compares the counts in its answer headers (`X-Base-Counts`, `X-Base-Budget`) with its budget. Counts are the gate, time is the measure: a count is the same on every machine, milliseconds on a shared machine are not.
+`scripts/measure.sh` in the base repository prints the table of times and counts of a release build.
+
+**The page size of a list against the 100 kB.** `PageRequest.DefaultLimit` is 50 rows and `MaxLimit` 200; whether 50 rows fit depends on what a row writes. A plain row of a table costs well under 1 kB, a row with a form of its own (a switch, a tick, a take-back button) about 2.5 kB (the pilot app's measure), so 50 such rows are over the budget and a limit of 30 is the answer, not a larger `[Budget(Kb = ...)]`. Do not guess, measure with the budget test you have: `PageBudgetTests` reads `bytes=` from `X-Base-Counts` of the page with the 10 000 seeded rows, which is the first page of the list. Run it with the page's limit at 10 and again at the limit you want (print `bytes` or assert it in a throwaway line); the difference divided by the difference of rows is the cost of a row, the rest is the frame. Take the largest limit with the frame and the rows under 100 000 bytes with some air (a longer title, a name with more letters), set it in the page's query (`new ItemsQuery(after, 30, ...)`) and let the test hold it. A row that costs more than 3 kB is better as a shorter row with a link to its page.
+
+## Keep an app up to date
+
+```bash
+scripts/check-app.sh ../notes
+```
+
+shows whether the app's copy of the base was edited there, how far it is behind the newest release of the base (loudly from three missed releases on), and the rules it can check from the files: no build step for the browser, no inline style or script, Texts complete in both languages, every error code with a text, the four calls, the time from a `TimeProvider`, Compose and Dockerfile, README, the layers (SVC-01: `Data/`, `Service/` and `Pages/`, and `Logic/` as soon as a rule needs more than one statement) and no SQL in a page (PAGE-02). All of these are findings, except the layout inside the project (topic folders, `Integrations/`, `Workers/`), which is a warning until base 1.2; `base/tools/check.sh` also demands that the app has its `PageBudgetTests` (PERF-02).
+
+```bash
+scripts/sync-base.sh ../notes
+```
+
+renews the copy from the newest stable release (a tag `vX.Y.Z`) of the app's own major version, never from what is still being built on `main`, and never into another layout: an app of 0.x is refused with a hint. `--pre` also takes pre-release tags, `--head` the working tree as it is (to try something unreleased; sync again after the release). Read [CHANGELOG.md](../CHANGELOG.md) first; then build and look at the app.
+
+```bash
+scripts/migrate-1.0.sh ../old-app
+```
+
+moves an app of 0.x to 1.0 on a branch `migrate-1.0` of its repository (a clean tree is required; it never commits). It renews `base/`, rewrites the project references and the solution, makes the folders, turns `i18n/de.js` and `en.js` into `Texts/de.txt` and `en.txt`, and writes `docs/migration-1.0.md`: a service stub for every mapped endpoint, a page stub for every page of the router, every own colour, inline size and script trick, and what `check-app.sh` finds. The rest is hand work, in the order the report gives. The database does not change, so the old version can start again from the old branch.
+
+## Check an app before a push
+
+```bash
+base/tools/check.sh
+```
+
+run inside an app, is the one check before every push: the build, the file rules above, the app's tests (the page budgets among them) and a walkthrough in a browser. Every step answers in one line, the last line is `check: green` or `check: red (...)`. The walkthrough (`base/tools/walkthrough.sh`, also on its own) starts a throwaway instance of the app, opens every place of the menu at 375, 820 and 1440 px, with script and without, and reports a page wider than its window, a table that scrolls the page, layout that jumps while loading, console errors and failed requests. It reads the server time of every page (the median of ten warm requests) and prints one table with the calls, trips and size; a page over its budget in calls, trips or size is red, a page over 30 ms is named and not red. Its pictures go to `~/.local/share/base-walkthrough/`. It needs Docker and a Chromium on the machine, and is skipped with a note where they are missing. Rows for it are in `scripts/walkthrough-seed.sql` (the ids in it are the app's own: two branches of one app that both seed rows with the same made-up ids meet in one merge, so a branch that adds rows uses ids of its own, for example a new block of the same shape), deeper pages in `scripts/walkthrough-pages.txt`; `dev/screenshots.sh` makes the README's pictures from the same rows.
+
+In an app the walkthrough goes to the page a person lands on, `/` unless `scripts/walkthrough-pages.txt` says `@start /routes`; the behaviour of the colour swatches looks for the appearance card among the pages it walked under `/settings` (an own settings page of the menu, or the base's `/settings/appearance` when the pages file lists it) and, when none holds it, is skipped with a named line in the summary; the layout shift of a page is a fault above 0.05 (SHELL-02), measured with script on; every app gets the general passes (sizes, light and dark, script on and off, layout shift, console, failed requests, budgets, time). The behaviours of the start app's own pages (rows with choosing, the head over a long list, a deferred part that fails) run in the base repository only, or in an app whose pages file says `@behaviours`. The tests of an app start it with `AppKit.StartAsync()`; `AppKit.StartAsync(background: false)` leaves out the hosted services the app lists in `BackgroundWork` (a scheduler, an importer), and `AppKit.Database()` is the one way to the test database (`BASE_TEST_DB`).
+
+## Installable: manifest, icons, offline
+
+An app is a PWA without writing a file: the base serves `/manifest.webmanifest`, the icons and `/sw.js`, all made from the one `BaseAppOptions` of the app's definition.
+
+- **Manifest:** name, short name (the name, or its first word when it is longer than 12 characters), the description (German when given), start path, `standalone`, the page colour of the app as theme and splash colour (from the accent).
+- **Icons:** `/icon.svg` and `/icon-maskable.svg` draw the app's `Icon` (a name of the base's icon file, `Base.Ui/Icons/icons.svg`) on its accent colour; PNGs for 192, 512, maskable 512 and the `apple-touch-icon` (180) are drawn by the base itself from the same shapes (no image library). The colour is `AccentColor = "#rrggbb"` when the app names a colour (the same as `--accent-color`, `check-app.sh` compares), else its `AccentHue`.
+- **Offline shell:** `/sw.js` keeps only the static shell (SEC-08): the files under the build id, the manifest, the icons and the page without a network; a file the app brings itself in its `wwwroot` is served as it is. Never a page or an answer that needs a session; `Installable = false` leaves the worker out. The cache is named after the app, its version and the version of the base, and old caches go when the new worker takes over.
+- **In the page:** the page of a signed-in person loads one small module that registers the worker; it shows a quiet "Offline" line when there is no connection and a "new version" offer when a new worker waits.
+- **An app's own file wins:** a `manifest.webmanifest`, `icon.svg`, PNG or `sw.js` in its `wwwroot` is served instead of the base's (the base maps no endpoint for it), so an app with its own artwork keeps it; for the installed app it brings the PNGs too, since the base cannot draw them from an SVG. An old `sw.js` that calls `skipWaiting()` keeps working, but gets no "new version" offer.
+- Not checked by a browser in the base's tests: installing itself (it needs a real device or Chrome's tools); `PwaTests` check what is served, the icons' pixels and the worker's text.
+
+## A token interface next to the session
+
+An app that serves a device or another app (a bearer key, no cookie, no `Origin`, paths with ids such as `/api/v1/assets/{id}`) declares a door in `BaseAppOptions.Doors`: `new ApiDoor("/api/v1", ctx => CheckKey(ctx), maxBodyBytes: 1 << 20)`. The check is required. Under a door the base asks for no `X-Base` header, never reads the session cookie and sets no identity; it only limits the body and answers 401 when the check says no. Everything else of `UseBase` stays. The base's own paths cannot be a door (SEC-07).
+
+**A door that speaks the app's own shape** (1.2): the body of the door's refusals is base's `{"error": code, "message": ...}` unless the door has a writer: `new ApiDoor("/api/ai/v1", CheckKey, 1 << 20) { Refuse = (ctx, error) => { ctx.Response.ContentType = "application/json"; return ctx.Response.WriteAsync(Json(new { error = new { code = error.Code, message = error.Message } })); } }`. The guard (401, 413) and every `[ServiceEndpoint]` of the area Door (the input, an error result) use it; you write the content type and the body, the status stays the guard's (`error.Status`). A writer that throws is answered in base's shape.
+
+**Stream an answer** (1.2): a service that makes its answer piece by piece (a chat answer) returns an `EventStream<T>` and is declared with `Stream = true`:
+
+```csharp
+[ServiceEndpoint("POST", "/api/ai/v1/chat", Stream = true)]
+public sealed class Chat(Upstream upstream) : Service<ChatIn, EventStream<Piece>>
+{
+    public override ServiceInfo Info => ServiceInfo.Door(Op.Execute);          // Execute only; the area is User, Admin or Door
+
+    protected override async ValueTask<Result<EventStream<Piece>>> Run(Call<ChatIn> c)
+    {
+        var answer = await upstream.StartAsync(c.In, c.Ct);                     // anything that can still be refused: before the first byte
+        if (!answer.Ok) return answer.Error!;                                   // an ordinary error with its status, in the door's shape
+        return new EventStream<Piece>(Pieces(answer.Value, c.Ct));
+    }
+
+    private static async IAsyncEnumerable<Piece> Pieces(Upstream.Answer a, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var text in a.ReadAsync(ct)) yield return new Piece(text);        // one `data: {"text":"..."}` event each, flushed
+        // throw new EventStreamException(error) here: `event: error`, with the code and message of the error
+    }
+}
+```
+
+The guard, the input check and `Run` come before the first byte, so a refusal is a status (and the door's shape); once the first event went out the status is 200 and a failure is `event: error` (an `EventStreamException` tells its code, any other exception tells `stream.failed` and is logged). `event: done` with the number of items ends the stream. `RequestAborted` is `c.Ct`: the client leaving cancels the enumeration, so pass it on to the outside server. A stream holds no connection and no transaction (it must be `Op.Execute`); the heartbeat (every 15 s), `no-store`, `X-Accel-Buffering: no` and no compression are the host's. Items of type `SseEvent(name, data)` are written as they are, so an app can speak the events of its own contract; `new EventStream<T>(items) { ErrorData = e => ..., SendDone = false }` shapes the error event and leaves `done` out. The counts of a stream go to the log (decision 343), not to `X-Base-Counts`.
+
+**Limits of a stream (1.2).** `[ServiceEndpoint("POST", "/api/v1/chat", Stream = true, MaxOpen = 4, MaxSeconds = 600)]`: a caller (the person for a session endpoint; the key for a door, named by `ApiDoor.Key`, which a door with a stream MUST set: the id of the key its check accepted, never the key) may have `MaxOpen` streams of this endpoint open; the next is `429` in the door's shape before any byte. A stream ends after `MaxSeconds` with `event: error` and the code `stream.too_long`; the client opens it again. A person's stream also ends with `stream.session_ended` when the session ended or the role changed (looked at every heartbeat). Set both on the attribute; a long chat sets `MaxSeconds` higher, a monitor lower.
+
+A page that takes a large body (a form with a file) declares it on the class: `[Page("/files", "files.write", MaxBody = 5 << 20)]` (SEC-04; the default is 64 KiB, the door's pages 4 KiB). The 0.x endpoint attribute `WithMaxBody` and `LargeBodyPaths` are gone with the JSON endpoints.
+
+An app that already owns a table called `schema_migrations` sets `MigrationTable` to another name (DATA-04).
+
+## Access tokens for the tool door (1.3)
+
+A person's key to the tool door (see the next section) is an access token. Nothing to wire: every app that shows the settings pages (`BasePageSet.Settings`) has `/settings/access-tokens` in the person menu of every signed-in person, who sees their own tokens there and can take them back (also without `base.settings`); making a token needs `base.settings`, and an administrator may make one for another person, anyone else only for themself. The token is shown once and only its SHA-256 is stored.
+
+What a service or an app author needs to know:
+
+- **`Caller.Via`** says how a caller came: `Browser` (every session, the default), `Token`, `Hub`, `Rule`. **A service never asks** (`if (c.Caller.Via == ...)` is the wrong place): the framework decides from the way in, the service's danger (`ServiceInfo.Danger`) and the approval. A token caller is exactly one person with that person's role, and every statement of a service names the owner (`where user_id = $1` with `c.UserId`, DATA-03), so one person's token never reaches another's rows.
+- **A step-up never passes a token** (`Caller.ConfirmedAt` is empty): a service with `StepUp` can never be run with a token, and is never a tool (TOOL-04).
+- **To use the reader yourself** (an own door; the tool door already uses it): `TokenCallerReader` is registered as itself. `ReadBearerAsync(sql, header, ClientAddress.Key(ip), ct)` gives `Accepted` (with the caller), `Refused` (401), `Locked` (429, `WaitSeconds`) or `NoCredentials`. It is NOT the app's `ICallerReader`: a page never reads a bearer header, and the session cookie is never read on a door (SEC-07).
+- **A token of a person who is blocked, deleted, or not set up yet is refused**; a changed role applies at once; a token past its date or taken back is refused.
+
+## The tool door: a model uses your app as one person (1.3)
+
+Every app has `POST /api/mcp/v1`. A model (Claude Code, any client that speaks MCP over HTTP) calls the services you marked `[Tool]`, as exactly one person, with that person's rights: the person makes an access token on `/settings/access-tokens` and gives it to the client as `Authorization: Bearer <token>`. Nothing to wire. The door never reads the session cookie, a token never opens a page, and a person's token never reaches another person's rows as long as every statement of your services names the owner (DATA-03).
+
+**What you write for each tool:**
+
+1. Mark the service (TOOL-01): `[Tool(Main = true)]` for the about ten tools a model should see first (at most 15), `[Tool]` for the rest, `[NoTool("why")]` for what must never be one.
+2. Describe it in `Texts/tools.en.txt` of your project: one line `key = text` per tool, where the key is the name of the tool (the class name in snake case: `SaveItem` is `save_item`). English only, written for a model: what the tool does and when to use it, in one or two sentences. One line `tool.argument = text` per argument says what it means (`read_items.after = The "next" of the previous page`); the argument is a member of the input record in the spelling of the JSON (`openOnly`). The start stops when a `[Tool]` has no line, when a line names a tool or an argument that does not exist, and when a text is empty or longer than 1000 characters.
+3. Make sure the file is embedded with `WithCulture="false"` (the start app's `.csproj` has it; without it MSBuild takes `.en` for a language and leaves the file out, and the start says so): `<EmbeddedResource Include="Texts\*.txt" LogicalName="texts/%(Filename)%(Extension)" WithCulture="false" />`.
+
+```text
+# Texts/tools.en.txt
+create_item = Adds a new entry to the person's list and returns its id. This changes data.
+create_item.title = The title of the entry, required.
+read_items = Lists the person's entries, newest first, one page at a time.
+read_items.after = The "next" value of the previous page. Leave it out for the first page.
+```
+
+**What the model sees** is made once at start from your input record: the JSON schema (the names the JSON door reads; a constructor parameter of a record that has no default and is not nullable is required; `Guid`, dates, numbers, lists, nested records and dictionaries are mapped; an enum is a number unless its type carries `JsonStringEnumConverter`, because that is how the JSON door reads it). A service whose input is a single value takes it as one named field (`id` for a `Guid`, `values` for a list, else `value`); a service that takes `None` takes no field. So write inputs a model can fill in: optional members with defaults (`int Limit = 50`, `string? After = null`), not a required cursor that only a page knows how to make. A list that pages should answer with `Page<T>` (its `next` is what the model passes back).
+
+**Which tools a person sees:** `tools/list` shows the main tools the person's role holds the permission for; `{"all": true}` shows every tool they may use (in pages of 50 by name, `nextCursor`). A token that only reads sees only reads.
+
+**What runs:** a read runs through the same path as a page (the caller, the permission, the check of the input, the service), as the person of the token. A write goes first through the gate of TOOL-03 (below): it runs only when the person freed that tool, or (later, with the hub's statement) approved this call with these values; otherwise it is refused with `approval_needed` (nothing is written, not even a transaction opened), and a token that only reads always says `read_only`. A wrong shape of arguments is a tool error `invalid_arguments` (with the missing names), never a 500.
+
+## Tools for a model that works through the hub: the connect key and the statement (1.3, SEC-07)
+
+An app that is run together with the hub (JulOS) can be used by the hub's `ai` app: the person asks a model, the model calls your tools, and each call runs as that one person. Two things prove it: the **connect key** (the `ai` app connected to your app with the scope `tools`, visible and revocable on `/settings/connected-apps`) proves WHICH app asks, and a short **statement the hub signed** (a JWT of the type `tool+jwt`, valid for a minute, sent in the header `X-Hub-Statement`) names the person, the tool, the fingerprint of the arguments and how the call claims its right (`read`, `approved` or `freed`). Your app checks both; you write nothing for it.
+
+**What you do:** list the scope in the options, once: `Connect = new ConnectOptions { Scopes = [ConnectScope.Tools] }` (it also switches on `/connect` and the list of connected apps). The person (an administrator) then connects the `ai` app on its page, and the consent page shows its id at the hub (the `client_id` it gave). The hub must be connected and switched on (Settings, Connections): its keys and its address are what the statement is checked against. Behind a proxy the public address of your app must be the one the hub knows it by (the statement's `aud`).
+
+**What is checked, in this order:** the key (scope `tools`); the type and the signature against the hub's keys (a new key of the hub is found by its `kid`, read again at most once a minute); `iss` (the hub), `aud` (your app's own origin exactly as it was when the app connected, which the app kept, never the `Host` of the request; an app connected before 1.3 must connect again), `exp` and `iat` (a minute, 30 seconds of skew); `azp` (the id the connected app gave at connect, so a statement made for another caller is no use with this key); then, with the request, the tool and the arguments (`base64url(SHA-256(RFC 8785 JCS))`, so a model cannot change a value after the person approved it), the `jti` (a statement is used once: in memory until it cannot pass, and for a write also in the database, in the write's own transaction, so a restart cannot make it write twice), the person (the hub's `sub`; no account is `not_found`), and the mode at the gate of TOOL-03: `approved` runs a routine write for exactly the approved values, and a dangerous one too when the statement also says `stp: true` (a fresh second factor; else `step_up_needed`, decision 353), `freed` only what the person freed in your app, `read` only a read, a critical tool never. Anything wrong is 401 `invalid_statement` with the word of the check in `data.reason`. A connect key without the statement is refused, and an access token with the header is refused.
+
+**What is written down:** the same line as for a token, with `via=hub`, the client's name and id (`client=`, `cli=`) and the `mode`; never a value.
+
+**For a person without the hub:** nothing changes, an access token still works (the section above).
+
+## Writes through the tool door: freed tools, undo and preview (1.3, TOOL-03)
+
+**By default every write asks first.** A person decides, tool by tool, on `/settings/ai-tools` (in the person menu of every signed-in person, nothing to wire): the tool stays "ask first", is **free** (it runs when an AI calls it) or "**do it, tell me, let me undo**". Freeing asks the person to confirm who they are; going back to asking does not. A dangerous tool shows as "always asks" and can never be freed; a critical one never runs through the door (and `[Tool]` on one stops the start). What an AI did is on `/settings/ai-activity` ("what my AI did"), with an Undo button for a call that ran in the mode "do it and tell".
+
+**What you write for each write tool:**
+
+1. **Its words for the person:** `aitool.<tool>.title` and `aitool.<tool>.text` in `Texts/de.txt` and `Texts/en.txt` of your project (a short name and one sentence, `aitool.create_item.title = Add an entry`). The page "AI tools" shows them; the start stops for a write tool that lacks one, in either language. (Reads, critical tools and the undo of another tool are not on that page.)
+2. **Which tools you offer as freeable:** the routine ones whose result a person can see and take back easily (add an entry, tick one off, rename one). Leave `Danger.Dangerous` on what deletes, hands out rights, sends something outside or cannot be taken back; such a tool always asks.
+3. **An undo, for the tools where one is simple** (`Undo = typeof(UndoItemDone)` in the `ServiceInfo`): this is what makes "do it and tell me" possible. The contract, checked at start: the undo is a service marked `[Tool]` that changes something and takes ONE `Guid`. That id is what the history keeps for the call (TOOL-05): the `Id` the tool's answer names (a tool that answers with a `Guid`, or a record with a `Guid` `Id`), else the `Id` it was given. The undo works from that id alone, as the person, and must be safe: a tool that would change nothing says so with an error (`item.unchanged`), never "ok", so the undo can never flip something the tool left as it was. A tool that names an undo is routine.
+4. **A preview, for a tool that is dangerous or hard to judge from its arguments** (`Preview = typeof(PreviewDeleteItem)`): a read with the SAME input type as the tool that says what it would do with exactly these arguments (the title of the entry that would go). When the door refuses the write for lack of an approval, the refusal carries the preview's answer, so a client can show it before the person approves. The preview is a read of the person's own rows like any other service (DATA-03); mark it `[NoTool("...")]`.
+
+```csharp
+[Tool(Main = true)]
+public sealed class SetItemDone : Service<DoneChange, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "items.write") { Undo = typeof(UndoItemDone) };
+    // ...
+}
+
+[Tool]                                                         // the undo is a tool too; it takes the id of the entry
+public sealed class UndoItemDone : Service<Guid, None> { /* ... */ }
+
+[Tool(Main = true)]
+public sealed class DeleteItem : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "items.write") { Danger = Danger.Dangerous, Preview = typeof(PreviewDeleteItem) };
+    // ...
+}
+```
+
+**Why the history may hold an id:** TOOL-05 says no value and no answer. An id the app made (the id of an entry it created) or an id the call was given (a `Guid`, written in one form, never any other text) is neither: it says WHICH thing, not what it holds. It lets the person find it again and lets the undo work without storing what was changed (decision 350).
+
+**The fingerprint of the approved values (for the hub's statement, see the section above):** `base64url(SHA-256(JCS(arguments)))`, JCS being the canonical JSON of RFC 8785 (`ToolArgs.Fingerprint`). A write with the mode "approved" runs only when the statement's fingerprint equals the one of the arguments the door was given.
+
+**What leaves the app:** the service's answer as JSON text, cut at 32000 characters and cleaned: anything shaped like a key, a token or a password is replaced by `[removed]` (a member named `password`, `secret`, `credential`, `authorization`, or ending in `token`, `key` or `cookie`; a text that looks like a random secret; the cursor under `next` or `cursor` stays), and a second line of the answer says what was removed or cut. This is a net: a service that shows a secret is marked `Secret = true` and is never a tool (TOOL-04). Name your own members so that a name that holds a secret says so, and a cursor `next`.
+
+**What is written down:** one line per call in the history of the person (`tool.call` for a call that ran, `tool.call.refused` for one that did not: the way in, the name of the token, the tool, the result code and, for a write that ran, how it ran and the id of what it made or changed; never a value or an answer, TOOL-05; a write's line is written in the write's own transaction), at most the newest 500 and 200 such lines of each person. **The arguments are checked first:** a name used twice in one object (also in another case), a name the tool does not take, and a number a double does not hold exactly (an integer above 2^53, a decimal of more than 15 digits: send it as a text) are refused with `invalid_arguments` before anything runs. **Limits:** 60 requests a minute per token (`BaseAppOptions.Tools = new ToolDoorOptions(CallsPerMinute: 120)` changes it, as do `MaxAnswerChars`, `MaxBodyBytes` and `ListPage`), ten wrong tokens from one address and the address waits (a right token never does).
+
+**What breaks:** an app that already maps `/api/mcp/v1` itself (the `ai` app does) must move its own door; the path is the base's now and the start stops when an own door or an endpoint of the app lies on it.
+
+Protocol: JSON-RPC 2.0 over HTTP, stateless, no stream, written by hand: `initialize` (answers the version the client asks for out of `2025-06-18`, `2025-03-26`, `2024-11-05`, else the newest), `notifications/initialized` (202), `ping`, `tools/list`, `tools/call`. A batch is refused with 400, any other method is the JSON-RPC error `-32601` on a 200, a failed tool call is a result with `isError`. The tool's own `readOnlyHint` and `destructiveHint` come from its operation and its danger.
+
+## The AI through the hub
+
+An app asks the AI of the hub in one line and gets the text or a fixed code (AI-01): `await ai.AskAsync(person, "tasks.sort", system, text)` (`HubAi`, registered by the base; the start app's question page shows it in a service and a page). The administrator pastes the hub's address and the app key on the connections page of the base (`/settings/connections`); when the AI lives in the system app `ai` at an address of its own (1.0.3), the card "AI at its own address" there takes that address and key instead, and while it is off the AI uses the hub's connection; each person switches the AI on in the account. Without a hub every AI feature says "not available" and everything else works. The prompts and reading the answer stay in the app. The plan and the hub's answers: [docs/AI-CLIENT.md](AI-CLIENT.md).
+
+## Let other apps connect (CONTRACT-03, 1.1)
+
+An app that other apps of the family may ask for a key (to call its own door, `BaseAppOptions.Doors`) offers *connect* instead of pasting keys: the person signs in once at this app, ticks what the other app may do, and the other app's server fetches its key with a one-time code. The base builds the whole granting half; the app declares its scopes and checks the key at its door.
+
+1. **Declare the scopes** in the options, each with the key of a text for the consent page (German and English, in the app's `Texts/`; a missing one stops the start):
+
+```csharp
+Connect = new ConnectOptions { Scopes = [new("things.read", "connect.scope.things_read"), new("things.write", "connect.scope.things_write")] },
+Doors = [new ApiDoor("/api/things", ctx => ctx.RequestServices.GetRequiredService<ConnectedApps>().PassAsync(ctx, "things.read"), 64 * 1024)],
+```
+
+2. **Check the key at the door** with `ConnectedApps` (registered by the base): `PassAsync(ctx, scope)` is the check of an `ApiDoor` (wrong keys are counted per address, a revoked key stops at once, and `ConnectedApps.Current(ctx)` names the app that passed); `CheckAsync(bearer, scope, ct, client)` is the same for code that has the key in hand (give it the address key of the caller and it counts and limits wrong keys too). A right key is never locked out by the wrong keys of others; the base lists the connected apps for the administrator at `/settings/connected-apps`, where a key can be taken back. A route under `/api/things/…` maps as any route under a door (SEC-07).
+3. **That is all.** The base maps `GET /connect` (the consent page: for the person with the permission of the settings, with a fresh proof, tickable scopes), `POST /api/connect/token` (the exchange) and `DELETE /api/connect/me` (the app unlinks itself); an app without `Connect` has none of them. The asking app sends the browser to `https://<this app>/connect?app=<name>&return=<url>&want=things.read&state=<random>&code_challenge=<S256 of its verifier>&code_challenge_method=S256`, and gets `return?code=…&state=…&iss=<this app's origin>` back; its server then posts `{code, code_verifier, return}` to the token door and keeps the key (it is shown once; this app keeps only a hash). The steps, the limits and the answers are CONTRACT-03.
+4. **Extras:** `ConnectOptions.Extra` may add fields to the answer of the exchange (a hub's sign-in client, say); it cannot change `appId`, `scopes`, `key` or `base`.
+5. **Two framework pieces you may use in your own steps:** `ServiceInfo.SpendsProof` on a `Write` service with a step-up (the proof is used up by the call, so one confirmation is one step), and `PageResult.GoOn(url)` for a post that goes on to another origin by a page that moves on (a 303 would be refused by `form-action 'self'`); use it only for an address the request itself checked. `[Page(..., BounceCrossSite = true)]` marks a page other sites send people to, so a signed-in person is not asked to sign in again after a cross-site arrival (the cookie is `SameSite=Strict`).
+
+The start app grants one demo scope behind the flag `--connect-demo` (off by default): `dotnet run --project samples/StartApp -- --connect-demo`.
+
+## Connect to the hub or to another app (CONTRACT-03, 1.1)
+
+Every app can ask the hub (JulOS) or another app of the family for a key instead of pasting one: open **Connect to another app** in the person menu (`/settings/connect`, for the permission of the settings), type the address, choose "The centre (JulOS)" or "Another app", tick what to ask for and press **Connect**. You go on to the other side, sign in there once and allow it; the app's server then fetches the key itself with a one-time code and you land back on the page with a line that says how it went. Nothing to build: the base maps the page, the way back (`/connect/back`) and the services. The return address the other side sees is always `https://<this app>/connect/back` (http only for this machine), so a granter that remembers it never sees it change; the app must be reached over https for this.
+
+- **The hub:** type the hub's public address exactly as it names itself (the answer must come from the address you typed; one hub at a time, unlink the old one first). Ask for "Signing in with the centre" and/or "The AI of the centre". The key and its address become the hub connection (`hub.api_url`, `hub.app_key`, the AI of the hub as before), the sign-in client becomes the central sign-in of the app (`hub.url`, `hub.client_id`, `hub.secret`, switched on), and an AI of its own address that the hub hands over becomes `ai.*`. The hub is told the addresses of the sign-in through the hub and the roles of the app; you do not enter them there.
+- **Another app:** name the rights it should give (the names the other app declared in its `ConnectOptions`, separated by commas). The key is stored sealed; read it in your code with `AppConnections`:
+
+```csharp
+var link = await connections.GetAsync("https://things.example", ct);       // AppConnections, registered by the base; null when this app is not connected there
+if (link is not null) { /* send link.Key, as Bearer, only to link.Base; link.Scopes says what it may do */ }
+```
+
+- **Disconnect** (`/settings/connect`, the link in the list): the other side is told to take the key back, then this app forgets it; what the connect made at the hub (the sign-in client, the AI connection) is removed too, but only if it is still as the connect made it. It needs a fresh proof like the connect itself. If the other side cannot be told, nothing is forgotten and the page offers "Forget without telling it".
+- **Errors are words, never the other side's text:** an expired link, a denial, an answer from another address than the one you asked, a refusal, an answer that is not valid, a side that cannot be reached; each is a sentence in the person's language and the form to start again is on the same page.
+- **For tests of your own app:** `new ConnectClient(handler)` takes a handler that reaches the other side in memory; register it before `AddBase` (it is `TryAdd`). `tests/Base.Tests/ConnectAskTests.cs` runs two hosts of the base against each other.
+
+## The JSON door of a service, formats, counts in texts and the live channel (1.0, step 7d)
+
+- **`[ServiceEndpoint("GET", "/api/v1/items")]`** on a service that something other than a page calls (a phone app): the host maps it with the guard of a page (session and permission; for a changing request the `Origin` of the app and `X-Base: 1`; a body of 64 KiB, more only behind the session; a step-up the service declares answers `403 stepup.needed` with its purpose). Input and output are JSON (`System.Text.Json`, camel case); a GET reads its input from the query. A path may carry route values (`/api/routes/{id}`): each is a whole segment that binds to the property of the same name (any case) of the input record, typed by it (string, `Guid`, whole numbers, `decimal`, `bool`, `DateOnly`, an enum by its name); a value that does not parse is a `404`, a body or query that names it too must carry the same value (else `400`), and a `{name}` with no such property stops the start. The list a test compares keeps the plain pattern (`PUT /api/routes/{id}`). An error is `{"error": code, "message": English, "fields": ...}`. A service of the area `Door` (`ServiceInfo.Door(op)`) runs only behind a key of `BaseAppOptions.Doors` (no cookie, no `Origin`); a `System` service is only called from inside and never mapped (the attribute on it stops the start). Every mapped address is on the list a test compares (`RawDoors`, `ServiceEndpoints.Declared`, `LiveStreams.Mapped`).
+- **Formats:** `h.Num(1234.5, 1)`, `h.Compact(n)`, `h.Bytes(n)`, `h.Percent(f)`, `h.At(time)`, `h.On(time)`, `h.Clock(time)`, `h.Ago(time)`, `h.DayName(time)` write in the language of the request; the times are `<time datetime>` elements. They are in the zone of the person (below), and `datetime` stays UTC. `h.When(time)` is the same words as a string for a text with a moment in it (a frame that is made before the writer exists uses `new SayAt(key, "when", time)`). The words and patterns are the `fmt.*` texts (a new language is a text file). The pure functions are in `Format`.
+- **Counts in texts:** `key.one` and `key.other` with `{n}`, written by `h.Plural("key", n)`. A key a server code chooses: `h.TryT("err." + code)` writes it and says whether there was one.
+- **Table:** `OwnLine = true` on a column puts it on a line of its own in a phone row; groups (`new Table<R>(new TableGroups<R>(groups), columns, key)`), `Children` (a tree of two blocks), `Detail` (a row folds open, no script), `Active` (a switch column, one small form per row), `Off`. See the catalogue.
+- **Small parts:** `CopyText`, `DialogCols` in a `DialogCard` of size `'l'`, `page.Badge("/inbox", MenuBadge.Of(n))` (from what the page has read, no trip), `SettingsGroup` (drawn from `SettingField`s; `SettingsGroup.Read` gives the changes for `SaveInstallationSettings`).
+- **Live stream:** `app.MapLiveStream("/api/live/items", "items.read", caller => "items:" + caller.UserId)` is a guarded `text/event-stream` (a session and the permission, `no-store`, a heartbeat, at most four per person, it ends after 15 minutes and the browser reconnects, and it gives the request's read connection back before it waits). What goes into it: `LiveHub.Publish(topic, name, data)`; `WriteNotifier.Subscribe` tells you after a committed write. In this process only: with several instances the news must cross by the database's `NOTIFY` and a `LISTEN` in each (not built).
+
+## Parts and fields added after the pilot
+
+- **Timeline:** an entry may have a title that is a link (`Href`), link buttons (`Actions`, an array of `TimelineAction`) and a part that folds open (`Detail`, any component; `DetailKey`, `DetailOpen`). The writer allocates nothing for them; the page allocates the array of an entry that has its own actions (or shares one `static` array) and the component of an entry that has a detail, and nothing for an entry that has neither. `TimelineAction(href, labelKey, icon, NewTab)`.
+- **A line of several texts (1.0.1):** `TimelineEntry.TitleParts` and `MetaParts` take a `Words[]` joined by " · ": `Words.Key("dns.change.a", ("name", host))`, `Words.Count("changes", 3)` (`changes.one` / `changes.other`), `Words.Data(actor)` (data, encoded); a piece is always named, a plain string is not a piece, so data is never taken for a key. Parts win over the key, which wins over the plain text. A `ChartPoint` has `TitleKey` and `TitleValues` for the tip title (an hour from `{from}` and `{to}`), which wins over `Title`.
+- **Words of the person's language where a component takes a string:** the page's `Define` has no text set, so a part takes a key. `Ring` has `LabelKey` and `TextKey` (`{value}` and `{max}` are filled in), `Meter` `TextKey`, `Spark` and `Avatar` `LabelKey`, a `TimelineEntry` `DayKey`, `TitleKey`, `MetaKey` and `BodyKey` (with `TitleValues` and `MetaValues` for words of the data in them); a key wins over the plain text next to it, which stays for words that come from data. Not done: `ChartSeries.Label`, the labels of a `FeedItem` stay plain text (they are data, and the chart puts a series name into a sentence).
+- **`PostButton`:** a form of one button for one item of a list (take back, resume, forget), with the session's token, optional hidden `Fields`, the button's own `Name` and `Value`, and `ConfirmHref`, the address of the page that asks first (a `Confirm` page): the button is then a link to it and nothing is posted from the list. In a list or a table call the static `PostButton.Write(ref h, action, labelKey, ...)` (or the one with a start, the id and an end for the address): no object and no string per item. `RowAction.Post` is the same form in the look of a table's action cell. `TickButton` and the table's switch are round or a switch by their look and stay what they are. `TickButton` takes `LabelValues` ("Tick off {title}"), a `DoneAction` (the address a done row posts to, a remove) and has a static `Write(ref h, action, done, labelKey, doneAction, labelValues, fields)` for a row.
+- **Short date:** `h.ShortDate(day)` for a `DateOnly` and `h.ShortDate(moment)` for a `DateTimeOffset`: `Sun 22 Nov`, German `So., 22. Nov.`, with the year only when it is not this year; the names are the texts `fmt.weekday.1` to `7` and `fmt.month.1` to `12`.
+- **A folder upload:** `new FileDrop(action, name) { Folder = true }`; the page reads the files with `UploadPaths.Read(c.Request.Form.Files, name, new UploadLimits(...))`, which refuses a path with `..`, a leading `/` or drive letter, `\`, control characters or empty segments, and a post past the caps. Join the path to your own folder and check it stays inside.
+- **A hint after a redirect with numbers and one link:** `PageResult.Redirect("/list", "list.moved", [("changed", 12), ("kept", 3)], new HintAction("/list/undo", "list.undo"))`; the text has `{changed}` and `{kept}`; only whole numbers (read back and checked, never words or data) and one path of this server. `ToolbarChip` takes a `TextKey` with `Values`, `CategoryPicker` takes `Fields`, `Confirm` takes `IconName` (a danger button has none unless you say `Ic.Trash`).
+- **A hint with words:** `new FormControl(...).Hint("key", ("n", 80))` fills `{n}` in the text of the hint; the values are numbers or texts and the writer encodes them (`FormSelect.Hint` too).
+- **A password with an eye, a six-digit code (1.3.1):** `new FormControl("password", "auth.password", Form, ControlKind.Password).Hints("new-password").Reveal()` adds a button that shows the typed password (script turns it on; without script it is the plain field). `new FormControl("code", "auth.code", Form).Code()` is ONE input for six digits (`autocomplete=one-time-code`, numeric keyboard, `maxlength=6`, a pattern) drawn big and centred; do not use it for a recovery code. The base's own pages show recovery codes once with Copy and a download link written by the server (the answer stays `no-store`).
+- **A foot button that posts elsewhere:** `new Button("key") { FormId = id, FormAction = "/items/new?more=1" }`: the form's token goes with it, and only a path of this server is accepted (anything else throws).
+- **The page head** wraps: a title that has no room beside its actions keeps its own line and the actions stand under it (a phone with two actions); when all fit, the actions stand at the right.
+- **A table row without a switch or a check box:** `TableActive.Has` and `TableSelection.Choosable` (static lambdas); the row's cell stays empty and keeps its room, and `IsOn` is not asked for a row without a switch.
+- **`NewTab`** on `LinkButton`, on a column's link (`Column.NewTab`, a click on the row follows it into a new tab), on `RowAction.Link` (`newTab: true`) and on a `TimelineAction` writes `target="_blank"` with `rel="noopener noreferrer"`; an unsafe address is still refused.
+- **Settings in a read service:** `c.Sql.InstanceAsync(rules, c.Ct)` and `c.Sql.PersonAsync(rules, c.UserId, c.Ct)` (`SettingsRead`, with the `SettingRules` the service takes in its constructor) read the stored settings over the request's connection, only the declared keys, one statement. In a batch the service already makes: `batch.AddInstance()` or `batch.AddPerson(c.UserId)`, then `SettingsRead.Declared(rows, rules, scope)`. The base keeps no copy of the settings in memory (only the trusted proxies), so this is one statement, not a memory read; a service that needs them can be `Op.Read`.
+
+## What the third pilot round added
+
+- **A post without a form body** (no `Content-Type`, a type that is not a form's, an empty body) answers a calm 400 with the code `invalid`, for pages, raw doors and service endpoints alike; never a 500.
+- **A page of several forms:** give each `Form` an `Id`; it then posts a hidden `_form`, the controls of the form that was posted show what was entered, the others keep their own starting values, and a failure that belongs to no field stands in the posted form. `Form.Value(name, start)` of a name the posted form did not send is `start`. Forms without ids behave as before.
+- **`AuthCard`** (Base.Ui) is the card of the door, public: an app's own public page (signed in, go on; refused) writes `new AuthCard(AppMark.Of(options), "title.key", new T("line.key"), null, 0, 0, body...)`. The door's own pages use the same one.
+- **`SettingsGroup`:** `SettingField.List(key, labelKey, maxItems, maxLength)` is one setting of several values, one to a line (a `TextList` rule); `SettingsGroup.Read(form, fields, rules, scope)` also asks the rule of each key, so every wrong field of the card is named at once and nothing is saved.
+- **`CheckList(name, labelKey, state, rows)`:** check boxes of a form under one name, with an error at the field; `CheckList.Read(form, name, rows)` and `TryRead` keep only values that were offered. `ChoiceTiles` shows its error at the field.
+- **The walkthrough's pages file:** a line `403 /path` walks a page that answers that status on purpose; without the mark a 4xx is a fault. `walkthrough.sh --pictures <folder> "name=path" --full-page` pictures the whole page.
+- **A table on a phone** keeps the row's main action (`RowKind.Main`) beside the row; the quiet icon buttons are left to the row's own page.
+- **A line under the sign-in card:** `BaseAppOptions.SignInHost` (`Func<HttpRequest, string?>`) answers a host name the app's own server made for this visit (from a cookie or memory of its own, never from the address as it stands); the card shows "Afterwards you go on to {host}" (`auth.go_on`) only for a plain host name, encoded. `PageContext.Request` is the request.
+- **A live stream per thing:** `MapLiveStream(path, permission, call => topic, [LiveValue.OneOf / Id / Check ...])` takes the topic from route (`{host}` in the path) or query values the app declares; a value that fails its check is 404. `call.Language` is the language a page would use (a person with `system` gets the browser's). Still on the one list.
+- **`LiveRegion(name, partAddress, stream, inner...)`:** a piece of the page asked again when `hub.PublishRegion(topic, name)` names it; the state at load is the page, only what changed is replaced, nothing is emptied. A `LiveFeed` and regions of one page share ONE connection per stream address (`stream.js`).
+- **`NumberBox`** takes a text value (`new NumberBox(icon, "1.3 GB", label) { Change = new NumberChange("+12 %", ChangeDirection.Up, "warn") }`); **`Meter`** takes fractions (`new Meter(3.2, 10)`; the width stays a whole class).
+- **A menu badge on every page:** register `IMenuBadges` (a singleton); the shell asks it for each place the person may open when the page gave none itself. It must answer from memory: no await, no database. A provider that throws shows no badge.
+- **`Deferred`** goes up to 3200 px (steps of 40). **`FeedItem`** has `Href` and `MarkKey`. **`ChartSeries`** has `Tone` (`ok`, `warn`, `danger`, `neutral`); with script the legend keys of a `Chart` hide and show their layers.
+- **`DayList` (1.0.2):** `Undated = r => r.Day is null` puts rows without a day in a last group "No date" (give them last; `NoDayKey` changes the label). `SelectInBar = true` leaves out the list's own "Select" and the page offers it in its bar: `new ActionBar(null, null, new DaySelectButton("day"), ...)` (the id is `DayList.Id`; the button needs script and is hidden without it).
+- **A place with a fragment:** `new Place("/bookings#today", ...)`; the current place is matched on the path.
+- **`Deferred` without script** shows a quiet card of its own height with one line and the link; nothing to do for the app.
+- **`SpanChooser(path, current)`** with `BackSpans` (24 h, 7 d, 30 d, 90 d, 1 y, all; `span=` in the address, `Start(span, now)`), beside `PeriodStepper`.
+- **An element of your own:** `Tag.Custom("app-tiles")` (a name with a dash, not `b-...`, checked once; make it in a static field).
+- **A row with a text key:** `RowAction.Link/Post(ref h, start, "rule-name", end, ...)` and `TableActive<T>.ByKey(...)` take a key of letters, digits and dashes (encoded) besides a `Guid`.
+- **When `Load` runs after a post:** `PageResult.Again`, `ShowAgain` and `From(error)` run `Load` once, after `Post`; `Render` runs none; `Redirect` leaves for a request that loads as a visit.
+
+## What the release candidate added
+
+- **A person's time zone:** every time a page writes (`h.At`, `h.On`, `h.Clock`, `h.Ago`, `h.DayName`, `h.Moment`, `h.When`, `SayAt`) is in the person's zone; `<time datetime>` stays UTC. The zone is the person's own choice from a short list (`Zones.Offered`, the person setting `zone`, on the appearance card), or "as this device" (the default), or the installation's. A server cannot know a device's zone without script: a small element (`<b-zone>`, written by the shell on every page of a person on "as this device") posts the browser's zone once with the session's token when it differs from what the server knows (the person setting `zone_device`); without script, or until it has run, the installation's zone applies (the installation setting `zone` on `/settings/installation`, UTC until set). Everything is read in the caller's one statement, so a page asks for the zone with no trip. The zone data is the operating system's (`TimeZoneInfo`, `/usr/share/zoneinfo`; `InvariantGlobalization` does not affect it); the runtime image `mcr.microsoft.com/dotnet/aspnet:10.0` the template's Dockerfile uses has it. `Caller.Zone` and `Caller.DeviceZone` are the stored values, `Zones.For(caller)` the zone. The AI's day (`PersonZone`) is the same zone (a page takes it from the caller; a job of the app reads the settings once). Breaks: a time that an app wrote with `Html.MomentText` stays UTC (use `h.When`); `h.Moment` now writes a `<time>` in the zone and the language's date pattern (German: `30.11.2026 14:05`), no longer `2026-11-30 13:05` in UTC.
+- **The pilot's findings:** the main action of a table row (`RowKind.Main`) is its icon on a phone (the text stays in a `btn-text` span for a screen reader and as the title), so a row keeps its first line; a first column that is content and cannot be short (an IPv6 address) says `Wrap = true` and breaks over lines instead of ending in dots (the default stays one line). `SettingsGroup.Id` is the form id of a card, for a page of several cards (`FormState.WasPosted(id)`: only the card that was sent shows what was entered and its failure). `SpanChooser.Spans` offers a subset, `BackSpan.Today` is the calendar day of the person's zone (`BackSpans.Start(span, now, zone)`; it is in no default offer) and `BackSpans.FromQuery(text, fallback, offered)` refuses a span that is not offered. A `TimelineEntry` has `At` (its moment, written in the person's zone at write time as the clock; with no `Day` or `DayKey` the day heading and the grouping come from it too) and `TitleValues` (the words of the data in a `TitleKey` text). `ChartSeries.Keyed("key")` names a series by a text key; the chart's sentence takes the key's words (`h.Plain(key)`).
+- **Tree rows do not fold (closed, not built):** `Table.Children` shows the children of a row always. A fold would have to hide exactly the rows of one parent, and CSS can only do that for rows that share an ancestor with the parent's check box: that needs a `<tbody>` for each parent with its children, and a group already is a `<tbody>` (they cannot nest), so it would break groups; without that, a sibling selector hides the children of every later parent too, or only the first child, and a deeper level cannot be scoped at all. Script would be the way (a fold that hides rows by their level), and a fold of rows by script is what the page must not need (PAGE-01). A page that needs a fold shows the children on the row's own page (`Detail`, or a link), or uses `TableGroup` (a block folds as a whole).

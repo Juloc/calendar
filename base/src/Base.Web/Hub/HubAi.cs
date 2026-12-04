@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Base.Accounts;
 using Base.Core;
 using Base.Data;
+using Base.Service;
 using Base.Web.Settings;
 using Npgsql;
 
@@ -59,11 +60,35 @@ public static class AiCodes
     public static string LogCode(string? hubCode) => hubCode is { Length: > 0 and <= 40 } c && c.All(ch => ch is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_') ? c : "other";
 }
 
-/// <summary>The time zone a person's day is counted in. The base counts in UTC; an app that knows its people's zones registers its own after <c>AddBase</c>.</summary>
+/// <summary>The time zone a person's day is counted in. The base's own is the zone of the person's settings (<see cref="Zones"/>, the zone their times are shown in); an app that knows its people's zones another way registers its own after <c>AddBase</c>.</summary>
 public delegate Task<TimeZoneInfo> PersonZone(Guid userId, CancellationToken ct);
 
-/// <summary>One model the hub lets this app use (<c>GET /api/ai/v1/models</c>): its id ("provider/model"), a name to show, its efforts, and whether it is the hub's default.</summary>
-public sealed record AiModel(string Id, string? Name, string[] Efforts, bool Default);
+/// <summary>The base's <see cref="PersonZone"/>: the person's two zone settings (one read of their settings) and the installation's default. A page does not use it (<see cref="ReadAiState"/> takes the zone from the caller, which costs no trip); a job of the app does.</summary>
+internal sealed class StoredPersonZone(SettingsStore settings, Zones zones)
+{
+    public async Task<TimeZoneInfo> Read(Guid userId, CancellationToken ct)
+    {
+        var all = await settings.GetAllAsync(userId, ct);
+        return zones.Of(Text(all, Zones.Key), Text(all, Zones.DeviceKey));
+    }
+
+    private static string? Text(IReadOnlyDictionary<string, string> all, string key)
+    {
+        if (!all.TryGetValue(key, out var json)) return null;
+        try { using var doc = System.Text.Json.JsonDocument.Parse(json); return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.String ? doc.RootElement.GetString() : null; }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+}
+
+/// <summary>One model the hub lets this app use (<c>GET /api/ai/v1/models</c>): its id ("provider/model"), its provider, a name to show, its efforts (may be empty), and whether it is the hub's default.</summary>
+public sealed record AiModel(string Id, string? Provider, string? Name, string[] Efforts, bool Default);
+
+/// <summary>
+/// The answer of <c>GET /api/ai/v1/models</c> as JulOS confirmed it (0.5.1): the models, the hub's default model (null when it has none) and the providers that
+/// are not available right now, which the card shows as "not available", never as an error.
+/// <c>{"models":[{"id":"provider/model","provider":"…","name":"…","efforts":["low",…],"default":false}],"default":"&lt;id&gt;"|null,"unavailable":["&lt;provider id&gt;"]}</c>
+/// </summary>
+public sealed record AiModels(AiModel[] Models, string? Default, string[] Unavailable);
 
 /// <summary>What a person's settings page shows: whether a hub is set up, whether the person switched the AI on, and the calls of today against the limit.</summary>
 public sealed record AiState(bool Configured, bool Enabled, int UsedToday, int Limit);
@@ -91,6 +116,9 @@ public sealed partial class HubAi : IDisposable
 
     [GeneratedRegex("^(default|[A-Za-z0-9._-]{1,40}/[A-Za-z0-9._:-]{1,80})$")]
     private static partial Regex ModelPattern();
+
+    [GeneratedRegex("^[A-Za-z0-9._-]{1,40}$")]
+    private static partial Regex ProviderPattern();
 
     /// <summary>The settings of the AI (OPS-03): on or off and the daily limit per person, the cap for everybody and the level (model and effort) for the installation.</summary>
     public static IReadOnlyList<SettingRule> Rules =>
@@ -142,10 +170,10 @@ public sealed partial class HubAi : IDisposable
     }
 
     /// <summary>True when a hub is set up and the person switched the AI on: otherwise every call answers <c>ai_off</c>.</summary>
-    public async Task<bool> AvailableAsync(Guid userId, CancellationToken ct = default) => await EnabledAsync(userId, ct) && (await _keys.GetAsync(ct)).Complete;
+    public async Task<bool> AvailableAsync(Guid userId, CancellationToken ct = default) => await EnabledAsync(userId, ct) && (await _keys.GetAiAsync(ct)).Complete;
 
     public async Task<AiState> StateAsync(Guid userId, CancellationToken ct = default) =>
-        new((await _keys.GetAsync(ct)).Complete, await EnabledAsync(userId, ct), await UsedTodayAsync(userId, ct), await LimitAsync(userId, ct));
+        new((await _keys.GetAiAsync(ct)).Complete, await EnabledAsync(userId, ct), await UsedTodayAsync(userId, ct), await LimitAsync(userId, ct));
 
     private async Task<bool> EnabledAsync(Guid userId, CancellationToken ct) => (await _settings.GetAllAsync(userId, ct)).TryGetValue(EnabledKey, out var v) && v == "true";
 
@@ -157,9 +185,16 @@ public sealed partial class HubAi : IDisposable
     public async Task<int> CapAsync(CancellationToken ct = default) =>
         (await _settings.GetInstanceAsync(ct)).TryGetValue(CapKey, out var v) && int.TryParse(v, out var n) && n is >= 1 and <= 1000 ? n : DefaultCap;
 
-    /// <summary>The day of the person's own clock (UTC unless the app registered a <see cref="PersonZone"/>): the day the limit is counted by.</summary>
-    public async Task<DateOnly> DayAsync(Guid userId, CancellationToken ct = default) =>
-        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), await _zone(userId, ct)).DateTime);
+    /// <summary>The day of the person's own clock (the person's zone, <see cref="Zones"/>, unless the app registered another <see cref="PersonZone"/>): the day the limit is counted by.</summary>
+    public async Task<DateOnly> DayAsync(Guid userId, CancellationToken ct = default) => DayIn(_clock, await _zone(userId, ct));
+
+    /// <summary>The day of a clock in a zone (the day the limit is counted by).</summary>
+    public static DateOnly DayIn(TimeProvider clock, TimeZoneInfo zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), zone).DateTime);
+
+    /// <summary>The state of a person's card from rows already read: the key is complete, their own settings by key, the calls of today. The same rules as <see cref="StateAsync"/> (the switch is the stored <c>true</c>, the limit 1 to 100 else the default).</summary>
+    public static AiState StateFrom(bool configured, IReadOnlyDictionary<string, string> person, int usedToday) =>
+        new(configured, person.TryGetValue(EnabledKey, out var on) && on == "true", usedToday,
+            person.TryGetValue(CallsKey, out var v) && int.TryParse(v, out var n) && n is >= 1 and <= 100 ? n : DefaultDailyCalls);
 
     public async Task<int> UsedTodayAsync(Guid userId, CancellationToken ct = default) =>
         await _db.ScalarAsync<int>("select coalesce((select calls from ai_calls where user_id = $1 and day = $2), 0)", ct, userId, await DayAsync(userId, ct));
@@ -196,7 +231,7 @@ public sealed partial class HubAi : IDisposable
     private async Task<(Result<string> Result, string? HubCode)> CallAsync(Guid userId, string system, string text, int maxTokens, CancellationToken ct)
     {
         if (!await EnabledAsync(userId, ct)) return (AiCodes.OffError(), null);
-        var hub = await _keys.GetAsync(ct);
+        var hub = await _keys.GetAiAsync(ct);
         if (!hub.Complete) return (AiCodes.OffError(), null);
         if (system.Length + text.Length > MaxRequestChars) return (AiCodes.FailedError(), null);       // a bug of the caller: nothing is sent, nothing counted
         if (!await TakeCallAsync(userId, ct)) return (AiCodes.LimitError(), null);                    // nothing goes to the hub
@@ -227,9 +262,9 @@ public sealed partial class HubAi : IDisposable
     }
 
     /// <summary>The models the hub lets this app use, for the administrator's choice of the level. Not counted: it is no AI call.</summary>
-    public async Task<Result<AiModel[]>> ModelsAsync(CancellationToken ct = default)
+    public async Task<Result<AiModels>> ModelsAsync(CancellationToken ct = default)
     {
-        var hub = await _keys.GetAsync(ct);
+        var hub = await _keys.GetAiAsync(ct);
         if (!hub.Complete) return AiCodes.OffError();
         using var req = new HttpRequestMessage(HttpMethod.Get, hub.CallUrl + "/api/ai/v1/models");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", hub.Key);
@@ -290,16 +325,20 @@ public sealed partial class HubAi : IDisposable
         catch (JsonException) { return null; }
     }
 
-    /// <summary>The list of models in the forms a hub may send: <c>{ models: [...] }</c>, <c>{ data: [...] }</c> or a bare list; a model needs a well-formed id.</summary>
-    internal static AiModel[]? ParseModels(string body)
+    /// <summary>
+    /// The models in the shape JulOS confirmed (<see cref="AiModels"/>); a model needs a well-formed id, efforts may be empty and only known ones are kept,
+    /// the top-level default may be null, and a provider id that is not a plain word is left out. An older bare list is still read.
+    /// </summary>
+    internal static AiModels? ParseModels(string body)
     {
         try
         {
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
-            string? defaultId = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("default", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+            var obj = root.ValueKind == JsonValueKind.Object;
+            string? defaultId = obj && root.TryGetProperty("default", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { } dv && dv != "default" && ModelPattern().IsMatch(dv) ? dv : null;
             var list = root.ValueKind == JsonValueKind.Array ? root
-                : root.ValueKind == JsonValueKind.Object && (root.TryGetProperty("models", out var l) || root.TryGetProperty("data", out l)) && l.ValueKind == JsonValueKind.Array ? l
+                : obj && root.TryGetProperty("models", out var l) && l.ValueKind == JsonValueKind.Array ? l
                 : (JsonElement?)null;
             if (list is null) return null;
             var models = new List<AiModel>();
@@ -307,14 +346,17 @@ public sealed partial class HubAi : IDisposable
             {
                 if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String || idEl.GetString() is not { } id
                     || id == "default" || !ModelPattern().IsMatch(id)) continue;
-                var name = (item.TryGetProperty("name", out var n) || item.TryGetProperty("label", out n)) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+                var name = item.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
                 if (name is { Length: > 80 } || name?.Any(char.IsControl) == true) name = null;
+                var provider = item.TryGetProperty("provider", out var p) && p.ValueKind == JsonValueKind.String && p.GetString() is { } pv && ProviderPattern().IsMatch(pv) ? pv : id.Split('/')[0];
                 var efforts = item.TryGetProperty("efforts", out var ef) && ef.ValueKind == JsonValueKind.Array
-                    ? ef.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Where(Efforts.Contains).ToArray() : [];
+                    ? ef.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Where(Efforts.Contains).Distinct().ToArray() : [];
                 var isDefault = (item.TryGetProperty("default", out var df) && df.ValueKind == JsonValueKind.True) || id == defaultId;
-                models.Add(new AiModel(id, name, efforts, isDefault));
+                models.Add(new AiModel(id, provider, name, efforts, isDefault));
             }
-            return [.. models];
+            var unavailable = obj && root.TryGetProperty("unavailable", out var u) && u.ValueKind == JsonValueKind.Array
+                ? u.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Where(x => ProviderPattern().IsMatch(x)).Distinct().Take(50).ToArray() : [];
+            return new AiModels([.. models], defaultId, unavailable);
         }
         catch (JsonException) { return null; }
     }

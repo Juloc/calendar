@@ -15,6 +15,8 @@ public enum ErrorKind
     BadGateway = 502,
     /// <summary>Something this needs is off or away for now (the AI without a hub).</summary>
     Unavailable = 503,
+    /// <summary>Another server was asked and did not answer in time (text <c>err.timeout</c>).</summary>
+    GatewayTimeout = 504,
 }
 
 /// <summary>

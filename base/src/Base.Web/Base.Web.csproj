@@ -17,9 +17,12 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Migrations\*.sql" LogicalName="migrations/web/%(Filename)%(Extension)" />
-    <!-- The look (ui/) and the version of the base travel inside this library: an app serves them under /base/ without copying files around -->
-    <EmbeddedResource Include="..\..\ui\**\*" LogicalName="ui/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- the texts of the base's own pages (the door, the account, the people, the settings, the connections), read by Base.Ui at start -->
+    <EmbeddedResource Include="Texts\*.txt" LogicalName="texts/%(Filename)%(Extension)" WithCulture="false" />
+    <!-- the version of the base travels inside this library (about and health name it) -->
     <EmbeddedResource Include="..\..\VERSION" LogicalName="base/VERSION" />
+    <!-- the catalogue shows the C# of its examples, read from the very file that runs them (KIT-02) -->
+    <EmbeddedResource Include="Catalogue\CatalogueExamples*.cs" LogicalName="catalogue/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <!-- checks the signed tokens of the central sign-in (CODE-03: signatures are never checked by our own code) -->
@@ -27,5 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Base.Accounts\Base.Accounts.csproj" />
+    <!-- the pages of the base on 1.0 (the door) are written with its components -->
+    <ProjectReference Include="..\Base.Ui\Base.Ui.csproj" />
   </ItemGroup>
 </Project>

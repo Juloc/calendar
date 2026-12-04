@@ -13,7 +13,8 @@ public sealed record HubMetadata(string Issuer, string AuthorizationEndpoint, st
 
 /// <summary>
 /// The calls from this server to the hub: its description, its public keys, the exchange of the code (AUTH-13). Everything is bounded: five seconds, no redirect,
-/// no proxy, at most 128 KiB per answer, https (or this machine), and never to a link-local address (where cloud metadata lives). The description and the keys
+/// no proxy, at most 128 KiB per answer, https (or this machine), never to a link-local or metadata address (where cloud metadata lives), and plain http
+/// only to an address that resolves inside the own network (0.5.1). The description and the keys
 /// are kept for ten minutes; a key that is not known triggers one new reading (at most once a minute), so a rotation at the hub does not need a restart here.
 /// </summary>
 public sealed class HubDirectory : IDisposable
@@ -39,25 +40,65 @@ public sealed class HubDirectory : IDisposable
     /// <summary>Forgets what was read (the settings changed, or the person asked to check the connection).</summary>
     public void Forget() { _meta = null; _keys = null; }
 
-    private static bool Allowed(IPAddress a)
+    /// <summary>
+    /// The IPv4 address an IPv6 address carries, if it carries one (0.5.1): IPv4-mapped (<c>::ffff:a.b.c.d</c>), NAT64 (<c>64:ff9b::/96</c>, RFC 6052, and the
+    /// local-use <c>64:ff9b:1::/48</c>, RFC 8215) and the old IPv4-compatible form (<c>::a.b.c.d</c>); else the address itself. The checks look at what is inside.
+    /// </summary>
+    internal static IPAddress Unwrap(IPAddress a)
     {
-        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
-        if (a.Equals(IPAddress.Any) || a.Equals(IPAddress.IPv6Any) || a.IsIPv6Multicast || a.IsIPv6LinkLocal) return false;
-        if (a.AddressFamily == AddressFamily.InterNetwork) { var b = a.GetAddressBytes(); if (b[0] == 169 && b[1] == 254 || b[0] >= 224) return false; }
-        return true;
+        if (a.IsIPv4MappedToIPv6) return a.MapToIPv4();
+        if (a.AddressFamily != AddressFamily.InterNetworkV6) return a;
+        var b = a.GetAddressBytes();
+        var nat64 = b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && (b[4..12].All(x => x == 0) || (b[4] == 0x00 && b[5] == 0x01));
+        var compatible = b[..12].All(x => x == 0) && !(b[12] == 0 && b[13] == 0 && b[14] == 0 && b[15] <= 1);     // not :: and not ::1
+        return nat64 || compatible ? new IPAddress(b[12..16]) : a;
     }
 
-    /// <summary>Connects only to addresses that are allowed (never link-local, multicast or "any"): also used by the AI client (<see cref="HubAi"/>).</summary>
+    /// <summary>
+    /// Whether this server may connect to the address at all: never "any", multicast, link-local (169.254/16, fe80::/10, where cloud metadata lives), 0/8,
+    /// nor the metadata addresses of AWS inside the private IPv6 range (<c>fd00:ec2::/32</c>, with <c>fd00:ec2::254</c>); wrapped IPv4 is unwrapped first.
+    /// </summary>
+    internal static bool Allowed(IPAddress address)
+    {
+        var a = Unwrap(address);
+        if (a.Equals(IPAddress.Any) || a.Equals(IPAddress.IPv6Any) || a.IsIPv6Multicast || a.IsIPv6LinkLocal || a.IsIPv6SiteLocal) return false;
+        var b = a.GetAddressBytes();
+        if (a.AddressFamily == AddressFamily.InterNetwork) return !(b[0] == 0 || (b[0] == 169 && b[1] == 254) || b[0] >= 224);
+        return !(b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2);
+    }
+
+    /// <summary>Whether the address is this machine or a private network (127/8, ::1, 10/8, 172.16/12, 192.168/16, fc00::/7): the only places plain http may go.</summary>
+    internal static bool Inside(IPAddress address)
+    {
+        var a = Unwrap(address);
+        if (IPAddress.IsLoopback(a)) return true;
+        var b = a.GetAddressBytes();
+        return a.AddressFamily == AddressFamily.InterNetwork
+            ? b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168)
+            : (b[0] & 0xfe) == 0xfc;
+    }
+
+    /// <summary>Only for tests: names resolved by the test instead of DNS, for the calls of this async flow.</summary>
+    internal static readonly AsyncLocal<Func<string, IPAddress[]>?> TestResolve = new();
+
+    /// <summary>
+    /// Connects only to addresses that are allowed (<see cref="Allowed"/>), and a request over plain http only to addresses inside (<see cref="Inside"/>), judged on
+    /// what the name RESOLVES to, not on how it was typed (0.5.1): a name without a dot may resolve through the search domain to a public address, and the key
+    /// would then travel in clear. Also used by the AI client (<see cref="HubAi"/>), where a refusal is <c>ai_unavailable</c>.
+    /// </summary>
     internal static async ValueTask<Stream> GuardedConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
     {
-        var addresses = (await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct)).Where(Allowed).ToArray();
-        if (addresses.Length == 0) throw new HttpRequestException("The address of the hub is not allowed.");
+        var host = context.DnsEndPoint.Host;
+        var resolved = TestResolve.Value is { } resolve ? resolve(host) : await Dns.GetHostAddressesAsync(host, ct);
+        var plain = !string.Equals(context.InitialRequestMessage.RequestUri?.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+        var addresses = resolved.Where(a => Allowed(a) && (!plain || Inside(a))).ToArray();
+        if (addresses.Length == 0) throw new HttpRequestException(plain ? "Plain http to the hub is allowed only inside the own network." : "The address of the hub is not allowed.");
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try { await socket.ConnectAsync(addresses, context.DnsEndPoint.Port, ct); return new NetworkStream(socket, ownsSocket: true); }
         catch { socket.Dispose(); throw; }
     }
 
-    private static async Task<string> ReadAsync(HttpResponseMessage response, CancellationToken ct)
+    internal static async Task<string> ReadAsync(HttpResponseMessage response, CancellationToken ct)
     {
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var buffer = new MemoryStream();
@@ -147,13 +188,17 @@ public sealed class HubDirectory : IDisposable
     }
 
     /// <summary>The name the hub gives itself (<c>/api/about</c>, anonymous), or null when it has none to show.</summary>
-    public async Task<string?> ReadNameAsync(string url, CancellationToken ct = default)
+    public async Task<string?> ReadNameAsync(string url, CancellationToken ct = default) =>
+        // JulOS publishes its name without a session in its sign-in metadata (julos_display_name); /api/about of a hub may need a session (JulOS answers 401), so it is the second place to ask
+        await NameAtAsync(url + "/.well-known/openid-configuration", "julos_display_name", ct) ?? await NameAtAsync(url + "/api/about", "name", ct);
+
+    private async Task<string?> NameAtAsync(string address, string field, CancellationToken ct)
     {
         try
         {
-            using var doc = JsonDocument.Parse(await GetAsync(url + "/api/about", ct));
-            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
-                   && n.GetString()?.Trim() is { Length: > 0 and <= 60 } name && !name.Any(char.IsControl) ? name : null;
+            using var doc = JsonDocument.Parse(await GetAsync(address, ct));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(field, out var n) && n.ValueKind == JsonValueKind.String
+                   && n.GetString()?.Trim() is { Length: > 0 and <= 60 } name && !name.Any(char.IsControl) && !name.Any(c => char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator) ? name : null;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException) { return null; }
     }

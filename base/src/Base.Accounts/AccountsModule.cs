@@ -1,5 +1,6 @@
 using Base.Data;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -22,6 +23,8 @@ public static class AccountsModule
         services.AddSingleton(new SetupCode(fixedSetupCode));
         services.AddSingleton<UserStore>();
         services.AddSingleton<SessionStore>();
+        services.AddSingleton<AccessTokenStore>();
+        services.AddSingleton<TokenCallerReader>();       // the reader of the tool door (1.3): NOT the ICallerReader of the app, which stays the session's (SEC-07)
         services.AddSingleton<AuditStore>();
         services.AddSingleton<PasswordHasher>();
         services.AddSingleton<LoginLimiter>();
@@ -30,13 +33,18 @@ public static class AccountsModule
         services.AddSingleton<AccountService>();
         services.AddSingleton<PeopleService>();
         services.AddSingleton<HubAccounts>();
+        services.TryAddSingleton(ConnectOptions.Off);       // an app that offers connect (BaseAppOptions.Connect) registers its options before this call (CONTRACT-03)
+        services.AddSingleton<ConnectStore>();
+        services.AddSingleton<ConnectedApps>();
+        services.AddSingleton<AppConnectionStore>();       // the asking half: the connects this app started and what they made (CONTRACT-03)
+        services.AddSingleton<AppConnections>();
         services.AddHostedService<SessionPurgeWorker>();
         return services;
     }
 }
 
-/// <summary>Once an hour: removes sessions that have run out and forgets old lockout counters.</summary>
-internal sealed class SessionPurgeWorker(SessionStore sessions, LoginLimiter limiter, ILogger<SessionPurgeWorker> log) : BackgroundService
+/// <summary>Once an hour: removes sessions that have run out and tokens that ended long ago, and forgets old lockout counters.</summary>
+internal sealed class SessionPurgeWorker(SessionStore sessions, AccessTokenStore tokens, LoginLimiter limiter, ILogger<SessionPurgeWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -45,7 +53,7 @@ internal sealed class SessionPurgeWorker(SessionStore sessions, LoginLimiter lim
         {
             do
             {
-                try { await sessions.PurgeAsync(stoppingToken); limiter.Sweep(); }
+                try { await sessions.PurgeAsync(stoppingToken); await tokens.PurgeAsync(stoppingToken); limiter.Sweep(); }
                 catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "Removing old sessions failed; it is tried again in an hour"); }
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using Base.Accounts;
 using Base.Web.Settings;
@@ -24,6 +23,21 @@ public sealed record HubConnection(string? Url, string? Key, string? InnerUrl = 
 }
 
 /// <summary>
+/// Where this app reaches the AI and the key it sends there (AI-01, 1.0.3). The same shape as <see cref="HubConnection"/>, with one more fact: <see cref="Own"/> says whether the AI lives at an address of its own (the system app
+/// <c>ai</c>, settings <c>ai.api_url</c>, <c>ai.inner_url</c>, <c>ai.app_key</c>) or still at the hub (<c>hub.*</c>, nothing set for the AI). The two never mix: an AI address of its own with no key of its own is incomplete, it never
+/// borrows the hub's key, and the hub's key never goes to an AI address.
+/// </summary>
+public sealed record AiConnection(string? Url, string? Key, string? InnerUrl, bool Own)
+{
+    public bool Complete => Url is not null && Key is not null;
+
+    /// <summary>Where the server sends its AI calls: the inner address when it is set, else the public one.</summary>
+    public string? CallUrl => InnerUrl ?? Url;
+
+    public string? Host => Url is not null && Uri.TryCreate(Url, UriKind.Absolute, out var u) ? u.Host : null;
+}
+
+/// <summary>
 /// The key store of the base (AI-01, contract stage 2 "by hand"): the address of the hub's API and the hub app key the hub made for this app (today it opens only
 /// the AI; later the same key carries more scopes such as notify and bindings, so nothing here is named after the AI),
 /// kept in <c>instance_settings</c> under keys that no generic rule knows, so the plain settings API can neither read nor write them (OPS-03). The key is encrypted
@@ -35,15 +49,22 @@ public sealed class HubKeyStore(SettingsStore store, SecretBox box)
 {
     public const string UrlKey = "hub.api_url", InnerUrlKey = "hub.inner_url", KeyKey = "hub.app_key";
 
+    /// <summary>The AI at an address of its own (1.0.3): the same three facts under keys of their own, which no generic rule knows either.</summary>
+    public const string AiUrlKey = "ai.api_url", AiInnerUrlKey = "ai.inner_url", AiKeyKey = "ai.app_key";
+
     // the key is bound to this fixed owner id, so it cannot be moved to another row of the table
     private static readonly Guid KeyOwner = new("3f6c2c4a-5f0e-4f4b-9d5e-0b0a4f1c7a12");
+    // the AI's own key has an owner id of its own: the sealed key of the hub cannot be moved into the AI's row, nor the other way round
+    private static readonly Guid AiKeyOwner = new("3f6c2c4a-5f0e-4f4b-9d5e-0b0a4f1c7a13");
 
     private static string? Text(IReadOnlyDictionary<string, string> all, string key) =>
         all.TryGetValue(key, out var json) && JsonDocument.Parse(json).RootElement is { ValueKind: JsonValueKind.String } e ? e.GetString() : null;
 
-    public async Task<HubConnection> GetAsync(CancellationToken ct = default)
+    public async Task<HubConnection> GetAsync(CancellationToken ct = default) => From(await store.GetInstanceAsync(ct));
+
+    /// <summary>The connection from settings already read (the key decrypted here): a read service of 1.0 reads the rows on the request's own connection and asks no statement of this store.</summary>
+    public HubConnection From(IReadOnlyDictionary<string, string> all)
     {
-        var all = await store.GetInstanceAsync(ct);
         string? key = null;
         if (Text(all, KeyKey) is { Length: > 0 } sealedKey)
         {
@@ -51,6 +72,54 @@ public sealed class HubKeyStore(SettingsStore store, SecretBox box)
             catch (FormatException) { /* damaged: as if not set */ }
         }
         return new HubConnection(Text(all, UrlKey), key, Text(all, InnerUrlKey));
+    }
+
+    private string? OpenKey(IReadOnlyDictionary<string, string> all, string key, Guid owner)
+    {
+        if (Text(all, key) is not { Length: > 0 } sealedKey) return null;
+        try { return box.Decrypt(Convert.FromBase64String(sealedKey), owner); }
+        catch (FormatException) { return null; }          // damaged: as if not set
+    }
+
+    /// <summary>The AI's own connection alone (the three <c>ai.*</c> rows; the key decrypted here), whether or not it is set. For the card that edits it.</summary>
+    public HubConnection OwnFrom(IReadOnlyDictionary<string, string> all) =>
+        new(Text(all, AiUrlKey), OpenKey(all, AiKeyKey, AiKeyOwner), Text(all, AiInnerUrlKey));
+
+    /// <summary>
+    /// The connection the AI uses, from settings already read: the AI's own while <c>ai.api_url</c> is set (and then only its own key, never the hub's), else the hub's, exactly as 1.0.2 did.
+    /// </summary>
+    public AiConnection AiFrom(IReadOnlyDictionary<string, string> all)
+    {
+        var own = OwnFrom(all);
+        if (own.Url is not null) return new AiConnection(own.Url, own.Key, own.InnerUrl, true);
+        var hub = From(all);
+        return new AiConnection(hub.Url, hub.Key, hub.InnerUrl, false);
+    }
+
+    /// <summary>The installation's settings rows (for the pieces that need both connections at once).</summary>
+    public Task<IReadOnlyDictionary<string, string>> GetInstanceRowsAsync(CancellationToken ct = default) => store.GetInstanceAsync(ct);
+
+    public async Task<AiConnection> GetAiAsync(CancellationToken ct = default) => AiFrom(await store.GetInstanceAsync(ct));
+
+    /// <summary>
+    /// Saves the AI's own connection: the public address, the optional inner one (null: none) and, when given, a new key; the one place that does it, for the connections page and later for the connect step of the system plan.
+    /// As with the hub, a changed address without a new key forgets the stored key, so a key never travels to an address it was not given for.
+    /// </summary>
+    public async Task SaveAiAsync(string url, string? innerUrl, string? newKey, CancellationToken ct = default)
+    {
+        var current = OwnFrom(await store.GetInstanceAsync(ct));
+        await store.SetInstanceAsync(AiUrlKey, JsonSerializer.Serialize(url), ct);
+        if (innerUrl is null) await store.DeleteInstanceAsync(AiInnerUrlKey, ct); else await store.SetInstanceAsync(AiInnerUrlKey, JsonSerializer.Serialize(innerUrl), ct);
+        if (newKey is not null) await store.SetInstanceAsync(AiKeyKey, JsonSerializer.Serialize(Convert.ToBase64String(box.Encrypt(newKey, AiKeyOwner))), ct);
+        else if (current.Url != url || current.InnerUrl != innerUrl) await store.DeleteInstanceAsync(AiKeyKey, ct);
+    }
+
+    /// <summary>Forgets the AI's own connection: the AI is at the hub again (the hub's rows are not touched).</summary>
+    public async Task ClearAiAsync(CancellationToken ct = default)
+    {
+        await store.DeleteInstanceAsync(AiUrlKey, ct);
+        await store.DeleteInstanceAsync(AiInnerUrlKey, ct);
+        await store.DeleteInstanceAsync(AiKeyKey, ct);
     }
 
     /// <summary>
@@ -90,6 +159,7 @@ public sealed class HubKeyStore(SettingsStore store, SecretBox box)
     /// <summary>
     /// The inner address: https to any host, or plain http inside the own network only, that is to this machine, to an address of a private network
     /// (10/8, 172.16/12, 192.168/16, fc00::/7) or to a name without a dot (a service of the stack, such as the hub's container). Without path, query or user.
+    /// A name is judged again when it is used: plain http goes only to what it resolves to inside the own network (<see cref="HubDirectory.GuardedConnectAsync"/>).
     /// </summary>
     public static string? NormalizeInnerUrl(string? input)
     {
@@ -104,15 +174,8 @@ public sealed class HubKeyStore(SettingsStore store, SecretBox box)
         return inside ? uri.GetLeftPart(UriPartial.Authority) : null;
     }
 
-    private static bool Private(IPAddress ip)
-    {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip)) return true;
-        var b = ip.GetAddressBytes();
-        return ip.AddressFamily == AddressFamily.InterNetwork
-            ? b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168)
-            : (b[0] & 0xfe) == 0xfc;
-    }
+    // the typed address is only the first check; the connection checks again what a name resolves to (HubDirectory.GuardedConnectAsync, 0.5.1)
+    private static bool Private(IPAddress ip) => HubDirectory.Inside(ip) && HubDirectory.Allowed(ip);
 
     /// <summary>A key as the hub gives it: 8 to 300 characters, no space or control character.</summary>
     public static bool KeyOk(string key) => key.Length is >= 8 and <= 300 && !key.Any(c => char.IsControl(c) || char.IsWhiteSpace(c));

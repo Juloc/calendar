@@ -1,6 +1,6 @@
 namespace Base.Web;
 
-/// <summary>The three public doors of the central sign-in (listed in <see cref="Auth.ApiGuard.BasePublicPaths"/>).</summary>
+/// <summary>The three public doors of the central sign-in (listed in <see cref="RawDoors.All"/>).</summary>
 public static class HubPaths
 {
     public const string Begin = "/api/auth/hub/begin";

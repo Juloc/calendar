@@ -8,6 +8,15 @@
     <EmbeddedResource Include="Migrations\*.sql" LogicalName="migrations/app/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\base\src\Base.Ui\Base.Ui.csproj" />
+    <ProjectReference Include="..\..\base\src\Base.Accounts\Base.Accounts.csproj" />
     <ProjectReference Include="..\..\base\src\Base.Web\Base.Web.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Texts\*.txt" LogicalName="texts/%(Filename)%(Extension)" WithCulture="false" />
+    <!-- the app's own stylesheet: the base links it after its own files when it exists (COLOR-01) -->
+    <EmbeddedResource Include="Assets\app.css" LogicalName="assets/app.css" />
+    <!-- the files beside a page of the app (Pages/Items/ItemsPage.css, ItemsPage.js): linked exactly when that page is shown -->
+    <EmbeddedResource Include="Pages\**\*.css;Pages\**\*.js" LogicalName="assets/p/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

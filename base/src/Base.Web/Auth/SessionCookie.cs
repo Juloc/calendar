@@ -7,9 +7,10 @@ namespace Base.Web.Auth;
 /// </summary>
 public sealed class SessionCookie(AppInfo app)
 {
-    public const int Days = 30;
+    public const int Days = Base.Service.Cookies.SessionDays;
 
-    public string Name(bool https) => https ? $"__Host-{app.Id}_sid" : $"{app.Id}_sid";
+    // the rules live in Base.Service (the pages of 1.0 use the same ones)
+    public string Name(bool https) => Base.Service.Cookies.SessionName(new Base.Service.AppId(app.Id), https);
 
     public string? Read(HttpRequest request) => request.Cookies.TryGetValue(Name(request.IsHttps), out var v) ? v : null;
 
@@ -17,13 +18,5 @@ public sealed class SessionCookie(AppInfo app)
 
     public void Clear(HttpContext ctx) => ctx.Response.Cookies.Append(Name(ctx.Request.IsHttps), "", Options(ctx, TimeSpan.Zero));
 
-    private static CookieOptions Options(HttpContext ctx, TimeSpan maxAge) => new()
-    {
-        HttpOnly = true,
-        Secure = ctx.Request.IsHttps,
-        SameSite = SameSiteMode.Strict,
-        Path = "/",
-        MaxAge = maxAge,
-        IsEssential = true,
-    };
+    private static CookieOptions Options(HttpContext ctx, TimeSpan maxAge) => Base.Service.Cookies.Options(ctx.Request, maxAge);
 }

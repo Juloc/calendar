@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Base.Service;
 
 namespace Base.Web.Settings;
 
@@ -32,6 +33,18 @@ public sealed record SettingRule(string Key, SettingScope Scope, Func<JsonElemen
 
     public static SettingRule Int(string key, SettingScope scope, int min, int max) => new(key, scope, v =>
         v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n >= min && n <= max ? n.ToString() : null);
+
+    /// <summary>A whole number of 64 bits (a size in bytes, a count that outgrows an int), stored as it is written.</summary>
+    public static SettingRule Long(string key, SettingScope scope, long min, long max) => new(key, scope, v =>
+        v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) && n >= min && n <= max ? n.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+
+    /// <summary>A colour as <c>#rrggbb</c> (0.5.1, COLOR-01), stored in lower case.</summary>
+    public static SettingRule Colour(string key, SettingScope scope) => new(key, scope, v =>
+        v.ValueKind == JsonValueKind.String && v.GetString() is { Length: 7 } s && s[0] == '#' && s.Skip(1).All(char.IsAsciiHexDigit) ? Write(w => w.WriteStringValue(s.ToLowerInvariant())) : null);
+
+    /// <summary>The name of a time zone the system knows (<see cref="Zones.IsKnown"/>), stored as it is written.</summary>
+    public static SettingRule Zone(string key, SettingScope scope) => new(key, scope, v =>
+        v.ValueKind == JsonValueKind.String && v.GetString() is { } s && Zones.IsKnown(s) ? Write(w => w.WriteStringValue(s)) : null);
 
     /// <summary>A short text without control characters.</summary>
     public static SettingRule Text(string key, SettingScope scope, int max) => new(key, scope, v =>
@@ -65,11 +78,15 @@ public sealed class SettingRules
 
     public SettingRule? Find(SettingScope scope, string key) => _rules.GetValueOrDefault((scope, key));
 
-    /// <summary>The settings every app has: language and light or dark per person, the trusted proxies for the installation, and those of the AI (<see cref="HubAi.Rules"/>).</summary>
+    /// <summary>The settings every app has: language, light or dark, the own colour (0.5.1) and the time zone (1.0) per person, the trusted proxies for the installation, and those of the AI (<see cref="HubAi.Rules"/>).</summary>
     public static IReadOnlyList<SettingRule> OfTheBase =>
     [
         SettingRule.OneOf("lang", SettingScope.Person, "de", "en", "system"),
         SettingRule.OneOf("scheme", SettingScope.Person, "auto", "light", "dark"),
+        SettingRule.Colour("accent", SettingScope.Person),
+        SettingRule.OneOf(Zones.Key, SettingScope.Person, [Zones.Device, .. Zones.Offered]),
+        SettingRule.Zone(Zones.DeviceKey, SettingScope.Person),
+        SettingRule.Zone(Zones.Key, SettingScope.Instance),
         SettingRule.TextList(ProxyTrust.SettingKey, SettingScope.Instance, maxItems: 20, maxLength: 50, itemOk: s => ProxyTrust.TryParseNetwork(s, out _)),
         .. HubAi.Rules,
     ];
