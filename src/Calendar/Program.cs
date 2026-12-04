@@ -1,6 +1,7 @@
 using Base.Accounts;
 using Base.Core;
 using Base.Data;
+using Base.Service;
 using Base.Web;
 using Base.Web.Settings;
 using Calendar.Ai;
@@ -23,7 +24,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),
-        new AppRole("member", new Localized("Member", "Mitglied")),
+        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write"]),
     ],
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
@@ -77,7 +78,13 @@ if (standIn && await app.Services.GetRequiredService<GoogleStore>().GetClientIdA
     throw new InvalidOperationException("The stand-in for Google is on, but a client that is not the stand-in's is stored. Refusing to start.");
 app.UseBase();
 app.MapBase();
-// TODO(migrate-1.0): the 0.x endpoints (Old/) are services now, one work package at a time (docs/migration-1.0.md)
+// A committed change of an entry by the person wakes the Google worker (the queue row is in the database by then, as in 0.x)
+var worker = app.Services.GetRequiredService<GoogleSyncWorker>();
+app.Services.GetRequiredService<WriteNotifier>().Subscribe(done =>
+{
+    if (done.Service == typeof(Calendar.Services.AddEntry) || done.Service == typeof(Calendar.Services.MoveEntry) || done.Service == typeof(Calendar.Services.DeleteEntry)) worker.Nudge();
+});
+// TODO(migrate-1.0): the other 0.x endpoints (Old/) are services now, one work package at a time (docs/migration-1.0.md)
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();
 return 0;

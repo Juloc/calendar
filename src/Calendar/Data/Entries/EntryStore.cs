@@ -27,12 +27,12 @@ public sealed record NoticeRow(Guid Id, Guid EntryId, string Kind, JsonElement L
 /// </summary>
 public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 {
-    private const string Cols = """
+    internal const string Cols = """
         e.id, e.user_id, e.calendar_id, e.google_event_id, e.google_etag, e.google_updated, e.origin, e.kind, e.title, e.starts_at, e.ends_at, e.all_day, e.zone, e.busy, e.pinned,
         e.readonly, e.state, e.deleted_at, exists (select 1 from outbox o where o.entry_id = e.id)
         """;
 
-    private static EntryRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.TextOrNull(3), r.TextOrNull(4), r.IsDBNull(5) ? null : r.Time(5),
+    internal static EntryRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.TextOrNull(3), r.TextOrNull(4), r.IsDBNull(5) ? null : r.Time(5),
         r.GetString(6), r.GetString(7), r.GetString(8), r.Time(9), r.Time(10), r.GetBoolean(11), r.GetString(12), r.GetBoolean(13), r.GetBoolean(14), r.GetBoolean(15), r.GetString(16),
         r.IsDBNull(17) ? null : r.Time(17), r.GetBoolean(18));
 
@@ -44,71 +44,36 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- the views ----------
 
+    /// <summary>The person's own entries of a range ($1 owner, $2 from, $3 to, $4 limit); the statement of <see cref="ListMineAsync"/> and of the service that reads it on the request's connection.</summary>
+    internal static readonly string MineSql = $"""
+        select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2 and (g.id is null or g.hidden_at is null)
+        order by e.starts_at, e.id limit $4
+        """;
+
+    internal static EntryDto ReadMine(NpgsqlDataReader r) { var e = Read(r); return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, r.GetBoolean(19), true, e.Pending, e.Pinned, e.State, e.CalendarId); }
+
     public Task<List<EntryDto>> ListMineAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
-        db.QueryAsync($"""
-            select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2 and (g.id is null or g.hidden_at is null)
-            order by e.starts_at, e.id limit $4
-            """, r => { var e = Read(r); return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, r.GetBoolean(19), true, e.Pending, e.Pinned, e.State, e.CalendarId); },
-            ct, userId, from, to, limit);
+        db.QueryAsync(MineSql, ReadMine, ct, userId, from, to, limit);
 
     /// <summary>
     /// What the other people share with the viewer: only busy entries of calendars their owner shared, and the title only where the owner chose "everything".
     /// This is the one query across people; it selects the title through a CASE, so a hidden title never leaves the database.
     /// </summary>
+    internal const string FamilySql = """
+        select e.id, case when g.family_visibility = 'all' then e.title else null end, e.starts_at, e.ends_at, e.all_day, e.state
+        from entry e join google_calendar g on g.id = e.calendar_id
+        where e.user_id <> $1 and g.shared_with_family and g.family_visibility <> 'none' and g.chosen and g.hidden_at is null
+          and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+        order by e.starts_at, e.id limit $4
+        """;
+
+    internal static EntryDto ReadFamily(NpgsqlDataReader r) => new(r.GetGuid(0), r.TextOrNull(1), r.Time(2), r.Time(3), r.GetBoolean(4), true, "family", "event", true, false, false, false, false, r.GetString(5), null);
+
     public Task<List<EntryDto>> ListFamilyAsync(Guid viewerId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("""
-            select e.id, case when g.family_visibility = 'all' then e.title else null end, e.starts_at, e.ends_at, e.all_day, e.state
-            from entry e join google_calendar g on g.id = e.calendar_id
-            where e.user_id <> $1 and g.shared_with_family and g.family_visibility <> 'none' and g.chosen and g.hidden_at is null
-              and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
-            order by e.starts_at, e.id limit $4
-            """, r => new EntryDto(r.GetGuid(0), r.TextOrNull(1), r.Time(2), r.Time(3), r.GetBoolean(4), true, "family", "event", true, false, false, false, false, r.GetString(5), null),
-            ct, viewerId, from, to, limit);
+        db.QueryAsync(FamilySql, ReadFamily, ct, viewerId, from, to, limit);
 
-    // ---------- changes by the person ----------
-
-    public Task<EntryRow> CreateHandAsync(Guid userId, Guid ownCalendarId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, string kind, string zone, CancellationToken ct = default) =>
-        db.InTransactionAsync(async (conn, tx) =>
-        {
-            var id = Ids.New();
-            await conn.ExecAsync(tx, """
-                insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned) values ($1, $2, $3, 'hand', $4, $5, $6, $7, $8, $9, $10, true)
-                """, ct, id, userId, ownCalendarId, kind, title, start, end, allDay, zone, busy);
-            await EnqueueAsync(conn, tx, id, userId, "insert", ct);
-            return (await FirstAsync(conn, tx, id, ct))!;
-        }, ct);
-
-    /// <summary>Edits an entry of the own calendar. Pins it (the person has placed it) and queues the write.</summary>
-    public Task<EntryRow?> UpdateAsync(Guid userId, Guid id, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, string kind, CancellationToken ct = default) =>
-        db.InTransactionAsync(async (conn, tx) =>
-        {
-            var n = await conn.ExecAsync(tx, """
-                update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = true, updated_at = now()
-                where user_id = $1 and id = $2 and not readonly and deleted_at is null
-                """, ct, userId, id, title, start, end, allDay, busy, kind);
-            if (n == 0) return null;
-            var row = await FirstAsync(conn, tx, id, ct);
-            if (row!.CalendarId is not null) await EnqueueAsync(conn, tx, id, userId, "update", ct);
-            return row;
-        }, ct);
-
-    public Task<bool> DeleteAsync(Guid userId, Guid id, CancellationToken ct = default) =>
-        db.InTransactionAsync(async (conn, tx) =>
-        {
-            // a block the planner made is not laid again that day when the person deletes it: it becomes "cancelled" (the planner counts it)
-            var n = await conn.ExecAsync(tx, "update entry set deleted_at = $3, updated_at = $3, state = case when origin in ('routine', 'task') then 'cancelled' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is null", ct, userId, id, clock.GetUtcNow());
-            if (n == 0) return false;
-            if ((await FirstAsync(conn, tx, id, ct))!.CalendarId is not null) await EnqueueAsync(conn, tx, id, userId, "delete", ct);
-            return true;
-        }, ct);
-
-    private static async Task<EntryRow?> FirstAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid id, CancellationToken ct)
-    {
-        await using var cmd = conn.Cmd(tx, $"select {Cols} from entry e where e.id = $1", id);
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        return await r.ReadAsync(ct) ? Read(r) : null;
-    }
+    // The changes by the person (create, edit, delete a hand entry) are in Logic/Entries/EntryWrites.cs: they run in the transaction of their service.
 
     // ---------- the outbox: one row per entry, merged (ARCHITECTURE.md 3.2) ----------
 
@@ -189,12 +154,12 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task AddNoticeAsync(Guid userId, Guid entryId, string kind, object lost, CancellationToken ct = default) =>
         db.ExecAsync("insert into sync_notice (id, user_id, entry_id, kind, lost) values ($1, $2, $3, $4, $5::jsonb)", ct, Ids.New(), userId, entryId, kind, JsonSerializer.Serialize(lost, JsonSerializerOptions.Web));
 
-    public Task<List<NoticeRow>> UnseenNoticesAsync(Guid userId, CancellationToken ct = default) =>
-        db.QueryAsync("select id, entry_id, kind, lost::text, created_at from sync_notice where user_id = $1 and seen_at is null order by created_at limit 50",
-            r => new NoticeRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.Time(4)), ct, userId);
+    /// <summary>The notices a person has not seen yet ($1 owner), newest last; read on the request's connection by the service that shows them.</summary>
+    internal const string UnseenNoticesSql = "select id, entry_id, kind, lost::text, created_at from sync_notice where user_id = $1 and seen_at is null order by created_at limit 50";
 
-    public async Task<bool> MarkNoticeSeenAsync(Guid userId, Guid id, CancellationToken ct = default) =>
-        await db.ExecAsync("update sync_notice set seen_at = now() where user_id = $1 and id = $2 and seen_at is null", ct, userId, id) == 1;
+    internal static NoticeRow ReadNotice(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.Time(4));
+
+    public Task<List<NoticeRow>> UnseenNoticesAsync(Guid userId, CancellationToken ct = default) => db.QueryAsync(UnseenNoticesSql, ReadNotice, ct, userId);
 
     public Task<Guid?> TaskOfAsync(Guid userId, Guid entryId, CancellationToken ct = default) => db.ScalarAsync<Guid?>("select task_id from entry where user_id = $1 and id = $2", ct, userId, entryId);
 

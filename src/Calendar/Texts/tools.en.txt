@@ -1,0 +1,27 @@
+# What a model reads about the tools of this app (TOOL-01). English only, written for a model: what the tool does and when to use it.
+# One line per tool, the key is the name of the tool (the class name in snake case); "tool.argument = text" describes one argument.
+
+read_entries = Shows the person's entries (dates, appointments, planned blocks) between two moments, and with scope "family" the busy times the other people of the family share (without their titles unless they opened them). Use it to see a day or a week, to find free time or the next block. Moments are in the form 2026-12-31T09:00:00+01:00; the range is at most 42 days.
+read_entries.from = The start of the range, in the form 2026-12-31T00:00:00+01:00.
+read_entries.to = The end of the range, after the start and at most 42 days later.
+read_entries.scope = "family" to add the busy times other people share with the person. Leave it out for the person's own entries only.
+add_entry = Adds an entry (an appointment or a date) into the person's own calendar and returns it. It is fixed in place: the planner never moves it. Needs the person's connection to Google. This changes data and needs the person's approval.
+add_entry.title = The title of the entry, required, at most 200 characters.
+add_entry.start = When it starts, in the form 2026-12-31T09:00:00+01:00.
+add_entry.end = When it ends, after the start and at most 14 days later.
+add_entry.allDay = true for an all-day date (it does not block time). Default false.
+add_entry.busy = true (default) when it blocks time, false when the person stays free.
+add_entry.kind = "event" (default), "appointment" (the planner keeps a larger gap around it) or "other".
+move_entry = Changes or moves one of the person's own entries (title, time, kind) and fixes it in place. Pass all values the entry should have afterwards, not only the changed ones. Entries of read-only calendars cannot be changed. This changes data and needs the person's approval.
+move_entry.id = The id of the entry, from read_entries.
+move_entry.title = The title the entry has afterwards, at most 200 characters.
+move_entry.start = The new start, in the form 2026-12-31T09:00:00+01:00.
+move_entry.end = The new end, after the start and at most 14 days later.
+move_entry.allDay = true for an all-day date. Default false.
+move_entry.busy = true (default) when it blocks time.
+move_entry.kind = "event" (default), "appointment" or "other". A planned block keeps its own kind.
+delete_entry = Deletes one of the person's own entries (it is removed from their Google calendar too). It always asks the person first. Entries of read-only calendars cannot be deleted.
+delete_entry.id = The id of the entry, from read_entries.
+set_block_state = Marks a planned block of a routine or task as done, skipped or open again ("planned"). Done time counts for the task; skipped or reopened time is planned again. This changes data and needs the person's approval.
+set_block_state.id = The id of the block, from read_entries.
+set_block_state.state = "done", "skipped" or "planned".
