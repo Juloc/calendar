@@ -27,3 +27,14 @@ from plan_run r, generate_series(1, 30) c where r.user_id = $1;
 -- the plan's state: every routine did not fit once (the Plan page lists them)
 insert into plan_state (user_id, unplaced, planned_at)
 select $1, jsonb_agg(jsonb_build_object('routineId', id, 'day', '2026-12-07', 'reason', 'no_free_window', 'week', false)), now() from routine where user_id = $1;
+-- 200 calendars of the person (the Settings page lists them all), the first is the own one; made-up names
+insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility)
+select gen_random_uuid(), $1, 'cal-' || g || '@example.com', 'Calendar ' || g || ' & more', (array['owner', 'writer', 'reader', 'freeBusyReader'])[1 + g % 4], g = 1, g % 3 <> 0, (array['none', 'busy', 'all'])[1 + g % 3], g % 2 = 0, (array['busy', 'all'])[1 + g % 2]
+from generate_series(1, 200) g;
+-- the most links a person may have (20; the address is left out, the page shows only a host) and the most birthdays (500)
+insert into fixed_source (id, user_id, kind, title, fetched_at, fetch_error)
+select gen_random_uuid(), $1, 'ics', 'Link ' || g || ' & more', now() - g * interval '1 hour', case when g % 5 = 0 then 'unreachable' end
+from generate_series(1, 20) g;
+insert into birthday (id, user_id, name, month, day, year)
+select gen_random_uuid(), $1, 'Person ' || g || ' & more', 1 + g % 12, 1 + g % 28, case when g % 2 = 0 then 1950 + g % 60 end
+from generate_series(1, 500) g;

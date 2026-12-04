@@ -492,3 +492,43 @@ run.blocks = Blocks
 run.back = Changes
 day.to_plan = To the plan
 change.runs = Runs
+
+# Settings, the calendar page, the fixed dates (pages of base 1.4.0)
+nav.settings = Settings
+settings.calendars_title = Calendars
+settings.calendars_intro = The app reads the calendars you switch on and writes only into a calendar of its own. What the AI may see and what the family sees, you set for each calendar.
+settings.calendars_empty_title = No calendars yet
+settings.calendars_empty_text = The calendars of Google appear here as soon as Google is connected.
+settings.fixed_title = Fixed dates and birthdays
+settings.fixed_intro = They are read and shown in the day and week view, and never copied to Google.
+settings.fixed_links = Links: {n}
+settings.fixed_birthdays = Entries: {n}
+cal.line = {role} · AI: {ai} · Family: {family}
+cal.own_line = Your own calendar (the app writes here) · AI: {ai} · Family: {family}
+cal.badge_own = own
+cal.badge_off = not read
+cal.role.owner = Owner
+cal.role.writer = Write access
+cal.role.reader = Read only
+cal.role.freebusyreader = Busy times only
+cal.read_hint = The app reads the dates of this calendar and keeps them. Nothing is ever changed there.
+fixed.page_title = Fixed dates and birthdays
+fixed.new_link = New link
+fixed.url_placeholder = https://feeds.example.com/…
+fixed.empty_title = No links yet
+fixed.wait = One read at a time: please wait a moment.
+fixed.birthday_year = {day} {y}
+bd.new = New birthday
+bd.empty_title = No birthdays yet
+bd.more = {n} more birthdays are not shown here.
+
+# The Words sheet and its field on the Day page
+ai.words.title = Words become an entry
+ai.words.intro = Say what you plan in one sentence. The AI proposes an entry; nothing is made until you confirm.
+ai.words.said = You said: “{text}”
+ai.words.by_hand = Enter it by hand
+ai.words.routine_by_hand = Make the routine by hand
+ai.words.task_note = Tasks are kept in the todo app. Nothing was made here.
+ai.words.routine_note = A routine is made on the Plan page. Nothing was made here.
+fixed.birthday_remove_title = Remove this birthday?
+fixed.birthday_remove_text = “{name}” disappears from the list and from the days. Nothing else is changed.

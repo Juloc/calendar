@@ -29,6 +29,35 @@ public sealed class AllDayChips(IReadOnlyList<AllDayItem> items) : IComponent
     }
 }
 
+/// <summary>
+/// STOPGAP until base fixes: <c>Card</c> has no <c>id</c>, so a link inside the page (<c>#new-link</c>) cannot lead to a card. This is the card of the base (<c>section.card.pad.stack</c> with its <c>h2.ct</c>) with an id on it.
+/// </summary>
+public sealed class AnchoredCard(string id, string titleKey, params IComponent[] children) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.Section); h.Set(Attr.Id, id); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8);
+        h.Open(Tag.H2); h.Class("ct"u8); h.T(titleKey); h.Close(Tag.H2);
+        foreach (var c in children) c.Write(ref h);
+        h.Close(Tag.Section);
+    }
+}
+
+/// <summary>
+/// STOPGAP until base fixes: <c>LinkButton</c> has no small size (<c>PostButton</c> has <c>Mini</c>), so a row with a small icon button that posts (read again) and one that only leads on (remove, after its question) has two sizes and wraps on a
+/// phone. This is the small, quiet, icon-only link button of the kit's classes (<c>btn ghost icon-only sm</c>); <paramref name="danger"/> tints it red.
+/// </summary>
+public sealed class MiniIconLink(string href, string labelKey, string icon, bool danger = false) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.A); h.Class("btn"u8); h.Class("ghost"u8); if (danger) h.Class("dgo"u8); h.Class("icon-only"u8); h.Class("sm"u8); h.Set(Attr.Href, href);
+        h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey);
+        Icon.Write(ref h, icon);
+        h.Close(Tag.A);
+    }
+}
+
 /// <summary>One line of <see cref="WeekAgenda"/>: the time ("09:00–10:00"), the title, the colour and where it leads (null: nowhere).</summary>
 public readonly record struct AgendaRow(string Time, string Title, int Cat, string? Href);
 

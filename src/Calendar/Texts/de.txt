@@ -492,3 +492,43 @@ run.blocks = Blöcke
 run.back = Änderungen
 day.to_plan = Zum Plan
 change.runs = Durchläufe
+
+# Einstellungen, die Kalenderseite, die festen Termine (Seiten der Basis 1.4.0)
+nav.settings = Einstellungen
+settings.calendars_title = Kalender
+settings.calendars_intro = Die App liest die Kalender, die du einschaltest, und schreibt nur in einen eigenen Kalender. Was die KI sehen darf und was mit der Familie geteilt wird, stellst du je Kalender ein.
+settings.calendars_empty_title = Noch keine Kalender
+settings.calendars_empty_text = Die Kalender von Google erscheinen hier, sobald Google verbunden ist.
+settings.fixed_title = Feste Termine und Geburtstage
+settings.fixed_intro = Sie werden gelesen und in der Tages- und Wochenansicht gezeigt, nie nach Google kopiert.
+settings.fixed_links = Links: {n}
+settings.fixed_birthdays = Einträge: {n}
+cal.line = {role} · KI: {ai} · Familie: {family}
+cal.own_line = Dein eigener Kalender (hier schreibt die App) · KI: {ai} · Familie: {family}
+cal.badge_own = eigener
+cal.badge_off = nicht gelesen
+cal.role.owner = Eigentümer
+cal.role.writer = Schreibzugriff
+cal.role.reader = nur lesen
+cal.role.freebusyreader = nur Belegtzeiten
+cal.read_hint = Die App liest die Termine dieses Kalenders und speichert sie. Geändert wird dort nie etwas.
+fixed.page_title = Feste Termine und Geburtstage
+fixed.new_link = Neuer Link
+fixed.url_placeholder = https://feeds.example.com/…
+fixed.empty_title = Noch keine Links
+fixed.wait = Immer nur ein Lesevorgang: bitte kurz warten.
+fixed.birthday_year = {day} {y}
+bd.new = Neuer Geburtstag
+bd.empty_title = Noch keine Geburtstage
+bd.more = {n} weitere Geburtstage werden hier nicht gezeigt.
+
+# Das Wortblatt und sein Feld auf der Tagesseite
+ai.words.title = Worte werden ein Eintrag
+ai.words.intro = Sag in einem Satz, was du vorhast. Die KI schlägt einen Eintrag vor; es wird nichts angelegt, bevor du bestätigst.
+ai.words.said = Du hast gesagt: „{text}“
+ai.words.by_hand = Von Hand eintragen
+ai.words.routine_by_hand = Die Routine von Hand anlegen
+ai.words.task_note = Aufgaben liegen in der todo-App. Hier wurde nichts angelegt.
+ai.words.routine_note = Eine Routine wird auf der Plan-Seite angelegt. Hier wurde nichts angelegt.
+fixed.birthday_remove_title = Diesen Geburtstag entfernen?
+fixed.birthday_remove_text = „{name}“ verschwindet aus der Liste und aus den Tagen. Sonst wird nichts geändert.

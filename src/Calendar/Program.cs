@@ -28,6 +28,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new("/week", "nav.week", "grid", "entries.read"),
         new("/plan", "nav.plan", "check-circle", "plans.read"),
         new("/changes", "nav.changes", "activity", "plans.read"),
+        new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
     ],
     Roles =
     [

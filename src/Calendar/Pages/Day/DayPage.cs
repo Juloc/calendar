@@ -76,6 +76,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
             .Action(new LinkButton(_family ? "/?family=1" : "/", "day.today", ButtonKind.Outline))
             .Action(new LinkButton(Address(_day.AddDays(1)), "day.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true });
 
+        if (_canAdd) page.Add(WordsField());
         page.Add(Strip());
 
         var timed = Rail.Timed(_entries, _day, _zone);
@@ -116,6 +117,15 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         if (_canPlan) actions.Add(new PostButton("/plan/now", "day.plan_now") { Kind = ButtonKind.Outline, Mini = false, IconName = Ic.Refresh, Fields = [("next", _here)] });
         if (actions.Count > 0) page.Add(new ActionBar(null, null, [.. actions]));
     }
+
+    /// <summary>
+    /// "Say what you plan": one field above the week strip (the mock's words field). It posts to the Words sheet, which shows the AI's proposal beside the person's own sentence and makes nothing until the person confirms. The field is
+    /// always there: without the hub's AI the sheet says why and leads to the form for an entry by hand.
+    /// </summary>
+    private IComponent WordsField() =>
+        new Form("/words", new El(Tag.Div,
+            new FormControl("text", "ai.parse.label", Form, maxLength: 500).LabelHidden("ai.parse.label").Hints("off"),
+            new Button("ai.parse.go", ButtonKind.Primary) { IconName = Ic.Bolt, IconOnly = true }).Class("input-group"), new HiddenField("day", Days.Iso(_day)));
 
     private IComponent Strip()
     {
