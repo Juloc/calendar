@@ -8,10 +8,10 @@ using Npgsql;
 namespace Calendar.Tasks;
 
 // Areas of life and the inbox of tasks as services (work package 4 of docs/migration-1.0.md). The person is c.UserId, never an input; every statement names the owner (DATA-03); an area of another person is never accepted for a task.
-// Tasks move to the todo app later (SCOPE decision 1), so the writes are not tools: the ai app will use todo's tools for them. Reading is a tool.
+// Tasks move to the todo app later (SCOPE decision 1), so none of them is a tool: the ai app will use todo's tools (the owner, 2026-12-04).
 
 /// <summary>The person's areas of life (house, health, work ...) with their hue, in the order of their names. Tasks are sorted into them.</summary>
-[Tool]
+[NoTool("tasks belong to todo; the AI uses todo's tools")]
 public sealed class ReadAreas : Service<None, IReadOnlyList<AreaRow>>
 {
     public override ServiceInfo Info => new(Op.Read, "tasks.read");
@@ -67,7 +67,7 @@ public sealed class DeleteArea : Service<Guid, None>
 /// The person's tasks, newest first, a page at a time (<c>limit</c>, <c>cursor</c>): by <c>state</c> (open, done, dropped), by <c>area</c> (an id, or "none") and by <c>due</c> ("soon": in the next seven days, "none": without a date).
 /// The next page is asked with the <c>next</c> of the last.
 /// </summary>
-[Tool]
+[NoTool("tasks belong to todo; the AI uses todo's tools")]
 public sealed class ReadTasks(TimeProvider clock) : Service<TaskQuery, Page<TaskRow>>
 {
     public override ServiceInfo Info => new(Op.Read, "tasks.read");
@@ -91,7 +91,7 @@ public sealed class ReadTasks(TimeProvider clock) : Service<TaskQuery, Page<Task
 }
 
 /// <summary>One of the person's tasks by its id, with how many minutes are done. One of another person, or one that does not exist, is not found.</summary>
-[Tool]
+[NoTool("tasks belong to todo; the AI uses todo's tools")]
 public sealed class ReadTask : Service<Guid, TaskRow>
 {
     public override ServiceInfo Info => new(Op.Read, "tasks.read");

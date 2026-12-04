@@ -116,6 +116,13 @@ A rough size, from caddy: steps 1 and 2 take one to two days of build work. Step
 4. **Straight to 1.0**, no 0.5.0 release.
 5. **Wait for the base's outside-account part** (base 1.5) for Google; no stopgap.
 
+The 17:00 round (same day):
+
+6. **The words sheet** shows his own sentence and the AI's suggestion side by side.
+7. **`undo_run`** is a write tool, not `Dangerous`: the AI may take a run back once he has freed that tool.
+8. **No task tools** in calendar, not even reading: tasks belong to todo, and the AI uses todo's tools.
+9. The 13 mock pages: he answers after looking at them in the UI Designer.
+
 Process: mocks first for new or changed pages, fast tests by day, the full check at night, one heavy job at a time and only at a load under 8.
 
 ## 6. Proposed tools for the ai app
@@ -143,4 +150,5 @@ Read tools are `[Tool]`. Writes are freed by the person on `/settings/ai-tools`.
   - the Google client and connect (secrets, outside sign-in);
   - app keys (rights);
   - calendar visibility and sharing (privacy of the family);
-  - plan settings.
+  - plan settings;
+  - areas and tasks (they belong to todo; the owner, 2026-12-04).

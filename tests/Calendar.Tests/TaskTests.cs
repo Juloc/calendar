@@ -103,11 +103,12 @@ public class TaskTests
     public async Task The_tools_and_rights_of_the_task_services_are_marked_as_planned()
     {
         await using var w = await PlanWorld.StartAsync(calendar: false);
-        // reading is a tool; every write and delete is not (tasks move to todo), a delete is dangerous
-        foreach (var read in new Base.Service.IService[] { w.Svc<ReadAreas>(), w.Svc<ReadTasks>(), w.Svc<ReadTask>() })
-            Assert.NotNull(read.GetType().GetCustomAttributes(typeof(Base.Service.ToolAttribute), false).SingleOrDefault());
-        foreach (var write in new Base.Service.IService[] { w.Svc<AddArea>(), w.Svc<UpdateArea>(), w.Svc<DeleteArea>(), w.Svc<AddTask>(), w.Svc<UpdateTask>(), w.Svc<SetTaskState>(), w.Svc<DeleteTask>() })
-            Assert.NotNull(write.GetType().GetCustomAttributes(typeof(Base.Service.NoToolAttribute), false).SingleOrDefault());
+        // no task service is a tool, not even reading: tasks belong to todo (the owner, 2026-12-04); a delete is dangerous
+        foreach (var s in new Base.Service.IService[] { w.Svc<ReadAreas>(), w.Svc<ReadTasks>(), w.Svc<ReadTask>(), w.Svc<AddArea>(), w.Svc<UpdateArea>(), w.Svc<DeleteArea>(), w.Svc<AddTask>(), w.Svc<UpdateTask>(), w.Svc<SetTaskState>(), w.Svc<DeleteTask>() })
+        {
+            Assert.Null(s.GetType().GetCustomAttributes(typeof(Base.Service.ToolAttribute), false).SingleOrDefault());
+            Assert.NotNull(s.GetType().GetCustomAttributes(typeof(Base.Service.NoToolAttribute), false).SingleOrDefault());
+        }
         Assert.All(new Base.Service.IService[] { w.Svc<DeleteArea>(), w.Svc<DeleteTask>() }, s => Assert.Equal(Base.Service.Danger.Dangerous, s.Info.Danger));
         Assert.Equal(Base.Service.Danger.None, w.Svc<ReadTasks>().Info.Danger);
     }

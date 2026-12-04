@@ -130,3 +130,6 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 - Start fresh with the JulOS user, because a hub person is a new account and carrying data over would need a link the base does not have.
 - No 0.5.0 release, because its pages would be replaced within days.
 - No Google stopgap, because the base's part is already on its way (base 1.5); calendar 1.0 is released only once it is in.
+- No task tools, not even reading, because tasks belong to todo and the AI should use todo's tools for them (17:00 round).
+- `undo_run` is a write tool but not `Dangerous`, because a run only moves blocks the planner made and can be planned again (17:00 round).
+- The words sheet shows the sentence and the AI's suggestion side by side, so the owner sees what was read before it is saved (17:00 round).
