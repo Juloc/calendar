@@ -24,7 +24,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),
-        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write"]),
+        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write"]),
     ],
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],

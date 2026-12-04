@@ -112,8 +112,18 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- the state and the runs ----------
 
+    public const string MarkDirtySql = "insert into plan_state (user_id, dirty_at) values ($1, now()) on conflict (user_id) do update set dirty_at = now()";
+    public const string StateSql = "select unplaced::text, planned_at, dirty_at is not null from plan_state where user_id = $1";
+    public const string RunsSql = "select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 order by created_at desc, id desc limit $2";
+    public const string RunSql = "select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 and id = $2";
+    public const string ChangesSql = "select id, entry_id, action, before_json::text, after_json::text, reason, undone from plan_change where user_id = $1 and run_id = $2 order by id";
+
+    public static StateRow ReadState(NpgsqlDataReader r) => new(JsonDocument.Parse(r.GetString(0)).RootElement.Clone(), r.IsDBNull(1) ? null : r.Time(1), r.GetBoolean(2));
+    public static RunRow ReadRun(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), JsonDocument.Parse(r.GetString(2)).RootElement.Clone(), r.Time(3), r.IsDBNull(4) ? null : r.Time(4));
+    public static ChangeRow ReadChange(NpgsqlDataReader r) => new(r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.IsDBNull(3) ? null : JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.IsDBNull(4) ? null : JsonDocument.Parse(r.GetString(4)).RootElement.Clone(), r.GetString(5), r.GetBoolean(6));
+
     public Task MarkDirtyAsync(Guid userId, CancellationToken ct = default) =>
-        db.ExecAsync("insert into plan_state (user_id, dirty_at) values ($1, now()) on conflict (user_id) do update set dirty_at = now()", ct, userId);
+        db.ExecAsync(MarkDirtySql, ct, userId);
 
     public Task<List<Guid>> DueUsersAsync(CancellationToken ct = default) =>
         db.QueryAsync("select s.user_id from plan_state s join users u on u.id = s.user_id where s.dirty_at is not null and s.dirty_at <= $1 and u.state = 'active' order by s.dirty_at limit 10", r => r.GetGuid(0), ct, clock.GetUtcNow() - Debounce);
@@ -124,20 +134,13 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     public Task SetMorningAsync(Guid userId, DateOnly day, CancellationToken ct = default) =>
         db.ExecAsync("insert into plan_state (user_id, last_morning_on) values ($1, $2) on conflict (user_id) do update set last_morning_on = $2", ct, userId, day);
 
-    public Task<StateRow?> StateAsync(Guid userId, CancellationToken ct = default) =>
-        db.FirstAsync("select unplaced::text, planned_at, dirty_at is not null from plan_state where user_id = $1", r => new StateRow(JsonDocument.Parse(r.GetString(0)).RootElement.Clone(), r.IsDBNull(1) ? null : r.Time(1), r.GetBoolean(2)), ct, userId);
+    public Task<StateRow?> StateAsync(Guid userId, CancellationToken ct = default) => db.FirstAsync(StateSql, ReadState, ct, userId);
 
-    public Task<List<RunRow>> RunsAsync(Guid userId, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 order by created_at desc, id desc limit $2",
-            r => new RunRow(r.GetGuid(0), r.GetString(1), JsonDocument.Parse(r.GetString(2)).RootElement.Clone(), r.Time(3), r.IsDBNull(4) ? null : r.Time(4)), ct, userId, limit);
+    public Task<List<RunRow>> RunsAsync(Guid userId, int limit, CancellationToken ct = default) => db.QueryAsync(RunsSql, ReadRun, ct, userId, limit);
 
-    public Task<RunRow?> RunAsync(Guid userId, Guid id, CancellationToken ct = default) =>
-        db.FirstAsync("select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 and id = $2",
-            r => new RunRow(r.GetGuid(0), r.GetString(1), JsonDocument.Parse(r.GetString(2)).RootElement.Clone(), r.Time(3), r.IsDBNull(4) ? null : r.Time(4)), ct, userId, id);
+    public Task<RunRow?> RunAsync(Guid userId, Guid id, CancellationToken ct = default) => db.FirstAsync(RunSql, ReadRun, ct, userId, id);
 
-    public Task<List<ChangeRow>> ChangesAsync(Guid userId, Guid runId, CancellationToken ct = default) =>
-        db.QueryAsync("select id, entry_id, action, before_json::text, after_json::text, reason, undone from plan_change where user_id = $1 and run_id = $2 order by id",
-            r => new ChangeRow(r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.IsDBNull(3) ? null : JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.IsDBNull(4) ? null : JsonDocument.Parse(r.GetString(4)).RootElement.Clone(), r.GetString(5), r.GetBoolean(6)), ct, userId, runId);
+    public Task<List<ChangeRow>> ChangesAsync(Guid userId, Guid runId, CancellationToken ct = default) => db.QueryAsync(ChangesSql, ReadChange, ct, userId, runId);
 
     // ---------- taking a run back ----------
 
