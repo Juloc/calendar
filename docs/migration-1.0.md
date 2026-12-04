@@ -980,7 +980,10 @@ Tool proposals follow BASE-MOVE.md section 6 (writes are freed by the person; de
 
 Order (the packages; about ten services each, one builder at a time; pure tests by day through devq): 1 Entries, 2 Plans/Planner, 3 Fixed, 4 Tasks+Import, 5 AI, 6 Settings/keys, then 7 Google only after base 1.5 (BASE-MOVE step 6); group 8 changes with it. Old tests: `tests/Calendar.Tests` compiles except `SortingTests.cs` (needs `ImportRow` from `Old/`); after each package, point its tests at the services.
 
-### Package 1 Entries (7)
+### Package 1 Entries (7): DONE (2026-12-04)
+
+Built as `Service/Entries/EntryServices.cs` (the table below is the plan; the names that are tools follow the tool names: `AddEntry`, `MoveEntry`, `SetBlockState` instead of `WriteEntry`, `UpdateEntry`, `WriteEntryState`), `Logic/Entries/` (`EntryRules`, `EntryWrites`), `Data/Entries/` (`EntryStore`, `PlanSettingsStore`); permissions `entries.read`, `entries.write` (member). Tests: `EntryTests` (9) pass. Left for later: `ReadEntries` still marks the Google connection active through `GoogleStore` (package 7); `SetBlockState` is an Execute service over `TaskStore.SetBlockStateAsync` (package 4 moves it into Logic); `Old/Ai/AiParse.cs` uses `EntryApi.Check` and `EntryRequest`, which are `EntryRules.Check` and `EntryInput` now (package 5); tests of other packages that still ask `/api/entries` (Plan, Fixed, TaskPlan, Overview, AppDoor, AiParse, Sorting) change with their packages; `SortingTests` and `TaskImportTests` are out of the build until package 4.
+
 
 | Endpoint today | Service | Layer | Tool proposal |
 |---|---|---|---|

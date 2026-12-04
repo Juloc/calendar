@@ -58,3 +58,5 @@ Updated 2026-11-30 by the base-update session. Every session updates this page a
 ## Base move, step 2 (branch migrate-1.0)
 
 `migrate-1.0.sh` moved the project to base 1.4.0 (mechanical part); it builds with stubs. The 0.x endpoint files lie in `src/Calendar/Old/` (excluded from the build) until each work package of `docs/migration-1.0.md` converts them. The app does not serve its API or pages on this branch. Not checked: any run, the tests (not run; `SortingTests.cs` does not compile).
+
+**Work package 1 (Entries) is done on `migrate-1.0` (2026-12-04):** the seven entry endpoints are services with their tool marks (`Service/Entries/`, `Logic/Entries/`, `Data/Entries/`), `EntryTests` (9) pass and the app starts in the test host (the base's tool and text checks pass); the other packages and all pages are still to do (`docs/migration-1.0.md`).
