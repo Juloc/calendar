@@ -59,6 +59,8 @@ public sealed class OverviewService(EntryStore entries, PlanStore plans, PlanSet
         return ("plain", await BuildAsync(userId, day, ct), null, s is not null);
     }
 
+    private const int MaxRows = 1000;   // was EntryApi.MaxRows (Old/Entries/EntryApi.cs)
+
     private sealed record Loaded(TimeZoneInfo Zone, IReadOnlyList<EntryDto> Mine, IReadOnlyList<PlanWarning> Warnings);
 
     private async Task<Loaded> LoadAsync(Guid userId, DateOnly from, DateOnly to, CancellationToken ct)
@@ -67,8 +69,8 @@ public sealed class OverviewService(EntryStore entries, PlanStore plans, PlanSet
         var zone = GoogleWriter.Zone(s.Zone);
         var start = DayPlanner.ToInstant(from, new TimeOnly(0, 0), zone);
         var end = DayPlanner.ToInstant(to.AddDays(1), new TimeOnly(0, 0), zone);
-        var mine = await entries.ListMineAsync(userId, start.AddDays(-1), end.AddDays(1), EntryApi.MaxRows, ct);
-        var family = await entries.ListFamilyAsync(userId, start.AddDays(-1), end.AddDays(1), EntryApi.MaxRows, ct);
+        var mine = await entries.ListMineAsync(userId, start.AddDays(-1), end.AddDays(1), MaxRows, ct);
+        var family = await entries.ListFamilyAsync(userId, start.AddDays(-1), end.AddDays(1), MaxRows, ct);
 
         var blocks = mine.Where(e => e.Origin is "routine" or "task" && e.State == "planned" && !e.AllDay).Select(e => new HintBlock(e.Title ?? "", e.Start, e.End)).ToList();
         var dates = mine.Where(e => e.Origin is not ("routine" or "task") && e.Busy && !e.AllDay && e.State is "planned" or "done").Select(e => new HintDate(e.Title, e.Start, e.End, e.Kind))

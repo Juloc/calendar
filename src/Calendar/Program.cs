@@ -11,9 +11,6 @@ using Calendar.Plans;
 using Calendar.Tasks;
 using Calendar.Sync;
 
-// The health check of the container: dotnet Calendar.dll health
-if (await BaseApp.RunCommandAsync(args) is { } exitCode) return exitCode;
-
 var builder = WebApplication.CreateSlimBuilder(args);
 // The one place where the app says what it is (read by /api/about, the sign-in pages and the people management).
 builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assembly)
@@ -23,7 +20,6 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Icon = "clock",
     AccentHue = 28,                                  // the same number as --accent-hue in wwwroot/app.css
     Start = "/",
-    ShellPaths = ["/time.js", "/entries.js", "/day.js", "/week.js", "/hints.js", "/ai.js", "/settings.js", "/fixed.js", "/plan.js", "/tasks.js", "/import.js", "/changes.js"],     // the offline shell (SEC-08)
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),
@@ -58,9 +54,9 @@ builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
 builder.Services.AddSingleton<Calendar.Tasks.AppKeys>();
-builder.Services.AddSingleton<Calendar.Tasks.TaskImportStore>();
+// TODO(migrate-1.0): TaskImportStore lies in Old/Tasks/TaskImport.cs until it is converted
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();
-builder.Services.AddSingleton<Calendar.Tasks.TaskImportService>();
+// TODO(migrate-1.0): TaskImportService lies in Old/Tasks/TaskImport.cs until it is converted
 builder.Services.AddSingleton<GoogleStore>();
 builder.Services.AddSingleton<Throttle>();
 builder.Services.AddSingleton<GoogleTokens>();
@@ -81,16 +77,7 @@ if (standIn && await app.Services.GetRequiredService<GoogleStore>().GetClientIdA
     throw new InvalidOperationException("The stand-in for Google is on, but a client that is not the stand-in's is stored. Refusing to start.");
 app.UseBase();
 app.MapBase();
-app.MapGoogle();
-app.MapGoogleCallback();
-app.MapEntries();
-app.MapFixed();
-app.MapPlans();
-app.MapTasks();
-app.MapAppApi();
-app.MapTaskImport();
-app.MapSorting();
-app.MapAiParse();
+// TODO(migrate-1.0): the 0.x endpoints (Old/) are services now, one work package at a time (docs/migration-1.0.md)
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();
 return 0;

@@ -19,4 +19,8 @@
     <!-- the files beside a page of the app (Pages/Items/ItemsPage.css, ItemsPage.js): linked exactly when that page is shown -->
     <EmbeddedResource Include="Pages\**\*.css;Pages\**\*.js" LogicalName="assets/p/%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 0.x endpoint code, kept for the hand work (docs/migration-1.0.md): converted service by service, then removed -->
+    <Compile Remove="Old\**" />
+  </ItemGroup>
 </Project>
