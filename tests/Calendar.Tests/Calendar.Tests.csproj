@@ -7,8 +7,8 @@
     <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <!-- TODO(migrate-1.0): need ImportRow and TaskImportService, which lie in src/Calendar/Old/Tasks until package 4 (Tasks + Import) converts it; put it back then -->
-    <Compile Remove="SortingTests.cs;TaskImportTests.cs" />
+    <!-- TODO(migrate-1.0, package 7): the parts of the Google Tasks read-in that need the person's Google token and the sign-in flow; they come back with Google on the base's connection (base 1.5) -->
+    <Compile Remove="TaskImportGoogleTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

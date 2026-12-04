@@ -1,201 +1,170 @@
-using System.Net;
-using System.Text.Json;
+using Base.Core;
 using Base.Data;
-using Calendar.Google;
+using Base.Service;
+using Calendar.Entries;
 using Calendar.Planner;
+using Calendar.Plans;
+using Calendar.Services;
+using Calendar.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
 
-/// <summary>Tasks in the plan: blocks, due dates, done minutes, skipped, deletion, undo, the queue to Google.</summary>
+/// <summary>
+/// Tasks in the plan (work package 4 of docs/migration-1.0.md): blocks, due dates, done minutes, skipped, deletion, undo, the queue to Google. They were the endpoint tests of 0.x: the same assertions, asked of the services as a person, with
+/// the own calendar made as a row. What needs the stand-in at Google (the blocks arriving there with the title only, nothing sent again, gone at Google after a delete) waits for package 7: here the queue (the outbox) is looked at instead.
+/// </summary>
 public class TaskPlanTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
-    private static readonly TimeZoneInfo Berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+    private static readonly TimeZoneInfo Berlin = PlanWorld.Berlin;
 
-    private sealed record World(TestDb Db, TestApp App, Person Anna) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync() { App.Dispose(); await Db.DisposeAsync(); }
-        public GoogleStandIn Google => App.Google;
-        public Task Round() => App.Worker.RunOnceAsync(Ct);
-    }
+    private static string Day(int offset) => PlanWorld.TodayLocal().AddDays(offset).ToString("yyyy-MM-dd");
+    private static T Ok<T>(Result<T> r) => PlanWorld.Ok(r);
+    private static TaskRequest Task_(string title, int minutes, string? due = null, string? notBefore = null, bool split = false, int? part = null, string? area = null, string? note = null) =>
+        new(title, note, minutes, part, split, due, notBefore, null, area);
 
-    private static async Task<World> StartAsync(bool connect = true)
-    {
-        var db = await TestDb.CreateAsync();
-        var app = new TestApp(db);
-        var anna = await TestPeople.AdminAsync(app, "anna");
-        await anna.Put("/api/google/client", new { clientId = GoogleStandIn.ClientId, clientSecret = GoogleStandIn.ClientSecret });
-        if (connect) Assert.Equal("ok", await anna.ConnectAsync());
-        return new World(db, app, anna);
-    }
-
-    private static DateOnly Today() => DayPlanner.LocalDate(DateTimeOffset.UtcNow, Berlin);
-    private static string Day(int offset) => Today().AddDays(offset).ToString("yyyy-MM-dd");
-    private static string Range => $"from={Uri.EscapeDataString(DayPlanner.ToInstant(Today().AddDays(-1), new TimeOnly(0, 0), Berlin).ToString("o"))}&to={Uri.EscapeDataString(DayPlanner.ToInstant(Today().AddDays(30), new TimeOnly(0, 0), Berlin).ToString("o"))}";
-    private static async Task<List<JsonElement>> Blocks(Person p) => (await p.Get("/api/entries?" + Range)).Body.GetProperty("mine").EnumerateArray().Where(e => e.GetProperty("origin").GetString() == "task").ToList();
-
-    private static async Task<JsonElement> Run(Person p)
-    {
-        var r = await p.Post("/api/plan/run");
-        if (r.Status == HttpStatusCode.TooManyRequests) { await Task.Delay(5200); r = await p.Post("/api/plan/run"); }
-        Assert.Equal(HttpStatusCode.OK, r.Status);
-        return r.Body;
-    }
+    private static async Task<List<EntryDto>> Blocks(PlanWorld w, Person p) => (await w.Entries(p)).Mine.Where(e => e.Origin == "task").ToList();
+    private static Task<long> Outbox(PlanWorld w) => w.Db.Data.ScalarAsync<long>("select count(*) from outbox", Ct);
+    private static bool Changed(RunResult r) => r.Created + r.Moved + r.Removed > 0;
 
     [Fact]
-    public async Task A_task_gets_a_block_before_its_due_day_that_reaches_the_own_calendar_with_the_title_only()
+    public async Task A_task_gets_a_block_before_its_due_day_that_is_queued_for_the_own_calendar_with_the_title_only()
     {
-        await using var w = await StartAsync();
-        var area = (await w.Anna.Post("/api/areas", new { name = "Health" })).Body.GetProperty("id").GetString();
-        var id = (await w.Anna.Post("/api/tasks", new { title = "Call the office (example)", minutes = 25, dueOn = Day(5), areaId = area, note = "private note" })).Body.GetProperty("id").GetString();
-        var run = await Run(w.Anna);
-        Assert.True(run.GetProperty("created").GetInt32() >= 1);
-        var block = Assert.Single(await Blocks(w.Anna));
-        Assert.Equal("task", block.GetProperty("kind").GetString());
-        Assert.Equal("Call the office (example)", block.GetProperty("title").GetString());
-        Assert.True(DayPlanner.LocalDate(block.GetProperty("start").GetDateTimeOffset(), Berlin) < Today().AddDays(5));
-        await w.Round();
-        var own = w.Google.OwnCalendarId("anna@example.com")!;
-        var event_ = Assert.Single(w.Google.EventsOf("anna@example.com", own));
-        Assert.Equal("Call the office (example)", event_.Title);
-        Assert.DoesNotContain("Health", System.Text.Json.JsonSerializer.Serialize(w.Google.EventsOf("anna@example.com", own)));      // no area name, no note at Google
-        Assert.DoesNotContain("private note", System.Text.Json.JsonSerializer.Serialize(w.Google.EventsOf("anna@example.com", own)));
+        await using var w = await PlanWorld.StartAsync();
+        var area = Ok(await w.Anna.Run(w.Svc<AddArea>(), new("Health", null))).Id.ToString();
+        Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Call the office (example)", 25, due: Day(5), area: area, note: "private note")));
+        var run = await w.Run(w.Anna);
+        Assert.True(run.Created >= 1);
+        var block = Assert.Single(await Blocks(w, w.Anna));
+        Assert.Equal("task", block.Kind);
+        Assert.Equal("Call the office (example)", block.Title);
+        Assert.True(DayPlanner.LocalDate(block.Start, Berlin) < PlanWorld.TodayLocal().AddDays(5));
+        Assert.True(block.Pending);                                                                                  // it waits in the queue for the own calendar
+        Assert.Equal(1, await Outbox(w));
+        // TODO(package 7): the stand-in delivers it: one event with the title only, no area name and no note at Google
 
-        var second = await Run(w.Anna);
-        Assert.Equal(0, second.GetProperty("created").GetInt32() + second.GetProperty("moved").GetInt32() + second.GetProperty("removed").GetInt32());   // planning again changes nothing
-        Assert.NotNull(id);
+        var second = await w.Run(w.Anna);
+        Assert.False(Changed(second));                                                                               // planning again changes nothing
     }
 
     [Fact]
     public async Task Task_blocks_are_not_dates_for_the_planner_so_a_run_never_moves_them_and_routines_are_not_pushed_by_them()
     {
-        await using var w = await StartAsync();
-        await w.Anna.Post("/api/routines", new { title = "Walk (example)", kind = "routine", minutes = 30, perPeriod = "day", times = 1, daysOfWeek = 127, windowFrom = "12:00", windowTo = "18:00", flexible = true, priority = 2 });
-        await w.Anna.Post("/api/tasks", new { title = "Far away (example)", minutes = 60, notBefore = Day(3), dueOn = Day(8) });      // a block days ahead: not in the frozen half hour
-        await Run(w.Anna);
-        await w.Round();
-        var before = (await Blocks(w.Anna)).Select(b => (b.GetProperty("id").GetString(), b.GetProperty("start").GetDateTimeOffset())).ToList();
-        var routineBefore = (await w.Anna.Get("/api/entries?" + Range)).Body.GetProperty("mine").EnumerateArray().Where(e => e.GetProperty("origin").GetString() == "routine").Select(e => e.GetProperty("start").GetDateTimeOffset()).ToList();
-        var requests = w.Google.Requests.Count;
-        for (var i = 0; i < 3; i++)
-        {
-            var r = await Run(w.Anna);
-            Assert.Equal(0, r.GetProperty("created").GetInt32() + r.GetProperty("moved").GetInt32() + r.GetProperty("removed").GetInt32());   // every run changes nothing
-            await w.Round();
-        }
-        Assert.Equal(before, (await Blocks(w.Anna)).Select(b => (b.GetProperty("id").GetString(), b.GetProperty("start").GetDateTimeOffset())).ToList());
-        Assert.Equal(routineBefore, (await w.Anna.Get("/api/entries?" + Range)).Body.GetProperty("mine").EnumerateArray().Where(e => e.GetProperty("origin").GetString() == "routine").Select(e => e.GetProperty("start").GetDateTimeOffset()).ToList());
-        Assert.DoesNotContain(w.Google.Requests.Skip(requests), r => r.StartsWith("PUT") || r.StartsWith("DELETE") || r.StartsWith("POST"));          // and nothing is sent to Google again
+        await using var w = await PlanWorld.StartAsync();
+        await w.AddRoutine(w.Anna, PlanWorld.Walk());
+        Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Far away (example)", 60, due: Day(8), notBefore: Day(3))));      // a block days ahead: not in the frozen half hour
+        await w.Run(w.Anna);
+        var before = (await Blocks(w, w.Anna)).Select(b => (b.Id, b.Start)).ToList();
+        var routineBefore = (await w.Blocks(w.Anna)).Select(b => b.Start).ToList();
+        var queued = await Outbox(w);
+        for (var i = 0; i < 3; i++) Assert.False(Changed(await w.Run(w.Anna)));                                       // every run changes nothing
+        Assert.Equal(before, (await Blocks(w, w.Anna)).Select(b => (b.Id, b.Start)).ToList());
+        Assert.Equal(routineBefore, (await w.Blocks(w.Anna)).Select(b => b.Start).ToList());
+        Assert.Equal(queued, await Outbox(w));                                                                       // and nothing more is queued for Google
     }
 
     [Fact]
     public async Task Done_minutes_count_and_a_finished_task_leaves_its_other_blocks_and_skipping_moves_it_up()
     {
-        await using var w = await StartAsync(connect: false);
-        var id = (await w.Anna.Post("/api/tasks", new { title = "Sort the cellar (example)", minutes = 120, splittable = true, minPartMinutes = 45, dueOn = Day(6) })).Body.GetProperty("id").GetString();
-        await Run(w.Anna);
-        var blocks = await Blocks(w.Anna);
+        await using var w = await PlanWorld.StartAsync(calendar: false);
+        var id = Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Sort the cellar (example)", 120, due: Day(6), split: true, part: 45))).Id;
+        await w.Run(w.Anna);
+        var blocks = await Blocks(w, w.Anna);
         Assert.True(blocks.Count >= 2);
-        Assert.Equal(120, blocks.Sum(b => (b.GetProperty("end").GetDateTimeOffset() - b.GetProperty("start").GetDateTimeOffset()).TotalMinutes));
+        Assert.Equal(120, blocks.Sum(b => (b.End - b.Start).TotalMinutes));
 
-        var first = blocks.OrderBy(b => b.GetProperty("start").GetDateTimeOffset()).First();
-        Assert.Equal(HttpStatusCode.OK, (await w.Anna.Post($"/api/entries/{first.GetProperty("id").GetString()}/state", new { state = "done" })).Status);
-        var t1 = (await w.Anna.Get("/api/tasks/" + id)).Body;
-        Assert.True(t1.GetProperty("minutesDone").GetInt32() >= 45);
-        Assert.Equal("open", t1.GetProperty("state").GetString());
-        // reopening takes the minutes back
-        await w.Anna.Post($"/api/entries/{first.GetProperty("id").GetString()}/state", new { state = "planned" });
-        Assert.Equal(0, (await w.Anna.Get("/api/tasks/" + id)).Body.GetProperty("minutesDone").GetInt32());
+        async Task<EntryDto> Mark(Guid entry, string state) => Ok(await w.Anna.Run(w.Svc<SetBlockState>(), new BlockStateInput(entry, state)));
+        var first = blocks.OrderBy(b => b.Start).First();
+        await Mark(first.Id, "done");
+        var t1 = Ok(await w.Anna.Run(w.Svc<ReadTask>(), id));
+        Assert.True(t1.MinutesDone >= 45);
+        Assert.Equal("open", t1.State);
+        await Mark(first.Id, "planned");                                                                             // reopening takes the minutes back
+        Assert.Equal(0, Ok(await w.Anna.Run(w.Svc<ReadTask>(), id)).MinutesDone);
 
-        // all blocks done: the task is done
-        foreach (var b in blocks) await w.Anna.Post($"/api/entries/{b.GetProperty("id").GetString()}/state", new { state = "done" });
-        var done = (await w.Anna.Get("/api/tasks/" + id)).Body;
-        Assert.Equal("done", done.GetProperty("state").GetString());
-        Assert.Equal(120, done.GetProperty("minutesDone").GetInt32());
-        var run = await Run(w.Anna);                                                                   // a done task is not laid again
-        Assert.Equal(0, run.GetProperty("created").GetInt32());
+        foreach (var b in blocks) await Mark(b.Id, "done");                                                          // all blocks done: the task is done
+        var done = Ok(await w.Anna.Run(w.Svc<ReadTask>(), id));
+        Assert.Equal("done", done.State);
+        Assert.Equal(120, done.MinutesDone);
+        Assert.Equal(0, (await w.Run(w.Anna)).Created);                                                              // a done task is not laid again
     }
 
     [Fact]
     public async Task A_past_block_nobody_decided_is_skipped_and_the_task_is_moved_up_and_laid_again()
     {
-        await using var w = await StartAsync(connect: false);
-        var id = Guid.Parse((await w.Anna.Post("/api/tasks", new { title = "Pay the bill (example)", minutes = 30 })).Body.GetProperty("id").GetString()!);
+        await using var w = await PlanWorld.StartAsync(calendar: false);
+        var id = Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Pay the bill (example)", 30))).Id;
         await w.Db.Data.ExecAsync("""
             insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, task_id, plan_key)
             values ($1, $2, 'task', 'task', 'Pay the bill (example)', now() - interval '2 days', now() - interval '2 days' + interval '30 minutes', 'Europe/Berlin', $3, $4)
             """, Ct, Guid.NewGuid(), w.Anna.Id, id, $"{id:N}|2000-01-01|0");
-        await Run(w.Anna);
+        await w.Run(w.Anna);
         Assert.Equal("skipped", await w.Db.Data.ScalarAsync<string>("select state from entry where task_id = $1 and starts_at < now()", Ct, id));
-        Assert.Equal(1, (await w.Anna.Get("/api/tasks/" + id)).Body.GetProperty("skipCount").GetInt32());
-        Assert.NotEmpty(await Blocks(w.Anna));                                                          // and the task has a new place
+        Assert.Equal(1, Ok(await w.Anna.Run(w.Svc<ReadTask>(), id)).SkipCount);
+        Assert.NotEmpty(await Blocks(w, w.Anna));                                                                    // and the task has a new place
     }
 
     [Fact]
     public async Task Deleting_a_task_removes_its_blocks_that_are_ahead_and_the_removal_can_be_taken_back()
     {
-        await using var w = await StartAsync();
-        var id = (await w.Anna.Post("/api/tasks", new { title = "Fix the door (example)", minutes = 60 })).Body.GetProperty("id").GetString();
-        await Run(w.Anna);
-        await w.Round();
-        Assert.Single(await Blocks(w.Anna));
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Delete("/api/tasks/" + id)).Status);
-        Assert.Empty(await Blocks(w.Anna));
-        await w.Round();
-        Assert.Empty(w.Google.EventsOf("anna@example.com", w.Google.OwnCalendarId("anna@example.com")!));         // gone at Google too
-        var runs = (await w.Anna.Get("/api/plan/runs")).Body.EnumerateArray().ToList();
-        Assert.Equal(2, runs.Count);                                                                   // the plan and the removal
-        var undo = await w.Anna.Post($"/api/plan/runs/{runs[0].GetProperty("id").GetString()}/undo");
-        Assert.Equal(0, undo.Body.GetProperty("undone").GetInt32());
-        Assert.Empty(await Blocks(w.Anna));                                                            // the task is gone for good: its block is not made again by an undo
+        await using var w = await PlanWorld.StartAsync();
+        var id = Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Fix the door (example)", 60))).Id;
+        await w.Run(w.Anna);
+        Assert.Single(await Blocks(w, w.Anna));
+        Ok(await w.Anna.Run(w.Svc<DeleteTask>(), id));
+        Assert.Empty(await Blocks(w, w.Anna));
+        var runs = Ok(await w.Anna.Run(w.Svc<ReadPlanRuns>(), new None()));
+        Assert.Equal(2, runs.Count);                                                                                 // the plan and the removal
+        var undo = Ok(await w.Anna.Run(w.Svc<UndoRun>(), runs[0].Id));
+        Assert.Equal(0, undo.Undone);
+        Assert.Empty(await Blocks(w, w.Anna));                                                                       // the task is gone for good: its block is not made again by an undo
+        // TODO(package 7): gone at Google too (the delete reaches the stand-in)
     }
 
     [Fact]
     public async Task What_does_not_fit_before_the_due_date_is_listed_by_task_name()
     {
-        await using var w = await StartAsync(connect: false);
-        await w.Anna.Post("/api/settings/plan", new { });
-        await w.Anna.Put("/api/settings/plan", new { zone = "Europe/Berlin", dayStart = "07:00", dayEnd = "21:00", maxPlannedMinutes = 30 });
-        await w.Anna.Post("/api/tasks", new { title = "Big (example)", minutes = 300, dueOn = Day(2) });
-        await Run(w.Anna);
-        var u = (await w.Anna.Get("/api/plan/state")).Body.GetProperty("unplaced").EnumerateArray().Single();
-        Assert.Equal("Big (example)", u.GetProperty("title").GetString());
-        Assert.Contains(u.GetProperty("reason").GetString(), new[] { "due_before_room", "daily_limit" });
-        Assert.Empty(await Blocks(w.Anna));
+        await using var w = await PlanWorld.StartAsync(calendar: false);
+        await w.SetSettings(w.Anna, s => s with { Zone = "Europe/Berlin", DayStart = "07:00", DayEnd = "21:00", MaxPlannedMinutes = 30 });
+        Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Big (example)", 300, due: Day(2))));
+        await w.Run(w.Anna);
+        var u = Assert.Single(Ok(await w.Anna.Run(w.Svc<ReadPlanState>(), new None())).Unplaced);
+        Assert.Equal("Big (example)", u.Title);
+        Assert.Contains(u.Reason, new[] { "due_before_room", "daily_limit" });
+        Assert.Empty(await Blocks(w, w.Anna));
     }
 
     [Fact]
     public async Task Task_blocks_have_the_same_safety_parallel_runs_never_double_a_name_and_a_run_is_undone_once()
     {
-        await using var w = await StartAsync(connect: false);
-        foreach (var i in Enumerable.Range(0, 6)) await w.Anna.Post("/api/tasks", new { title = "Task " + i + " (example)", minutes = 40, splittable = i % 2 == 0, dueOn = Day(3 + i) });
-        var service = w.App.Services.GetRequiredService<Calendar.Plans.PlanService>();
-        await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => service.RunAsync(w.Anna.Id, "person", Ct)));        // no unique violation
+        await using var w = await PlanWorld.StartAsync(calendar: false);
+        foreach (var i in Enumerable.Range(0, 6)) Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Task " + i + " (example)", 40, due: Day(3 + i), split: i % 2 == 0)));
+        var service = w.App.Services.GetRequiredService<PlanService>();
+        await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => service.RunAsync(w.Anna.Id, "person", Ct)));            // no unique violation
         Assert.Equal(await w.Db.Data.ScalarAsync<long>("select count(distinct plan_key) from entry where deleted_at is null and origin = 'task'", Ct), await w.Db.Data.ScalarAsync<long>("select count(*) from entry where deleted_at is null and origin = 'task'", Ct));
         Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from plan_run", Ct));
-        var run = (await w.Anna.Get("/api/plan/runs")).Body[0].GetProperty("id").GetString();
-        var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => w.Anna.Post($"/api/plan/runs/{run}/undo")));
-        Assert.Single(results, r => r.Status == HttpStatusCode.OK);
-        // a task done, then undone-run: the block that was marked done is left alone
+        var run = Ok(await w.Anna.Run(w.Svc<ReadPlanRuns>(), new None()))[0].Id;
+        var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => w.Anna.Run(w.Svc<UndoRun>(), run)));
+        Assert.Single(results, r => r.Ok);
         Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where deleted_at is null and origin = 'task'", Ct));
     }
 
     [Fact]
     public async Task Marking_a_block_done_twice_counts_its_minutes_once_and_a_deleted_task_is_not_laid_by_a_late_run()
     {
-        await using var w = await StartAsync(connect: false);
-        var id = Guid.Parse((await w.Anna.Post("/api/tasks", new { title = "Write the report (example)", minutes = 90, dueOn = Day(9) })).Body.GetProperty("id").GetString()!);
-        await Run(w.Anna);
-        var block = (await Blocks(w.Anna)).First();
-        var entry = block.GetProperty("id").GetString();
-        var minutes = (int)(block.GetProperty("end").GetDateTimeOffset() - block.GetProperty("start").GetDateTimeOffset()).TotalMinutes;
-        var both = await Task.WhenAll(w.Anna.Post($"/api/entries/{entry}/state", new { state = "done" }), w.Anna.Post($"/api/entries/{entry}/state", new { state = "done" }));
-        Assert.All(both, r => Assert.Equal(HttpStatusCode.OK, r.Status));
+        await using var w = await PlanWorld.StartAsync(calendar: false);
+        var id = Ok(await w.Anna.Run(w.Svc<AddTask>(), Task_("Write the report (example)", 90, due: Day(9)))).Id;
+        await w.Run(w.Anna);
+        var block = (await Blocks(w, w.Anna)).First();
+        var minutes = (int)(block.End - block.Start).TotalMinutes;
+        Task<Result<EntryDto>> Mark(string state) => w.Anna.Run(w.Svc<SetBlockState>(), new BlockStateInput(block.Id, state));
+        var both = await Task.WhenAll(Mark("done"), Mark("done"));
+        Assert.All(both, r => Assert.True(r.Ok, r.Error?.Code));
         Assert.Equal(minutes, await w.Db.Data.ScalarAsync<int>("select minutes_done from task where id = $1", Ct, id));
-        await w.Anna.Post($"/api/entries/{entry}/state", new { state = "done" });
+        await Mark("done");
         Assert.Equal(minutes, await w.Db.Data.ScalarAsync<int>("select minutes_done from task where id = $1", Ct, id));
-        await w.Anna.Post($"/api/entries/{entry}/state", new { state = "planned" });
+        await Mark("planned");
         Assert.Equal(0, await w.Db.Data.ScalarAsync<int>("select minutes_done from task where id = $1", Ct, id));
     }
 }

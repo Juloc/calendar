@@ -121,11 +121,12 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
 
     protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) Gateway.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
 
-    /// <summary>Connects the app to the fake hub and switches the AI on for the given people (what an administrator and the people do on the settings page).</summary>
+    /// <summary>Connects the app to the fake hub and switches the AI on for the given people (what an administrator and the people do on the settings pages: the stores of the base, as 1.x has no endpoints for it).</summary>
     public static async Task ConnectHubAsync(TestApp app, Person admin, params Person[] people)
     {
-        Assert.Equal(HttpStatusCode.NoContent, (await admin.Put("/api/hub-connection", new { url = app.Gateway.Url, key = FakeGateway.AppKey })).Status);
-        foreach (var p in people) Assert.Equal(HttpStatusCode.NoContent, (await p.Put("/api/settings/ai.enabled", new { value = true })).Status);
+        await app.Services.GetRequiredService<Base.Web.HubKeyStore>().SaveAsync(app.Gateway.Url, null, FakeGateway.AppKey);
+        var settings = app.Services.GetRequiredService<Base.Web.Settings.SettingsStore>();
+        foreach (var p in people) await settings.SetAsync(p.Id, Base.Web.HubAi.EnabledKey, "true");
     }
 
     public HttpClient Http() => CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false, BaseAddress = new Uri(Origin) });
