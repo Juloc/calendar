@@ -50,3 +50,4 @@ read_hints.from = The first day, in the form 2026-12-31.
 read_hints.to = The last day, not before the first and at most 14 days later.
 read_overview = The overview of one day: dates, routines, tasks, what did not fit and the one hint that matters, as lines, or as the AI's wording when one is stored. Use it to tell the person about their day.
 read_overview.day = The day, in the form 2026-12-31.
+read_fixed_birthdays = Lists the person's birthdays (name, day, month, and the year when known), in the order of the year. They show as dates in the day and week view. Use it to see whose birthday is coming.

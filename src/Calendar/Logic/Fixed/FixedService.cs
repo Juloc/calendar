@@ -48,19 +48,19 @@ public sealed class FixedService(FixedStore store, FeedFetcher fetcher, PlanSett
             text ??= await fetcher.FetchAsync(source.Url, ct);
             var items = await ExpandAsync(text, zone, ct);
             await store.ReplaceEntriesAsync(source.UserId, source.Id, settings.Zone, "other", items, ct);
-            await store.SaveResultAsync(source.Id, null, clock.GetUtcNow() + Ok, 0, ct);
+            await store.SaveResultAsync(source.UserId, source.Id, null, clock.GetUtcNow() + Ok, 0, ct);
             return null;
         }
         catch (FeedException e)
         {
             log.LogWarning("A feed failed: {Code}", e.Code);                 // the code only, never the address
-            await store.SaveResultAsync(source.Id, e.Code, clock.GetUtcNow() + FailWait(source.FailStreak + 1), source.FailStreak + 1, ct);
+            await store.SaveResultAsync(source.UserId, source.Id, e.Code, clock.GetUtcNow() + FailWait(source.FailStreak + 1), source.FailStreak + 1, ct);
             return e.Code;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             log.LogError("A feed could not be read: {Type} {State} {Constraint}", e.GetType().Name, (e as Npgsql.PostgresException)?.SqlState, (e as Npgsql.PostgresException)?.ConstraintName);
-            await store.SaveResultAsync(source.Id, "unreadable", clock.GetUtcNow() + FailWait(source.FailStreak + 1), source.FailStreak + 1, ct);
+            await store.SaveResultAsync(source.UserId, source.Id, "unreadable", clock.GetUtcNow() + FailWait(source.FailStreak + 1), source.FailStreak + 1, ct);
             return "unreadable";
         }
     }
@@ -75,34 +75,5 @@ public sealed class FixedService(FixedStore store, FeedFetcher fetcher, PlanSett
         var source = await store.BirthdaySourceAsync(userId, ct);
         await store.ReplaceEntriesAsync(userId, source, settings.Zone, "birthday", items, ct);
         await store.ScheduleBirthdaysAsync(userId, clock.GetUtcNow().AddHours(12), ct);           // the window moves with the days
-    }
-}
-
-/// <summary>Background work for fixed dates. It works without a Google connection. One bad feed never stops the others.</summary>
-public sealed class FixedWorker(FixedStore store, FixedService service, ILogger<FixedWorker> log) : BackgroundService
-{
-    protected override async Task ExecuteAsync(CancellationToken stop)
-    {
-        while (!stop.IsCancellationRequested)
-        {
-            try { await RunOnceAsync(stop); }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-            catch (Exception e) { log.LogError("Fixed dates round failed: {Type}", e.GetType().Name); }
-            try { await Task.Delay(TimeSpan.FromSeconds(60), stop); } catch (OperationCanceledException) { return; }
-        }
-    }
-
-    public async Task RunOnceAsync(CancellationToken ct)
-    {
-        foreach (var source in await store.DueAsync(5, ct))                    // a few per round: a slow feed cannot hold up the rest for long
-        {
-            try { await service.RefreshAsync(source, ct); }
-            catch (Exception e) when (e is not OperationCanceledException) { log.LogError("A feed round failed: {Type}", e.GetType().Name); }
-        }
-        foreach (var userId in await store.DueBirthdayUsersAsync(ct))
-        {
-            try { await service.RebuildBirthdaysAsync(userId, ct); }
-            catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The birthdays failed: {Type}", e.GetType().Name); }
-        }
     }
 }

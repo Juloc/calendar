@@ -23,16 +23,21 @@ public sealed class FixedStore(NpgsqlDataSource db, SecretBox box, TimeProvider 
         catch (FormatException) { return ""; }
     }
 
-    private SourceRow ReadSource(NpgsqlDataReader r)
+    /// <summary>Reads a row of <see cref="ListSql"/> (the link is opened for its person; only the services show its host).</summary>
+    public SourceRow ReadSource(NpgsqlDataReader r)
     {
         var user = r.GetGuid(1);
         return new(r.GetGuid(0), user, r.GetString(2), r.TextOrNull(3) is { } u ? Open(u, user) : "", r.IsDBNull(4) ? null : r.Time(4), r.TextOrNull(5), r.GetInt32(6), (int)r.GetInt64(7));
     }
 
-    private const string SourceCols = "s.id, s.user_id, s.title, s.url_enc, s.fetched_at, s.fetch_error, s.fail_streak, (select count(*) from entry e where e.fixed_source_id = s.id and e.deleted_at is null)";
+    public const string SourceCols = "s.id, s.user_id, s.title, s.url_enc, s.fetched_at, s.fetch_error, s.fail_streak, (select count(*) from entry e where e.fixed_source_id = s.id and e.deleted_at is null)";
 
-    public Task<List<SourceRow>> ListAsync(Guid userId, CancellationToken ct = default) =>
-        db.QueryAsync($"select {SourceCols} from fixed_source s where s.user_id = $1 and s.kind = 'ics' order by lower(s.title), s.id", ReadSource, ct, userId);
+    /// <summary>The person's links (for a read service: <c>c.Sql</c> with <see cref="ReadSource"/>).</summary>
+    public const string ListSql = $"select {SourceCols} from fixed_source s where s.user_id = $1 and s.kind = 'ics' order by lower(s.title), s.id";
+    public const string DeleteSourceSql = "delete from fixed_source where user_id = $1 and id = $2 and kind = 'ics'";
+    public const string BirthdaysSql = "select id, name, month, day, year from birthday where user_id = $1 order by month, day, lower(name)";
+
+    public Task<List<SourceRow>> ListAsync(Guid userId, CancellationToken ct = default) => db.QueryAsync(ListSql, ReadSource, ct, userId);
 
     public Task<SourceRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) =>
         db.FirstAsync($"select {SourceCols} from fixed_source s where s.user_id = $1 and s.id = $2 and s.kind = 'ics'", ReadSource, ct, userId, id);
@@ -51,8 +56,7 @@ public sealed class FixedStore(NpgsqlDataSource db, SecretBox box, TimeProvider 
         db.ExecAsync("update fixed_source set title = $3, url_enc = coalesce($4, url_enc), next_fetch_at = case when $4 is null then next_fetch_at else now() end, fetch_error = case when $4 is null then fetch_error else null end, fail_streak = case when $4 is null then fail_streak else 0 end where user_id = $1 and id = $2 and kind = 'ics'",
             ct, userId, id, title, url is null ? null : Seal(url, userId));
 
-    public async Task<bool> DeleteAsync(Guid userId, Guid id, CancellationToken ct = default) =>
-        await db.ExecAsync("delete from fixed_source where user_id = $1 and id = $2 and kind = 'ics'", ct, userId, id) == 1;
+    public async Task<bool> DeleteAsync(Guid userId, Guid id, CancellationToken ct = default) => await db.ExecAsync(DeleteSourceSql, ct, userId, id) == 1;
 
     /// <summary>Links that are due, for people who are active (a blocked person's links are not fetched).</summary>
     public Task<List<SourceRow>> DueAsync(int limit, CancellationToken ct = default) =>
@@ -61,8 +65,8 @@ public sealed class FixedStore(NpgsqlDataSource db, SecretBox box, TimeProvider 
     public Task<List<Guid>> DueBirthdayUsersAsync(CancellationToken ct = default) =>
         db.QueryAsync("select s.user_id from fixed_source s join users u on u.id = s.user_id where s.kind = 'birthdays' and s.next_fetch_at <= $1 and u.state = 'active'", r => r.GetGuid(0), ct, clock.GetUtcNow());
 
-    public Task SaveResultAsync(Guid id, string? error, DateTimeOffset next, int streak, CancellationToken ct = default) =>
-        db.ExecAsync("update fixed_source set fetch_error = $2::text, next_fetch_at = $3, fail_streak = $4, fetched_at = case when $2::text is null then $5 else fetched_at end where id = $1", ct, id, error, next, streak, clock.GetUtcNow());
+    public Task SaveResultAsync(Guid userId, Guid id, string? error, DateTimeOffset next, int streak, CancellationToken ct = default) =>
+        db.ExecAsync("update fixed_source set fetch_error = $2::text, next_fetch_at = $3, fail_streak = $4, fetched_at = case when $2::text is null then $5 else fetched_at end where id = $1 and user_id = $6", ct, id, error, next, streak, clock.GetUtcNow(), userId);
 
     /// <summary>Replaces what a source shows, in one transaction. Nothing here is ever queued for Google.</summary>
     public Task ReplaceEntriesAsync(Guid userId, Guid sourceId, string zone, string kind, IReadOnlyList<Occurrence> items, CancellationToken ct = default) =>
@@ -81,8 +85,9 @@ public sealed class FixedStore(NpgsqlDataSource db, SecretBox box, TimeProvider 
     // ---------- birthdays ----------
 
     public Task<List<BirthdayRow>> BirthdaysAsync(Guid userId, CancellationToken ct = default) =>
-        db.QueryAsync("select id, name, month, day, year from birthday where user_id = $1 order by month, day, lower(name)",
-            r => new BirthdayRow(r.GetGuid(0), r.GetString(1), r.GetInt16(2), r.GetInt16(3), r.IsDBNull(4) ? null : r.GetInt16(4)), ct, userId);
+        db.QueryAsync(BirthdaysSql, ReadBirthday, ct, userId);
+
+    public static BirthdayRow ReadBirthday(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetInt16(2), r.GetInt16(3), r.IsDBNull(4) ? null : r.GetInt16(4));
 
     public async Task<long> BirthdayCountAsync(Guid userId, CancellationToken ct = default) => await db.ScalarAsync<long>("select count(*) from birthday where user_id = $1", ct, userId);
 
@@ -122,11 +127,11 @@ public static class AppDates
 
     public static async Task<bool> UpsertAsync(NpgsqlDataSource db, Guid userId, Guid source, string zone, string reference, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, CancellationToken ct)
     {
-        if (await db.ScalarAsync<long>("select count(*) from entry where fixed_source_id = $1 and source_ref <> $2", ct, source, reference) >= 500) return false;
+        if (await db.ScalarAsync<long>("select count(*) from entry where user_id = $3 and fixed_source_id = $1 and source_ref <> $2", ct, source, reference, userId) >= 500) return false;
         await db.InTransactionAsync(async (conn, tx) =>
         {
             await using (var gate = conn.Cmd(tx, "select pg_advisory_xact_lock(hashtextextended($1::text, 11))", source.ToString())) await gate.ExecuteNonQueryAsync(ct);      // two calls with the same reference follow each other
-            await conn.ExecAsync(tx, "delete from entry where fixed_source_id = $1 and source_ref = $2", ct, source, reference);
+            await conn.ExecAsync(tx, "delete from entry where user_id = $3 and fixed_source_id = $1 and source_ref = $2", ct, source, reference, userId);
             await conn.ExecAsync(tx, """
                 insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, fixed_source_id, source_ref)
                 values ($1, $2, 'fixed', 'other', $3, $4, $5, $6, $7, false, false, true, $8, $9)
