@@ -21,7 +21,8 @@ internal static class EntryForm
     public static IComponent[] Fields(FormState state, TextSet set, string title, DateOnly day, string start, string end, bool allDay, bool busy, string kind, bool kindChoice) =>
     [
         new FormControl("title", "entry.title", state, maxLength: 200, start: title).Required().Hints("off"),
-        new FormControl("date", "entry.date", state, ControlKind.Date, start: Days.Iso(day)).Required(),
+        // STOPGAP until base fixes: the date field follows the browser's language (see Pages/Shared/DateText.cs)
+        new FormControl("date", "entry.date", state, ControlKind.Text, 10, DateText.Format(set, day)).Required().Placeholder("date.placeholder").Hint("date.hint").Hints("off", "numeric"),
         new El(Tag.Div,
             new FormControl("start", "entry.start", state, ControlKind.Time, start: start),
             new FormControl("end", "entry.end", state, ControlKind.Time, start: end)).Class("cluster"),
@@ -39,7 +40,7 @@ internal static class EntryForm
         var v = new Validator();
         var title = form.Get("title");
         var allDay = form.Get("allDay") == "1";
-        var date = Days.Parse(form.Get("date"));
+        var date = DateText.Parse(form.Get("date"));
         if (date is null) v.Fail("date", string.IsNullOrWhiteSpace(form.Get("date")) ? Validator.Required : Validator.NotValid);
         DateTimeOffset start = default, end = default;
         if (date is { } d)

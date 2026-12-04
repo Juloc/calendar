@@ -90,6 +90,13 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
                 new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster")));
         if (_notices.Count > MaxNotices) page.Add(new Muted(new Say("notice.more", ("n", (_notices.Count - MaxNotices).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
 
+        // STOPGAP until base fixes: no all-day row in WeekGrid (see Components/Stopgaps.cs): the all-day things stand above the grid, each with its day in front
+        var chips = new List<AllDayItem>();
+        foreach (var d in days)
+            foreach (var e in Rail.AllDay(_entries, d, _zone))
+                chips.Add(new AllDayItem(DateWords.WeekdayShort(_texts, d) + " · " + Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
+        page.Add(new AllDayChips(chips));
+
         page.Add(new Form("/week", new HiddenField("day", Days.Iso(_day)), new FormSwitch("family", "week.family", Form, _family, "week.family_hint"), new Button("week.apply", ButtonKind.Outline)) { Get = true, Layout = "stack" });
 
         var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed.SelectMany(p => p));
@@ -103,6 +110,16 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         page.Add(new El(Tag.Section,
             new El(Tag.H2, new Text(DateWords.WeekRange(_texts, _monday))).Class("ct"),
             new WeekGrid("week.grid", heads, blocks) { FromHour = from, ToHour = to, Now = days.Contains(_today) ? _now : null }).Class("card").Class("pad").Class("stack"));
+
+        // STOPGAP until base fixes: WeekGrid hides the titles of its blocks below 600 px (see Components/Stopgaps.cs)
+        var agenda = new List<AgendaDay>(7);
+        for (var i = 0; i < 7; i++)
+        {
+            var rows = new List<AgendaRow>(placed[i].Count);
+            foreach (var p in placed[i]) rows.Add(new AgendaRow(TimeGrid.Range(p.Start, p.Minutes), Rail.Title(_texts, p.Entry), Rail.Cat(p.Entry), p.Entry.Mine ? Rail.Href(p.Entry) : null));
+            agenda.Add(new AgendaDay(DateWords.WeekdayShort(_texts, days[i]), DayAddress(days[i]), rows));
+        }
+        page.Add(new WeekAgenda("week.agenda", agenda));
 
         var actions = new List<IComponent>(2);
         if (_canAdd) actions.Add(new LinkButton("/entries/new?day=" + Days.Iso(days.Contains(_today) ? _today : _monday), "day.add", ButtonKind.Primary) { IconName = Ic.Plus });

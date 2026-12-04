@@ -88,6 +88,11 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
                 new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster")));
         if (_notices.Count > MaxNotices) page.Add(new Muted(new Say("notice.more", ("n", (_notices.Count - MaxNotices).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
 
+        // STOPGAP until base fixes: no all-day row in DayRail (see Components/Stopgaps.cs)
+        var chips = new List<AllDayItem>();
+        foreach (var e in allDay) chips.Add(new AllDayItem(Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
+        page.Add(new AllDayChips(chips));
+
         if (timed.Count == 0 && allDay.Count == 0)
             page.Add(new EmptyState(Ic.Clock, "day.nothing_title", "day.nothing", _canAdd ? "/entries/new?day=" + Days.Iso(_day) : null, "day.add"));
         else
