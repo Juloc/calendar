@@ -17,7 +17,7 @@ namespace Calendar.Pages;
 // BUDGET (PERF-02): the day needs five reads (the person's day window, the week's entries, the overview, the hints, the notices). The overview and the hints are Execute-style services over the planner's own connections, and the entries read marks
 // the Google connection as in use through the store's connection; so the page declares what it asks for, with the numbers the budget test holds. Moves into one read service when the planner's logic runs on the request's connection (docs/migration-1.0.md).
 [Page("/", "entries.read")]
-[Budget(Calls = 5, Trips = 14)]
+[Budget(Calls = 5, Trips = 18)]      // 18 once the plan has things that did not fit: the overview and the hints then read the routines and the plan's state (a fixed four trips, not one per row)
 public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadOverview readOverview, ReadHints readHints, ReadNotices readNotices, TextCatalog texts, TimeProvider clock) : Page
 {
     private const int MaxNotices = 5, MaxHints = 4;

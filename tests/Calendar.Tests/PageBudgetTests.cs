@@ -33,7 +33,7 @@ public partial class PageBudgetTests
         using var app = new TestApp(db);
         var admin = await TestPeople.PersonAsync(app, "anna", "admin");
         // one statement after the other: the file ends each with a semicolon at the end of a line
-        foreach (var statement in (await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "budget-seed.sql"))).Split(";\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var statement in (await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "budget-seed.sql"))).ReplaceLineEndings("\n").Split(";\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             await db.Data.ExecAsync(statement, CancellationToken.None, admin.Id);
 
         var asked = 0;

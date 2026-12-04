@@ -6,6 +6,10 @@
     <!-- the tests are short; a cancellation token on every call adds nothing -->
     <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
+  <!-- On Windows, the invariant mode leaves .NET without the IANA zone names ("Europe/Berlin"); the tests run there with ICU. Linux, the container and CI keep the invariant mode. -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
   <ItemGroup>
     <!-- TODO(migrate-1.0, package 7): the parts of the Google Tasks read-in that need the person's Google token and the sign-in flow; they come back with Google on the base's connection (base 1.5) -->
     <Compile Remove="TaskImportGoogleTests.cs" />

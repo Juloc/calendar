@@ -1,6 +1,7 @@
 using System.Net;
 using Base.Core;
 using Base.Data;
+using Base.Service;
 using Calendar.Services;
 
 namespace Calendar.Tests;
