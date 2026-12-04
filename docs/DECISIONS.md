@@ -122,3 +122,11 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 - **Compose and Dockerfile follow OPS-01, OPS-02 and OPS-04** (two services, two volumes, no `TZ`, fixed database password `app`, health check in the image). `TZ` is not set because OPS-02 of 0.4.12 says times are UTC inside and the person's zone is calendar's own setting. The live stack in `deploy/stack/` is not changed here (it keeps a random password file and one volume with sub-paths, so switching it is a data move that needs the owner).
 - **Settings page is `.page.columns`** and the calendar selects are `dropdown()`s through `field({ type: 'select', onchange, disabled })`.
 - **check-app: CODE-06 stays** for `dev/screenshots/package.json`: it is the tool that takes the README pictures with made-up data, outside the app and the image (the Dockerfile copies only `src/Calendar`); the browser side of the app has no build step. **CODE-05 stays** for `StandInFeeds.cs` and `GoogleStandIn.cs`: they are test doubles that play the outside world with its own clock; nothing in the app's behaviour takes time from them.
+
+## The move onto base 1.x (the owner, 2026-12-04; plan in BASE-MOVE.md)
+
+- Base 1.4.0 now and 1.5 for Google, because 1.4.0 brings the day and week parts and 1.5 the shared outside-account part.
+- The tasks and import pages are rebuilt in the move, so nothing is missing until todo takes the tasks over.
+- Start fresh with the JulOS user, because a hub person is a new account and carrying data over would need a link the base does not have.
+- No 0.5.0 release, because its pages would be replaced within days.
+- No Google stopgap, because the base's part is already on its way (base 1.5); calendar 1.0 is released only once it is in.
