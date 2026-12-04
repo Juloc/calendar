@@ -970,6 +970,144 @@ public sealed class SettingsPage : Page
 
 The base has pages of its own for the door, the account, devices, people, settings and connections: the cards of the 0.x settings page (`appearanceCard`, `securityCard`, `devicesCard`, `peopleCard`, `hubCard`) are not rewritten.
 
+## Work plan (hand work)
+
+Added after the mechanical move. The old endpoint files are not in the build: they lie in `src/Calendar/Old/` (same sub-folders: `Ai/`, `Entries/`, `Fixed/`, `Google/`, `Plans/`, `Tasks/`), excluded by `<Compile Remove="Old\**" />` in `Calendar.csproj`, and the stub paths above (`src/Calendar/Ai/AiParse.cs:177` and so on) are in `Old/` now. `Program.cs` has the old `Map*` calls and the health command removed (`ShellPaths`, `RunCommandAsync` and the `/api/health` check do not exist in 1.x; the Dockerfile health check asks `/api/health` itself) and the stores and services are still registered; `TaskImportStore` and `TaskImportService` live in `Old/Tasks/TaskImport.cs` and are not registered until they are converted. `OverviewService` has its own `MaxRows` (was `EntryApi.MaxRows`). Nothing was deleted, no SQL or migration changed.
+
+Corrections to the stubs above: 15 of the 82 are the test stand-ins, not services (group 8); the script named `/api/v1/tasks` and `/api/tasks` both `UpdateTask`/`DeleteTask`/`ReadTask` (the second set got a `2`): the names below are the planned ones (`...V1` for the door); `GET /google/callback` is not a service. So 67 services to write.
+
+Tool proposals follow BASE-MOVE.md section 6 (writes are freed by the person; deletes `Danger.Dangerous`); every `[NoTool]` needs its reason in the real code. Layer: `Service/` holds the service, `Data/` the stores (SQL unchanged), `Logic/` the rules of more than one statement (planner, sorting, AI reader), `Integrations/` code that calls another system, `Workers/` the background jobs (`FixedWorker`, `PlanWorker`, `GoogleSyncWorker`). Topic folders: `Service/Entries/`, `Service/Plans/`, `Service/Fixed/`, `Service/Tasks/` and so on. Tool texts: `Texts/tools.en.txt` and `aitool.<tool>.title/.text` in de and en for every write tool (step 5).
+
+Order (the packages; about ten services each, one builder at a time; pure tests by day through devq): 1 Entries, 2 Plans/Planner, 3 Fixed, 4 Tasks+Import, 5 AI, 6 Settings/keys, then 7 Google only after base 1.5 (BASE-MOVE step 6); group 8 changes with it. Old tests: `tests/Calendar.Tests` compiles except `SortingTests.cs` (needs `ImportRow` from `Old/`); after each package, point its tests at the services.
+
+### Package 1 Entries (7)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `GET /api/entries` | `ReadEntries` | Service (+Data/EntryStore) | [Tool] (read_day / read_week / free_time / next_block are views over it) |
+| `POST /api/entries` | `WriteEntry` | Service | [Tool(Main = true)] add_entry |
+| `PUT /api/entries/{id}` | `UpdateEntry` | Service | [Tool(Main = true)] move_entry |
+| `DELETE /api/entries/{id}` | `DeleteEntry` | Service | [Tool] delete_entry, Danger.Dangerous |
+| `GET /api/notices` | `ReadNotices` | Service | [NoTool("a screen notice for the person, no use for the AI")] |
+| `POST /api/notices/{id}/seen` | `WriteNoticeSeen` | Service | [NoTool("clears a screen notice")] |
+| `POST /api/entries/{id}/state` | `WriteEntryState` | Service | [Tool(Main = true)] mark_block_done / skip_block (one tool each over the same service, or one with a state field: decide when writing) |
+
+### Package 2 Plans / Planner (11)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `GET /api/routines` | `ReadRoutines` | Service | [Tool] list_routines |
+| `POST /api/routines` | `WriteRoutine` | Service | [Tool] add_routine |
+| `PUT /api/routines/{id}` | `UpdateRoutine` | Service | [NoTool("editing a routine is done on the page; the AI adds, never changes")] |
+| `DELETE /api/routines/{id}` | `DeleteRoutine` | Service | [NoTool("delete: left to the person")] (or [Tool] + Dangerous if the owner wants it) |
+| `POST /api/plan/run` | `WritePlanRun` | Service over Logic (Plans/PlanService, Planner/) | [Tool(Main = true)] plan_now |
+| `GET /api/plan/state` | `ReadPlanState` | Service | [NoTool("progress for the page")] |
+| `GET /api/hints` | `ReadHints` | Service over Logic (Planner/PlanHints) | [Tool] read_hints |
+| `GET /api/overview` | `ReadOverview` | Service over Logic (Plans/OverviewService) | [Tool] read_overview |
+| `GET /api/plan/runs` | `ReadPlanRuns` | Service | [NoTool("history list for the Changes page")] |
+| `GET /api/plan/runs/{id}` | `ReadPlanRun` | Service | [NoTool("detail for the run page")] |
+| `POST /api/plan/runs/{id}/undo` | `WritePlanRunUndo` | Service | [Tool(Main = true)] undo_run |
+
+### Package 3 Fixed (9)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `GET /api/fixed/sources` | `ReadFixedSources` | Service (Data/FixedStore) | [NoTool("feed addresses are private")] |
+| `POST /api/fixed/sources` | `WriteFixedSource` | Service; the fetch stays in Integrations/ (FeedFetcher) | [NoTool("a feed address makes the server call out: SSRF, owner only")] |
+| `PUT /api/fixed/sources/{id}` | `UpdateFixedSource` | Service | [NoTool(same)] |
+| `DELETE /api/fixed/sources/{id}` | `DeleteFixedSource` | Service | [NoTool("delete; feeds are the person's setting")] |
+| `POST /api/fixed/sources/{id}/refresh` | `WriteFixedSourceRefresh` | Service (calls the Workers/ FixedWorker's logic) | [NoTool("calls an outside address")] |
+| `GET /api/fixed/birthdays` | `ReadFixedBirthdays` | Service | [Tool] |
+| `POST /api/fixed/birthdays` | `WriteFixedBirthday` | Service | [NoTool("personal dates of others: the person enters them")] |
+| `PUT /api/fixed/birthdays/{id}` | `UpdateFixedBirthday` | Service | [NoTool(same)] |
+| `DELETE /api/fixed/birthdays/{id}` | `DeleteFixedBirthday` | Service | [NoTool("delete")] |
+
+### Package 4 Tasks + Import (18)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `GET /api/areas` | `ReadAreas` | Service (Data/TaskStore) | [Tool] |
+| `POST /api/areas` | `WriteArea` | Service | [NoTool("areas are set up on the page")] |
+| `PUT /api/areas/{id}` | `UpdateArea` | Service | [NoTool(same)] |
+| `DELETE /api/areas/{id}` | `DeleteArea` | Service | [NoTool("delete")] |
+| `GET /api/tasks` | `ReadTasks` | Service | [Tool] (todo owns tasks later, SCOPE decision 1) |
+| `GET /api/tasks/{id}` | `ReadTask` | Service | [Tool] |
+| `POST /api/tasks` | `WriteTask` | Service | [NoTool("tasks move to todo; the AI uses todo's tools")] |
+| `PUT /api/tasks/{id}` | `UpdateTask` | Service | [NoTool(same)] |
+| `DELETE /api/tasks/{id}` | `DeleteTask` | Service | [NoTool(same)] |
+| `POST /api/tasks/{id}/state` | `WriteTaskState` | Service | [NoTool(same)] |
+| `GET /api/tasks/import/state` | `ReadTaskImportState` | Service | [NoTool("page state")] |
+| `POST /api/tasks/import/start` | `WriteTaskImportStart` | Service | [NoTool("reads the person's Google Tasks: outside sign-in")] |
+| `POST /api/tasks/import/run` | `WriteTaskImportRun` | Service (Integrations/ for the Google read; moves to base 1.5's connection) | [NoTool(same)] |
+| `GET /api/tasks/import` | `ReadTaskImport` | Service | [NoTool("page list")] |
+| `POST /api/tasks/import/{id}/skip` | `WriteTaskImportSkip` | Service | [NoTool("page action")] |
+| `POST /api/tasks/import/{id}/accept` | `WriteTaskImportAccept` | Service | [NoTool("page action")] |
+| `POST /api/tasks/import/accept-all` | `WriteTaskImportAcceptAll` | Service | [NoTool("page action")] |
+| `POST /api/tasks/import/propose` | `WriteTaskImportPropose` | Service over Logic (Sorting: RuleSorter, AiSorting) | [NoTool("page action; uses the AI itself")] |
+
+### Package 5 AI (1)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `POST /api/ai/parse` | `WriteAiParse` | Service over Logic (AiParse, AiContext, AiAnswer) with the hub AI | [NoTool("it is the AI's own use; the ai app calls add_entry instead")]; the preview sheet is a page (words.html) |
+
+### Package 6 Settings / keys (10)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `GET /api/settings/plan` | `ReadPlanSettings` | Service (Data/PlanSettingsStore) | [NoTool("plan settings", BASE-MOVE 6)] |
+| `PUT /api/settings/plan` | `UpdatePlanSettings` | Service | [NoTool(same)] |
+| `GET /api/app-keys` | `ReadAppKeys` | Service (Data/AppKeys) | [NoTool("keys are rights")] |
+| `POST /api/app-keys` | `WriteAppKey` | Service | [NoTool(same)] |
+| `DELETE /api/app-keys/{id}` | `DeleteAppKey` | Service | [NoTool(same)] |
+| `GET /api/v1/tasks/{ref}` | `ReadTaskV1` | ApiDoor service (/api/v1, AppKeys check) | [NoTool("a door for other apps, not a tool")] |
+| `PUT /api/v1/tasks/{ref}` | `UpdateTaskV1` | ApiDoor | [NoTool(same)] |
+| `DELETE /api/v1/tasks/{ref}` | `DeleteTaskV1` | ApiDoor | [NoTool(same)] |
+| `PUT /api/v1/dates/{ref}` | `UpdateDateV1` | ApiDoor | [NoTool(same)] |
+| `DELETE /api/v1/dates/{ref}` | `DeleteDateV1` | ApiDoor | [NoTool(same)] |
+
+### Package 7 Google, later (11; replaced by base 1.5, only carried along now)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `GET /api/google/client` | `ReadGoogleClient` | Service, role admin | [NoTool("secrets")] |
+| `PUT /api/google/client` | `UpdateGoogleClient` | Service, role admin | [NoTool("secrets")] |
+| `GET /api/google/status` | `ReadGoogleStatus` | Service | [NoTool("connection")] |
+| `POST /api/google/connect` | `WriteGoogleConnect` | Service | [NoTool("outside sign-in")] |
+| `POST /api/google/finish` | `WriteGoogleFinish` | Service | [NoTool(same)] |
+| `POST /api/google/disconnect` | `WriteGoogleDisconnect` | Service | [NoTool(same)] |
+| `GET /google/callback` | `(plain endpoint)` | Not a service: a redirect target; goes with the base's outside-account door in 1.5 | none |
+| `GET /api/calendars` | `ReadCalendars` | Service | [NoTool("visibility is the family's privacy")] |
+| `PUT /api/calendars/{id}` | `UpdateCalendar` | Service | [NoTool(same)] |
+| `POST /api/calendars/refresh` | `WriteCalendarsRefresh` | Service | [NoTool("calls Google")] |
+| `POST /api/sync` | `WriteSync` | Service (Integrations/ GoogleSync, Workers/ GoogleSyncWorker) | [NoTool("calls Google")] |
+
+### Package 8 Stand-in, tests only (15; not services)
+
+| Endpoint today | Service | Layer | Tool proposal |
+|---|---|---|---|
+| `GET /standin/feeds/{name}.ics` | `(plain dev endpoint)` | Stays outside Service/, mapped only in Development with CALENDAR_GOOGLE_STANDIN=1 (StandInFeeds.cs) | none |
+| `14 routes /standin/google/* (auth, approve, token, revoke, tasks lists and tasks, calendarList, calendars, events: GoogleStandIn.cs)` | `(plain dev endpoints)` | Same; they die or change with step 6 (base 1.5) | none |
+
+### Pages and their mocks
+
+Mocks are in `~/projects/ui-designer-wt/calendar-kit/designer/src/live/calendar/` (kit look of base 1.4.0). Approval by the owner is still open for all of them (BASE-MOVE step 1); no page is built before its yes. Page order (BASE-MOVE step 4): Day, Week, Plan, Tasks, Import, Changes and Run, then Settings and the new places.
+
+| Page class (route) | Mock | Note |
+|---|---|---|
+| `HomePage` (`/`), `DayYmdPage` (`/day/{ymd}`) | `day.html` | Day: timeline, overview card, hints, words field; fix: blocks of 30 min or less show their title |
+| `WeekPage` (`/week`), `WeekYmdPage` (`/week/{ymd}`) | `week.html` | |
+| `PlanPage` (`/plan`) | `plan.html` | routines and what did not fit; fix: "3x per week" not before its start date |
+| `PlanTasksPage`, `PlanTasksFilterPage` (`/plan/tasks`, with filter) | `tasks.html` | fix: the date field follows the language |
+| `PlanImportPage` (`/plan/import`) | `import.html` | works once base 1.5 is in |
+| `ChangesPage` (`/changes`) | `changes.html` | |
+| `ChangesIdPage` (`/changes/{id}`) | `run.html` | |
+| `SettingsPage` (`/settings`) | `settings.html` | split: the base's places and calendar's own places |
+| new: words become an entry (sheet or page) | `words.html` | preview of `WriteAiParse` |
+| new: fixed dates and birthdays | `fixed.html` | own place; services of package 3 |
+| new: calendar list (which to read, what the AI sees, sharing) | in `settings.html` (calendars as a row list with a detail page) | package 7 |
+| base pages (AI tools, access tokens, connections, appearance) | none | the base's |
+
 ## Texts
 
 Keys that changed (a key of a Texts file is lower case; search the new pages and the old scripts for the old names):
