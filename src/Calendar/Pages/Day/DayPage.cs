@@ -17,7 +17,7 @@ namespace Calendar.Pages;
 // BUDGET (PERF-02): the day needs five reads (the person's day window, the week's entries, the overview, the hints, the notices). The overview and the hints are Execute-style services over the planner's own connections, and the entries read marks
 // the Google connection as in use through the store's connection; so the page declares what it asks for, with the numbers the budget test holds. Moves into one read service when the planner's logic runs on the request's connection (docs/migration-1.0.md).
 [Page("/", "entries.read")]
-[Budget(Calls = 5, Trips = 14)]
+[Budget(Calls = 5, Trips = 18)]      // 18 once the plan has things that did not fit: the overview and the hints then read the routines and the plan's state (a fixed four trips, not one per row)
 public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadOverview readOverview, ReadHints readHints, ReadNotices readNotices, TextCatalog texts, TimeProvider clock) : Page
 {
     private const int MaxNotices = 5, MaxHints = 4;
@@ -26,7 +26,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day;
-    private bool _family, _canAdd, _canPlan;
+    private bool _family, _canAdd, _canPlan, _canPlanRead;
     private string _here = "/";
     private IReadOnlyList<EntryDto> _entries = [];
     private OverviewView? _overview;
@@ -39,6 +39,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
+        _canPlanRead = c.Allows("plans.read");
         _here = c.Here;
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
@@ -81,7 +82,11 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         var allDay = Rail.AllDay(_entries, _day, _zone);
         page.Add(Hero(timed));
         if (Overview() is { } overview) page.Add(overview);
-        foreach (var hint in _hints.Take(MaxHints)) page.Add(new Notice("warn", new HintLine(hint)));
+        foreach (var hint in _hints.Take(MaxHints))
+            // what did not fit leads to the Plan page, where it is listed and the routine can be changed (the mock's "Zum Plan")
+            page.Add(hint.Kind == "unplaced" && _canPlanRead
+                ? new Notice("warn", new HintLine(hint), new El(Tag.Div, new LinkButton("/plan", "day.to_plan", ButtonKind.Outline)).Class("cluster"))
+                : new Notice("warn", new HintLine(hint)));
         if (_hints.Count > MaxHints) page.Add(new Muted(new Say("hint.more", ("n", (_hints.Count - MaxHints).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
             page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),

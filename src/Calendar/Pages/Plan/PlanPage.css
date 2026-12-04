@@ -1,0 +1,3 @@
+/* The title of a routine is a link to its page; it keeps the colour of a title (the row holds a button of its own, so the row itself is no link). */
+.rn > a { color: inherit; text-decoration: none; }
+.rn > a:hover, .rn > a:focus-visible { text-decoration: underline; }

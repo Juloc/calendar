@@ -26,6 +26,8 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     [
         new("/", "nav.day", "calendar", "entries.read"),
         new("/week", "nav.week", "grid", "entries.read"),
+        new("/plan", "nav.plan", "check-circle", "plans.read"),
+        new("/changes", "nav.changes", "activity", "plans.read"),
     ],
     Roles =
     [

@@ -480,3 +480,15 @@ entry.when = {date}, {from} bis {to}
 entry.details = Eintrag
 week.grid = Wochenplan
 notice.more = und {n} weitere Änderungen von Google
+# The Plan, Run and Changes pages
+err.routine.days = Wähle mindestens einen Tag.
+routine.paused_title = {title} (pausiert)
+change.last = {by}: {c} neu, {m} verschoben.
+run.box = Dieser Durchlauf
+run.by = Ausgelöst von
+run.when = Wann
+run.result = Ergebnis
+run.blocks = Blöcke
+run.back = Änderungen
+day.to_plan = Zum Plan
+change.runs = Durchläufe

@@ -13,3 +13,17 @@ from generate_series(0, 6) d, generate_series(1, 12) g;
 insert into sync_notice (id, user_id, entry_id, kind, lost)
 select gen_random_uuid(), $1, gen_random_uuid(), 'google_won', jsonb_build_object('title', 'Lost ' || g)
 from generate_series(1, 50) g;
+-- the most routines a person may have (50)
+insert into routine (id, user_id, title, kind, minutes, per_period, times, days_of_week, window_from, window_to, flexible, priority, active)
+select gen_random_uuid(), $1, 'Routine ' || g, 'routine', 30, case when g % 2 = 0 then 'week' else 'day' end, case when g % 2 = 0 then 3 else 1 end, 127, '08:00', '20:00', g % 3 <> 0, 2, g % 5 <> 0
+from generate_series(1, 50) g;
+-- 100 runs of the planner, each with 30 changes (the Changes page shows the last 30, a run page all the changes of one)
+insert into plan_run (id, user_id, by, summary, created_at)
+select gen_random_uuid(), $1, (array['person', 'morning', 'event'])[1 + g % 3], '{"created": 10, "moved": 10, "removed": 10}'::jsonb, now() - g * interval '3 hours'
+from generate_series(1, 100) g;
+insert into plan_change (run_id, user_id, entry_id, action, before_json, after_json, reason)
+select r.id, $1, gen_random_uuid(), (array['create', 'move', 'remove'])[1 + c % 3], '{"title": "Block", "start": "2026-12-07T08:00:00Z", "end": "2026-12-07T08:30:00Z", "state": "planned"}'::jsonb, '{"title": "Block", "start": "2026-12-07T09:00:00Z", "end": "2026-12-07T09:30:00Z", "state": "planned"}'::jsonb, 'new'
+from plan_run r, generate_series(1, 30) c where r.user_id = $1;
+-- the plan's state: every routine did not fit once (the Plan page lists them)
+insert into plan_state (user_id, unplaced, planned_at)
+select $1, jsonb_agg(jsonb_build_object('routineId', id, 'day', '2026-12-07', 'reason', 'no_free_window', 'week', false)), now() from routine where user_id = $1;
