@@ -51,6 +51,12 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         order by e.starts_at, e.id limit $4
         """;
 
+    /// <summary>One of the person's own entries ($1 owner, $2 id): the columns and the filters of <see cref="MineSql"/>, for the page of one entry.</summary>
+    internal static readonly string OneSql = $"""
+        select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
+        """;
+
     internal static EntryDto ReadMine(NpgsqlDataReader r) { var e = Read(r); return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, r.GetBoolean(19), true, e.Pending, e.Pinned, e.State, e.CalendarId); }
 
     public Task<List<EntryDto>> ListMineAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>

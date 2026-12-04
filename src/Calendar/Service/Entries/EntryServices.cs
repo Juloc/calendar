@@ -43,6 +43,22 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
 }
 
 /// <summary>
+/// One of the person's own entries by its id, as the day shows it (for the page of an entry). One of another person, one that is gone or one that does not exist is not found. Added with the Day page: a small read in the pattern of
+/// <see cref="ReadEntries"/> (the same columns and the same filters, one more condition: the id).
+/// </summary>
+[NoTool("the page of one entry; the AI reads a day or a week through read_entries")]
+public sealed class ReadEntry : Service<Guid, EntryDto>
+{
+    public override ServiceInfo Info => new(Op.Read, "entries.read");
+
+    protected override async ValueTask<Result<EntryDto>> Run(Call<Guid> c)
+    {
+        var rows = await c.Sql.QueryAsync(EntryStore.OneSql, EntryStore.ReadMine, c.Ct, c.UserId, c.In);
+        return rows.Count == 0 ? Error.NotFound() : rows[0];
+    }
+}
+
+/// <summary>
 /// Adds an entry the person made by hand, into their own calendar (it is pinned: the planner never moves it) and queues it for Google. Needs the connection to Google: the entry lives in the own calendar, so without one the answer is
 /// <c>google.not_connected</c>. The plan is made again after the change.
 /// </summary>
