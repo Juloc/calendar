@@ -1013,7 +1013,10 @@ Built as `Service/Plans/PlanServices.cs` (names that are tools follow the tool n
 | `GET /api/plan/runs/{id}` | `ReadPlanRun` | Service | [NoTool("detail for the run page")] |
 | `POST /api/plan/runs/{id}/undo` | `WritePlanRunUndo` | Service | [Tool(Main = true)] undo_run |
 
-### Package 3 Fixed (9)
+### Package 3 Fixed (9): DONE (2026-12-04)
+
+Built as `Service/Fixed/FixedServices.cs` (verb names: `AddFixedSource`, `UpdateFixedSource`, `DeleteFixedSource`, `RefreshFixedSource`, `AddFixedBirthday`, `UpdateFixedBirthday`, `DeleteFixedBirthday`, `ReadFixedSources`, `ReadFixedBirthdays`), `Logic/Fixed/` (`FixedRules`, `FixedService`, `IcsParser`), `Data/Fixed/FixedStore.cs`, `Integrations/Fixed/` (`FeedFetcher`, `FeedHttp`, `FeedUrl`, `IpRules`, `OwnAddresses`: every outgoing check unchanged), `Workers/FixedWorker.cs`; permissions `fixed.read`, `fixed.write` (member). Marks: `[Tool]` read_fixed_birthdays only; the other eight `[NoTool]`; both deletes are `Danger.Dangerous`. The add, change and refresh of a link, and the three birthday writes, are Execute services (they call an outside address or rebuild entries in a transaction of the store); `DeleteFixedSource` is a plain write. SQL unchanged except the owner added to `SaveResultAsync` and to two statements of `AppDates`. Tests: `FixedTests` (21), `FixedPureTests` (68); the weekday-dependent series test now reads the whole window the feed is read for. Left for later: the check that a Google disconnect keeps the dates (package 7).
+
 
 | Endpoint today | Service | Layer | Tool proposal |
 |---|---|---|---|
