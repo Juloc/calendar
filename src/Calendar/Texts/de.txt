@@ -492,3 +492,23 @@ run.blocks = Blöcke
 run.back = Änderungen
 day.to_plan = Zum Plan
 change.runs = Durchläufe
+
+# Einstellungen, die Kalenderseite, die festen Termine (Seiten der Basis 1.4.0)
+nav.settings = Einstellungen
+settings.calendars_title = Kalender
+settings.calendars_intro = Die App liest die Kalender, die du einschaltest, und schreibt nur in einen eigenen Kalender. Was die KI sehen darf und was mit der Familie geteilt wird, stellst du je Kalender ein.
+settings.calendars_empty_title = Noch keine Kalender
+settings.calendars_empty_text = Die Kalender von Google erscheinen hier, sobald Google verbunden ist.
+settings.fixed_title = Feste Termine und Geburtstage
+settings.fixed_intro = Sie werden gelesen und in der Tages- und Wochenansicht gezeigt, nie nach Google kopiert.
+settings.fixed_links = Links: {n}
+settings.fixed_birthdays = Einträge: {n}
+cal.line = {role} · KI: {ai} · Familie: {family}
+cal.own_line = Dein eigener Kalender (hier schreibt die App) · KI: {ai} · Familie: {family}
+cal.badge_own = eigener
+cal.badge_off = nicht gelesen
+cal.role.owner = Eigentümer
+cal.role.writer = Schreibzugriff
+cal.role.reader = nur lesen
+cal.role.freebusyreader = nur Belegtzeiten
+cal.read_hint = Die App liest die Termine dieses Kalenders und speichert sie. Geändert wird dort nie etwas.

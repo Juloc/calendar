@@ -492,3 +492,23 @@ run.blocks = Blocks
 run.back = Changes
 day.to_plan = To the plan
 change.runs = Runs
+
+# Settings, the calendar page, the fixed dates (pages of base 1.4.0)
+nav.settings = Settings
+settings.calendars_title = Calendars
+settings.calendars_intro = The app reads the calendars you switch on and writes only into a calendar of its own. What the AI may see and what the family sees, you set for each calendar.
+settings.calendars_empty_title = No calendars yet
+settings.calendars_empty_text = The calendars of Google appear here as soon as Google is connected.
+settings.fixed_title = Fixed dates and birthdays
+settings.fixed_intro = They are read and shown in the day and week view, and never copied to Google.
+settings.fixed_links = Links: {n}
+settings.fixed_birthdays = Entries: {n}
+cal.line = {role} · AI: {ai} · Family: {family}
+cal.own_line = Your own calendar (the app writes here) · AI: {ai} · Family: {family}
+cal.badge_own = own
+cal.badge_off = not read
+cal.role.owner = Owner
+cal.role.writer = Write access
+cal.role.reader = Read only
+cal.role.freebusyreader = Busy times only
+cal.read_hint = The app reads the dates of this calendar and keeps them. Nothing is ever changed there.

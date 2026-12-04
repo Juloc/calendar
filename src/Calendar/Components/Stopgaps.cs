@@ -29,6 +29,20 @@ public sealed class AllDayChips(IReadOnlyList<AllDayItem> items) : IComponent
     }
 }
 
+/// <summary>
+/// STOPGAP until base fixes: <c>Card</c> has no <c>id</c>, so a link inside the page (<c>#new-link</c>) cannot lead to a card. This is the card of the base (<c>section.card.pad.stack</c> with its <c>h2.ct</c>) with an id on it.
+/// </summary>
+public sealed class AnchoredCard(string id, string titleKey, params IComponent[] children) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.Section); h.Set(Attr.Id, id); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8);
+        h.Open(Tag.H2); h.Class("ct"u8); h.T(titleKey); h.Close(Tag.H2);
+        foreach (var c in children) c.Write(ref h);
+        h.Close(Tag.Section);
+    }
+}
+
 /// <summary>One line of <see cref="WeekAgenda"/>: the time ("09:00–10:00"), the title, the colour and where it leads (null: nowhere).</summary>
 public readonly record struct AgendaRow(string Time, string Title, int Cat, string? Href);
 

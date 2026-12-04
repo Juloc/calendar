@@ -1,0 +1,157 @@
+using System.Globalization;
+using Base.Core;
+using Base.Service;
+using Base.Ui;
+using Calendar.Components;
+using Calendar.Entries;
+using Calendar.Fixed;
+using Calendar.Services;
+
+namespace Calendar.Pages;
+
+/// <summary>What a calendar's choices say in words, for the list and for the detail page. Which share choice a calendar has is stored as two columns (shared or not, and what the family sees); the page has one choice of three.</summary>
+internal static class CalendarWords
+{
+    /// <summary>"off", "busy" or "all": what the family sees of the calendar. Not shared, or shared with nothing, is "off".</summary>
+    public static string Share(CalendarDto c) => !c.SharedWithFamily ? "off" : c.FamilyVisibility is "busy" or "all" ? c.FamilyVisibility : "off";
+
+    public static string Role(TextSet set, CalendarDto c)
+    {
+        var key = "cal.role." + c.Role.ToLowerInvariant();
+        return set.Has(key) ? DateWords.Plain(set, key) : c.Role;
+    }
+
+    /// <summary>"Owner · AI: only busy · Family: not shared" (the own calendar says what it is instead of the role).</summary>
+    public static string Line(TextSet set, CalendarDto c) =>
+        DateWords.Say(set, c.IsOwn ? "cal.own_line" : "cal.line", ("role", Role(set, c)), ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility)), ("family", DateWords.Plain(set, "cal.share." + Share(c))));
+}
+
+/// <summary>
+/// The Settings page (the approved mock <c>live/calendar/settings.html</c>): the person's calendars (each opens its own page for what is read, what the AI may see and what the family sees), the plan's time and day, and the way to the fixed dates.
+/// Google is connected on the base's Connections page; where no calendar is there yet, the card says so (Google comes with its own work, docs/migration-1.0.md). Tasks, areas and the keys for other apps are not here: tasks live in the todo
+/// app (docs/DECISIONS.md). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
+/// </summary>
+// BUDGET (PERF-02): four reads (the calendars, the plan settings, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
+// package 7); so the page declares what it asks for, with the numbers the budget test holds.
+[Page("/settings", "plans.read")]
+[Budget(Calls = 4, Trips = 7)]
+public sealed class SettingsPage(ReadCalendars readCalendars, ReadPlanSettings readSettings, UpdatePlanSettings update, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, TextCatalog texts) : Page
+{
+    private TextSet _texts = TextSet.Empty;
+    private IReadOnlyList<CalendarDto> _calendars = [];
+    private PlanSettings _settings = PlanSettingsStore.Defaults;
+    private int _links, _birthdays;
+    private bool _canWrite, _canFixed;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
+        _canWrite = c.Allows("plans.write");
+        _canFixed = c.Allows("fixed.read");
+        var calendars = await c.Run(readCalendars, new None());
+        if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
+        _calendars = calendars.Value;
+        var settings = await c.Run(readSettings, new None());
+        if (!settings.Ok) { c.Fail(settings.Error!); return; }
+        _settings = settings.Value;
+        if (!_canFixed) return;
+        if ((await c.Run(readSources, new None())) is { Ok: true } sources) _links = sources.Value.Count;
+        if ((await c.Run(readBirthdays, new None())) is { Ok: true } birthdays) _birthdays = birthdays.Value.Count;
+    }
+
+    /// <summary>The plan settings from the form (<see cref="PlanSettingsForm"/>); the answer is this page again with what was typed.</summary>
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var (input, bad) = PlanSettingsForm.Read(form);
+        if (input is null) return PageResult.From(bad!);
+        var result = await c.Run(update, input);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        return PageResult.Redirect("/settings", "plan.saved");
+    }
+
+    public override void Define(PageBody page)
+    {
+        page.Title("settings.title").Layout("columns");
+        page.Add(Calendars());
+        page.Add(new Card("plan.settings_title", new Form("/settings", PlanSettingsForm.Fields(Form, _settings, _canWrite)) { Id = PlanSettingsForm.Id }));
+        if (_canFixed) page.Add(Fixed());
+    }
+
+    private IComponent Calendars()
+    {
+        var rows = new List<IComponent>(_calendars.Count);
+        for (var i = 0; i < _calendars.Count; i++)
+        {
+            var cal = _calendars[i];
+            var tags = new List<IComponent>(1);
+            if (cal.IsOwn) tags.Add(new Badge("cal.badge_own", "ok"));
+            else if (!cal.Chosen) tags.Add(new Badge("cal.badge_off", "no"));
+            rows.Add(new ListRow(new TintDot(cal.IsOwn ? 0 : 1 + i % 7), new Text(cal.Summary), new Text(CalendarWords.Line(_texts, cal)), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
+        }
+        return new Card("settings.calendars_title", new Muted("settings.calendars_intro"),
+            rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows));
+    }
+
+    private IComponent Fixed() =>
+        new Card("settings.fixed_title", new Muted("settings.fixed_intro"),
+            new RowList(
+                new ListRow(new Lead(Ic.Calendar), new T("fixed.title"), new Say("settings.fixed_links", ("n", _links.ToString(CultureInfo.InvariantCulture))), []) { Href = "/settings/fixed" },
+                new ListRow(new Lead(Ic.Calendar), new T("bd.title"), new Say("settings.fixed_birthdays", ("n", _birthdays.ToString(CultureInfo.InvariantCulture))), []) { Href = "/settings/fixed#birthdays" }));
+}
+
+/// <summary>
+/// One calendar of the person (the approved mock <c>live/calendar/calendar.html</c>): read it or not (the own calendar is always read and the app writes into it), what the AI may see of it and what the family sees. Another person's calendar, or one
+/// that does not exist, is "not found". Nothing here changes a calendar at Google: the choices are the app's own.
+/// </summary>
+// BUDGET (PERF-02): one read (the person's calendars, from which this one is taken) through the store of the Google package, which opens a connection of its own (package 7).
+[Page("/settings/calendars/{id:guid}", "plans.read")]
+[Budget(Calls = 1, Trips = 4)]
+public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, TextCatalog texts) : Page
+{
+    private const string FormId = "calendar-choices";
+    private static readonly Choice[] Ai = [new("none", "cal.ai.none"), new("busy", "cal.ai.busy"), new("all", "cal.ai.all")];
+    private static readonly Choice[] Share = [new("off", "cal.share.off"), new("busy", "cal.share.busy"), new("all", "cal.share.all")];
+
+    private TextSet _texts = TextSet.Empty;
+    private CalendarDto _calendar = default!;
+    private bool _canWrite;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
+        _canWrite = c.Allows("plans.write");
+        var calendars = await c.Run(read, new None());
+        if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        if (calendars.Value.FirstOrDefault(x => x.Id == id) is not { } found) { c.Fail(Error.NotFound()); return; }       // a calendar of another person is not in this list
+        _calendar = found;
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        var calendars = await c.Run(read, new None());
+        if (!calendars.Ok) return PageResult.Fail(calendars.Error!);
+        if (calendars.Value.FirstOrDefault(x => x.Id == id) is not { } cal) return PageResult.Fail(Error.NotFound());
+        var v = new Validator();
+        var share = form.Get("share");
+        if (share is not ("off" or "busy" or "all")) v.Fail("share", Validator.NotValid);
+        if (v.Error is { } bad) return PageResult.From(bad);
+        var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
+        var result = await c.Run(update, input);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        return PageResult.Redirect("/settings", "cal.saved");
+    }
+
+    public override void Define(PageBody page)
+    {
+        var cal = _calendar;
+        page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
+        var fields = new List<IComponent>(4);
+        if (!cal.IsOwn) fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen, "cal.read_hint"));
+        fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));
+        fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
+        if (_canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
+        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId }));
+    }
+}
