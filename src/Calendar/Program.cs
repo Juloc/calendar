@@ -24,7 +24,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),
-        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write"]),
+        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write", "keys.read", "keys.write"]),
     ],
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
@@ -55,6 +55,8 @@ builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
 builder.Services.AddSingleton<Calendar.Tasks.AppKeys>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<Calendar.Tasks.AppDoor>();                  // who stands behind the key of a request to /api/v1 (set by the check of the door)
 builder.Services.AddSingleton<Calendar.Tasks.TaskImportStore>();
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();
 builder.Services.AddSingleton<Calendar.Tasks.TaskImportService>();        // the read-in of Google Tasks: no service calls it until package 7

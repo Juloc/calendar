@@ -116,30 +116,34 @@ public sealed class FixedStore(NpgsqlDataSource db, SecretBox box, TimeProvider 
         db.ExecAsync("update fixed_source set next_fetch_at = $2 where user_id = $1 and kind = 'birthdays'", ct, userId, next);
 }
 
-/// <summary>The dates other apps deliver: entries of a hidden fixed source of kind "app", one per person and app (read only, never written to Google).</summary>
+/// <summary>
+/// The dates other apps deliver: entries of a hidden fixed source of kind "app", one per person and app (read only, never written to Google). In the transaction of the service that calls it (SVC-01); every statement names the
+/// owner (DATA-03).
+/// </summary>
 public static class AppDates
 {
-    public static async Task<Guid> SourceAsync(NpgsqlDataSource db, Guid userId, string app, CancellationToken ct)
+    public const int MaxPerApp = 500;
+
+    public static async ValueTask<Guid> SourceAsync(SqlTx tx, Guid userId, string app, CancellationToken ct)
     {
-        await db.ExecAsync("insert into fixed_source (id, user_id, kind, title) values ($1, $2, 'app', $3) on conflict do nothing", ct, Ids.New(), userId, app);      // one per person and app (unique index): parallel first calls make one
-        return await db.ScalarAsync<Guid>("select id from fixed_source where user_id = $1 and kind = 'app' and title = $2", ct, userId, app);
+        await tx.ExecAsync("insert into fixed_source (id, user_id, kind, title) values ($1, $2, 'app', $3) on conflict do nothing", ct, Ids.New(), userId, app);      // one per person and app (unique index): parallel first calls make one
+        return (await tx.QueryAsync("select id from fixed_source where user_id = $1 and kind = 'app' and title = $2", r => r.GetGuid(0), ct, userId, app))[0];
     }
 
-    public static async Task<bool> UpsertAsync(NpgsqlDataSource db, Guid userId, Guid source, string zone, string reference, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, CancellationToken ct)
+    /// <returns>false when the app already holds <see cref="MaxPerApp"/> other dates.</returns>
+    public static async ValueTask<bool> UpsertAsync(SqlTx tx, Guid userId, Guid source, string zone, string reference, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, CancellationToken ct)
     {
-        if (await db.ScalarAsync<long>("select count(*) from entry where user_id = $3 and fixed_source_id = $1 and source_ref <> $2", ct, source, reference, userId) >= 500) return false;
-        await db.InTransactionAsync(async (conn, tx) =>
-        {
-            await using (var gate = conn.Cmd(tx, "select pg_advisory_xact_lock(hashtextextended($1::text, 11))", source.ToString())) await gate.ExecuteNonQueryAsync(ct);      // two calls with the same reference follow each other
-            await conn.ExecAsync(tx, "delete from entry where user_id = $3 and fixed_source_id = $1 and source_ref = $2", ct, source, reference, userId);
-            await conn.ExecAsync(tx, """
-                insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, fixed_source_id, source_ref)
-                values ($1, $2, 'fixed', 'other', $3, $4, $5, $6, $7, false, false, true, $8, $9)
-                """, ct, Ids.New(), userId, title, start.ToUniversalTime(), end.ToUniversalTime(), allDay, zone, source, reference);
-        }, ct);
+        await tx.ExecAsync("select pg_advisory_xact_lock(hashtextextended($1::text, 11))", ct, source.ToString());      // two calls with the same reference follow each other
+        var others = (await tx.QueryAsync("select count(*) from entry where user_id = $3 and fixed_source_id = $1 and source_ref <> $2", r => r.GetInt64(0), ct, source, reference, userId))[0];
+        if (others >= MaxPerApp) return false;
+        await tx.ExecAsync("delete from entry where user_id = $3 and fixed_source_id = $1 and source_ref = $2", ct, source, reference, userId);
+        await tx.ExecAsync("""
+            insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, fixed_source_id, source_ref)
+            values ($1, $2, 'fixed', 'other', $3, $4, $5, $6, $7, false, false, true, $8, $9)
+            """, ct, Ids.New(), userId, title, start.ToUniversalTime(), end.ToUniversalTime(), allDay, zone, source, reference);
         return true;
     }
 
-    public static async Task<bool> DeleteAsync(NpgsqlDataSource db, Guid userId, string app, string reference, CancellationToken ct) =>
-        await db.ExecAsync("delete from entry where user_id = $1 and source_ref = $3 and fixed_source_id in (select id from fixed_source where user_id = $1 and kind = 'app' and title = $2)", ct, userId, app, reference) > 0;
+    public static async ValueTask<bool> DeleteAsync(SqlTx tx, Guid userId, string app, string reference, CancellationToken ct) =>
+        await tx.ExecAsync("delete from entry where user_id = $1 and source_ref = $3 and fixed_source_id in (select id from fixed_source where user_id = $1 and kind = 'app' and title = $2)", ct, userId, app, reference) > 0;
 }
