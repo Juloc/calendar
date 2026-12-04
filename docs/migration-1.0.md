@@ -1030,7 +1030,10 @@ Built as `Service/Fixed/FixedServices.cs` (verb names: `AddFixedSource`, `Update
 | `PUT /api/fixed/birthdays/{id}` | `UpdateFixedBirthday` | Service | [NoTool(same)] |
 | `DELETE /api/fixed/birthdays/{id}` | `DeleteFixedBirthday` | Service | [NoTool("delete")] |
 
-### Package 4 Tasks + Import (18)
+### Package 4 Tasks + Import (18): DONE as far as Google is not needed (2026-12-04)
+
+Built as `Service/Tasks/TaskServices.cs` (`ReadAreas`, `AddArea`, `UpdateArea`, `DeleteArea`, `ReadTasks`, `ReadTask`, `AddTask`, `UpdateTask`, `SetTaskState`, `DeleteTask`), `Service/Tasks/ImportServices.cs` (`ReadTaskImportState`, `ReadTaskImport`, `SkipTaskImport`, `AcceptTaskImport`, `AcceptAllTaskImport`, `ProposeTaskImport`), `Logic/Tasks/` (`TaskRules`, `TaskBlocks`, `TaskImports`, `Sorting` with `RuleSorter` and `AiSorting`, `AppKeys`), `Data/Tasks/` (`TaskStore`, `TaskImportStore`), `Integrations/Tasks/TaskImportService.cs` (the read of Google Tasks, unchanged); permissions `tasks.read`, `tasks.write` (member). Marks: `[Tool]` read_areas, read_tasks, read_task only (todo owns tasks later, so every task write is `[NoTool]`, as the table says; no `aitool.*` texts are needed because no write is a tool); both deletes (`DeleteArea`, `DeleteTask`) are `Danger.Dangerous`. `SetBlockState` (package 1) is a plain write now: its lock moved into `TaskBlocks.SetStateAsync` over the service's transaction. `DeleteTask` and `ProposeTaskImport` are Execute services (the removal of the blocks is a run of the planner in a transaction of its own; the proposal calls the AI through `HubAi`, PERF-01); accepting a row (one or all) is one transaction with the claim of the row, so a double click makes one task. SQL unchanged. Left for package 7: `POST /api/tasks/import/start` and `/run` (they need the Google token and the sign-in flow; the code stays in `Old/Tasks/TaskImport.cs`).
+
 
 | Endpoint today | Service | Layer | Tool proposal |
 |---|---|---|---|

@@ -114,7 +114,7 @@ public sealed record PlanStateView(IReadOnlyList<UnplacedLine> Unplaced, DateTim
 
 /// <summary>The progress of the plan for the page: what did not fit (at most 200 lines) and whether a run is due.</summary>
 [NoTool("progress for the page")]
-public sealed class ReadPlanState(TaskStore tasks) : Service<None, PlanStateView>
+public sealed class ReadPlanState : Service<None, PlanStateView>
 {
     public override ServiceInfo Info => new(Op.Read, "plans.read");
 
@@ -123,9 +123,10 @@ public sealed class ReadPlanState(TaskStore tasks) : Service<None, PlanStateView
         var batch = c.Sql.Batch();
         var state = batch.Add(PlanStore.StateSql, PlanStore.ReadState, c.UserId);
         var routines = batch.Add(RoutineStore.ListSql, RoutineStore.Read, c.UserId);
+        var tasks = batch.Add(TaskStore.OpenSql, TaskStore.Read, c.UserId);
         await batch.RunAsync(c.Ct);
         var titles = routines.Items.ToDictionary(r => r.Id, r => r.Title);
-        foreach (var task in await tasks.OpenAsync(c.UserId, c.Ct)) titles[task.Id] = task.Title;          // stopgap: the Tasks package gives this a statement of its own
+        foreach (var task in tasks.Items) titles[task.Id] = task.Title;
         var unplaced = new List<UnplacedLine>();
         if (state.Items.Count > 0)
             foreach (var u in state.Items[0].Unplaced.EnumerateArray().Take(200))

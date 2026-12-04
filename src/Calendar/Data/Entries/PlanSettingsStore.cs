@@ -11,6 +11,9 @@ public sealed class PlanSettingsStore(NpgsqlDataSource db)
     public const string DefaultZone = "Europe/Berlin";
     public static readonly PlanSettings Defaults = new(DefaultZone, "07:00", "21:00", 240, 10, 10, 30, 15, 14);
 
+    /// <summary>The person's time zone (no row: the default), for a read service: <c>c.Sql</c>.</summary>
+    public const string ZoneSql = "select zone from plan_settings where user_id = $1";
+
     public async Task<PlanSettings> GetAsync(Guid userId, CancellationToken ct = default) =>
         await db.FirstAsync("""
             select zone, to_char(day_start, 'HH24:MI'), to_char(day_end, 'HH24:MI'), max_planned_minutes, buffer_event_before, buffer_event_after, buffer_appointment_before, buffer_appointment_after, horizon_days

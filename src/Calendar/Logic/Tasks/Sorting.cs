@@ -2,19 +2,11 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Base.Accounts;
-using Base.Core;
-using Base.Data;
-using Base.Web;
-using Base.Web.Auth;
-using Base.Web.Settings;
 using Calendar.Ai;
-using Calendar.Fixed;
-using Calendar.Google;
-using Calendar.Plans;
-using Npgsql;
 
 namespace Calendar.Tasks;
+
+// The sorting of what was read from Google Tasks: the rules (always work) and what the AI is given and what comes back. Pure: no database, no network (docs/MILESTONE-4.md 7).
 
 public sealed record Proposal(string? Area, int Minutes, DateOnly? Due, int Priority, string MadeBy, string Reason);
 
@@ -79,40 +71,3 @@ public static class AiSorting
         return result;
     }
 }
-
-public sealed record ProposeRequest(bool? UseAi, bool? IncludeNotes);
-
-internal static class SortingApi
-{
-    public static void MapSorting(this IEndpointRouteBuilder app)
-    {
-        app.MapPost("/api/tasks/import/propose", async (ProposeRequest body, HttpContext ctx, TaskImportStore imports, TaskStore tasks, HubAi ai, Throttle throttle, CancellationToken ct) =>
-        {
-            var me = ctx.Person().UserId;
-            if (throttle.Check(me, "propose", TimeSpan.FromSeconds(5)) is > 0 and var wait) return Error.TooMany(wait).ToHttp();
-            var areas = (await tasks.AreasAsync(me, ct)).Select(a => a.Name).ToList();
-            var rows = await imports.PendingAsync(me, 200, ct);
-            var proposals = new Dictionary<Guid, Proposal>();
-            foreach (var r in rows) proposals[r.Id] = RuleSorter.Propose(r.Title, r.Note, r.ListTitle, r.DueOn, areas);
-
-            string? aiStatus = null;
-            if (body.UseAi == true)
-            {
-                var state = await ai.StateAsync(me, ct);
-                if (!state.Configured) aiStatus = "not_configured";
-                else if (!state.Enabled) aiStatus = "not_enabled";
-                else
-                    foreach (var batch in rows.Chunk(AiSorting.Batch))
-                    {
-                        var answer = await ai.AskAsync(ctx.Person(), "calendar.sort", AiSorting.System, AiSorting.Prompt(areas, batch, body.IncludeNotes == true), ct);      // counts the call first; a failed call counts too
-                        if (!answer.Ok) { aiStatus = answer.Error!.Code == AiCodes.Limit ? "limit" : "unavailable"; break; }
-                        foreach (var (i, p) in AiSorting.Parse(answer.Value, batch.Length, areas)) proposals[batch[i].Id] = p;     // a task the answer did not cover keeps its rule proposal
-                        aiStatus = "ok";
-                    }
-            }
-            foreach (var r in rows) { var p = proposals[r.Id]; await imports.SaveProposalAsync(me, r.Id, p.Area, p.Minutes, p.Due, p.Priority, p.MadeBy, p.Reason, ct); }
-            return Results.Ok(new { proposed = rows.Count, ai = aiStatus, aiMade = proposals.Values.Count(p => p.MadeBy == "ai") });
-        });
-    }
-}
-

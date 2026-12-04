@@ -24,7 +24,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),
-        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write"]),
+        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write"]),
     ],
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
@@ -55,9 +55,9 @@ builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
 builder.Services.AddSingleton<Calendar.Tasks.AppKeys>();
-// TODO(migrate-1.0): TaskImportStore lies in Old/Tasks/TaskImport.cs until it is converted
+builder.Services.AddSingleton<Calendar.Tasks.TaskImportStore>();
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();
-// TODO(migrate-1.0): TaskImportService lies in Old/Tasks/TaskImport.cs until it is converted
+builder.Services.AddSingleton<Calendar.Tasks.TaskImportService>();        // the read-in of Google Tasks: no service calls it until package 7
 builder.Services.AddSingleton<GoogleStore>();
 builder.Services.AddSingleton<Throttle>();
 builder.Services.AddSingleton<GoogleTokens>();

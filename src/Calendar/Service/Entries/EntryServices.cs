@@ -143,14 +143,13 @@ public sealed record BlockStateInput(Guid Id, string State)
 }
 
 /// <summary>
-/// Marks a block of a routine or task done, skipped or open again. The state and the minutes done of its task move in one step (marking done twice counts once). When time came free (anything but done) the plan is made again.
-/// Only blocks of routines and tasks can be marked; nothing changes at Google (the state is the app's). stopgap: an Execute service over <see cref="TaskStore.SetBlockStateAsync"/>, which holds the person's lock in a transaction of its own;
-/// the Tasks package moves that statement into Logic and this becomes a plain write.
+/// Marks a block of a routine or task done, skipped or open again. The state and the minutes done of its task move in one step under the person's lock (<see cref="TaskBlocks.SetStateAsync"/>: marking done twice counts once). When time came
+/// free (anything but done) the plan is made again. Only blocks of routines and tasks can be marked; nothing changes at Google (the state is the app's).
 /// </summary>
 [Tool(Main = true)]
-public sealed class SetBlockState(EntryStore entries, TaskStore tasks, PlanStore plans) : Service<BlockStateInput, EntryDto>
+public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Execute, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write");
 
     protected override Error? Validate(BlockStateInput input)
     {
@@ -161,10 +160,9 @@ public sealed class SetBlockState(EntryStore entries, TaskStore tasks, PlanStore
 
     protected override async ValueTask<Result<EntryDto>> Run(Call<BlockStateInput> c)
     {
-        if (!await tasks.SetBlockStateAsync(c.UserId, c.In.Id, c.In.State, c.Ct)) return Error.NotFound();          // state and done minutes in one step
-        if (c.In.State != "done") await plans.MarkDirtyAsync(c.UserId, c.Ct);                                     // time came free (or was taken back): the plan is made again
-        var row = await entries.FindAsync(c.UserId, c.In.Id, c.Ct);
-        c.Wrote();
+        if (!await TaskBlocks.SetStateAsync(c.Tx, c.UserId, c.In.Id, c.In.State, c.Ct)) return Error.NotFound();          // state and done minutes in one step
+        if (c.In.State != "done") await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);                          // time came free (or was taken back): the plan is made again
+        var row = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         return row is null ? Error.NotFound() : EntryDtos.Own(row);
     }
 }

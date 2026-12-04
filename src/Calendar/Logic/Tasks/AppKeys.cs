@@ -37,12 +37,14 @@ public sealed class AppKeys(NpgsqlDataSource db, TimeProvider clock)
         return n == 1 ? (id, $"ck_{id:N}.{secret}") : null;
     }
 
-    public Task<List<AppKeyRow>> ListAsync(Guid userId, CancellationToken ct = default) =>
-        db.QueryAsync("select id, user_id, app, key_hash, enabled, area_id, last_used_at, calls, created_at from app_key where user_id = $1 order by app", Read, ct, userId);
+    /// <summary>The keys of a person (for a read service: <c>c.Sql</c>). Only the hash of the secret is in it, and no service shows it.</summary>
+    public const string ListSql = "select id, user_id, app, key_hash, enabled, area_id, last_used_at, calls, created_at from app_key where user_id = $1 order by app";
+
+    public Task<List<AppKeyRow>> ListAsync(Guid userId, CancellationToken ct = default) => db.QueryAsync(ListSql, Read, ct, userId);
 
     public async Task<long> CountAsync(Guid userId, CancellationToken ct = default) => await db.ScalarAsync<long>("select count(*) from app_key where user_id = $1", ct, userId);
 
-    private static AppKeyRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), r.IsDBNull(5) ? null : r.GetGuid(5), r.IsDBNull(6) ? null : r.Time(6), r.GetInt32(7), r.Time(8));
+    public static AppKeyRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), r.IsDBNull(5) ? null : r.GetGuid(5), r.IsDBNull(6) ? null : r.Time(6), r.GetInt32(7), r.Time(8));
 
     /// <summary>Deletes a key; with <paramref name="withData"/> also the tasks and dates that app delivered (one tap for an app that sent wrong things).</summary>
     public async Task<bool> DeleteAsync(Guid userId, Guid id, bool withData, CancellationToken ct = default)
