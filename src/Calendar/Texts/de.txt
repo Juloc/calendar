@@ -115,7 +115,6 @@ google.finish_text = Google hat dich zurückgeschickt. Schließe das Verbinden i
 google.finish_go = Verbinden abschließen
 err.google.scope_too_wide = Google hat mehr erlaubt, als die App verlangt hat. Der Zugriff wurde abgelehnt.
 err.google.scope_missing = Nicht jede Erlaubnis wurde erteilt. Bitte neu verbinden und alle drei angehakt lassen.
-err.google.refused = Google hat die Anfrage abgelehnt.
 err.entry.read_only = Dieser Eintrag gehört zu einem Kalender, der nur gelesen wird, und kann nicht geändert werden.
 err.google.account_in_use = Dieses Google-Konto ist schon für eine andere Person verbunden.
 err.google.standin_only = Der Google-Ersatz für Tests akzeptiert nur seinen eigenen Client.

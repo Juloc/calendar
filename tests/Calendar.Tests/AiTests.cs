@@ -82,7 +82,7 @@ public class AiTests
         await w.Db.Data.ExecAsync("insert into area (id, user_id, name) values ($1, $2, 'House (example)')", Ct, area, w.Anna.Id);
         await w.Db.Data.ExecAsync("insert into task (id, user_id, area_id, title, note, minutes, due_on, skip_count, source, source_app, source_ref) values ($1, $2, $3, 'Fix the tap (example)', 'TASK-NOTE-ZED', 30, $4, 2, 'app', 'SECRET-APP-NAME-ZED', 'TASK-REF-ZED')", Ct, Guid.NewGuid(), w.Anna.Id, area, DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)));
         await w.Db.Data.ExecAsync("insert into routine (id, user_id, title, minutes, window_from, window_to) values ($1, $2, 'Evening walk (example)', 30, '17:00', '20:00')", Ct, Guid.NewGuid(), w.Anna.Id);
-        await w.Db.Data.ExecAsync("insert into google_connection (user_id, account_label, refresh_token_enc, access_token_enc, status) values ($1, 'ACCOUNT-LABEL-ZED@example.com', 'REFRESH-TOKEN-ZED', 'ACCESS-TOKEN-ZED', 'connected')", Ct, w.Anna.Id);
+        await w.Db.Data.ExecAsync("insert into outside_accounts (user_id, provider, account_label, refresh_sealed, access_sealed, state) values ($1, 'google', 'ACCOUNT-LABEL-ZED@example.com', 'REFRESH-TOKEN-ZED', 'ACCESS-TOKEN-ZED', 'connected')", Ct, w.Anna.Id);
 
         var forbidden = new[] { "ZED", "OWN-CAL-NAME", "CAL-ALL-NAME", "ACCOUNT-LABEL", "TOKEN", "TASK-NOTE", "SOURCE-REF", "SECRET-APP", "GOOGLE-EVENT-ID", "gid-", w.Anna.Id.ToString(), w.Anna.Email, "Private doctor", "Secret none" };
         foreach (var purpose in Enum.GetValues<AiPurpose>())

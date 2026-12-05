@@ -115,7 +115,6 @@ google.finish_text = Google sent you back. Finish connecting in this browser.
 google.finish_go = Finish connecting
 err.google.scope_too_wide = Google granted more than the app asked for. The access was refused.
 err.google.scope_missing = Not every permission was granted. Please connect again and keep all three ticked.
-err.google.refused = Google refused the request.
 err.entry.read_only = This entry belongs to a calendar that is only read and cannot be changed.
 err.google.account_in_use = This Google account is already connected for another person.
 err.google.standin_only = The stand-in for Google accepts only its own client.

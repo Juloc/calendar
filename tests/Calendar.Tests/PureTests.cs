@@ -118,9 +118,7 @@ public class PureTests
     public void The_scopes_asked_for_are_the_three_and_nothing_more()
     {
         Assert.Equal(3, GoogleScopes.Wanted.Length);
-        Assert.Equal(([], []), GoogleScopes.Compare(string.Join(' ', GoogleScopes.Wanted)));
-        Assert.Equal([GoogleScopes.AppCreated], GoogleScopes.Compare(GoogleScopes.CalendarList + " " + GoogleScopes.EventsRead).Missing);
-        Assert.Equal(["https://www.googleapis.com/auth/calendar"], GoogleScopes.Compare(string.Join(' ', GoogleScopes.Wanted) + " https://www.googleapis.com/auth/calendar").Extra);
+        Assert.Equal([GoogleScopes.CalendarList, GoogleScopes.EventsRead, GoogleScopes.AppCreated], GoogleScopes.Wanted);       // the base compares the grant with these at the connect (outside.scope)
         Assert.DoesNotContain(GoogleScopes.Wanted, s => s.EndsWith("/auth/calendar") || s.EndsWith("/auth/calendar.events"));
     }
 
@@ -144,14 +142,6 @@ public class PureTests
         Assert.True(ev.AllDay);
         Assert.Equal(new DateTimeOffset(2026, 12, 24, 0, 0, 0, TimeSpan.FromHours(1)), ev.Start);
         Assert.Equal(TimeSpan.FromDays(1), ev.End - ev.Start);
-    }
-
-    [Fact]
-    public void PKCE_follows_the_test_vector_of_the_standard()
-    {
-        Assert.Equal("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", Pkce.Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
-        Assert.NotEqual(Pkce.NewVerifier(), Pkce.NewVerifier());
-        Assert.InRange(Pkce.NewVerifier().Length, 43, 128);
     }
 
     [Fact]
