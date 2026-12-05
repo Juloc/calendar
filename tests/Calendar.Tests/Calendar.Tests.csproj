@@ -11,10 +11,6 @@
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
-    <!-- TODO(migrate-1.0, package 7): the parts of the Google Tasks read-in that need the person's Google token and the sign-in flow; they come back with Google on the base's connection (base 1.5) -->
-    <Compile Remove="TaskImportGoogleTests.cs" />
-  </ItemGroup>
-  <ItemGroup>
     <!-- the rows behind the page budget test (PageBudgetTests) -->
     <None Include="budget-seed.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

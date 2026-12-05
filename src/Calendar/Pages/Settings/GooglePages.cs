@@ -28,7 +28,10 @@ public sealed class GoogleFinishPage(FinishGoogle finish) : Page
     }
 }
 
-/// <summary>Asks before the person disconnects Google (the confirm page: what goes, what stays). The own calendar stays at Google; a reconnect to the same account finds it again.</summary>
+/// <summary>
+/// Asks before the person disconnects Google (the confirm page: what goes, what stays). The main button keeps the own calendar at Google (a reconnect to the same account finds it again); a second, dangerous button
+/// also deletes that calendar at Google (<c>delete=1</c>).
+/// </summary>
 [Page("/settings/google/disconnect", "plans.write")]
 public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect) : Page
 {
@@ -36,10 +39,45 @@ public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect) : Page
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
-        var result = await c.Run(disconnect, new DisconnectGoogleInput());
+        var result = await c.Run(disconnect, new DisconnectGoogleInput(form.Get("delete") == "1"));
         return result.Ok ? PageResult.Redirect("/settings", "google.disconnected") : PageResult.Fail(result.Error!);
     }
 
     public override void Define(PageBody page) =>
-        page.Title("google.disconnect_title").AddDialog(new Confirm("google.disconnect_title", "google.disconnect_text", null, null, "google.disconnect", "/settings/google/disconnect", "/settings") { IconName = Ic.Logout });
+        page.Title("google.disconnect_title").AddDialog(new ConfirmDialog("google.disconnect_title",
+            [new Muted("google.disconnect_text"), new Muted("google.delete_own_hint"),
+             new PostButton("/settings/google/disconnect", "google.disconnect_delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, Fields = [("delete", "1")] }],
+            "google.disconnect", "/settings/google/disconnect", "/settings", danger: true, icon: Ic.Logout));
+}
+
+/// <summary>"Sync now" on the Settings page: the person's round once; a second press within ten seconds is told to wait.</summary>
+[Page("/settings/google/sync", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class GoogleSyncPage(SyncGoogleNow sync) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(sync, new None());
+        if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect("/settings", "google.hint.wait") : PageResult.From(result.Error);
+        return PageResult.Redirect("/settings", "google.synced");
+    }
+}
+
+/// <summary>"Refresh calendars" on the Settings page: the calendar list is read again; a second press within ten seconds is told to wait.</summary>
+[Page("/settings/google/calendars", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class GoogleCalendarsPage(RefreshGoogleCalendars refresh) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(refresh, new None());
+        if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect("/settings", "google.hint.wait") : PageResult.From(result.Error);
+        return PageResult.Redirect("/settings", "google.refreshed");
+    }
 }

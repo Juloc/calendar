@@ -90,6 +90,18 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task Sync_now_and_refresh_calendars_work_for_the_connected_person_and_are_throttled()
+    {
+        await using var w = await StartAsync();
+        Assert.True((await w.Anna.Run(w.Svc<SyncGoogleNow>(), new None())).Ok);
+        Assert.Equal(ErrorKind.TooMany, (await w.Anna.Run(w.Svc<SyncGoogleNow>(), new None())).Error!.Kind);          // a second press within ten seconds
+        Assert.True((await w.Anna.Run(w.Svc<RefreshGoogleCalendars>(), new None())).Ok);
+        Assert.Equal(ErrorKind.TooMany, (await w.Anna.Run(w.Svc<RefreshGoogleCalendars>(), new None())).Error!.Kind);
+        await w.Anna.DisconnectAsync();
+        Assert.Equal("google.not_connected", (await w.Anna.Run(w.Svc<SyncGoogleNow>(), new None())).Error!.Code);
+    }
+
+    [Fact]
     public async Task Disconnect_can_delete_the_own_calendar_or_keep_it()
     {
         await using var w = await StartAsync();

@@ -37,20 +37,23 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
         // the tokens of people who were deleted are revoked by the base's worker (outside_revoke_queue)
         foreach (var userId in await store.ConnectedUsersAsync(ct))
         {
-            try
-            {
-                await DrainOutboxAsync(userId, ct);
-                var conn = await store.GetConnectionAsync(userId, ct);
-                if (conn is { Status: "connected" } && (conn.CalendarsSyncedAt is null || conn.CalendarsSyncedAt < clock.GetUtcNow().AddHours(-6)))
-                {
-                    try { if (!(await service.RefreshCalendarsAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct)).Ok) await store.DelayCalendarListAsync(userId, ct); }
-                    catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The calendar list failed: {Type}", e.GetType().Name); await store.DelayCalendarListAsync(userId, ct); }
-                }
-                foreach (var cal in await store.DueCalendarsAsync(userId, ct)) await sync.SyncCalendarAsync(cal, ct);     // each calendar catches its own failures
-            }
+            try { await SyncPersonAsync(userId, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception e) { log.LogError("Sync of one person failed: {Type}", e.GetType().Name); }
         }
+    }
+
+    /// <summary>One person's round: the outbox, the calendar list when it is old, and the calendars that are due. Public for "sync now" (the service makes the calendars due first).</summary>
+    public async Task SyncPersonAsync(Guid userId, CancellationToken ct)
+    {
+        await DrainOutboxAsync(userId, ct);
+        var conn = await store.GetConnectionAsync(userId, ct);
+        if (conn is { Status: "connected" } && (conn.CalendarsSyncedAt is null || conn.CalendarsSyncedAt < clock.GetUtcNow().AddHours(-6)))
+        {
+            try { if (!(await service.RefreshCalendarsAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct)).Ok) await store.DelayCalendarListAsync(userId, ct); }
+            catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The calendar list failed: {Type}", e.GetType().Name); await store.DelayCalendarListAsync(userId, ct); }
+        }
+        foreach (var cal in await store.DueCalendarsAsync(userId, ct)) await sync.SyncCalendarAsync(cal, ct);     // each calendar catches its own failures
     }
 
     private async Task DrainOutboxAsync(Guid userId, CancellationToken ct)

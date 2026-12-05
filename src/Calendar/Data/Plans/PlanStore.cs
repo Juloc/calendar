@@ -125,6 +125,10 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     public Task MarkDirtyAsync(Guid userId, CancellationToken ct = default) =>
         db.ExecAsync(MarkDirtySql, ct, userId);
 
+    /// <summary>A change waits for its run (the plan is dirty): the morning run leaves it to the run of that change, so each run is labelled by what started it.</summary>
+    public async Task<bool> IsDirtyAsync(Guid userId, CancellationToken ct = default) =>
+        await db.ScalarAsync<bool?>("select dirty_at is not null from plan_state where user_id = $1", ct, userId) == true;
+
     public Task<List<Guid>> DueUsersAsync(CancellationToken ct = default) =>
         db.QueryAsync("select s.user_id from plan_state s join users u on u.id = s.user_id where s.dirty_at is not null and s.dirty_at <= $1 and u.state = 'active' order by s.dirty_at limit 10", r => r.GetGuid(0), ct, clock.GetUtcNow() - Debounce);
 

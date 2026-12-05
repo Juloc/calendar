@@ -1,9 +1,0 @@
-{
-  "name": "calendar-screenshots",
-  "private": true,
-  "description": "The pictures of the README (dev/screenshots.sh); runs only in its container",
-  "type": "module",
-  "devDependencies": {
-    "@playwright/test": "1.65.1"
-  }
-}

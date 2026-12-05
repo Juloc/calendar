@@ -18,6 +18,7 @@ namespace Calendar.Google;
 public sealed class GoogleStandIn
 {
     private readonly Base.Web.OutsideStandInState outside;
+    private readonly TimeProvider time;     // CODE-05
 
     /// <summary>The client a test or a local run enters: the base's stand-in takes only an id with this start and the secret <see cref="Base.Web.OutsideStandInGuard.Secret"/>.</summary>
     public const string ClientId = Base.Web.OutsideStandInGuard.ClientPrefix + "client.example.com";
@@ -38,9 +39,9 @@ public sealed class GoogleStandIn
     }
     private sealed class Ev { public string Id = ""; public string Status = "confirmed"; public JsonObject Body = new(); public int Rev; public DateTimeOffset Updated; }
 
-    public GoogleStandIn(Base.Web.OutsideStandInState outside)
+    public GoogleStandIn(Base.Web.OutsideStandInState outside, TimeProvider time)
     {
-        this.outside = outside;
+        this.outside = outside; this.time = time;
         Seed("anna@example.com", "Anna");
         Seed("ben@example.com", "Ben");
         Seed("cara@example.com", "Cara");
@@ -54,16 +55,16 @@ public sealed class GoogleStandIn
         a.Calendars[email] = new Cal { Id = email, Summary = email, Primary = true, Role = "owner" };
         _tasks[email] =
         [
-            ("House", "t1", "Fix the leaking tap (example)", "washer is in the drawer", DateTime.UtcNow.Date.AddDays(10).ToString("yyyy-MM-dd") + "T00:00:00.000Z", false),
+            ("House", "t1", "Fix the leaking tap (example)", "washer is in the drawer", time.GetUtcNow().UtcDateTime.Date.AddDays(10).ToString("yyyy-MM-dd") + "T00:00:00.000Z", false),
             ("House", "t2", "Order paint for the hallway (example)", "", null, false),
-            ("Health", "t3", "Book a check-up (example)", "", DateTime.UtcNow.Date.AddDays(20).ToString("yyyy-MM-dd") + "T00:00:00.000Z", false),
+            ("Health", "t3", "Book a check-up (example)", "", time.GetUtcNow().UtcDateTime.Date.AddDays(20).ToString("yyyy-MM-dd") + "T00:00:00.000Z", false),
             ("Random", "t4", "something odd 3 h (example)", "", null, false),
             ("Random", "t5", "Already finished (example)", "", null, true),
         ];
         a.Calendars["family-dates@example.com"] = new Cal { Id = "family-dates@example.com", Summary = "Family dates", Role = "reader" };
         a.Calendars["work-" + who.ToLowerInvariant() + "@example.com"] = new Cal { Id = "work-" + who.ToLowerInvariant() + "@example.com", Summary = who + "'s work", Role = "owner" };
         _accounts[email] = a;
-        var day = DateTimeOffset.UtcNow.Date.AddHours(9);
+        var day = time.GetUtcNow().UtcDateTime.Date.AddHours(9);
         AddEvent(email, "family-dates@example.com", "Dentist (example)", day.AddHours(1), day.AddHours(2));
         AddEvent(email, "work-" + who.ToLowerInvariant() + "@example.com", "Team meeting (example)", day.AddHours(3), day.AddHours(4));
         AddEvent(email, email, "Lunch with a friend (example)", day.AddHours(4), day.AddHours(5));
@@ -134,7 +135,7 @@ public sealed class GoogleStandIn
 
     private static JsonObject Dt(DateTimeOffset t) => new() { ["dateTime"] = t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), ["timeZone"] = "UTC" };
 
-    private static void Touch(Cal cal, Ev ev) { ev.Rev = ++cal.Rev; ev.Updated = DateTimeOffset.UtcNow; }
+    private void Touch(Cal cal, Ev ev) { ev.Rev = ++cal.Rev; ev.Updated = time.GetUtcNow(); }
 
     // ---------- the HTTP side ----------
 

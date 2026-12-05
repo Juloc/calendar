@@ -2,6 +2,8 @@ using Base.Core;
 using Base.Service;
 using Base.Web;
 using Calendar.Google;
+using Calendar.Entries;
+using Calendar.Sync;
 
 namespace Calendar.Services;
 
@@ -45,6 +47,43 @@ public sealed class DisconnectGoogle(OutsideConnect connect, OutsideRegistry reg
         // two commits (the base's disconnect audits and works the revoke): a stop between them leaves a connection without calendars, which the sync reads again
         await google.ForgetAsync(c.UserId, c.In.DeleteOwnCalendar, c.Ct);
         await connect.DisconnectAsync(c.Caller, registry.Find(GoogleProvider.Name)!, c.Client, c.Ct);
+        return new None();
+    }
+}
+
+/// <summary>
+/// "Sync now": the person's own round once, at once (the outbox is sent, every ticked calendar is read, the list when it is old). At most one call per ten seconds (<c>too_many</c>); not connected is <c>google.not_connected</c>.
+/// </summary>
+[NoTool("The person's own button on the settings page.")]
+public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Throttle throttle) : Service<None, None>
+{
+    // Execute: the round calls Google and writes through connections of its own
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    {
+        if (await store.GetConnectionAsync(c.UserId, c.Ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
+        if (throttle.Check(c.UserId, "google-sync", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
+        await store.SyncNowAsync(c.UserId, c.Ct);
+        try { await worker.SyncPersonAsync(c.UserId, c.Ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { return Error.Conflict("google.unreachable", "Google is not reachable."); }
+        c.Wrote();
+        return new None();
+    }
+}
+
+/// <summary>"Refresh calendars": reads the person's calendar list at Google again (new calendars show up, gone ones are hidden). At most one call per ten seconds.</summary>
+[NoTool("The person's own button on the settings page.")]
+public sealed class RefreshGoogleCalendars(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    {
+        if (throttle.Check(c.UserId, "google-calendars", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
+        var done = await google.RefreshCalendarsAsync(c.UserId, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
+        if (!done.Ok) return done.Error!;
+        c.Wrote();
         return new None();
     }
 }

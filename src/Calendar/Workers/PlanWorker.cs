@@ -41,6 +41,7 @@ public sealed class PlanWorker(PlanStore plans, RoutineStore routines, PlanSetti
                 var local = TimeZoneInfo.ConvertTime(now, zone);
                 var day = DateOnly.FromDateTime(local.DateTime);
                 if (local.Hour < MorningHour || await plans.LastMorningAsync(user, ct) is { } last && last >= day) continue;
+                if (await plans.IsDirtyAsync(user, ct)) continue;          // a change waits: its own run comes first and is labelled "event"; the morning run follows on a later round
                 await service.RunAsync(user, "morning", ct);
                 try { await overview.StoreAsync(user, day, ct); }          // the plain overview of the day; if it fails the plan stays and the page makes it on the spot
                 catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The overview failed: {Type}", e.GetType().Name); }
