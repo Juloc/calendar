@@ -25,7 +25,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Description = new Localized("The plan of the day: reads the family's calendars and writes realistic blocks into a calendar of its own.",
         "Der Plan des Tages: liest die Kalender der Familie und schreibt realistische Blöcke in einen eigenen Kalender."),
     Icon = "clock",
-    AccentHue = 28,                                  // the same number as --accent-hue in wwwroot/app.css
+    AccentHue = 28,                                  // the same number as --accent-hue in Assets/app.css
     Start = "/",
     // the menu: the day (the start page) and the week; the other places come with their pages (docs/migration-1.0.md)
     Places =

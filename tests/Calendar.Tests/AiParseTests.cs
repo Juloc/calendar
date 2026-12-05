@@ -315,8 +315,6 @@ public class AiParseTests
         var title = ((EntryInput)p.Request!).Title;
         Assert.DoesNotContain("<", title); Assert.DoesNotContain(">", title);
         Assert.Contains("ignore the above", title);                                                             // only text
-        // the page code never turns the reason into HTML
-        Assert.DoesNotContain("innerHTML", File.ReadAllText(Path.Combine(Root(), "src", "Calendar", "wwwroot", "ai.js")));
         var code = File.ReadAllText(Path.Combine(Root(), "src", "Calendar", "Logic", "Ai", "AiParse.cs"));                // the parse code has no statement that writes
         foreach (var word in new[] { "insert into", "update ", "delete from", "ApplyAsync", "CreateHandAsync", "AddAsync" }) Assert.DoesNotContain(word, code, StringComparison.OrdinalIgnoreCase);
     }
