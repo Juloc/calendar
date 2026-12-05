@@ -11,7 +11,7 @@ Parts (folders of the app project):
 
 | Part | Does | Touches |
 |---|---|---|
-| `Planner/` | pure functions: input records in, blocks and "did not fit" out | nothing (no DB, no clock, no network) |
+| `Logic/Plans/` (DayPlanner, DayOverview, PlanHints) | pure functions: input records in, blocks and "did not fit" out | nothing (no DB, no clock, no network) |
 | `Google/` | OAuth flow, token store, Calendar REST client, sync worker, write queue | Google, tables `google_*`, `entry`, `outbox` |
 | `Plans/` | runs a plan (loads input, calls planner, writes blocks and `plan_change` rows in one transaction), undoes a run | DB |
 | `Ai/` | prompts, redaction by visibility, hub gateway client, daily counter | hub, DB |
