@@ -1,0 +1,50 @@
+using Base.Core;
+using Base.Service;
+using Base.Web;
+using Calendar.Google;
+
+namespace Calendar.Services;
+
+// The person's Google connection (docs/ARCHITECTURE.md): the sign-in itself is the base's door (POST /outside/google/connect and the callback); these two wrap the base's finish and disconnect and add what the app keeps. Never a token in an input or an answer.
+
+/// <summary>
+/// Finishes a connect under the person's own session: the base takes the code that came back to its callback (it waits in THEIR flow for THIS session), exchanges it, asks the hook which account it is, checks the scopes and keeps the sealed tokens
+/// (<see cref="OutsideConnect.FinishAsync"/>); then the app forgets what belonged to a previous account when the person connected another one, reads the calendar list and makes the own calendar. A failed read of the list leaves the person connected
+/// (the sync reads it again); the answer is then its error.
+/// </summary>
+[NoTool("Connecting an account needs the person's own browser session.")]
+public sealed class FinishGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google) : Service<None, None>
+{
+    // Execute: a call to Google must not sit inside an open transaction
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Secret = true };
+
+    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    {
+        var done = await connect.FinishAsync(c.Caller, registry.Find(GoogleProvider.Name)!, c.Client, c.Ct);
+        if (!done.Ok) return done.Error!;
+        var listed = await google.AfterConnectAsync(c.UserId, done.Value.Switched, c.Ct);
+        return listed.Ok ? new None() : listed.Error!;
+    }
+}
+
+/// <summary>Whether the own calendar at Google is deleted too (the person's choice); by default it stays, and a reconnect to the same account finds it again.</summary>
+public sealed record DisconnectGoogleInput(bool DeleteOwnCalendar = false);
+
+/// <summary>
+/// Disconnects: what the app kept for the person goes (the read calendars' events, the queue, the notices; the own calendar's entries stay as plain entries unless it is deleted), then the base takes the connection back (the token is queued for revoking and
+/// worked at once, retried until Google answers). The entries and the fixed dates stay as they are.
+/// </summary>
+[NoTool("Disconnecting is the person's own decision.")]
+public sealed class DisconnectGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google) : Service<DisconnectGoogleInput, None>
+{
+    // Execute: a call to Google must not sit inside an open transaction
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous };
+
+    protected override async ValueTask<Result<None>> Run(Call<DisconnectGoogleInput> c)
+    {
+        // two commits (the base's disconnect audits and works the revoke): a stop between them leaves a connection without calendars, which the sync reads again
+        await google.ForgetAsync(c.UserId, c.In.DeleteOwnCalendar, c.Ct);
+        await connect.DisconnectAsync(c.Caller, registry.Find(GoogleProvider.Name)!, c.Client, c.Ct);
+        return new None();
+    }
+}

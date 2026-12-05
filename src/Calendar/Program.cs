@@ -13,6 +13,12 @@ using Calendar.Tasks;
 using Calendar.Sync;
 
 var builder = WebApplication.CreateSlimBuilder(args);
+// Google: the real addresses, unless the stand-in is switched on (tests and local runs; never in the production Compose file, see docs/DECISIONS.md). Two switches, both only in the Development environment and only from the environment:
+// the base's (BASE_OUTSIDE_STANDIN: the sign-in, the tokens, the revoke) and this app's (CALENDAR_GOOGLE_STANDIN: the Calendar API answers). The app's alone is refused: its answers need the tokens of the base's.
+var outsideStandIn = OutsideStandInGuard.From(builder.Configuration["BASE_OUTSIDE_STANDIN"], builder.Environment);
+var standIn = Environment.GetEnvironmentVariable("CALENDAR_GOOGLE_STANDIN") == "1" && builder.Environment.IsDevelopment();
+if (standIn && !outsideStandIn.On) throw new InvalidOperationException("CALENDAR_GOOGLE_STANDIN needs BASE_OUTSIDE_STANDIN (the base's stand-in for the sign-in and the tokens).");
+var urls = standIn ? GoogleUrls.StandIn(outsideStandIn.Origin!) : GoogleUrls.Real;
 // The one place where the app says what it is (read by /api/about, the sign-in pages and the people management).
 builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assembly)
 {
@@ -38,14 +44,12 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
     Doors = [new ApiDoor("/api/v1", ctx => ctx.RequestServices.GetRequiredService<AppKeys>().CheckAsync(ctx), 64 << 10)],
+    // the person's Google account is the base's outside account (sign-in, tokens, revoke); the app keeps only its calendar calls and its sync (docs/ARCHITECTURE.md)
+    Outside = new OutsideOptions([GoogleProvider.Of(urls)]),
 });
 
-// Google: the real addresses, unless the stand-in is switched on (tests and local runs; never in the production Compose file, see docs/DECISIONS.md).
-// Only the environment variable switches it on (not a command-line argument or a settings file), and only in the Development environment.
-var standIn = Environment.GetEnvironmentVariable("CALENDAR_GOOGLE_STANDIN") == "1" && builder.Environment.IsDevelopment();
-var urls = standIn ? GoogleUrls.StandIn("http://127.0.0.1:8080") : GoogleUrls.Real;
 builder.Services.AddSingleton(urls);
-builder.Services.AddSingleton(new GoogleHttp(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) }));
+builder.Services.AddSingleton(GoogleHttp.Create());
 builder.Services.AddSingleton(sp => new GoogleClient(sp.GetRequiredService<GoogleHttp>().Client, sp.GetRequiredService<GoogleUrls>()));
 if (standIn) builder.Services.AddSingleton<GoogleStandIn>();
 builder.Services.AddSingleton<OwnAddresses>();
@@ -71,7 +75,7 @@ builder.Services.AddSingleton<Calendar.Ai.AiContext>();
 builder.Services.AddSingleton<Calendar.Tasks.TaskImportService>();        // the read-in of Google Tasks: no service calls it until package 7
 builder.Services.AddSingleton<GoogleStore>();
 builder.Services.AddSingleton<Throttle>();
-builder.Services.AddSingleton<GoogleTokens>();
+builder.Services.AddSingleton<GoogleAccess>();
 builder.Services.AddSingleton<GoogleService>();
 builder.Services.AddSingleton<GoogleWriter>();
 builder.Services.AddSingleton<GoogleSync>();
@@ -84,9 +88,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<GoogleSyncWorker>(
 
 var app = builder.Build();
 await app.StartBaseAsync();
-// the stand-in must never run with a real client stored: its secret would be sent to the stand-in's address
-if (standIn && await app.Services.GetRequiredService<GoogleStore>().GetClientIdAsync() is { } storedClient && storedClient != GoogleStandIn.ClientId)
-    throw new InvalidOperationException("The stand-in for Google is on, but a client that is not the stand-in's is stored. Refusing to start.");
+// the stand-in must never run with a real client stored: its secret would be sent to the stand-in's address (the base's stand-in stops the start for this, OutsideStandInCheck; the base also refuses to take another client while it is on)
 app.UseBase();
 app.MapBase();
 // A committed change of an entry by the person wakes the Google worker (the queue row is in the database by then, as in 0.x)
@@ -101,6 +103,3 @@ app.Run();
 return 0;
 
 public partial class Program;
-
-/// <summary>The HTTP client the Google calls go through (replaced in tests by the in-memory stand-in).</summary>
-public sealed record GoogleHttp(HttpClient Client);

@@ -1,0 +1,88 @@
+using System.Security.Cryptography;
+using System.Text;
+using Base.Core;
+using Calendar.Entries;
+
+namespace Calendar.Google;
+
+/// <summary>
+/// What the app does with a person's Google calendars around the base's connection (ARCHITECTURE.md): reading the calendar list, making the one own calendar, and what goes when a person disconnects or connects another account.
+/// The connect, the tokens, the client and the revoke are the base's (<c>OutsideConnect</c>, <c>OutsideTokens</c>); here only the app's own calls to Google and the app's own rows. Failures are returned as errors with a fixed code (CODE-04);
+/// the text of Google's answers is never kept.
+/// </summary>
+public sealed class GoogleService(GoogleStore store, GoogleClient client, GoogleAccess access, PlanSettingsStore plan, EntryStore entries, ILogger<GoogleService> log)
+{
+    public const string OwnCalendarName = "Plan";
+
+    public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
+    /// <summary>The marker in the description of the own calendar: a hash, never a name. It is informational only; a calendar is never adopted because of it.</summary>
+    public static string Marker(Guid userId) => "calendar-app:" + Hash(userId.ToString())[..16];
+
+    /// <summary>
+    /// After the base finished a connect: another account than before is a disconnect plus a connect (what was read from the old account and the link to its own calendar go; the base queued the old grant for revoking), then the calendar list is read
+    /// and the own calendar made or found again.
+    /// </summary>
+    public async Task<Result> AfterConnectAsync(Guid userId, bool switched, CancellationToken ct)
+    {
+        if (switched) await store.ForgetAllAsync(userId, dropOwnEntries: false, keepOwnCalendarId: null, ct);
+        return await RefreshCalendarsAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct);
+    }
+
+    /// <summary>Reads the calendar list and makes sure the own calendar exists (once).</summary>
+    public async Task<Result> RefreshCalendarsAsync(Guid userId, string zone, CancellationToken ct)
+    {
+        try
+        {
+            var listed = await access.RunAsync(userId, token => client.ListCalendarsAsync(token, ct), ct);
+            await store.UpsertCalendarsAsync(userId, listed, ct);
+            if (await store.OwnCalendarAsync(userId, ct) is null)
+            {
+                // Only a calendar this person kept at a disconnect is taken back, by the id we remembered (never by a marker in its description: anybody
+                // a calendar is shared with can read that). Otherwise a new calendar is made.
+                // The remembered id carries the account it belonged to: another account never takes it back.
+                var kept = await store.KeptOwnCalendarAsync(userId, ct);
+                var label = (await store.GetConnectionAsync(userId, ct))?.AccountLabel;
+                var keptId = kept is not null && label is not null && kept.StartsWith(label + "\n", StringComparison.OrdinalIgnoreCase) ? kept[(label.Length + 1)..] : null;
+                var found = keptId is null ? null : listed.FirstOrDefault(c => c.Id == keptId && c.AccessRole == "owner");
+                if (found is not null) await store.AddOwnCalendarAsync(userId, found.Id, found.Summary, ct);
+                else
+                {
+                    var made = await access.RunAsync(userId, token => client.InsertCalendar(token, OwnCalendarName, Marker(userId), zone, ct), ct);
+                    await store.AddOwnCalendarAsync(userId, made.Id, OwnCalendarName, ct);
+                }
+                await store.SetKeptOwnCalendarAsync(userId, null, ct);
+                if (await store.OwnCalendarAsync(userId, ct) is { } created) await entries.AdoptLocalPlanAsync(userId, created.Id, ct);
+            }
+            await store.MarkCalendarsSyncedAsync(userId, ct);
+            return Result.Success;
+        }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Reading the calendar list failed: {Failure}", e.Failure);
+            return e.Failure switch
+            {
+                GoogleFailure.NotConnected => Error.Conflict("google.not_connected", "Google is not connected."),
+                GoogleFailure.Forbidden => Error.Forbidden("google.refused", "Google refused the request."),
+                GoogleFailure.RateLimited => Error.TooMany(60),
+                _ => Error.Conflict("google.unreachable", "Google is not reachable."),
+            };
+        }
+    }
+
+    /// <summary>
+    /// Before the base takes the connection back: optionally delete the own calendar at Google (best effort, it needs the token that is still there), then forget everything the app kept, in one transaction in any case. The own calendar that stays at Google
+    /// is remembered by its id for a reconnect to the same account.
+    /// </summary>
+    public async Task ForgetAsync(Guid userId, bool deleteOwnCalendar, CancellationToken ct)
+    {
+        var conn = await store.GetConnectionAsync(userId, ct);
+        var own = await store.OwnCalendarAsync(userId, ct);
+        if (conn is not null && deleteOwnCalendar && own is not null)
+        {
+            try { await access.RunAsync(userId, token => client.DeleteCalendar(token, own.GoogleId, ct), ct); }
+            catch (GoogleException e) { log.LogWarning("Deleting the own calendar failed: {Failure}", e.Failure); }
+        }
+        await store.ForgetAllAsync(userId, deleteOwnCalendar, !deleteOwnCalendar && own is not null && conn?.AccountLabel is { } label ? label + "\n" + own.GoogleId : null, ct);
+    }
+}
