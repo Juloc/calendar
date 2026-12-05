@@ -1,10 +1,13 @@
 using System.Globalization;
+using Base.Accounts;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Base.Web;
 using Calendar.Components;
 using Calendar.Entries;
 using Calendar.Fixed;
+using Calendar.Google;
 using Calendar.Services;
 
 namespace Calendar.Pages;
@@ -31,13 +34,15 @@ internal static class CalendarWords
 /// Google is connected on the base's Connections page; where no calendar is there yet, the card says so (Google comes with its own work, docs/migration-1.0.md). Tasks, areas and the keys for other apps are not here: tasks live in the todo
 /// app (docs/DECISIONS.md). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
-// BUDGET (PERF-02): four reads (the calendars, the plan settings, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
+// BUDGET (PERF-02): five reads (the Google connection, the calendars, the plan settings, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
 // package 7); so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/settings", "plans.read")]
-[Budget(Calls = 4, Trips = 7)]
-public sealed class SettingsPage(ReadCalendars readCalendars, ReadPlanSettings readSettings, UpdatePlanSettings update, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, TextCatalog texts) : Page
+[Budget(Calls = 5, Trips = 8)]
+public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadPlanSettings readSettings, UpdatePlanSettings update, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, TextCatalog texts) : Page
 {
     private TextSet _texts = TextSet.Empty;
+    private OutsideAccountView _google = OutsideStore.NoView(GoogleProvider.Name);
+    private string? _outcome;
     private IReadOnlyList<CalendarDto> _calendars = [];
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private int _links, _birthdays;
@@ -48,6 +53,11 @@ public sealed class SettingsPage(ReadCalendars readCalendars, ReadPlanSettings r
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
         _canFixed = c.Allows("fixed.read");
+        // the base's callback sends the person back here with one of four words (a fixed set, never a word of Google's)
+        _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" ? c.Query("result") : null;
+        var google = await c.Run(readGoogle, new OutsideProviderInput(GoogleProvider.Name));
+        if (!google.Ok) { c.Fail(google.Error!); return; }
+        _google = google.Value;
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _calendars = calendars.Value;
@@ -72,10 +82,42 @@ public sealed class SettingsPage(ReadCalendars readCalendars, ReadPlanSettings r
     public override void Define(PageBody page)
     {
         page.Title("settings.title").Layout("columns");
+        page.Add(Google());
         page.Add(Calendars());
         page.Add(new Card("plan.settings_title", new Form("/settings", PlanSettingsForm.Fields(Form, _settings, _canWrite)) { Id = PlanSettingsForm.Id }));
         if (_canFixed) page.Add(Fixed());
     }
+
+    /// <summary>
+    /// The Google row: not connected (connect), one step left after Google sent the person back (finish), connected (the account and disconnect behind a confirm page), or must connect again (a notice and connect again). The connect is the
+    /// base's door, a form of its own (the session's token and the own origin are checked there). The account label is the person's own and shown only here. The administrator enters the client of the installation with the base's service
+    /// (<c>SaveOutsideClient</c>); until then the connect answers "not set up".
+    /// </summary>
+    private IComponent Google()
+    {
+        var body = new List<IComponent>(4);
+        body.Add(new Muted("google.intro"));
+        if (_outcome == "ready") body.Add(new Notice("ok", new El(Tag.B, new T("google.finish_title")), new Text(" "), new T("google.finish_text"), new El(Tag.Div, new PostButton("/settings/google/finish", "google.finish_go") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check }).Class("cluster")));
+        else if (_outcome is "denied" or "failed" or "noclient") body.Add(new Notice("warn", new T(_outcome switch { "denied" => "google.denied", "noclient" => "google.not_set", _ => "google.failed" })));
+        switch (_google.State)
+        {
+            case "connected":
+                body.Add(new RowList(new ListRow(new Lead(Ic.Calendar), new T("google.connected"), new Say("google.account_line", ("account", _google.Label ?? "")), [new Badge("google.status_connected", "ok")])));
+                if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/disconnect", "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = "/settings/google/disconnect" }).Class("cluster"));
+                break;
+            case "needs_reconnect":
+                body.Add(new Notice("warn", new El(Tag.B, new T("google.again_title")), new Text(" "), new T("google.again_text")));
+                if (_canWrite) body.Add(Connect("google.again_go"));
+                break;
+            default:
+                if (_outcome != "ready" && _canWrite) body.Add(Connect("google.connect"));
+                break;
+        }
+        return new Card("google.card_title", [.. body]);
+    }
+
+    private static IComponent Connect(string labelKey) =>
+        new El(Tag.Div, new Form(OutsidePaths.Connect(GoogleProvider.Name), new Button(labelKey, ButtonKind.Primary) { IconName = Ic.Calendar }) { Layout = "" }).Class("cluster");
 
     private IComponent Calendars()
     {
