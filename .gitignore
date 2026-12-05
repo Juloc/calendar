@@ -8,5 +8,7 @@ __pycache__/
 .claude/
 TestResults/
 # local data folder of an app started with dotnet run (secret.key lives there)
-data/
+/data/
+# the key file of a local dotnet run; not a folder rule, because git on Windows ignores case and would hide the code folders Data/
+*.key
 shots/
