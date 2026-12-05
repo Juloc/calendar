@@ -235,16 +235,7 @@ public sealed class FinishConnectAsk(DataSources data, AppConnectionStore store,
                 if (ai is not null) { aiBase = ai.KeyKept ? previous!.AiBase : ai.Base; aiKeyHash = ai.KeyKept ? previous!.AiKeyHash : ConnectRules.Hash(ai.Key!); }
                 else if ((!askedAi || answer.KeyKept) && previous?.AiBase is not null) { aiBase = previous.AiBase; aiKeyHash = previous.AiKeyHash; }      // a connect for other rights, or a kept key without an AI object, leaves the AI connection an earlier one made as it is
             }
-            await store.SaveAsync(tx, ask.Granter, ask.Kind, name, answer.Base, hub ? null : answer.Key, scopes, answer.AppId, issuer, clientId, aiBase, keyHash, aiKeyHash, c.UserId, done);
-            if (hub)
-            {
-                if (!answer.KeyKept) await hubKeys.SaveInAsync(tx, answer.Base, current.Url == answer.Base ? current.InnerUrl : null, answer.Key!, done);
-                if (signin is not null) await hubSettings.SaveInAsync(tx, signin.Issuer, signin.ClientId, signin.ClientSecret, cfg.Url, done);
-                if (ai is { KeyKept: false }) await hubKeys.SaveAiInAsync(tx, ai.Base, ai.Key!, done);
-                // asking for the AI again without an AI connection in the answer: the one an earlier connect made (still as it made it) goes, so AI traffic does not keep going to a host this answer does not name
-                else if (askedAi && ai is null && !answer.KeyKept && previous?.AiBase is { } old && own.Url == old && own.Key is not null && ConnectRules.Hash(own.Key) == previous.AiKeyHash)
-                    await HubKeyStore.ClearAiInAsync(tx, done);
-            }
+            await ConnectWriter.WriteAsync(store, hubKeys, hubSettings, tx, new ConnectWrite(ask.Granter, ask.Kind, name, answer, scopes, issuer, clientId, aiBase, keyHash, aiKeyHash, signin, ai, askedAi, previous, current, own, cfg, c.UserId), done);
             var aiHost = ai is null ? null : AskRules.NameOf(ai.Base);
             await audit.AddAsync(tx, who, "connect.link.done", ip, $"{ask.Kind} {ask.Granter} scopes={string.Join(",", scopes)}{(signin is null ? "" : " signin")}{(aiHost is null ? "" : " ai=" + aiHost)}{(answer.KeyKept ? " key kept" : " new key")}", done);
             await tx.CommitAsync(done);

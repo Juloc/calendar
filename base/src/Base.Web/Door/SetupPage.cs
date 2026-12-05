@@ -91,7 +91,7 @@ internal sealed class SetupPage(ReadSetupState setupState, BeginSetup begin, Fin
         parts.Add(new FormControl("totp", "setup.totp_code", Form).LabelHidden().Code().Required().NoEcho().Autofocus());
         if (_started is not null || !saved) parts.Add(new SavedBox(Form.Error("saved") is not null));
         else parts.Add(new HiddenField("saved", "1"));
-        parts.Add(new El(Tag.Div, new LinkButton("/setup", "common.back"), new Button("setup.finish")).Class("form-actions"));
+        parts.Add(new El(Tag.Div, new LinkButton("/setup", "common.back") { IconName = Ic.Left }, new Button("setup.finish") { IconName = Ic.Check }).Class("form-actions"));
 
         page.Add(new AuthCard(brand.Mark, "setup.totp_title", new T("setup.totp_intro"), Form.Problem, 2, 2, new Form("/setup", [.. parts]) { Layout = "auth-form" }));
     }

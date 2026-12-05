@@ -59,10 +59,10 @@ public sealed class AuditStore(NpgsqlDataSource db, TimeProvider time)
     }
 
     /// <summary>The same line, written inside the transaction of the write it tells about (decision 352): the change and its line commit or roll back together, so a change is never made without its line.</summary>
-    public async Task AddToolCallAsync(SqlTx tx, string userName, string via, string client, string tool, string result, string? ip, string? mode, Guid? id, string? cli, CancellationToken ct)
+    public async Task<long> AddToolCallAsync(SqlTx tx, string userName, string via, string client, string tool, string result, string? ip, string? mode, Guid? id, string? cli, CancellationToken ct)
     {
         var (sql, args) = ToolCallStatement(userName, via, client, tool, result, ip, mode, id, cli);
-        await tx.ExecAsync(sql, ct, args);
+        return (await tx.QueryAsync(sql, static r => r.GetInt64(0), ct, args))[0];          // the number of the line: the changes of the call (migration 015) name it
     }
 
     private (string Sql, object?[] Args) ToolCallStatement(string userName, string via, string client, string tool, string result, string? ip, string? mode, Guid? id, string? cli)
@@ -71,7 +71,8 @@ public sealed class AuditStore(NpgsqlDataSource db, TimeProvider time)
         // ONE statement, so one trip (the door counts it): the new line, and the trim of the older lines of this person and this kind to one fewer than the limit (the new line is not seen by the trim, which runs on the same snapshot)
         return ("""
             with added as (insert into account_audit (at, user_name, event, detail, ip) values ($1, $2, $3, $4, $5) returning id)
-            delete from account_audit where event = $3 and user_name = $2 and id < coalesce((select min(id) from (select id from account_audit where event = $3 and user_name = $2 order by id desc limit $6) k), 0)
+            , trimmed as (delete from account_audit where event = $3 and user_name = $2 and id < coalesce((select min(id) from (select id from account_audit where event = $3 and user_name = $2 order by id desc limit $6) k), 0))
+            select id from added
             """, [time.GetUtcNow(), Cut(userName, 40)!, evt,
             Cut($"via={via} client={client}{(cli is null ? "" : " cli=" + cli)} tool={tool} result={result}{(mode is null ? "" : " mode=" + mode)}{(id is { } made ? " id=" + made.ToString("D") : "")}", 400), Cut(ip, 60),
             (result == ToolOk ? KeepToolCalls : KeepRefusedToolCalls) - 1]);

@@ -10,6 +10,7 @@ namespace Base.Accounts;
 public sealed class HubAccounts(UserStore users, SessionStore sessions, AuditStore audit, AppRoles roles, ILogger<HubAccounts> log)
 {
     private static readonly Error NoAccess = Error.Forbidden("hub.no_access", "The central sign-in gave no role this app knows.");
+    private static readonly Error NoAdminYet = Error.Forbidden("hub.no_admin_yet", "No administrator exists yet, and the central sign-in did not give the role admin.");
     private static readonly Error Other = Error.Forbidden("hub.other", "The hub signed in another person than the one who asked to confirm.");
 
     /// <param name="confirm">set when the sign-in only confirms the person of a session (AUTH-15): the hub must have signed in that same person, and their old
@@ -25,6 +26,13 @@ public sealed class HubAccounts(UserStore users, SessionStore sessions, AuditSto
         {
             log.LogWarning("Central sign-in refused: the role '{Role}' is not known to this app", Truncate(who.Role));
             return NoAccess;
+        }
+        // AUTH-09: while nobody administers this app, only the role admin (the owner of the hub) may come in, and the first one becomes the administrator; nobody else is made a person before that
+        if (who.Role != Base.Service.Permissions.AdminRole && await users.CountActiveAdminsAsync(ct) == 0)
+        {
+            log.LogWarning("Central sign-in refused: no administrator exists yet and the role '{Role}' is not admin", Truncate(who.Role));
+            await AuditAsync("hub", "hub.refused", ip, "no administrator yet");
+            return NoAdminYet;
         }
         var user = await users.FindByHubSubAsync(who.Sub, ct);
         if (user is null)

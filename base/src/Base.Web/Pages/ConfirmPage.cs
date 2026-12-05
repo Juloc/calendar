@@ -86,14 +86,14 @@ internal sealed class ConfirmPage(ReadStepUp read, ConfirmIdentity confirm, Read
             const string go = "confirm-continue-form";
             page.AddDialog(new DialogCard("stepup.title", next,
                 [gone, CancelForm(next), _resume.Length > 0 ? new Form("/confirm", new Muted("stepup.resume_ready"), new HiddenField("next", next), new HiddenField("purpose", Form.Value("purpose", _purpose)), new HiddenField("resume", _resume)) { Id = go } : new Nothing()],
-                [], _resume.Length > 0 ? [CancelButton(next), new Button("stepup.continue") { FormId = go, IconName = Ic.Shield }] : [new LinkButton(next, "common.back", ButtonKind.Primary)], size: 's'));
+                [], _resume.Length > 0 ? [CancelButton(next), new Button("stepup.continue") { FormId = go, IconName = Ic.Shield }] : [new LinkButton(next, "common.back", ButtonKind.Primary) { IconName = Ic.Left }], size: 's'));
             return;
         }
         if (_way == StepUpWays.Hub)
         {
             if (_hub.Length == 0)
             {
-                page.AddDialog(new DialogCard("stepup.title", next, [new Muted("stepup.hub_off")], [], [new LinkButton(next, "common.back", ButtonKind.Quiet)], size: 's'));
+                page.AddDialog(new DialogCard("stepup.title", next, [new Muted("stepup.hub_off")], [], [new LinkButton(next, "common.back", ButtonKind.Quiet) { IconName = Ic.Left }], size: 's'));
                 return;
             }
             const string hubForm = "confirm-hub-form";
@@ -103,7 +103,7 @@ internal sealed class ConfirmPage(ReadStepUp read, ConfirmIdentity confirm, Read
                     gone,
                     new Form(HubPaths.Confirm, new Muted(new Say("stepup.hub", ("hub", _hub))), new HiddenField("next", next), new HiddenField("purpose", _purpose)) { Id = hubForm },
                 ],
-                [], [new LinkButton(next, "common.cancel", ButtonKind.Quiet), new Button("stepup.hub_go") { FormId = hubForm, IconName = Ic.Globe, Words = [("hub", _hub)] }], size: 's'));
+                [], [new LinkButton(next, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("stepup.hub_go") { FormId = hubForm, IconName = Ic.Globe, Words = [("hub", _hub)] }], size: 's'));
             return;
         }
         var totp = _way == StepUpWays.Totp;
@@ -126,7 +126,7 @@ internal sealed class ConfirmPage(ReadStepUp read, ConfirmIdentity confirm, Read
 
     /// <summary>Cancel: a plain link when nothing is kept; when a post is kept it is a button of a small form of its own that drops the post and then goes back.</summary>
     private IComponent CancelButton(string next) =>
-        CurrentResume.Length == 0 ? new LinkButton(next, "common.cancel", ButtonKind.Quiet) : new Button("common.cancel", ButtonKind.Quiet) { FormId = "confirm-cancel-form" };
+        CurrentResume.Length == 0 ? new LinkButton(next, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X } : new Button("common.cancel", ButtonKind.Quiet) { FormId = "confirm-cancel-form", IconName = Ic.X };
 
     /// <summary>The kept post this page shows: the one the address named, or (after a wrong proof) the one the posted form carries.</summary>
     private string CurrentResume => Form.Value("resume", _resume);

@@ -49,8 +49,8 @@ internal static partial class CatalogueExamples
     {
         // show
         return new ActionBar("catalog.bar.text", Ic.Info,
-            new LinkButton("/base/catalog", "catalog.btn.quiet", ButtonKind.Quiet),
-            new LinkButton("/base/catalog", "catalog.btn.primary", ButtonKind.Primary));
+            new LinkButton("/base/catalog", "catalog.btn.quiet", ButtonKind.Quiet) { IconName = Ic.X },
+            new LinkButton("/base/catalog", "catalog.btn.primary", ButtonKind.Primary) { IconName = Ic.Check });
         // end
     }
 
@@ -430,7 +430,7 @@ internal static partial class CatalogueExamples
         return new DialogCard("catalog.dialog.title", "/base/catalog",
             [new Form("/base/catalog", new FormControl("title", "catalog.field.title", FormState.Empty, start: "Buy milk")) { Id = id }],
             [new LinkButton("/base/catalog", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash }],
-            [new LinkButton("/base/catalog", "common.cancel", ButtonKind.Quiet), new Button("catalog.dialog.save_more", ButtonKind.Tonal) { FormId = id, FormAction = "/base/catalog?more=1" }, new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }],
+            [new LinkButton("/base/catalog", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("catalog.dialog.save_more", ButtonKind.Tonal) { FormId = id, FormAction = "/base/catalog?more=1", IconName = Ic.Plus }, new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }],
             size: 's');
         // end
     }
@@ -439,7 +439,7 @@ internal static partial class CatalogueExamples
     private static IComponent ConfirmExample()
     {
         // show
-        return new Confirm("catalog.confirm.off_title", "catalog.confirm.off_question", "name", "Groceries <weekly>", "catalog.confirm.off", "/base/catalog", "/base/catalog");
+        return new Confirm("catalog.confirm.off_title", "catalog.confirm.off_question", "name", "Groceries <weekly>", "catalog.confirm.off", "/base/catalog", "/base/catalog") { IconName = Ic.XCircle };
         // a delete names the bin: new Confirm(..., "common.delete", action, back) { IconName = Ic.Trash }
         // end
     }
@@ -450,7 +450,7 @@ internal static partial class CatalogueExamples
         // show
         return new ConfirmDialog("catalog.confirm.off_title",
             [new Muted(new El(Tag.Strong, new Text("Groceries <weekly>"))), new Muted("catalog.confirm.off_question2")],
-            "catalog.confirm.off", "/base/catalog", "/base/catalog", danger: true, icon: "") { Id = "confirm-dialog-form" };
+            "catalog.confirm.off", "/base/catalog", "/base/catalog", danger: true, icon: Ic.XCircle) { Id = "confirm-dialog-form" };
         // end
     }
 

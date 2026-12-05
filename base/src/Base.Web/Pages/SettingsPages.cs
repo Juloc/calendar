@@ -43,7 +43,7 @@ public sealed class AppearanceCard(FormState state, string scheme, string langua
                 new ColorChoice("settings.accent", "settings.accent_hint", state, accent),
                 new FormSelect("lang", "settings.language", state, Languages, language) { Dropdown = true },
                 new FormSelect(Zones.Key, "settings.zone", state, Zone, zone).Hint("settings.zone_hint"),
-                new El(Tag.Div, new Button("common.save")).Class("form-actions"))).Write(ref h);
+                new El(Tag.Div, new Button("common.save") { IconName = Ic.Check }).Class("form-actions"))).Write(ref h);
 }
 
 /// <summary>
@@ -135,7 +135,7 @@ internal sealed class InstallationSettingsPage(ReadInstallationSettings read, Sa
             new Form("/settings/installation",
                 new FormControl("proxies", "install.proxies", Form, ControlKind.Multiline, start: _proxies).Hint("install.proxies_hint").Raw(),
                 new FormControl(Zones.Key, "install.zone", Form, ControlKind.Text, 40, _zone).Hint("install.zone_hint"),
-                new El(Tag.Div, new Button("common.save")).Class("form-actions"))));
+                new El(Tag.Div, new Button("common.save") { IconName = Ic.Check }).Class("form-actions"))));
     }
 }
 

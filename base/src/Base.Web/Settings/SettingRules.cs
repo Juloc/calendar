@@ -88,6 +88,7 @@ public sealed class SettingRules
         SettingRule.Zone(Zones.DeviceKey, SettingScope.Person),
         SettingRule.Zone(Zones.Key, SettingScope.Instance),
         SettingRule.TextList(ProxyTrust.SettingKey, SettingScope.Instance, maxItems: 20, maxLength: 50, itemOk: s => ProxyTrust.TryParseNetwork(s, out _)),
+        SettingRule.Int(AiChangeJob.KeepDaysKey, SettingScope.Instance, AiChangeJob.MinKeepDays, AiChangeJob.MaxKeepDays),         // how many days the archive and the changes of an AI are kept (TOOL-06)
         .. HubAi.Rules,
     ];
 }

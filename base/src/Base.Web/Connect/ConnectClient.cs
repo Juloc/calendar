@@ -108,18 +108,37 @@ public sealed class ConnectClient : IDisposable
             if (heldKey is not null) w.WriteString("keyKeep", "1");          // the marker (decision 369): this app holds a key for this granter and sends it as Bearer, so the granter may keep it
             w.WriteEndObject();
         }
+        return await PostTokenAsync(origin, buffer.ToArray(), heldKey, _limit, ct);      // the held key goes only to the granter the flow was started with (origin above), in Authorization and never in an address
+    }
+
+    /// <summary>
+    /// The install link of a hub (decision 370, the contract of the hub 5.2): <c>POST {hub}/api/connect/token</c> with <c>{grant:"install", code, origin}</c>, nothing else: no marker, no Bearer (the code is the proof, single use and bound to
+    /// <paramref name="origin"/>). Through the same guarded connection and the same checked answer as <see cref="ExchangeAsync"/>; the whole call is bound by <paramref name="limit"/>, so the start of the app never hangs. The code is never in an error, a log or an address.
+    /// </summary>
+    public async Task<Result<ConnectAnswer>> InstallAsync(string hub, string code, string origin, TimeSpan limit, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        using (var w = new Utf8JsonWriter(buffer))
+        {
+            w.WriteStartObject(); w.WriteString("grant", "install"); w.WriteString("code", code); w.WriteString("origin", origin);
+            w.WriteEndObject();
+        }
+        return await PostTokenAsync(hub, buffer.ToArray(), null, limit, ct);
+    }
+
+    private async Task<Result<ConnectAnswer>> PostTokenAsync(string granterOrigin, byte[] body, string? bearer, TimeSpan bound, CancellationToken ct)
+    {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(_limit);
+        limit.CancelAfter(bound);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, origin + ConnectPaths.Token) { Content = new ByteArrayContent(buffer.ToArray()) };
+            using var request = new HttpRequestMessage(HttpMethod.Post, granterOrigin + ConnectPaths.Token) { Content = new ByteArrayContent(body) };
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            // the held key goes only to the granter the flow was started with (origin above), in Authorization and never in an address
-            if (heldKey is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", heldKey);
+            if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
-            var body = await HubDirectory.ReadAsync(response, limit.Token);
-            return response.IsSuccessStatusCode ? Parse(body) : FromGranter(response.StatusCode, body, response);
+            var text = await HubDirectory.ReadAsync(response, limit.Token);
+            return response.IsSuccessStatusCode ? Parse(text) : FromGranter(response.StatusCode, text, response);
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { return Unreachable(e); }
     }

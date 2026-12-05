@@ -195,6 +195,15 @@ public sealed class PageContext
         return result;
     }
 
+    /// <summary>
+    /// Runs a write service with work done inside its own transaction (<see cref="WriteHooks"/>: a step that must commit or roll back WITH the service, run after the AUTH-12 check and before the service). A wrong input or a missing permission refuses the call before any of it runs.
+    /// </summary>
+    public ValueTask<Result<TOut>> Run<TIn, TOut>(Service<TIn, TOut> service, TIn input, WriteHooks hooks)
+    {
+        _scope.NextWrite = hooks;
+        return Run(service, input);
+    }
+
     /// <summary>Set when a service refused the call because the session has no fresh proof (see <see cref="StepUpRule"/>); the answer is then a redirect to the confirm page.</summary>
     internal Error? StepUp { get; private set; }
 

@@ -2,7 +2,7 @@
  * Tokens of the look: colours, type, spacing, radii, elevation, motion. Everything else in base.css uses only these.
  *
  * The look is "Airy" (the owner's choice of 2026-12-02, base 1.3, decision 354): no lines at all, soft shadows coloured from the accent, calm gradients on fills,
- * a page gradient that drifts slowly, cards (radius 24), inner parts 14 to 16, buttons and the pill fully round, big switches and round ticks, one floating pill at the bottom of a phone.
+ * a flat page (one colour, --bg: no gradient, no blobs, decision 368), cards (radius 24), inner parts 14 to 16, buttons and the pill fully round, big switches and round ticks, one floating pill at the bottom of a phone.
  * Nothing has a border or a divider: space and a soft shadow (--sh) separate things. The font is Inter Tight. The token names of the Material 3 roles are kept, so no page changes.
  *
  * Since decision 356 every part in kit.css is the owner's Family Design page reproduced value by value (52 px buttons, radius 14 fields, a sliding segmented choice, the pill, the sheet); the tokens give its
@@ -14,7 +14,7 @@
  *   :root { --accent-color: #00e5ff; }     any CSS colour: the accent itself (since 0.4.0)
  *   :root { --accent-hue: 152; }           or only an angle on the colour wheel (0 to 360): the look of 0.3
  * EVERY colour token derives from it with relative colour syntax, oklch(from var(--accent-base) L C h), the colour system of base 0.x (finance, Jularr):
- *   - the surfaces (the page, its gradient and blobs, the cards, the fields, the quiet fills --surface-1 to -4, the text) carry only a trace of its hue, light near white and dark near black:
+ *   - the surfaces (the page, the cards, the fields, the quiet fills --surface-1 to -4, the text) carry only a trace of its hue, light near white and dark near black:
  *     lightness is fixed per role and chroma is capped, so ANY colour works and black gives neutral grey surfaces (chroma 0);
  *   - the fill (--accent) is the colour itself, a very light colour (yellow) darkened a little in light (lightness at most 0.8), a very dark one (black) lightened in dark (at least 0.7),
  *     so a fill is always visible; its text (--on-accent) is black or white by luminance (4.5:1 for every colour); --accent-2 is the next colour of the calm gradient of a fill (a little lighter, turned by 6 degrees);
@@ -38,12 +38,9 @@
   --accent-from-hue: oklch(0.58 0.2 var(--accent-hue));     /* lavender at 286: #7c5ce6 */
   --accent-base: var(--accent-person, var(--accent-color, var(--accent-from-hue)));
 
-  /* ---- surfaces: near white (light) or near black (dark) with a trace of the colour's hue. The page is a soft gradient (--bg to --bg-2, with two blobs of light); --glass is the card, --surface a solid card
+  /* ---- surfaces: near white (light) or near black (dark) with a trace of the colour's hue. The page is flat: one colour, --bg (decision 368); --glass is the card, --surface a solid card
    * colour (dialogs, menus, fields, the knob of a segment), --glass-strong what floats (the pill, the side menu); --surface-1 to -4 are the quiet fills above it (tracks, chips). ---- */
   --bg: light-dark(oklch(from var(--accent-base) 0.985 min(c, 0.008) h), oklch(from var(--accent-base) 0.165 min(c, 0.02) h));
-  --bg-2: light-dark(oklch(from var(--accent-base) 0.965 min(c, 0.014) calc(h + 25)), oklch(from var(--accent-base) 0.19 min(c, 0.026) calc(h + 25)));
-  --blob-1: light-dark(oklch(from var(--accent-base) 0.88 min(c, 0.07) h / 0.32), oklch(from var(--accent-base) 0.4 min(c, 0.1) h / 0.35));
-  --blob-2: light-dark(oklch(from var(--accent-base) 0.9 min(c, 0.06) calc(h - 55) / 0.22), oklch(from var(--accent-base) 0.35 min(c, 0.08) calc(h - 55) / 0.25));
   --surface: light-dark(oklch(from var(--accent-base) 0.995 min(c, 0.004) h), oklch(from var(--accent-base) 0.245 min(c, 0.028) h));
   --surface-1: light-dark(oklch(from var(--accent-base) 0.968 min(c, 0.01) h), oklch(from var(--accent-base) 0.27 min(c, 0.03) h));
   --surface-2: light-dark(oklch(from var(--accent-base) 0.945 min(c, 0.014) h), oklch(from var(--accent-base) 0.3 min(c, 0.03) h));
@@ -147,7 +144,7 @@
   --blur-bar: blur(22px) saturate(150%);
   --scrim: light-dark(oklch(from var(--accent-base) 0.2 min(c, 0.03) h / 0.26), oklch(0 0 0 / 0.55));
   --scrim-block: light-dark(oklch(from var(--accent-base) 0.2 min(c, 0.03) h / 0.42), oklch(from var(--accent-base) calc(l * 0.55) c h / 0.6));       /* behind a blocking dialog (0.5.1): the page is locked, so it is dimmed more */
-  --page-bg: radial-gradient(60vmax 40vmax at 10% -5%, var(--blob-1), transparent 70%), radial-gradient(50vmax 40vmax at 100% 100%, var(--blob-2), transparent 70%), linear-gradient(160deg, var(--bg), var(--bg-2));
+  --page-bg: var(--bg);
 
   /* ---- type: Inter Tight, bundled (no other server); the sizes of the Material 3 scale ---- */
   --font: "Inter Tight", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

@@ -214,6 +214,7 @@ public sealed class DialogCard(string titleKey, string closeHref, IComponent[] b
 {
     public void Write(ref Html h)
     {
+        h.Use("kit.js");        // Escape follows the cross of the head (DIALOG-01)
         h.Open(Tag.Dialog); h.Class("sheet"u8); h.Class("as-page"u8);
         if (size == 's') h.Class("size-s"u8); else if (size == 'l') h.Class("size-l"u8);
         h.Set(Attr.AriaLabelledBy, "sheet-title"); h.Flag(Attr.Open);
@@ -264,7 +265,7 @@ public sealed class Confirm(string titleKey, string questionKey, string? questio
         new DialogCard(titleKey, cancelHref,
             [new Question(questionKey, questionName, questionValue), new Form(action, hidden) { Id = id, Layout = "" }],
             [],
-            [new LinkButton(cancelHref, "common.cancel", ButtonKind.Quiet), new Button(confirmKey, danger ? ButtonKind.Danger : ButtonKind.Primary) { FormId = id, IconName = IconName ?? (danger ? null : Ic.Check) }],
+            [new LinkButton(cancelHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button(confirmKey, danger ? ButtonKind.Danger : ButtonKind.Primary) { FormId = id, IconName = IconName ?? (danger ? null : Ic.Check) }],
             size: 's').Write(ref h);
     }
 }

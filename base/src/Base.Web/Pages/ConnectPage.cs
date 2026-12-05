@@ -118,8 +118,8 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
             form.Add(new FormSwitch("replace", "connect.replace", Form, false, "connect.replace_hint"));
         }
         form.Add(new El(Tag.Div,
-            new Button(_existing is null ? "connect.allow" : "connect.allow_again") { Name = "do", Value = "allow" },
-            new Button("connect.deny", ButtonKind.Quiet) { Name = "do", Value = "deny" }).Class("form-actions").Class("reverse"));
+            new Button(_existing is null ? "connect.allow" : "connect.allow_again") { Name = "do", Value = "allow", IconName = Ic.Check },
+            new Button("connect.deny", ButtonKind.Quiet) { Name = "do", Value = "deny", IconName = Ic.X }).Class("form-actions").Class("reverse"));
         // posts to this very address, query and all: the request is read again from it, and a step-up that comes back lands on the same page
         items.Add(new Form(_here, [.. form]));
         page.Add(new Card(null, [.. items]));

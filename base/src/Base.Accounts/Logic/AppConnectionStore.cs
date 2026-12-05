@@ -75,7 +75,7 @@ public sealed class AppConnectionStore(NpgsqlDataSource db, SecretBox box, TimeP
     /// Saves the connection to a granter, or updates the one of the same origin, inside the transaction of the connect that also writes what belongs to it (decision 369). A key of another app is sealed, bound to the origin; the hub's key is null
     /// here (it is the hub's setting). <paramref name="key"/> null for another app means the granter KEPT the key: the sealed key that is stored stays as it is (the scopes passed are then the merged ones).
     /// </summary>
-    public async Task SaveAsync(SqlTx tx, string origin, string kind, string name, string baseUrl, string? key, string[] scopes, string? appId, string? signinIssuer, string? signinClientId, string? aiBase, string? hubKeyHash, string? aiKeyHash, Guid linkedBy, CancellationToken ct)
+    public async Task SaveAsync(SqlTx tx, string origin, string kind, string name, string baseUrl, string? key, string[] scopes, string? appId, string? signinIssuer, string? signinClientId, string? aiBase, string? hubKeyHash, string? aiKeyHash, Guid? linkedBy, CancellationToken ct)
     {
         var sealedKey = key is null ? null : Convert.ToBase64String(box.Encrypt(key, OwnerOf("connection", origin.ToLowerInvariant())));
         await tx.ExecAsync("insert into app_connections (id, origin, kind, name, base_url, key_sealed, scopes, app_id, signin_issuer, signin_client_id, ai_base, key_hash, ai_key_hash, linked_by, linked_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) " +

@@ -19,9 +19,8 @@ body {
   font: 400 var(--text-m)/1.5 var(--font); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; overflow-wrap: anywhere;
   -webkit-tap-highlight-color: transparent;
 }
-/* the page colour, fixed behind everything: the lavender gradient (an app may still set --page-bg) */
-body::before { content: ""; position: fixed; inset: -12%; z-index: -1; background: var(--page-bg); pointer-events: none; animation: drift 48s ease-in-out infinite alternate; }     /* the gradient drifts slowly (a compositor transform, no repaint) */
-@keyframes drift { from { transform: translate3d(-2%, -1.5%, 0) scale(1); } to { transform: translate3d(2.5%, 2%, 0) scale(1.06); } }
+/* the page colour, fixed behind everything: one flat colour, --bg (decision 368; an app may still set --page-bg) */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--page-bg); pointer-events: none; }     /* it stands still (decision 368: the slow drift is gone) */
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -793,11 +792,9 @@ a.chip:hover, button.chip:hover { background: var(--surface-1); }
 .feed-sub { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-empty { padding: var(--s4) 20px var(--s5); color: var(--text-2); font-size: var(--text-s); }
 
-/* events in place: a row or card lights up briefly */
-@keyframes glow { 0%, 30% { background-color: var(--accent-soft); } 100% { background-color: transparent; } }
-.flash { animation: glow 2s var(--ease-out); }
-.flash > td { animation: glow 2s var(--ease-out); }
-@media (prefers-reduced-motion: reduce) { .flash, .flash > td { animation: none !important; background-color: var(--accent-soft); } }
+/* events in place (a row or card used to light up briefly, decision 368: it does not any more) */
+/* a value that changes does not blink any more (decision 368); the class stays so an app that sets it breaks nothing, it only has no look */
+.flash, .flash > td { animation: none; }
 
 /* chart */
 .chart { margin: 0; padding: 16px 20px 12px; position: relative; }
@@ -2145,10 +2142,12 @@ b-table { display: block; }
 .sheet.as-page::before { display: none; }
 .sheet.as-page .sheet-head { cursor: default; }
 @media (max-width: 599px) {
-  .sheet.as-page, .sheet.as-page.size-s, .sheet.as-page.size-l { margin: 0 calc(var(--s3) * -1); width: auto; border: 0; border-radius: 0; padding-bottom: calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom)); }
+  .sheet.as-page, .sheet.as-page.size-s, .sheet.as-page.size-l { margin: 0 calc(var(--s3) * -1); width: auto; border: 0; border-radius: 0; padding-bottom: 0; }
   /* as tall as the room under the head, so the fixed foot sits at the bottom of the sheet and not under a gap */
   .sheet.as-page { min-height: calc(100dvh - var(--head-h) - var(--s2) - env(safe-area-inset-top)); }
-  .sheet.as-page .sheet-foot { position: fixed; inset: auto 0 0 0; z-index: 25; background: var(--surface); border-top-color: var(--hair); }
+  /* the foot is sticky, not fixed (1.4.1, the owner's kit point 6): it stands in the flow after the body, so it never covers the last field however high it is (a foot of two rows, four buttons in a stack), and it keeps to the bottom of the window while the body is longer; its own padding holds the safe-area inset */
+  .sheet.as-page .sheet-foot { position: sticky; bottom: 0; z-index: 25; background: var(--surface); border-top-color: var(--hair); }
+  body:has(.sheet.as-page:not(.size-s)) .shell-main { padding-bottom: 0; }
 }
 /* a small dialog (a question with two buttons: confirm, step-up) is a sheet at the bottom as high as its content, not a full page that is mostly empty; its foot is part of it */
 @media (max-width: 599px) {
@@ -2238,7 +2237,6 @@ body:has(.sheet.as-page) .shell-main { padding-bottom: var(--s6); }
 .look-map td { padding: var(--s2) var(--s3); border-top: 1px solid var(--line); vertical-align: top; }
 .look-sheet { position: relative; max-width: 360px; padding: var(--s5); border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--surface-2); box-shadow: var(--shadow-3); }
 .look-sheet::before { content: ""; position: absolute; left: 50%; top: 8px; width: 32px; height: 4px; margin-left: -16px; border-radius: 2px; background: var(--line-strong); opacity: 0.6; }
-.look-gradient { height: 120px; border-radius: var(--r-l); background: var(--page-bg); border: 1px solid var(--line); display: grid; place-items: center; }
 .cat-demo .shell-tabs { position: static; margin-inline: 0; }
 @media (min-width: 900px) { .cat-item.wide .cat-pair { grid-template-columns: minmax(0, 1fr); } }
 /* the category colours */
@@ -2326,7 +2324,7 @@ a.tile:hover, button.tile:hover { border: 0; box-shadow: var(--shadow-float); }
 .btn.dgo:active { box-shadow: 0 1px 2px oklch(0.6 0.2 27 / 0.1), 0 10px 22px -14px var(--danger-glow); }
 .btn.ghost { background: transparent; box-shadow: none; color: var(--accent-ink); }
 .btn.ghost:hover { background: var(--accent-soft); box-shadow: none; transform: none; }
-.btn.ghost.dgo { background: color-mix(in oklab, var(--danger) 13%, var(--surface)); color: var(--danger); box-shadow: none; }
+.btn.ghost.dgo, .btn.ghost.dgo:hover, .btn.ghost.dgo:active { background: color-mix(in oklab, var(--danger) 13%, var(--surface)); color: var(--danger); box-shadow: 0 1px 2px oklch(0.6 0.2 27 / 0.1), 0 10px 22px -14px var(--danger-glow); }     /* the shadow of the other buttons (decision 368: it had none) */
 .btn.ghost.dgo:hover { background: color-mix(in oklab, var(--danger) 18%, var(--surface)); }
 .btn.icon-only { padding: 0; width: 52px; }
 .btn.icon-only .icon { width: 20px; height: 20px; }
@@ -2800,6 +2798,12 @@ html body .pillbox > nav.pill { display: flex !important; }
   :root:not([data-scheme="light"]) .btn.dgo:not(.ghost), :root:not([data-scheme="light"]) .btn.dgo:not(.ghost):hover, :root:not([data-scheme="light"]) .btn.dgo:not(.ghost):active { background: oklch(from var(--danger) l c h / 0.14); color: var(--danger); box-shadow: 0 1px 2px oklch(0 0 0 / 0.25); }
 }
 :root[data-scheme="dark"] .btn.dgo:not(.ghost), :root[data-scheme="dark"] .btn.dgo:not(.ghost):hover, :root[data-scheme="dark"] .btn.dgo:not(.ghost):active { background: oklch(from var(--danger) l c h / 0.14); color: var(--danger); box-shadow: 0 1px 2px oklch(0 0 0 / 0.25); }
+
+/* a ghost danger button ("Delete" at the start of a sheet's foot) has a shadow in dark too, the black whisper of decision 361 (decision 368) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) .btn.ghost.dgo, :root:not([data-scheme="light"]) .btn.ghost.dgo:hover, :root:not([data-scheme="light"]) .btn.ghost.dgo:active { box-shadow: 0 1px 2px oklch(0 0 0 / 0.25); }
+}
+:root[data-scheme="dark"] .btn.ghost.dgo, :root[data-scheme="dark"] .btn.ghost.dgo:hover, :root[data-scheme="dark"] .btn.ghost.dgo:active { box-shadow: 0 1px 2px oklch(0 0 0 / 0.25); }
 
 /* ---- look-13, round 3 (the paddings, measured against "Reference parts"): a list of rows stands in a card with the card's own inner padding (a row reaches 10 px past its content, so a card with none cut the tiles and the tags at its edge); a second line wraps on a phone; a tab bar is as wide as its tabs on a wide screen; a sheet has one inset (blocks 22 px, text 24 px, as the reference's approval sheet) and two equal buttons ---- */
 .card.flush:has(> .list) { padding: 8px 18px 10px; overflow: visible; }
@@ -3311,9 +3315,43 @@ a.ftile:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft),
 .row.wrap:has(> b-menu) > .g { flex: 1 1 0; min-width: 0; }
 .row > b-menu { flex: none; margin-left: auto; }
 /* ---------- 1.3.1: the eye of a password field (FormControl.Reveal, as 0.x: a ghost icon button in the input group) and the buttons of the recovery codes ---------- */
-.pw:not([data-live]) > .pw-eye { display: none; }                     /* without script the field is the plain password field */
+:root:not([data-live]) .pw > .pw-eye { display: none; }                     /* without script the field is the plain password field */
 .pw-eye .pw-off, .pw-eye[aria-pressed="true"] .pw-on { display: none; }
 .pw-eye[aria-pressed="true"] .pw-off { display: block; }
-.rc:not([data-live]) .rc-copy { display: none; }                      /* the copy button needs the script; the download link does not */
+:root:not([data-live]) .rc .rc-copy { display: none; }                      /* the copy button needs the script; the download link does not */
 .rc-copy .rc-done, .rc-copy[data-done] .rc-label { display: none; }
 .rc-copy[data-done] .rc-done { display: inline; }
+
+/* ---- owner points 1, 2 and 4 (decision 368): the split button keeps its words, shows as one opened control, and a row of four or more buttons stacks on a phone ---- */
+/* 1: the main part never breaks a word into letters (its least width is its longest word) and on a phone a split button takes the whole row */
+.btn-split > .btn:first-child { min-width: min-content; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.sheet-foot .btn-split > .btn:first-child { min-width: min-content; }
+.sheet-foot .btn-split { padding-inline: 0; }     /* the group is not a button: it had the 16 px of the buttons and stood inset from the row */
+@media (max-width: 599px) {
+  .btn-split { display: flex; width: 100%; }
+  .btn-split > .btn:first-child { flex: 1 1 auto; }
+  .sheet-foot .btn-split { grid-column: 1 / -1; }
+}
+/* 2: opened, the main part, the arrow and the alternatives are one opened control: the arrow turned (already), the seam closed, the ring of an open dropdown round the whole */
+.btn-split:has(> .split-wrap[open]) { border-radius: 26px; box-shadow: var(--ring); }
+.btn-split:has(> .split-wrap[open]) > .btn:first-child, .btn-split:has(> .split-wrap[open]) > .split-wrap > summary.split-more { transform: none; }
+.btn-split:has(> .split-wrap[open]) > .split-wrap > summary.split-more { margin-inline-start: 0; }
+/* 4: four or more buttons in a sheet's foot (in the foot itself, or split between its start and its end): below 600 px one full-width button under another, in the order of the page (the main action stays where the page put it);
+ * from 600 px one row that fits, or the fewest rows that do (the words wrap between words, never inside one) */
+@media (max-width: 599px) {
+  .sheet-foot:is(:has(> :nth-child(4)), :has(> .sheet-foot-end > :nth-child(4)), :has(> .sheet-foot-start > :nth-child(1)):has(> .sheet-foot-end > :nth-child(3)), :has(> .sheet-foot-start > :nth-child(2)):has(> .sheet-foot-end > :nth-child(2)), :has(> .sheet-foot-start > :nth-child(3)):has(> .sheet-foot-end > :nth-child(1))) { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 600px) {
+  /* a foot of four or more buttons, or with a split button: one row, the buttons at their own width and at the end; what does not fit goes to the next row (a split button then takes that whole row, inside the padding); nothing sticks out of the card (decision 368) */
+  .sheet-foot:is(:has(> :nth-child(4)), :has(> .sheet-foot-end > :nth-child(4)), :has(> .sheet-foot-start > :nth-child(1)):has(> .sheet-foot-end > :nth-child(3)), :has(> .sheet-foot-start > :nth-child(2)):has(> .sheet-foot-end > :nth-child(2)), :has(> .sheet-foot-start > :nth-child(3)):has(> .sheet-foot-end > :nth-child(1)), :has(.btn-split)) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
+  .sheet-foot:is(:has(> :nth-child(4)), :has(> .sheet-foot-end > :nth-child(4)), :has(> .sheet-foot-start > :nth-child(1)):has(> .sheet-foot-end > :nth-child(3)), :has(> .sheet-foot-start > :nth-child(2)):has(> .sheet-foot-end > :nth-child(2)), :has(> .sheet-foot-start > :nth-child(3)):has(> .sheet-foot-end > :nth-child(1)), :has(.btn-split)) .btn:not(.btn-split *) { flex: 0 1 auto; width: auto; min-width: min-content; padding-inline: 14px; overflow-wrap: normal; word-break: normal; }
+  .sheet-foot:is(:has(> :nth-child(4)), :has(> .sheet-foot-end > :nth-child(4)), :has(> .sheet-foot-start > :nth-child(1)):has(> .sheet-foot-end > :nth-child(3)), :has(> .sheet-foot-start > :nth-child(2)):has(> .sheet-foot-end > :nth-child(2)), :has(> .sheet-foot-start > :nth-child(3)):has(> .sheet-foot-end > :nth-child(1)), :has(.btn-split)) .btn-split { flex: 1 0 auto; width: auto; min-width: min-content; padding-inline: 0; }
+  .btn-split > .btn:first-child, .split-pop > .btn { white-space: nowrap; }
+}
+
+/* the opened alternatives are one clean layer (decision 368): the colour of a sheet, with the gaps filled by padding, so nothing of the foot below (edges, shadows) shows through; they still stand directly above the split button (below it with .below), in its shape and width */
+.split-pop { left: -8px; right: -8px; bottom: 100%; padding: 8px; background: var(--lifted); border-radius: 30px; box-shadow: var(--shadow-float); }
+.btn-split.below > .split-pop { bottom: auto; top: 100%; }
+/* a button of a sheet's foot never breaks a word into letters, also in a narrow sheet: its columns are at least as wide as "Abbrechen" with its icon, so a narrow foot has one column (decision 368) */
+.sheet-foot .btn { overflow-wrap: normal; word-break: normal; min-width: min-content; }
+@media (max-width: 599px) { .sheet-foot { grid-template-columns: repeat(auto-fit, minmax(max(140px, 40%), 1fr)); } }
