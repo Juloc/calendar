@@ -1,5 +1,29 @@
 # State: where calendar stands (hand-over page)
 
+## Handover 2026-12-05 (work moves from the Windows PC to the Debian machine)
+
+- **In `dev` (a974256, also `migrate-1.0`):** calendar on base 2.0.0-dev.1 (base dev 8fff168). All pages are server pages: Day, Week, Plan, Routines, Changes, Run, Settings, Calendar detail, Fixed dates, Words sheet. Google runs on the base's outside account part (connect, disconnect with or without deleting the own calendar, sync now, read calendars again). 0.x leftovers are gone, and Fixed and Planner sit in the layers. Full suite 324 of 324, and the walkthrough has 0 faults.
+- **Unfinished slice, branch `build/ai-changes` (89b819e, pushed, not merged):** the AI's write tools tell the base's AI changes part (TOOL-06).
+  - AddEntry and AddRoutine are recorded with an undo (`undo_add_entry`, `undo_add_routine`). MoveEntry and SetBlockState are recorded with before and after, but have no undo.
+  - DeleteEntry goes to a restorable archive (RestoreEntry, also against Google).
+  - /changes links to the base page /settings/ai-activity.
+  - AiChangeTests (8), EntryTests, PlanTests and PlanPageTests pass. **The full suite and the walkthrough have not run on it yet** (stopped for the move).
+  - Gaps that need the base: (1) PlanNow and UndoRun are Execute services with their own connections, so the base records nothing for them; (2) the base's undo gets only an id, so an update cannot be undone.
+- **Next step:** on `build/ai-changes`, run the full suite and the walkthrough, then merge into dev with --no-ff and fast-forward `migrate-1.0`. Tell the base chief about the two gaps. Then sync base dev (edeceaa or later): it brings the admin page `/settings/outside` for the Google client id and secret.
+- **Waiting on others:**
+  - Todo's plannable door (branch calendar-door in todo). Once it is on todo dev, calendar reads todo's items and reports progress, and calendar's own task code goes.
+  - The base Calendar kit slice. Then the six stopgaps in `Components/Stopgaps.cs` are swapped for the kit's parts.
+  - The release image on an empty database, which needs Docker Hub.
+  - Small flaws: a stray mark in the phone dock, and a sentence doubled on the Settings Google card and the calendar card.
+- **Open questions for the owner:** none new. A release (dev to main, tag) only with his yes.
+- **Windows notes:**
+  - Every build and test goes through `E:/git/agent-rules/tools/heavy.sh <cmd>` (at most two heavy jobs).
+  - Docker Desktop needs `C:/Program Files/Docker/Docker/resources/bin` on PATH.
+  - git ignores case, so the ignore rule is `/data/` (a plain `data/` once hid `base/src/Base.Accounts/Data/`).
+  - `.gitattributes` keeps LF. Sync base only from an LF clone (`core.autocrlf=false`).
+  - The tests turn InvariantGlobalization off on Windows, for the IANA zones.
+  - `base/tools/walkthrough.sh` finds Chrome on its own.
+
 Updated 2026-11-30 by the base-update session. Every session updates this page at the end of its work.
 
 - **Base 0.5.0 taken over on `dev` (2026-11-30, not released, not pushed):** the copy in `base/` is 0.5.0; the AI goes through the base's `HubAi` (own gateway client, settings, counter and hub card removed; migration `011_drop_ai_usage.sql`; `PersonZone` from the plan zone; purposes `calendar.parse` and `calendar.sort`); the page uses the base's AI card and Connections card and `/api/account/ai`; PWA through `pwa()` (own `sw.js`, manifest and icons removed, `ShellPaths` in `Program.cs`); the selects are `dropdown()`s; Compose and Dockerfile are the base's minimal form. Reasons in DECISIONS.md "Base 0.5.0". `scripts/check-app.sh` leaves CODE-06 (`dev/screenshots/package.json`) and CODE-05 (the two stand-ins) with their reasons written down. **Tests: 299 of 300 pass**; the one that fails (`FixedTests.Dates_are_cleaned_and_a_series_keeps_its_skipped_week`) depended on the weekday (fixed in package 3); `OverviewTests.The_morning_run...` depended on the time of day and was made independent of it. **Checked by running:** the stand-in stack (see the report of the session). **Not checked:** the real hub (JulOS) with the base's client; the move of a stored `ai.hub_url`/`ai.hub_key` of the live stack by the base's migration (only read, not run against live data); the live stack in `deploy/stack/` still has the old Compose shape (random password file, one volume with sub-paths): switching it to the base's two-volume file is a data move for the owner to decide.
