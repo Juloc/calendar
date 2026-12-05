@@ -7,14 +7,13 @@ namespace Calendar.Sync;
 /// Reads one calendar incrementally and applies what changed, by the rules of <see cref="SyncRules"/>. Never writes to Google (that is GoogleWriter's job).
 /// A 410 makes a full read; in a full read, entries that Google no longer lists are treated as deleted there.
 /// </summary>
-public sealed class GoogleSync(GoogleStore store, GoogleTokens tokens, GoogleClient client, EntryStore entries, PlanSettingsStore plan, Calendar.Plans.PlanStore plans, TimeProvider clock, ILogger<GoogleSync> log)
+public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleClient client, EntryStore entries, PlanSettingsStore plan, Calendar.Plans.PlanStore plans, TimeProvider clock, ILogger<GoogleSync> log)
 {
     public async Task SyncCalendarAsync(CalendarRow cal, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var token = await tokens.AccessAsync(cal.UserId, ct);
-        if (token is null) { await store.RescheduleAsync(cal.Id, now.AddMinutes(5), ct); return; }
         var conn = await store.GetConnectionAsync(cal.UserId, ct);
+        if (conn is not { Status: "connected" }) { await store.RescheduleAsync(cal.Id, now.AddMinutes(5), ct); return; }          // not connected, or the person must connect again (needs_reconnect): nothing is tried until they do
         var active = conn?.ActiveUntil > now;
         var settings = await plan.GetAsync(cal.UserId, ct);
         var zone = GoogleWriter.Zone(settings.Zone);
@@ -25,11 +24,11 @@ public sealed class GoogleSync(GoogleStore store, GoogleTokens tokens, GoogleCli
             string? syncToken = full ? null : cal.SyncToken;
             List<GoogleEvent> events;
             string? nextToken;
-            try { (events, nextToken) = await ReadAllAsync(token, cal, syncToken, zone, ct); }
+            try { (events, nextToken) = await ReadAllAsync(cal, syncToken, zone, ct); }
             catch (GoogleException e) when (e.Failure == GoogleFailure.Gone && !full)
             {
                 full = true;
-                (events, nextToken) = await ReadAllAsync(token, cal, null, zone, ct);
+                (events, nextToken) = await ReadAllAsync(cal, null, zone, ct);
             }
 
             var changed = false;
@@ -46,6 +45,10 @@ public sealed class GoogleSync(GoogleStore store, GoogleTokens tokens, GoogleCli
             var streak = changed ? 0 : cal.IdleStreak + 1;
             await store.SaveSyncAsync(cal.Id, nextToken, "idle", now + SyncRules.Interval(cal.IsOwn, active, streak, false), streak, ct);
         }
+        catch (GoogleException e) when (e.Failure == GoogleFailure.NotConnected)
+        {
+            await store.RescheduleAsync(cal.Id, now.AddMinutes(5), ct);          // the base ended the connection (needs_reconnect) or there is no token: this person's sync stops until they connect again
+        }
         catch (GoogleException e)
         {
             // rate limit: wait longer; refused read calendar: mark and try again later; everything else: try again at the normal pace
@@ -56,7 +59,6 @@ public sealed class GoogleSync(GoogleStore store, GoogleTokens tokens, GoogleCli
                 _ => SyncRules.Interval(cal.IsOwn, active, cal.IdleStreak, false),
             };
             await store.SaveSyncAsync(cal.Id, cal.SyncToken, e.Failure is GoogleFailure.Forbidden or GoogleFailure.NotFound or GoogleFailure.Other ? "error" : cal.SyncState, now + wait, cal.IdleStreak, ct);
-            if (e.Failure == GoogleFailure.Auth) await tokens.AccessAsync(cal.UserId, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -66,7 +68,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleTokens tokens, GoogleCli
         }
     }
 
-    private async Task<(List<GoogleEvent>, string?)> ReadAllAsync(string token, CalendarRow cal, string? syncToken, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<(List<GoogleEvent>, string?)> ReadAllAsync(CalendarRow cal, string? syncToken, TimeZoneInfo zone, CancellationToken ct)
     {
         var all = new List<GoogleEvent>();
         string? page = null, next = null;
@@ -75,7 +77,8 @@ public sealed class GoogleSync(GoogleStore store, GoogleTokens tokens, GoogleCli
         {
             // a stranger's shared calendar with endless events must not load everything into memory: at most MaxPages pages per read, the rest on the error back-off
             if (++pages > GoogleClient.MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_events");
-            var p = await client.ListEventsAsync(token, cal.GoogleId, syncToken, page, zone, ct);
+            var pageToken = page;
+            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, ct), ct);
             all.AddRange(p.Events);
             page = p.NextPageToken;
             next = p.NextSyncToken ?? next;

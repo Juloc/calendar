@@ -30,12 +30,11 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
     /// <summary>One round for every connected person. Public so tests drive it without waiting.</summary>
     public async Task RunOnceAsync(CancellationToken ct)
     {
-        await store.PurgeFlowsAsync(ct);
         await entries.DropStaleOutboxAsync(ct);
         // named signals (CONTRACT-01): never made from a call to Google, only from what this app knows about itself
         health.Set("outbox_stuck", await entries.HasOldOutboxAsync(ct));
         health.Set("needs_reconnect", await store.AnyNeedsReconnectAsync(ct));
-        await service.RevokeDeletedAsync(ct);                       // tokens of people who were deleted
+        // the tokens of people who were deleted are revoked by the base's worker (outside_revoke_queue)
         foreach (var userId in await store.ConnectedUsersAsync(ct))
         {
             try
