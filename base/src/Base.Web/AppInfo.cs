@@ -114,6 +114,12 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// The limits of the tool door <c>POST /api/mcp/v1</c> that every app has (TOOL-02, TOOL-05): the requests of a token a minute, the size of an answer and of a request, the tools of a page of the list. The defaults suit an app; a value out of range stops the start.
     /// </summary>
     public ToolDoorOptions Tools { get; init; } = new();
+
+    /// <summary>
+    /// The outside providers the app connects people to (OAuth 2 with PKCE S256, decision 367): Google first (<see cref="OutsideProviders.Google"/>). Null or no provider (the default): the doors <c>/outside/&lt;provider&gt;/connect</c> and <c>/callback</c> and the
+    /// worker that revokes tokens are not there at all. The services and the tables are in every app.
+    /// </summary>
+    public OutsideOptions? Outside { get; init; }
 }
 
 /// <summary>

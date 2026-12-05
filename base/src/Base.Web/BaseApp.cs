@@ -55,6 +55,21 @@ public static class BaseApp
         ApiDoor.Validate(options.Doors, RawDoors.Reserved);      // an own door (SEC-07) may not lie on what the base serves
         options.Connect?.Check();           // a scope that cannot be used stops the start (CONTRACT-03)
         options.Tools.Check();              // the limits of the tool door (TOOL-05)
+        options.Outside?.Check(Microsoft.Extensions.Hosting.HostEnvironmentEnvExtensions.IsDevelopment(builder.Environment));      // a provider that cannot be used stops the start (decision 367)
+        var standIn = OutsideStandInGuard.From(cfg["BASE_OUTSIDE_STANDIN"], builder.Environment);       // Development only: a made-up provider inside the app, for tests and local runs (decision 367)
+        services.AddSingleton(standIn);
+        services.AddSingleton(new OutsideRegistry([.. (options.Outside?.Providers ?? []).Select(standIn.Swap)]));
+        if (standIn.On && options.Outside is { Enabled: true })
+        {
+            services.AddSingleton<OutsideStandInState>();
+            services.AddHostedService<OutsideStandInCheck>();         // the start stops when a real client is stored
+        }
+        services.TryAddSingleton(_ => OutsideHttp.Create());        // the one client that talks to the providers; a test registers its own first
+        services.AddSingleton<OutsideClient>();
+        services.AddSingleton<OutsideConnect>();
+        services.AddSingleton<OutsideTokens>();            // the access token of a person for the app's workers (refreshed one at a time)
+        services.AddSingleton<OutsideRevoker>();
+        if (options.Outside is { Enabled: true }) services.AddHostedService(sp => sp.GetRequiredService<OutsideRevoker>());      // the queue of tokens to revoke is worked only while the app names a provider
         services.AddSingleton(options);
         services.AddSingleton(info);
         services.AddSingleton(options.Connect ?? ConnectOptions.Off);     // before the accounts, which only add the "off" value when nobody did
@@ -233,6 +248,11 @@ public static class BaseApp
         {
             CheckConnectTexts(app, connect);
             app.MapConnectDoors();         // POST /api/connect/token and DELETE /api/connect/me, only for an app that offers connect (RawDoors.Connect)
+        }
+        if (options.Outside is { Enabled: true })      // POST /outside/{provider}/connect and GET /outside/{provider}/callback, only for an app that names a provider (RawDoors.Outside)
+        {
+            app.MapOutsideDoors();
+            if (app.Services.GetRequiredService<OutsideStandInGuard>().On) app.MapOutsideStandIn();       // /standin/outside/..., 404 under any host but this machine
         }
         app.MapServiceEndpoints();      // the JSON door of a service that something other than a page calls ([ServiceEndpoint]); every address is on the list a test compares (RawDoors, ServiceEndpoints.Declared)
         var assets = app.Services.GetRequiredService<Assets>();

@@ -37,17 +37,15 @@ public class TaskImportTests
     public void The_client_has_no_way_to_write_to_Google_Tasks()
     {
         var root = Path.Combine(AppContext.BaseDirectory);
-        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent) if (File.Exists(Path.Combine(d.FullName, "Calendar.slnx"))) root = d.FullName;
-        var text = File.ReadAllText(Path.Combine(root, "src", "Calendar", "Google", "GoogleClient.cs"));
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent) if (File.Exists(Path.Combine(d.FullName, "Calendar.slnx"))) { root = d.FullName; break; }
+        var text = File.ReadAllText(Path.Combine(root, "src", "Calendar", "Integrations", "Google", "GoogleClient.cs"));
         var a = text.IndexOf("Google Tasks: reads only", StringComparison.Ordinal);
         var b = text.IndexOf("writes (see the class remark)", StringComparison.Ordinal);
         var section = text[a..b];
         Assert.Contains("HttpMethod.Get", section);
         foreach (var verb in new[] { "HttpMethod.Post", "HttpMethod.Put", "HttpMethod.Delete", "HttpMethod.Patch", "WriteAsync" }) Assert.DoesNotContain(verb, section);
-        var wide = GoogleScopes.Compare(string.Join(' ', GoogleScopes.Wanted) + " " + GoogleScopes.TasksRead + " https://www.googleapis.com/auth/tasks");   // the writing tasks scope is still refused
-        Assert.Equal(["https://www.googleapis.com/auth/tasks"], wide.Extra);
-        var fine = GoogleScopes.Compare(string.Join(' ', GoogleScopes.Wanted) + " " + GoogleScopes.TasksRead);
-        Assert.Empty(fine.Missing); Assert.Empty(fine.Extra);
+        Assert.EndsWith("tasks.readonly", GoogleScopes.TasksRead);                                                          // the only tasks scope there is; the writing one is nowhere
+        Assert.DoesNotContain(GoogleScopes.Wanted, s => s.Contains("/auth/tasks"));
     }
 
     [Fact]

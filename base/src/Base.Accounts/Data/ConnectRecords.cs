@@ -26,6 +26,12 @@ public sealed record ConnectOptions
     /// </summary>
     public Func<ConnectedApp, IReadOnlyDictionary<string, JsonNode?>?>? Extra { get; init; }
 
+    /// <summary>
+    /// Like <see cref="Extra"/>, and it is used instead of it when set, but it also learns whether the key of the app was MADE by this exchange (<c>true</c>) or KEPT (<c>false</c>, a reconnect that only added rights, decision 369). A granter that
+    /// hands over a second key of its own (the hub's <c>ai: {base, key}</c>) sends that key only when it made one, and otherwise <c>{base, keyKept: true}</c>: a key is never sent twice.
+    /// </summary>
+    public Func<ConnectedApp, bool, IReadOnlyDictionary<string, JsonNode?>?>? ExtraFor { get; init; }
+
     public bool Enabled => Scopes.Count > 0;
 
     /// <summary>The value of an app that does not offer connect.</summary>
@@ -49,9 +55,9 @@ public sealed record ConnectOptions
 
 /// <summary>
 /// What an asking app proposes at <c>GET /connect</c>, after the checks. <see cref="Return"/> is the canonical return address (host in punycode), <see cref="Origin"/> its origin, <see cref="GivenName"/> the app's claim, <see cref="ClientId"/> the id the app
-/// says the hub knows it by (optional, <c>client_id</c>; the tool door compares the hub's <c>azp</c> with it).
+/// says the hub knows it by (optional, <c>client_id</c>; the tool door compares the hub's <c>azp</c> with it). <see cref="NewKey"/> is <c>newKey=1</c>: the asking app wants the key of its origin renewed; without it a live key is kept (decision 369).
 /// </summary>
-public sealed record ConnectRequest(string? GivenName, string Return, string Origin, string State, string Challenge, string[] Want, string? ClientId = null)
+public sealed record ConnectRequest(string? GivenName, string Return, string Origin, string State, string Challenge, string[] Want, string? ClientId = null, bool NewKey = false)
 {
     public string Name => GivenName ?? (Uri.TryCreate(Origin, UriKind.Absolute, out var u) ? u.Authority : Origin);
 }
@@ -65,8 +71,17 @@ public sealed record ConnectGrantInput(ConnectRequest Request, string[] Scopes, 
 /// <summary>The one-time code of a grant, and whether the origin was connected before.</summary>
 public sealed record ConnectGranted(string Code, bool Reconnect);
 
-/// <summary>What the exchange of a code needs: the code, the verifier and the return address, as the asking app's server sends them.</summary>
-public sealed record ConnectRedeemInput(string Code, string Verifier, string Return);
+/// <summary>
+/// What the exchange of a code needs: the code, the verifier and the return address, as the asking app's server sends them. <see cref="HeldKey"/> is set only when the asking app sent the marker <c>keyKeep=1</c> AND a Bearer key: the key it holds for this
+/// granter. The granter keeps its key only when that is the live key of this very origin (decision 369); anything else makes a fresh key.
+/// </summary>
+public sealed record ConnectRedeemInput(string Code, string Verifier, string Return, string? HeldKey = null);
 
-/// <summary>What the exchange gives, once: the key is in here and nowhere else (the database keeps only its hash).</summary>
-public sealed record ConnectRedeemed(Guid AppId, string[] Scopes, string Key, string Base, ConnectedApp App);
+/// <summary>
+/// What the exchange gives. <see cref="Key"/> is the key, once, in here and nowhere else (the database keeps only its hash), when this exchange MADE one; it is null when the app's live key was KEPT (a reconnect, decision 369): a key is never
+/// given twice. <see cref="Scopes"/> are all the rights the key holds now (what was kept and what was added).
+/// </summary>
+public sealed record ConnectRedeemed(Guid AppId, string[] Scopes, string? Key, string Base, ConnectedApp App)
+{
+    public bool KeyKept => Key is null;
+}

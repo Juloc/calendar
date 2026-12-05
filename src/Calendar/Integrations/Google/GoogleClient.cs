@@ -8,16 +8,15 @@ using Calendar.Fixed;
 
 namespace Calendar.Google;
 
-/// <summary>Where Google's three services are. The real addresses are the defaults; the stand-in (GoogleStandIn) replaces them for tests and local runs.</summary>
-public sealed record GoogleUrls(string AuthUrl, string TokenUrl, string RevokeUrl, string CalendarBase, string TasksBase)
+/// <summary>
+/// Where the Google APIs of this app are (Calendar, and Tasks for the one-time read-in). The sign-in, token and revoke addresses are the base's (<c>OutsideProviders.Google</c>); the stand-in (GoogleStandIn) replaces these for tests and local runs.
+/// </summary>
+public sealed record GoogleUrls(string CalendarBase, string TasksBase)
 {
-    public static readonly GoogleUrls Real = new("https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
-        "https://oauth2.googleapis.com/revoke", "https://www.googleapis.com/calendar/v3", "https://tasks.googleapis.com/tasks/v1");
+    public static readonly GoogleUrls Real = new("https://www.googleapis.com/calendar/v3", "https://tasks.googleapis.com/tasks/v1");
 
-    /// <param name="origin">The address the server itself reaches the stand-in at (it runs inside the app).</param>
-    public bool IsStandIn => AuthUrl.StartsWith("/standin/", StringComparison.Ordinal);
-
-    public static GoogleUrls StandIn(string origin) => new("/standin/google/auth", origin + "/standin/google/token", origin + "/standin/google/revoke", origin + "/standin/google/calendar/v3", origin + "/standin/google/tasks/v1");
+    /// <param name="origin">The address the server itself reaches the stand-in at (it runs inside the app); the base's stand-in guard names it.</param>
+    public static GoogleUrls StandIn(string origin) => new(origin + "/standin/google/calendar/v3", origin + "/standin/google/tasks/v1");
 }
 
 /// <summary>The scopes the app asks for and nothing else (ARCHITECTURE.md 2.1).</summary>
@@ -27,20 +26,17 @@ public static class GoogleScopes
     public const string EventsRead = "https://www.googleapis.com/auth/calendar.events.readonly";
     public const string AppCreated = "https://www.googleapis.com/auth/calendar.app.created";
     public static readonly string[] Wanted = [CalendarList, EventsRead, AppCreated];
-    /// <summary>The one optional scope: only for the one-time read-in of Google Tasks, asked for in a second consent and given up again afterwards (docs/MILESTONE-4.md 6).</summary>
+    /// <summary>
+    /// Not asked for any more: the one-time read-in of Google Tasks waits for the todo app (docs/DECISIONS.md). The base refuses a grant with other scopes than <see cref="Wanted"/>, so a person's grant never holds it;
+    /// the name stays for the code of the read-in that is not built into the app.
+    /// </summary>
     public const string TasksRead = "https://www.googleapis.com/auth/tasks.readonly";
-
-    /// <summary>missing: asked but not granted; extra: granted but never asked for (the connection is refused and the token revoked). The tasks scope is allowed, never required.</summary>
-    public static (string[] Missing, string[] Extra) Compare(string granted)
-    {
-        var got = granted.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return (Wanted.Where(w => !got.Contains(w)).ToArray(), got.Where(g => !Wanted.Contains(g) && g != TasksRead).ToArray());
-    }
 
     public static bool HasTasks(string granted) => granted.Split(' ').Contains(TasksRead);
 }
 
-public enum GoogleFailure { Auth, InvalidGrant, Forbidden, RateLimited, NotFound, Gone, PreconditionFailed, Unavailable, Other }
+/// <summary>NotConnected: there is no token to use (the person is not connected, or must connect again); it is not an answer of Google.</summary>
+public enum GoogleFailure { Auth, InvalidGrant, Forbidden, RateLimited, NotFound, Gone, PreconditionFailed, Unavailable, Other, NotConnected }
 
 /// <summary>A failed call, reduced to a fixed class. The text of Google's answer is never kept (it may carry names).</summary>
 public sealed class GoogleException(GoogleFailure failure, string code) : Exception(code)
@@ -49,7 +45,6 @@ public sealed class GoogleException(GoogleFailure failure, string code) : Except
 }
 
 public sealed record GoogleCalendarInfo(string Id, string Summary, string AccessRole, bool Primary, string? Description = null);
-public sealed record TokenResponse(string AccessToken, string? RefreshToken, int ExpiresIn, string Scope);
 public sealed record GoogleEvent(string Id, string Status, string? Title, DateTimeOffset? Start, DateTimeOffset? End, bool AllDay, bool Busy, string? Etag, DateTimeOffset? Updated, string? CalEntry)
 {
     public bool Cancelled => Status == "cancelled";
@@ -57,61 +52,14 @@ public sealed record GoogleEvent(string Id, string Status, string? Title, DateTi
 public sealed record EventPage(List<GoogleEvent> Events, string? NextPageToken, string? NextSyncToken);
 
 /// <summary>
-/// The HTTP side of Google. This class is the only place that sends anything but a plain read: the token calls (a POST by definition), and the
-/// write calls <see cref="InsertEvent"/>, <see cref="UpdateEvent"/>, <see cref="DeleteEvent"/>, <see cref="InsertCalendar"/>, <see cref="DeleteCalendar"/>.
+/// The HTTP side of the Google APIs of this app (Calendar, and the reads of Tasks). The sign-in, the tokens and the revoke are the base's (<c>OutsideClient</c>); a token is handed in by the caller (<see cref="GoogleAccess"/>).
+/// This class is the only place that sends anything but a plain read: the write calls <see cref="InsertEvent"/>, <see cref="UpdateEvent"/>, <see cref="DeleteEvent"/>, <see cref="InsertCalendar"/>, <see cref="DeleteCalendar"/>.
 /// The event writes are <c>internal</c> and called from <see cref="GoogleWriter"/> only, which takes the calendar from the person's own-calendar row
 /// (a test scans the sources for both rules).
 /// </summary>
 public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
 {
     public GoogleUrls Endpoints => endpoints;
-
-    // ---------- sign-in and tokens ----------
-
-    /// <summary>PKCE for the web-server flow is not confirmed by Google's page (ARCHITECTURE.md 2.3): one switch if the first real trial shows Google refuses it.</summary>
-    public const bool UsePkce = true;
-
-    public string AuthorizeUrl(string clientId, string redirectUri, string state, string verifier, bool forTasks = false, string? loginHint = null)
-    {
-        var q = new Dictionary<string, string>
-        {
-            ["response_type"] = "code", ["client_id"] = clientId, ["redirect_uri"] = redirectUri, ["scope"] = forTasks ? GoogleScopes.TasksRead : string.Join(' ', GoogleScopes.Wanted),
-            ["access_type"] = "offline", ["prompt"] = forTasks ? "consent" : "consent select_account", ["include_granted_scopes"] = forTasks ? "true" : "false", ["state"] = state,   // the second consent adds to the first
-        };
-        if (loginHint is { Length: > 0 }) q["login_hint"] = loginHint;          // the account that is connected: the second consent opens for it, not for whichever account is active on the device
-        if (UsePkce) { q["code_challenge"] = Pkce.Challenge(verifier); q["code_challenge_method"] = "S256"; }
-        return endpoints.AuthUrl + "?" + string.Join('&', q.Select(kv => kv.Key + "=" + Uri.EscapeDataString(kv.Value)));
-    }
-
-    public Task<TokenResponse> ExchangeCodeAsync(string clientId, string clientSecret, string code, string redirectUri, string verifier, CancellationToken ct)
-    {
-        var form = new Dictionary<string, string> { ["grant_type"] = "authorization_code", ["code"] = code, ["redirect_uri"] = redirectUri, ["client_id"] = clientId, ["client_secret"] = clientSecret };
-        if (UsePkce) form["code_verifier"] = verifier;
-        return TokenAsync(form, ct);
-    }
-
-    public Task<TokenResponse> RefreshAsync(string clientId, string clientSecret, string refreshToken, CancellationToken ct) =>
-        TokenAsync(new() { ["grant_type"] = "refresh_token", ["refresh_token"] = refreshToken, ["client_id"] = clientId, ["client_secret"] = clientSecret }, ct);
-
-    private async Task<TokenResponse> TokenAsync(Dictionary<string, string> form, CancellationToken ct)
-    {
-        using var res = await SendAsync(new HttpRequestMessage(HttpMethod.Post, endpoints.TokenUrl) { Content = new FormUrlEncodedContent(form) }, ct);
-        var body = await ReadAsync(res, ct);
-        if (!res.IsSuccessStatusCode)
-            throw new GoogleException(body.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String && e.GetString() == "invalid_grant" ? GoogleFailure.InvalidGrant : Classify(res.StatusCode, body), "token");
-        return new TokenResponse(body.GetProperty("access_token").GetString()!, body.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : null,
-            body.TryGetProperty("expires_in", out var ex) ? ex.GetInt32() : 3600, body.TryGetProperty("scope", out var sc) ? sc.GetString() ?? "" : "");
-    }
-
-    /// <summary>Best effort: the answer is not needed, the token is forgotten locally in any case.</summary>
-    public async Task RevokeAsync(string token, CancellationToken ct)
-    {
-        try
-        {
-            using var res = await SendAsync(new HttpRequestMessage(HttpMethod.Post, endpoints.RevokeUrl) { Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["token"] = token }) }, ct);
-        }
-        catch (GoogleException) { /* unreachable or refused: forgotten locally anyway */ }
-    }
 
     // ---------- reads ----------
 
@@ -329,13 +277,4 @@ public static class EventJson
             ["extendedProperties"] = new JsonObject { ["private"] = new JsonObject { [AppMark] = "1", [EntryKey] = entryId.ToString() } },
         };
     }
-}
-
-/// <summary>PKCE (RFC 7636): a random verifier kept in the flow row, and its S256 challenge sent to Google.</summary>
-public static class Pkce
-{
-    public static string NewVerifier() => Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-    public static string Challenge(string verifier) =>
-        Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(Encoding.ASCII.GetBytes(verifier))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }

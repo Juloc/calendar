@@ -1,13 +1,19 @@
 using System.Net;
 using System.Text.Json;
+using Base.Core;
 using Base.Data;
+using Base.Service;
 using Calendar.Entries;
 using Calendar.Google;
+using Calendar.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
 
-/// <summary>Against a real PostgreSQL and the stand-in for Google: who sees what, where the tokens live, the one write path, the sync.</summary>
+/// <summary>
+/// Against a real PostgreSQL and the stand-ins: the base's stand-in is the Google sign-in (consent, token, revoke), the app's stand-in is the Calendar API. Where the tokens live (the base's outside account), the one write path, the sync.
+/// The people act through the services, as a page does (there are no /api endpoints in 1.0). What the base's part does on its own (the flow, the PKCE, the sealing, the rotation) is the base's tests.
+/// </summary>
 public class IntegrationTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
@@ -19,74 +25,68 @@ public class IntegrationTests
         public Task Round() => App.Worker.RunOnceAsync(Ct);
         /// <summary>Makes every calendar of the person due now (the button is throttled, the tests are not) and runs a round.</summary>
         public async Task Sync(Person p) { await Db.Data.ExecAsync("update google_calendar set next_sync_at = now() where user_id = $1", Ct, p.Id); await Round(); }
+        public T Svc<T>() where T : class, IService => App.Svc<T>();
+
+        public Task<Result<EntryDto>> Add(Person p, string title, DateTimeOffset start, int minutes = 60) => p.Run(Svc<AddEntry>(), new EntryInput(title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), null, true));
+        public Task<Result<EntryDto>> Move(Person p, Guid id, string title, DateTimeOffset start) => p.Run(Svc<MoveEntry>(), new MoveEntryInput(id, title, start.ToString("o"), start.AddMinutes(60).ToString("o")));
+        public async Task<EntryDto> Make(Person p, string title, DateTimeOffset start) { var r = await Add(p, title, start); Assert.True(r.Ok, r.Error?.Code); return r.Value; }
+        public async Task<IReadOnlyList<EntryDto>> Mine(Person p) => (await p.Run(Svc<ReadEntries>(), new EntryRange(RangeFrom, RangeTo))).Value.Mine;
+        public async Task<string> Text(Person p) => JsonSerializer.Serialize(await Mine(p));
+        public async Task<IReadOnlyList<CalendarDto>> Cals(Person p) => (await p.Run(Svc<ReadCalendars>(), new None())).Value;
+        public async Task<Guid> CalId(Person p, string summary) => (await Cals(p)).First(c => c.Summary == summary).Id;
+        public Task<Result<CalendarDto>> Choose(Person p, Guid id, bool chosen, string? ai = null) => p.Run(Svc<UpdateCalendar>(), new CalendarChoiceInput(id, chosen, ai, null, null));
+        public Task<string?> State(Person p) => Db.Data.ScalarAsync<string?>("select state from outside_accounts where user_id = $1 and provider = 'google'", Ct, p.Id);
+        public Task<long> Count(string sql, params object?[] args) => Db.Data.ScalarAsync<long>(sql, Ct, args);
+        public Task RefreshCalendars(Person p) => App.Services.GetRequiredService<GoogleService>().RefreshCalendarsAsync(p.Id, "UTC", Ct);
     }
 
-    /// <summary>Two people, the client entered by the administrator, both connected through the stand-in.</summary>
+    /// <summary>Two people, the client entered (the base keeps it; the stand-in takes only its own), both connected through the base's stand-in.</summary>
     private static async Task<World> StartAsync(bool connect = true)
     {
         var db = await TestDb.CreateAsync();
         var app = new TestApp(db);
-        var anna = await TestPeople.AdminAsync(app, "anna");
-        var ben = await TestPeople.MemberAsync(app, anna.Cookie.Split('=')[0], "ben");
-        var set = await anna.Put("/api/google/client", new { clientId = GoogleStandIn.ClientId, clientSecret = GoogleStandIn.ClientSecret });
-        Assert.Equal(HttpStatusCode.OK, set.Status);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        var ben = await TestPeople.PersonAsync(app, "ben", "member");
+        await app.Services.GetRequiredService<Base.Accounts.OutsideStore>().SetClientAsync("google", GoogleStandIn.ClientId, Base.Web.OutsideStandInGuard.Secret, Ct);
         var w = new World(db, app, anna, ben);
         if (connect) foreach (var p in new[] { anna, ben }) Assert.Equal("ok", await p.ConnectAsync());
         return w;
     }
 
-    private static object Entry(string title, DateTimeOffset start, int minutes = 60) => new { title, start = start.ToString("o"), end = start.AddMinutes(minutes).ToString("o"), busy = true };
-
     private static DateTimeOffset Tomorrow(int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(hour), TimeSpan.Zero);
-    private static string Range => $"from={Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(-1).ToString("o"))}&to={Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(10).ToString("o"))}";
+    private static string RangeFrom => DateTimeOffset.UtcNow.AddDays(-1).ToString("o");
+    private static string RangeTo => DateTimeOffset.UtcNow.AddDays(10).ToString("o");
 
     // ---------- who sees what ----------
 
-    // The entry halves of "who sees what" are in EntryTests, the choices about the calendars are in SettingsTests (package 6).
-
-    [Fact]
-    public async Task The_client_is_for_the_administrator_and_the_secret_is_write_only()
-    {
-        await using var w = await StartAsync(connect: false);
-        Assert.Equal(HttpStatusCode.Forbidden, (await w.Ben.Get("/api/google/client")).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await w.Ben.Put("/api/google/client", new { clientId = "x-client", clientSecret = "x-secret" })).Status);
-        var read = await w.Anna.Get("/api/google/client");
-        Assert.DoesNotContain(GoogleStandIn.ClientSecret, read.Body.GetRawText());
-        Assert.DoesNotContain("ecret", read.Body.GetRawText());
-        var stored = await w.Db.Data.ScalarAsync<string>("select client_secret_enc from google_client", Ct);
-        Assert.DoesNotContain(GoogleStandIn.ClientSecret, stored);
-    }
+    // The entry halves of "who sees what" are in EntryTests, the choices about the calendars are in SettingsTests; the client (who may enter it, that the secret is write-only) is the base's (OutsideDoorTests).
 
     // ---------- tokens ----------
 
     [Fact]
-    public async Task Tokens_are_encrypted_never_returned_and_gone_after_a_disconnect()
+    public async Task Tokens_are_sealed_by_the_base_never_returned_and_gone_after_a_disconnect()
     {
         await using var w = await StartAsync();
         var refresh = w.Google.RefreshTokens("anna@example.com").Single();
         var access = w.Google.AccessTokens("anna@example.com").First();
 
-        var row = (await w.Db.Data.QueryAsync("select refresh_token_enc, access_token_enc from google_connection where user_id = $1", r => (r.GetString(0), r.GetString(1)), Ct, w.Anna.Id)).Single();
+        var row = (await w.Db.Data.QueryAsync("select refresh_sealed, access_sealed from outside_accounts where user_id = $1 and provider = 'google'", r => (r.GetString(0), r.GetString(1)), Ct, w.Anna.Id)).Single();
         Assert.DoesNotContain(refresh, row.Item1);
         Assert.DoesNotContain(access, row.Item2);
-        foreach (var url in new[] { "/api/google/status", "/api/calendars", "/api/settings/plan", "/api/entries?" + Range })
+        foreach (var body in new[] { await w.Text(w.Anna), JsonSerializer.Serialize(await w.Cals(w.Anna)), JsonSerializer.Serialize((await w.Anna.Run(w.Svc<ReadPlanSettings>(), new None())).Value) })
         {
-            var body = (await w.Anna.Get(url)).Body.GetRawText();
             Assert.DoesNotContain(refresh, body);
             Assert.DoesNotContain(access, body);
             Assert.DoesNotContain("token", body, StringComparison.OrdinalIgnoreCase);
         }
-        // another person's row cannot be read as one's own: the value is bound to its owner
-        var box = w.App.Services.GetRequiredService<Base.Accounts.SecretBox>();
-        Assert.Null(box.Decrypt(Convert.FromBase64String(row.Item1), w.Ben.Id));
 
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Post("/api/google/disconnect", new { deleteOwnCalendar = false })).Status);
-        var after = (await w.Db.Data.QueryAsync("select refresh_token_enc, access_token_enc, status from google_connection where user_id = $1", r => (r.TextOrNull(0), r.TextOrNull(1), r.GetString(2)), Ct, w.Anna.Id)).Single();
-        Assert.Equal((null, null, "revoked"), after);
+        Assert.True((await w.Anna.DisconnectAsync()).Ok);
+        Assert.Equal(0, await w.Count("select count(*) from outside_accounts where user_id = $1", w.Anna.Id));                       // the base took the row
         Assert.Equal(0, w.Google.RefreshTokenCount("anna@example.com"));                                    // revoked at Google too
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from google_calendar where user_id = $1", Ct, w.Anna.Id));
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and readonly", Ct, w.Anna.Id));
+        Assert.Equal(0, await w.Count("select count(*) from google_calendar where user_id = $1", w.Anna.Id));
+        Assert.Equal(0, await w.Count("select count(*) from entry where user_id = $1 and readonly", w.Anna.Id));
         Assert.Equal(1, w.Google.RefreshTokenCount("ben@example.com"));                                     // his connection is untouched
+        Assert.Equal("connected", await w.State(w.Ben));
     }
 
     [Fact]
@@ -94,9 +94,9 @@ public class IntegrationTests
     {
         await using var w = await StartAsync();
         Assert.Single(w.Google.ByAppCalendars("anna@example.com"));
-        await w.Anna.Post("/api/google/disconnect", new { deleteOwnCalendar = false });
+        await w.Anna.DisconnectAsync(deleteOwnCalendar: false);
         Assert.Single(w.Google.ByAppCalendars("anna@example.com"));                                         // kept at Google
-        await w.Ben.Post("/api/google/disconnect", new { deleteOwnCalendar = true });
+        await w.Ben.DisconnectAsync(deleteOwnCalendar: true);
         Assert.Empty(w.Google.ByAppCalendars("ben@example.com"));                                           // deleted at Google
     }
 
@@ -104,57 +104,47 @@ public class IntegrationTests
     public async Task A_grant_that_is_too_wide_or_too_small_is_refused_and_revoked()
     {
         await using var w = await StartAsync(connect: false);
-        w.Google.ExtraScope = "https://www.googleapis.com/auth/calendar";
-        Assert.Equal("google.scope_too_wide", await w.Anna.ConnectAsync());
+        lock (w.Anna.Stand.Gate) w.Anna.Stand.GrantedScope = string.Join(' ', GoogleScopes.Wanted) + " https://www.googleapis.com/auth/calendar";
+        var wide = await w.Anna.ConnectAsync();
+        Assert.NotEqual("ok", wide);
         Assert.Equal(0, w.Google.RefreshTokenCount("anna@example.com"));
-        Assert.Equal("new", (await w.Anna.Get("/api/google/status")).Body.GetProperty("status").GetString());
+        Assert.Null(await w.State(w.Anna));
 
-        w.Google.ExtraScope = null;
-        Assert.Equal("google.scope_missing", await w.Anna.ConnectAsync([GoogleScopes.CalendarList, GoogleScopes.EventsRead]));       // the person unticked the permission to write
+        lock (w.Anna.Stand.Gate) w.Anna.Stand.GrantedScope = GoogleScopes.CalendarList + " " + GoogleScopes.EventsRead;        // the person unticked the permission to write
+        Assert.NotEqual("ok", await w.Anna.ConnectAsync());
         Assert.Equal(0, w.Google.RefreshTokenCount("anna@example.com"));
-    }
+        Assert.Null(await w.State(w.Anna));
 
-    private static async Task<(string State, string Back)> StartFlowAsync(Person p, string? email = null)
-    {
-        var started = await p.Post("/api/google/connect");
-        var q = System.Web.HttpUtility.ParseQueryString(new Uri(TestApp.Origin + started.Body.GetProperty("url").GetString()!).Query);
-        Assert.Equal("S256", q["code_challenge_method"]);                                                      // PKCE is sent
-        return (q["state"]!, await p.ConsentAsync(q, null, email));
+        lock (w.Anna.Stand.Gate) w.Anna.Stand.GrantedScope = null;
+        Assert.Equal("ok", await w.Anna.ConnectAsync());
     }
 
     [Fact]
-    public async Task The_return_from_Google_connects_nothing_and_the_flow_is_spent_by_the_first_look()
+    public async Task The_return_from_Google_connects_nothing_and_only_the_own_session_finishes()
     {
         await using var w = await StartAsync(connect: false);
-        // another browser (no flow cookie) opens the return: nothing is connected and the flow is spent, also for the right browser afterwards
-        var (state, back) = await StartFlowAsync(w.Anna);
-        Assert.Contains("flow_expired", (await w.Ben.ReturnAsync(back, null)).Headers.Location!.ToString());
-        Assert.Contains("flow_expired", (await w.Anna.ReturnAsync(back, "calendar-flow=" + state)).Headers.Location!.ToString());
-        Assert.Equal("flow_expired", (await w.Anna.Post("/api/google/finish", new { state })).Body.GetProperty("error").GetString()!.Split('.')[1]);
+        // another browser (no flow cookie) opens the return: nothing is connected
+        var (state, code, cookie) = await w.Anna.BeginConnectAsync();
+        Assert.DoesNotContain("result=ready", await w.Ben.CallbackAsync(state, code, null));
         Assert.Equal(0, w.Google.RefreshTokenCount("anna@example.com"));
+        Assert.NotEqual("ok", await w.Anna.FinishAsync());                                                      // the flow was spent by the first look
 
-        // the right browser, but the finishing POST comes from somebody else's session: refused and spent
-        (state, back) = await StartFlowAsync(w.Anna);
-        Assert.Contains("google=pending", (await w.Anna.ReturnAsync(back, "calendar-flow=" + state)).Headers.Location!.ToString());
-        Assert.Equal(0, w.Google.RefreshTokenCount("anna@example.com"));                                       // the return alone connected nothing
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Ben.Post("/api/google/finish", new { state })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Post("/api/google/finish", new { state })).Status);   // spent
+        // the right browser, but the finishing comes from somebody else's session: refused, nothing connected
+        (state, code, cookie) = await w.Anna.BeginConnectAsync();
+        Assert.Contains("result=ready", await w.Anna.CallbackAsync(state, code, cookie));
+        Assert.Equal(0, await w.Count("select count(*) from outside_accounts"));                                // the return alone connected nothing
+        Assert.NotEqual("ok", await w.Ben.FinishAsync());
+        Assert.Equal(0, await w.Count("select count(*) from outside_accounts"));
 
-        // another session of the same person is not the session that started it
-        (state, back) = await StartFlowAsync(w.Anna);
-        await w.Anna.ReturnAsync(back, "calendar-flow=" + state);
-        var other = new Person(w.App, "anna", w.Anna.Id, w.Anna.Cookie.Split('=')[0] + "=" + await w.App.Services.GetRequiredService<Base.Accounts.SessionStore>().CreateAsync(w.Anna.Id, "127.0.0.1", "other"));
-        Assert.Equal(HttpStatusCode.BadRequest, (await other.Post("/api/google/finish", new { state })).Status);
-        Assert.Equal(0, w.Google.RefreshTokenCount("anna@example.com"));
-
-        // a refusal at Google (an error in the return) also spends the flow and redirects into the app
-        (state, back) = await StartFlowAsync(w.Anna);
-        var denied = await w.Anna.ReturnAsync("/google/callback?error=access_denied&state=" + state, "calendar-flow=" + state);
-        Assert.Contains("google=denied", denied.Headers.Location!.ToString());
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Anna.Post("/api/google/finish", new { state })).Status);
+        // a refusal at Google (an error in the return) is an error in the app, not a connection
+        (state, code, cookie) = await w.Anna.BeginConnectAsync();
+        var denied = await w.Anna.Http.SendAsync(new HttpRequestMessage(HttpMethod.Get, "/outside/google/callback?error=access_denied&state=" + Uri.EscapeDataString(state)) { Headers = { { "Cookie", cookie } } });
+        Assert.Contains("result=denied", System.Net.WebUtility.HtmlDecode(await denied.Content.ReadAsStringAsync()));
+        Assert.NotEqual("ok", await w.Anna.FinishAsync());
 
         // and the real thing works
         Assert.Equal("ok", await w.Anna.ConnectAsync());
+        Assert.Equal("connected", await w.State(w.Anna));
     }
 
     // ---------- the one write path ----------
@@ -163,22 +153,20 @@ public class IntegrationTests
     public async Task Nothing_but_the_own_calendar_is_ever_written()
     {
         await using var w = await StartAsync();
-        var readCal = (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().First(c => c.GetProperty("summary").GetString() == "Family dates");
-        await w.Anna.Put("/api/calendars/" + readCal.GetProperty("id").GetString(), new { chosen = true });
+        await w.Choose(w.Anna, await w.CalId(w.Anna, "Family dates"), true);
         await w.Round();                                                                                      // read it
-        var read = (await w.Anna.Get("/api/entries?" + Range)).Body.GetProperty("mine").EnumerateArray().First(e => e.GetProperty("readonly").GetBoolean());
-        Assert.Equal(HttpStatusCode.Conflict, (await w.Anna.Put("/api/entries/" + read.GetProperty("id").GetString(), Entry("Changed", Tomorrow(9)))).Status);
-        Assert.Equal(HttpStatusCode.Conflict, (await w.Anna.Delete("/api/entries/" + read.GetProperty("id").GetString())).Status);
+        var read = (await w.Mine(w.Anna)).First(e => e.Readonly);
+        Assert.Equal(ErrorKind.Conflict, (await w.Move(w.Anna, read.Id, "Changed", Tomorrow(9))).Error!.Kind);
+        Assert.Equal(ErrorKind.Conflict, (await w.Anna.Run(w.Svc<DeleteEntry>(), read.Id)).Error!.Kind);
 
-        // even a queue row made behind the API's back for an entry of a read calendar is refused and never sent
-        var entryId = Guid.Parse(read.GetProperty("id").GetString()!);
-        await w.Db.Data.ExecAsync("insert into outbox (entry_id, user_id, op) values ($1, $2, 'update')", Ct, entryId, w.Anna.Id);
+        // even a queue row made behind the service's back for an entry of a read calendar is refused and never sent
+        await w.Db.Data.ExecAsync("insert into outbox (entry_id, user_id, op) values ($1, $2, 'update')", Ct, read.Id, w.Anna.Id);
         var before = w.Google.Requests.Count;
-        var (result, code) = await w.App.Services.GetRequiredService<GoogleWriter>().SendAsync(new OutboxRow(entryId, w.Anna.Id, "update", 0), Ct);
+        var (result, code) = await w.App.Services.GetRequiredService<GoogleWriter>().SendAsync(new OutboxRow(read.Id, w.Anna.Id, "update", 0), Ct);
         Assert.Equal((WriteResult.Refused, "not_own_calendar"), (result, code));
         Assert.Equal(before, w.Google.Requests.Count);
 
-        await w.Anna.Post("/api/entries", Entry("Mine (example)", Tomorrow(10)));
+        await w.Make(w.Anna, "Mine (example)", Tomorrow(10));
         await w.Round();
         var own = w.Google.OwnCalendarId("anna@example.com")!;
         var writes = w.Google.Requests.Where(r => !r.StartsWith("GET")).ToList();
@@ -213,26 +201,28 @@ public class IntegrationTests
             Assert.DoesNotContain(".InsertCalendar(", text);     // the own calendar is made and deleted by the connection service only
             Assert.DoesNotContain(".DeleteCalendar(", text);
         }
-        Assert.Contains("OwnCalendarAsync", File.ReadAllText(Path.Combine(src, "Google", "GoogleWriter.cs")));
-        Assert.DoesNotContain("calendarId", File.ReadAllText(Path.Combine(src, "Google", "GoogleWriter.cs")).Split("SendAsync(OutboxRow")[1].Split('\n')[0]);   // no parameter names a calendar
+        var writer = File.ReadAllText(Path.Combine(src, "Integrations", "Google", "GoogleWriter.cs"));
+        Assert.Contains("OwnCalendarAsync", writer);
+        Assert.DoesNotContain("calendarId", writer.Split("SendAsync(OutboxRow")[1].Split('\n')[0]);   // no parameter names a calendar
     }
 
     [Fact]
-    public async Task The_stand_in_answers_only_to_a_local_connection_and_the_production_compose_file_does_not_switch_it_on()
+    public async Task The_stand_ins_answer_only_to_a_local_connection_and_the_production_compose_files_do_not_switch_them_on()
     {
-        Assert.DoesNotContain("CALENDAR_GOOGLE_STANDIN", File.ReadAllText(Path.Combine(Root(), "docker-compose.yml")));
-        Assert.DoesNotContain("CALENDAR_GOOGLE_STANDIN", File.ReadAllText(Path.Combine(Root(), "deploy", "stack", "docker-compose.yml")));      // nor the production stack
+        foreach (var name in new[] { "CALENDAR_GOOGLE_STANDIN", "BASE_OUTSIDE_STANDIN" })
+        {
+            Assert.DoesNotContain(name, File.ReadAllText(Path.Combine(Root(), "docker-compose.yml")));
+            Assert.DoesNotContain(name, File.ReadAllText(Path.Combine(Root(), "deploy", "stack", "docker-compose.yml")));      // nor the production stack
+        }
         await using var w = await StartAsync(connect: false);
         foreach (var (remote, expected) in new[] { ("127.0.0.1", HttpStatusCode.OK), ("172.23.0.1", HttpStatusCode.OK), ("203.0.113.9", HttpStatusCode.NotFound) })
         {
             var req = new HttpRequestMessage(HttpMethod.Get, "/standin/google/"); req.Headers.Add("X-Test-Remote", remote); req.Headers.Host = "localhost";   // a local Host header proves nothing
             Assert.Equal(expected, (await w.Anna.Http.SendAsync(req)).StatusCode);
         }
-        // no open redirect: the consent only returns to the app's own address
-        var bad = await w.Anna.Http.PostAsync("/standin/google/auth/approve", new FormUrlEncodedContent([new("client_id", GoogleStandIn.ClientId), new("redirect_uri", "https://evil.example.com/google/callback"), new("state", "x"), new("email", "anna@example.com")]));
+        // no open redirect at the base's consent: it only returns to the app's own address
+        var bad = await w.Anna.Http.GetAsync("/standin/outside/google/auth?response_type=code&client_id=" + GoogleStandIn.ClientId + "&redirect_uri=" + Uri.EscapeDataString("https://evil.example.com/outside/google/callback") + "&state=x&code_challenge=x&code_challenge_method=S256");
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
-        // and a real client is refused while the stand-in is on
-        Assert.Equal(HttpStatusCode.Conflict, (await w.Anna.Put("/api/google/client", new { clientId = "real-looking.apps.example.com", clientSecret = "not-a-secret" })).Status);
     }
 
     private static string Root()
@@ -250,7 +240,7 @@ public class IntegrationTests
         await using var w = await StartAsync();
         var first = w.Google.OwnCalendarId("anna@example.com");
         Assert.NotNull(first);
-        await w.Anna.Post("/api/google/disconnect", new { deleteOwnCalendar = false });
+        await w.Anna.DisconnectAsync(deleteOwnCalendar: false);
         Assert.Equal("ok", await w.Anna.ConnectAsync());                                                      // the id was remembered at the disconnect
         Assert.Equal(first, w.Google.OwnCalendarId("anna@example.com"));
         Assert.Single(w.Google.ByAppCalendars("anna@example.com"));
@@ -260,61 +250,60 @@ public class IntegrationTests
     public async Task What_is_entered_here_reaches_Google_and_an_edit_there_comes_back_pinned()
     {
         await using var w = await StartAsync();
-        var made = await w.Anna.Post("/api/entries", Entry("Walk (example)", Tomorrow(12)));
-        var id = made.Body.GetProperty("id").GetString()!;
-        Assert.True(made.Body.GetProperty("pending").GetBoolean());
+        var made = await w.Make(w.Anna, "Walk (example)", Tomorrow(12));
+        Assert.True(made.Pending);
         await w.Round();
         var own = w.Google.OwnCalendarId("anna@example.com")!;
         Assert.Contains(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Walk (example)");
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from outbox", Ct));
+        Assert.Equal(0, await w.Count("select count(*) from outbox"));
 
         // the person moves it in Google's app
         var gid = w.Google.EventsOf("anna@example.com", own).Single(e => e.Title == "Walk (example)").Id;
         w.Google.EditEvent("anna@example.com", own, gid, title: "Walk with Ben (example)", start: Tomorrow(15), end: Tomorrow(16));
         await w.Sync(w.Anna);
-        var row = (await w.Anna.Get("/api/entries?" + Range)).Body.GetProperty("mine").EnumerateArray().Single(e => e.GetProperty("id").GetString() == id);
-        Assert.Equal("Walk with Ben (example)", row.GetProperty("title").GetString());
-        Assert.Equal(Tomorrow(15), row.GetProperty("start").GetDateTimeOffset());
-        Assert.True(row.GetProperty("pinned").GetBoolean());
-        Assert.Empty((await w.Anna.Get("/api/notices")).Body.EnumerateArray());                              // nothing of the person's was lost
+        var row = (await w.Mine(w.Anna)).Single(e => e.Id == made.Id);
+        Assert.Equal("Walk with Ben (example)", row.Title);
+        Assert.Equal(Tomorrow(15), row.Start);
+        Assert.True(row.Pinned);
+        Assert.Empty((await w.Anna.Run(w.Svc<ReadNotices>(), new None())).Value);                              // nothing of the person's was lost
 
         // an event made on the phone arrives as the person's own, and a delete there removes it here
         var phone = w.Google.AddEvent("anna@example.com", own, "Made on the phone (example)", Tomorrow(18), Tomorrow(19));
         await w.Sync(w.Anna);
-        Assert.Contains("Made on the phone", (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText());
+        Assert.Contains("Made on the phone", await w.Text(w.Anna));
         w.Google.DeleteEventAtGoogle("anna@example.com", own, phone);
         await w.Sync(w.Anna);
-        Assert.DoesNotContain("Made on the phone", (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText());
+        Assert.DoesNotContain("Made on the phone", await w.Text(w.Anna));
     }
 
     [Fact]
     public async Task When_both_sides_changed_Google_wins_and_the_person_is_told_once()
     {
         await using var w = await StartAsync();
-        var id = (await w.Anna.Post("/api/entries", Entry("Report (example)", Tomorrow(9)))).Body.GetProperty("id").GetString()!;
+        var id = (await w.Make(w.Anna, "Report (example)", Tomorrow(9))).Id;
         await w.Round();
         var own = w.Google.OwnCalendarId("anna@example.com")!;
         var gid = w.Google.EventsOf("anna@example.com", own).Single().Id;
 
         w.Google.SetDown(true);                                                                               // the person edits here while Google is away...
-        await w.Anna.Put("/api/entries/" + id, Entry("Report v2 (mine)", Tomorrow(10)));
+        Assert.True((await w.Move(w.Anna, id, "Report v2 (mine)", Tomorrow(10))).Ok);
         await w.Round();
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from outbox", Ct));              // ...it waits, nothing is lost
+        Assert.Equal(1, await w.Count("select count(*) from outbox"));                                        // ...it waits, nothing is lost
         w.Google.SetDown(false);
         w.Google.EditEvent("anna@example.com", own, gid, title: "Report (moved by the phone)", start: Tomorrow(14), end: Tomorrow(15));
         await w.Db.Data.ExecAsync("update outbox set next_try_at = now()", Ct);
         await w.Round(); await w.Sync(w.Anna); await w.Round();
 
-        var row = (await w.Anna.Get("/api/entries?" + Range)).Body.GetProperty("mine").EnumerateArray().Single(e => e.GetProperty("id").GetString() == id);
-        Assert.Equal("Report (moved by the phone)", row.GetProperty("title").GetString());                  // Google's version won
-        Assert.False(row.GetProperty("pending").GetBoolean());
-        var notices = (await w.Anna.Get("/api/notices")).Body.EnumerateArray().ToList();
+        var row = (await w.Mine(w.Anna)).Single(e => e.Id == id);
+        Assert.Equal("Report (moved by the phone)", row.Title);                                               // Google's version won
+        Assert.False(row.Pending);
+        var notices = (await w.Anna.Run(w.Svc<ReadNotices>(), new None())).Value;
         Assert.Single(notices);
-        Assert.Equal("google_won", notices[0].GetProperty("kind").GetString());
-        Assert.Equal("Report v2 (mine)", notices[0].GetProperty("lost").GetProperty("title").GetString());   // the lost values are kept
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Post("/api/notices/" + notices[0].GetProperty("id").GetString() + "/seen")).Status);
-        Assert.Empty((await w.Anna.Get("/api/notices")).Body.EnumerateArray());                              // shown once
-        Assert.Equal(HttpStatusCode.NotFound, (await w.Ben.Post("/api/notices/" + notices[0].GetProperty("id").GetString() + "/seen")).Status);
+        Assert.Equal("google_won", notices[0].Kind);
+        Assert.Equal("Report v2 (mine)", notices[0].Lost.GetProperty("title").GetString());                   // the lost values are kept
+        Assert.True((await w.Anna.Run(w.Svc<WriteNoticeSeen>(), notices[0].Id)).Ok);
+        Assert.Empty((await w.Anna.Run(w.Svc<ReadNotices>(), new None())).Value);                              // shown once
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<WriteNoticeSeen>(), notices[0].Id)).Error!.Kind);
     }
 
     [Fact]
@@ -322,19 +311,19 @@ public class IntegrationTests
     {
         await using var w = await StartAsync();
         w.Google.SetDown(true);
-        await w.Anna.Post("/api/entries", Entry("During the outage (example)", Tomorrow(9)));
+        await w.Make(w.Anna, "During the outage (example)", Tomorrow(9));
         await w.Round();
-        Assert.Equal(1, (await w.Anna.Get("/api/google/status")).Body.GetProperty("waiting").GetInt32());
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where deleted_at is null and user_id = $1 and origin = 'hand'", Ct, w.Anna.Id));   // still shown here
+        Assert.Equal(1, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));
+        Assert.Equal(1, await w.Count("select count(*) from entry where deleted_at is null and user_id = $1 and origin = 'hand'", w.Anna.Id));   // still shown here
 
         w.Google.SetDown(false);
         w.Google.FailNext(429, "rateLimitExceeded");
         await w.Db.Data.ExecAsync("update outbox set next_try_at = now()", Ct);
         await w.Round();
-        Assert.Equal(1, (await w.Anna.Get("/api/google/status")).Body.GetProperty("waiting").GetInt32());     // told to slow down: still waiting
+        Assert.Equal(1, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));          // told to slow down: still waiting
         await w.Db.Data.ExecAsync("update outbox set next_try_at = now()", Ct);
         await w.Round();
-        Assert.Equal(0, (await w.Anna.Get("/api/google/status")).Body.GetProperty("waiting").GetInt32());
+        Assert.Equal(0, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));
         Assert.Contains(w.Google.EventsOf("anna@example.com", w.Google.OwnCalendarId("anna@example.com")!), e => e.Title.StartsWith("During the outage"));
     }
 
@@ -342,16 +331,15 @@ public class IntegrationTests
     public async Task A_sync_token_that_Google_forgets_leads_to_a_full_read_that_removes_what_is_gone()
     {
         await using var w = await StartAsync();
-        var cal = (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().First(c => c.GetProperty("summary").GetString() == "Anna's work").GetProperty("id").GetString();
-        await w.Anna.Put("/api/calendars/" + cal, new { chosen = true });
+        await w.Choose(w.Anna, await w.CalId(w.Anna, "Anna's work"), true);
         await w.Round();
-        Assert.Contains("Team meeting", (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText());
+        Assert.Contains("Team meeting", await w.Text(w.Anna));
         var gid = w.Google.EventsOf("anna@example.com", "work-anna@example.com").Single().Id;
         w.Google.ExpireSyncTokens();
         w.Google.DeleteEventAtGoogle("anna@example.com", "work-anna@example.com", gid);                       // gone while Google forgot the token
         w.Google.AddEvent("anna@example.com", "work-anna@example.com", "New one (example)", Tomorrow(13), Tomorrow(14));
         await w.Sync(w.Anna);
-        var body = (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText();
+        var body = await w.Text(w.Anna);
         Assert.DoesNotContain("Team meeting", body);
         Assert.Contains("New one", body);
     }
@@ -360,13 +348,13 @@ public class IntegrationTests
     public async Task Un_ticking_a_calendar_deletes_what_was_read_from_it()
     {
         await using var w = await StartAsync();
-        var cal = (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().First(c => c.GetProperty("summary").GetString() == "Anna's work").GetProperty("id").GetString();
-        await w.Anna.Put("/api/calendars/" + cal, new { chosen = true, aiVisibility = "all" });
+        var cal = await w.CalId(w.Anna, "Anna's work");
+        await w.Choose(w.Anna, cal, true, "all");
         await w.Round();
-        Assert.Contains("Team meeting", (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText());
-        var off = await w.Anna.Put("/api/calendars/" + cal, new { chosen = false });
-        Assert.Equal("none", off.Body.GetProperty("aiVisibility").GetString());                                // the AI loses it too
-        Assert.DoesNotContain("Team meeting", (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText());
+        Assert.Contains("Team meeting", await w.Text(w.Anna));
+        var off = await w.Choose(w.Anna, cal, false);
+        Assert.Equal("none", off.Value.AiVisibility);                                                          // the AI loses it too
+        Assert.DoesNotContain("Team meeting", await w.Text(w.Anna));
     }
 
     [Fact]
@@ -374,13 +362,21 @@ public class IntegrationTests
     {
         await using var w = await StartAsync();
         w.Google.RevokeAll("anna@example.com");                                                                // revoked in the Google account
-        await w.Db.Data.ExecAsync("update google_connection set access_expires_at = now() - interval '1 hour'", Ct);
-        await w.Anna.Post("/api/entries", Entry("Waits (example)", Tomorrow(9)));
+        await w.Db.Data.ExecAsync("update outside_accounts set access_expires_at = now() - interval '1 hour' where provider = 'google'", Ct);
+        await w.Make(w.Anna, "Waits (example)", Tomorrow(9));
         await w.Round();
-        var status = (await w.Anna.Get("/api/google/status")).Body;
-        Assert.Equal("needs_reconnect", status.GetProperty("status").GetString());
-        Assert.Equal("invalid_grant", status.GetProperty("reason").GetString());
-        Assert.Equal("connected", (await w.Ben.Get("/api/google/status")).Body.GetProperty("status").GetString());   // the other person is unaffected
+        Assert.Equal("needs_reconnect", await w.State(w.Anna));
+        Assert.Equal("connected", await w.State(w.Ben));                                                       // the other person is unaffected
+        Assert.Equal(1, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));          // nothing was lost, it waits
+        // the sync stands still for her until she connects again, and takes up again after
+        var before = w.Google.Requests.Count;
+        await w.Round();
+        Assert.DoesNotContain(w.Google.Requests.Skip(before), r => r.Contains("anna"));
+        Assert.Equal("ok", await w.Anna.ConnectAsync());
+        Assert.Equal("connected", await w.State(w.Anna));
+        await w.Db.Data.ExecAsync("update outbox set next_try_at = now()", Ct);                                // (it backed off while the connection was lost)
+        await w.Round();
+        Assert.Equal(0, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));
     }
 
     // ---------- from the security review ----------
@@ -389,20 +385,19 @@ public class IntegrationTests
     public async Task One_Google_account_belongs_to_one_person_and_another_account_replaces_the_first()
     {
         await using var w = await StartAsync();
-        // Ben tries to attach Anna's Google account: refused, and the token Google issued is revoked again
+        // Ben tries to attach Anna's Google account: refused
         var firstRefresh = w.Google.RefreshTokens("anna@example.com").Single();
-        var before = w.Google.RefreshTokens("anna@example.com").Length;
-        Assert.Equal("google.account_in_use", await w.Ben.ConnectAsync(email: "anna@example.com"));
-        Assert.True(w.Google.RefreshTokens("anna@example.com").Length >= before);                               // not revoked: that would end the grant of the person who holds the account (Google revokes by grant)
+        Assert.NotEqual("ok", await w.Ben.ConnectAsync(email: "anna@example.com"));
+        Assert.Contains(firstRefresh, w.Google.RefreshTokens("anna@example.com"));                              // her grant still stands (Google revokes by grant)
+        Assert.Equal("anna@example.com", await w.Db.Data.ScalarAsync<string>("select account_label from outside_accounts where user_id = $1", Ct, w.Anna.Id));
 
         // Anna connects another account: the first one is disconnected and forgotten, nothing of it is mixed in
         var oldOwn = w.Google.OwnCalendarId("anna@example.com");
         Assert.Equal("ok", await w.Anna.ConnectAsync(email: "cara@example.com"));
         Assert.DoesNotContain(firstRefresh, w.Google.RefreshTokens("anna@example.com"));                       // the old access was revoked
-        var cals = (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().ToList();
-        Assert.Single(cals, c => c.GetProperty("isOwn").GetBoolean());
+        Assert.Single(await w.Cals(w.Anna), c => c.IsOwn);
         Assert.NotEqual(oldOwn, w.Google.OwnCalendarId("cara@example.com"));                                    // a fresh own calendar in the new account, not the old one adopted
-        Assert.Equal("cara@example.com", await w.Db.Data.ScalarAsync<string>("select account_label from google_connection where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal("cara@example.com", await w.Db.Data.ScalarAsync<string>("select account_label from outside_accounts where user_id = $1", Ct, w.Anna.Id));
     }
 
     [Fact]
@@ -412,11 +407,10 @@ public class IntegrationTests
         // a calendar shared with "manage sharing" lists as owner and may carry a description that looks like ours
         w.Google.AddSharedOwnerCalendar("anna@example.com", "foreign@group.calendar.example.com", "Plan", GoogleService.Marker(w.Anna.Id));
         Assert.Equal("ok", await w.Anna.ConnectAsync());
-        var own = (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().Single(c => c.GetProperty("isOwn").GetBoolean());
+        Assert.Single(await w.Cals(w.Anna), c => c.IsOwn);
         Assert.NotEqual("foreign@group.calendar.example.com", await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where user_id = $1 and is_own", Ct, w.Anna.Id));
         Assert.Single(w.Google.ByAppCalendars("anna@example.com"));                                            // a new one was made
-        Assert.True(own.GetProperty("isOwn").GetBoolean());
-        await w.Anna.Post("/api/entries", Entry("Private (example)", Tomorrow(10)));
+        await w.Make(w.Anna, "Private (example)", Tomorrow(10));
         await w.Round();
         Assert.DoesNotContain(w.Google.Requests, r => r.Contains("foreign@group"));                           // nothing was ever written there
     }
@@ -425,90 +419,72 @@ public class IntegrationTests
     public async Task Events_of_a_calendar_Google_no_longer_lists_are_deleted_here()
     {
         await using var w = await StartAsync();
-        var cal = (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().First(c => c.GetProperty("summary").GetString() == "Anna's work").GetProperty("id").GetString();
-        await w.Anna.Put("/api/calendars/" + cal, new { chosen = true });
+        await w.Choose(w.Anna, await w.CalId(w.Anna, "Anna's work"), true);
         await w.Round();
-        Assert.Contains("Team meeting", (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText());
+        Assert.Contains("Team meeting", await w.Text(w.Anna));
         w.Google.RemoveCalendarFromList("anna@example.com", "work-anna@example.com");
-        await w.Anna.Post("/api/calendars/refresh");
-        Assert.DoesNotContain("Team meeting", (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText());
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry e join google_calendar g on g.id = e.calendar_id where g.hidden_at is not null", Ct));
+        await w.RefreshCalendars(w.Anna);
+        Assert.DoesNotContain("Team meeting", await w.Text(w.Anna));
+        Assert.Equal(0, await w.Count("select count(*) from entry e join google_calendar g on g.id = e.calendar_id where g.hidden_at is not null"));
     }
 
     [Fact]
     public async Task A_blocked_person_is_not_read_or_written_and_a_deleted_one_is_revoked_at_Google()
     {
         await using var w = await StartAsync();
-        await w.Anna.Post("/api/entries", Entry("Waits (example)", Tomorrow(9)));
+        await w.Make(w.Anna, "Waits (example)", Tomorrow(9));
         await w.Db.Data.ExecAsync("update users set state = 'blocked' where id = $1", Ct, w.Anna.Id);
         await w.Round();
         Assert.DoesNotContain(w.Google.EventsOf("anna@example.com", w.Google.OwnCalendarId("anna@example.com")!), e => e.Title.StartsWith("Waits"));   // blocked: nothing is written for her
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from outbox where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal(1, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));
         await w.Db.Data.ExecAsync("update users set state = 'active' where id = $1", Ct, w.Anna.Id);
 
         Assert.Equal(1, w.Google.RefreshTokenCount("ben@example.com"));
         await w.Db.Data.ExecAsync("delete from users where id = $1", Ct, w.Ben.Id);                           // what deleting a person does (cascade)
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from google_revoke_queue", Ct));   // the trigger kept the token
-        await w.Round();
+        Assert.Equal(1, await w.Count("select count(*) from outside_revoke_queue"));                           // the base's trigger kept the token
+        await ActivatorUtilities.CreateInstance<Base.Web.OutsideRevoker>(w.App.Services).RunDueAsync(Ct);     // the base's worker, driven by hand
         Assert.Equal(0, w.Google.RefreshTokenCount("ben@example.com"));
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from google_revoke_queue", Ct));
+        Assert.Equal(0, await w.Count("select count(*) from outside_revoke_queue"));
     }
 
     [Fact]
-    public async Task A_refresh_that_finishes_after_a_disconnect_cannot_write_a_token_back()
+    public async Task After_a_disconnect_a_round_reads_and_writes_nothing_for_the_person()
     {
         await using var w = await StartAsync();
-        var store = w.App.Services.GetRequiredService<GoogleStore>();
-        await w.Anna.Post("/api/google/disconnect", new { deleteOwnCalendar = false });
-        await store.SaveAccessTokenAsync(w.Anna.Id, "late-token", DateTimeOffset.UtcNow.AddHours(1), Ct);      // the in-flight refresh arrives late
-        Assert.Null(await w.Db.Data.ScalarAsync<string>("select access_token_enc from google_connection where user_id = $1", Ct, w.Anna.Id));
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from sync_notice where user_id = $1", Ct, w.Anna.Id));
-        Assert.Null(await w.Db.Data.ScalarAsync<string>("select account_label from google_connection where user_id = $1", Ct, w.Anna.Id));   // not kept after a disconnect
+        await w.Anna.DisconnectAsync();
+        var before = w.Google.Requests.Count;
+        await w.Round();
+        Assert.DoesNotContain(w.Google.Requests.Skip(before), r => r.Contains("anna"));
+        Assert.Equal(0, await w.Count("select count(*) from outside_accounts where user_id = $1", w.Anna.Id));
+        Assert.Equal(0, await w.Count("select count(*) from sync_notice where user_id = $1", w.Anna.Id));
+        Assert.Equal(0, w.Google.RefreshTokenCount("anna@example.com"));
     }
 
     [Fact]
     public async Task One_bad_item_does_not_stop_a_calendar_or_the_others()
     {
         await using var w = await StartAsync();
-        foreach (var name in new[] { "Anna's work", "Family dates" })
-            await w.Anna.Put("/api/calendars/" + (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().First(c => c.GetProperty("summary").GetString() == name).GetProperty("id").GetString(), new { chosen = true });
+        foreach (var name in new[] { "Anna's work", "Family dates" }) await w.Choose(w.Anna, await w.CalId(w.Anna, name), true);
         // an event whose date overflows, one with a hostile title, one that is fine
         w.Google.AddRawEvent("anna@example.com", "work-anna@example.com", System.Text.Json.Nodes.JsonNode.Parse("""{"summary":"Broken","start":{"dateTime":"0001-01-01T00:00:00+14:00"},"end":{"dateTime":"0001-01-01T01:00:00+14:00"}}""")!.AsObject());
         w.Google.AddEvent("anna@example.com", "work-anna@example.com", "Bad\u0000title " + new string('y', 2000), Tomorrow(8), Tomorrow(9));
         w.Google.AddEvent("anna@example.com", "work-anna@example.com", "Fine (example)", Tomorrow(10), Tomorrow(11));
         await w.Round();
-        var body = (await w.Anna.Get("/api/entries?" + Range)).Body.GetRawText();
+        var body = await w.Text(w.Anna);
         Assert.Contains("Fine (example)", body);
         Assert.Contains("Team meeting", body);                                                                 // the other calendar was read too
         Assert.DoesNotContain("\\u0000", body);
-        Assert.All((await w.Anna.Get("/api/entries?" + Range)).Body.GetProperty("mine").EnumerateArray(), e => Assert.True(e.GetProperty("title").GetString()!.Length <= 500));
+        Assert.All(await w.Mine(w.Anna), e => Assert.True(e.Title!.Length <= 500));
         Assert.Equal("idle", await w.Db.Data.ScalarAsync<string>("select sync_state from google_calendar where google_id = 'work-anna@example.com' and user_id = $1", Ct, w.Anna.Id));
     }
 
     [Fact]
-    public async Task A_token_that_cannot_be_read_is_a_lost_token()
+    public async Task Answers_hold_no_internal_ids_and_no_token()
     {
         await using var w = await StartAsync();
-        await w.Db.Data.ExecAsync("update google_connection set refresh_token_enc = 'AAAA', access_expires_at = now() - interval '1 hour' where user_id = $1", Ct, w.Anna.Id);   // stored under another key
-        await w.Round();
-        var status = (await w.Anna.Get("/api/google/status")).Body;
-        Assert.Equal("needs_reconnect", status.GetProperty("status").GetString());
-        Assert.Equal("token_unreadable", status.GetProperty("reason").GetString());
-    }
-
-    [Fact]
-    public async Task Calls_that_make_the_server_talk_to_Google_are_throttled_and_answers_hold_no_internal_ids()
-    {
-        await using var w = await StartAsync();
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Post("/api/sync")).Status);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await w.Anna.Post("/api/sync")).Status);
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Ben.Post("/api/sync")).Status);                      // per person
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Anna.Post("/api/calendars/refresh")).Status);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await w.Anna.Post("/api/calendars/refresh")).Status);
-
-        var cal = (await w.Anna.Get("/api/calendars")).Body.EnumerateArray().First(c => !c.GetProperty("isOwn").GetBoolean()).GetProperty("id").GetString();
-        var put = (await w.Anna.Put("/api/calendars/" + cal, new { chosen = true })).Body.GetRawText();
-        var made = (await w.Anna.Post("/api/entries", Entry("Check (example)", Tomorrow(9)))).Body.GetRawText();
+        var cal = (await w.Cals(w.Anna)).First(c => !c.IsOwn).Id;
+        var put = JsonSerializer.Serialize((await w.Choose(w.Anna, cal, true)).Value);
+        var made = JsonSerializer.Serialize(await w.Make(w.Anna, "Check (example)", Tomorrow(9)));
         foreach (var raw in new[] { put, made })
             foreach (var forbidden in new[] { "googleId", "syncToken", "userId", "googleEventId", "googleEtag", "refresh", "token" })
                 Assert.DoesNotContain(forbidden, raw, StringComparison.OrdinalIgnoreCase);

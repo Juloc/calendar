@@ -30,7 +30,7 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
     private (ConnectRequest? Request, string? Error) Read(PageContext c)
     {
         string? One(string name) => c.QueryOnce(name);
-        return ConnectRules.Check(One("app"), One("return"), One("want"), One("state"), One("code_challenge"), One("code_challenge_method"), options.Scopes, One("client_id"));
+        return ConnectRules.Check(One("app"), One("return"), One("want"), One("state"), One("code_challenge"), One("code_challenge_method"), options.Scopes, One("client_id"), One("newKey"));
     }
 
     public override async ValueTask Load(PageContext c)
@@ -92,6 +92,8 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
         {
             var known = _existing.RevokedAt is null ? "connect.known" : "connect.known_revoked";
             items.Add(new Notice("", new Say(known, ("name", _existing.Name))));
+            // the asking app wants the key renewed: say so, the old key stops (decision 369); without it the key is kept and only the rights grow
+            if (_request.NewKey && _existing.RevokedAt is null) items.Add(new Notice("warn", new T("connect.new_key")));
         }
         items.Add(new ProblemNotice(Form.Problem));
         if (_insecure)

@@ -84,11 +84,13 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
         builder.UseSetting("BASE_DB", db.ConnectionString);
         builder.UseSetting("BASE_SETUP_CODE", SetupCode);
         builder.UseSetting("BASE_SECRET_KEY", Key);
+        builder.UseSetting("BASE_OUTSIDE_STANDIN", Origin);                // the base's stand-in provider for the sign-in, the tokens and the revoke (Development only)
         builder.ConfigureLogging(l => l.AddProvider(new CaptureLog(Log)));
         builder.ConfigureServices(s =>
         {
             // the app talks to the stand-in through memory, not through a socket; the background worker is stopped (the tests drive it by hand)
             s.AddSingleton(new GoogleHttp(new HttpClient(new MemoryHandler(this))));
+            s.AddSingleton(new Base.Web.OutsideHttp(new HttpClient(new MemoryHandler(this))));          // the base's calls to the provider (token, refresh, revoke, the account hook)
             s.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>();
             s.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => new Idle());
             s.AddTransient<IStartupFilter, Remote>();
@@ -158,6 +160,7 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         await using var scope = app.Services.CreateAsyncScope();
         var rs = scope.ServiceProvider.GetRequiredService<RequestScope>();
         rs.Enter();
+        rs.SetClient(new ClientInfo("127.0.0.1", "test agent"));
         await rs.ResolveCallerAsync(Cookie[(Cookie.IndexOf('=') + 1)..], default);
         return await rs.Run(service, input, default);
     }
@@ -167,54 +170,77 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
     public Task<(HttpStatusCode Status, JsonElement Body)> Put(string url, object body) => SendAsync(HttpMethod.Put, url, body);
     public Task<(HttpStatusCode Status, JsonElement Body)> Delete(string url) => SendAsync(HttpMethod.Delete, url);
 
+    // ---------- connecting Google, as the person's browser does it, at the base's stand-in ----------
+
+    /// <summary>The base's stand-in provider: which account the next consent signs in, what it grants, what it refuses once.</summary>
+    public Base.Web.OutsideStandInState Stand => app.Services.GetRequiredService<Base.Web.OutsideStandInState>();
+
+    /// <summary>The session's form token, from a form of the Settings page (the page shows the connect form to a person who may connect).</summary>
+    public async Task<string> FormTokenAsync()
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, "/settings");
+        req.Headers.Add("Cookie", Cookie);
+        var html = await (await Http.SendAsync(req)).Content.ReadAsStringAsync();
+        var m = System.Text.RegularExpressions.Regex.Match(html, "name=\"_token\"[^>]*value=\"([^\"]*)\"|value=\"([^\"]*)\"[^>]*name=\"_token\"");
+        Assert.True(m.Success, "no form token on /settings");
+        return System.Net.WebUtility.HtmlDecode(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+    }
+
+    /// <summary>The connect form of the Settings page, posted to the base's door. Returns the answer (a page that moves on to the provider) and the state and the cookie of the flow.</summary>
+    public async Task<(HttpResponseMessage Response, string Html)> PostConnectAsync(string? token = null)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, "/outside/google/connect") { Content = new FormUrlEncodedContent([new("_token", token ?? await FormTokenAsync())]) };
+        req.Headers.Add("Cookie", Cookie);
+        req.Headers.Add("Origin", TestApp.Origin);
+        var res = await Http.SendAsync(req);
+        return (res, await res.Content.ReadAsStringAsync());
+    }
+
     /// <summary>
-    /// Runs the whole sign-in at the stand-in like a browser: connect, consent page, the return to the app (no session cookie: a cross-site navigation), and the
-    /// finishing POST of the page under the session. Returns "ok" or the error code.
+    /// The whole way like a browser: the connect form, the consent at the stand-in (it approves at once and goes back), the callback of the base WITHOUT the session cookie (a cross-site navigation, only the flow cookie), and the finish under the person's own
+    /// session (the service the button of the page runs). <paramref name="email"/> is the account the consent signs in. Returns "ok" or the error code.
     /// </summary>
-    public async Task<string> ConnectAsync(string[]? scopes = null, string? email = null)
+    public async Task<string> ConnectAsync(string? email = null)
     {
-        var started = await Post("/api/google/connect");
-        Assert.Equal(HttpStatusCode.OK, started.Status);
-        var q = System.Web.HttpUtility.ParseQueryString(new Uri(TestApp.Origin + started.Body.GetProperty("url").GetString()!).Query);
-        var back = await ConsentAsync(q, scopes, email);
-        var location = (await ReturnAsync(back, "calendar-flow=" + q["state"])).Headers.Location!.ToString();
-        if (!location.Contains("google=pending")) return System.Web.HttpUtility.ParseQueryString(location[(location.IndexOf('?') + 1)..location.IndexOf('#')])["code"] ?? "denied";
-        var done = await Post("/api/google/finish", new { state = q["state"] });
-        return done.Status == HttpStatusCode.NoContent ? "ok" : done.Body.GetProperty("error").GetString()!;
+        var (state, code, cookie) = await BeginConnectAsync(email);
+        var back = await CallbackAsync(state, code, cookie);
+        if (!back.Contains("result=ready")) return System.Text.RegularExpressions.Regex.Match(back, "result=([a-z]+)").Groups[1].Value;
+        return await FinishAsync();
     }
 
-    /// <summary>The second consent (the permission to read Google Tasks, once): returns "ok" or the error code.</summary>
-    public async Task<string> ConnectTasksAsync(string? email = null, string[]? scopes = null)
+    /// <summary>The connect form and the consent: what the provider sent back (the state and a code) and the flow cookie of this browser.</summary>
+    public async Task<(string State, string Code, string Cookie)> BeginConnectAsync(string? email = null)
     {
-        var started = await Post("/api/tasks/import/start");
-        if (started.Status != HttpStatusCode.OK) return started.Body.GetProperty("error").GetString()!;
-        var q = System.Web.HttpUtility.ParseQueryString(new Uri(TestApp.Origin + started.Body.GetProperty("url").GetString()!).Query);
-        Assert.Equal(GoogleScopes.TasksRead, q["scope"]);
-        Assert.Equal("true", q["include_granted_scopes"]);
-        Assert.Equal(Email, q["login_hint"]);                                              // the consent opens for the connected account
-        var back = await ConsentAsync(q, scopes, email);
-        var location = (await ReturnAsync(back, "calendar-flow=" + q["state"])).Headers.Location!.ToString();
-        if (!location.Contains("google=pending")) return "denied";
-        var done = await Post("/api/google/finish", new { state = q["state"] });
-        return done.Status == HttpStatusCode.NoContent ? "ok" : done.Body.GetProperty("error").GetString()!;
+        lock (Stand.Gate) Stand.Account = email ?? Email;
+        var (res, html) = await PostConnectAsync();
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var m = System.Text.RegularExpressions.Regex.Match(html, "http-equiv=\"refresh\" content=\"0;url=([^\"]*)\"");
+        Assert.True(m.Success, "the connect does not move on: " + html);
+        var auth = new Uri(new Uri(TestApp.Origin), System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
+        var cookie = res.Headers.GetValues("Set-Cookie").Select(h => h.Split(';')[0]).Single(h => h.Contains("oflow_google="));
+        var consent = await Http.GetAsync(auth.PathAndQuery);
+        Assert.Equal(HttpStatusCode.Redirect, consent.StatusCode);
+        var q = System.Web.HttpUtility.ParseQueryString(new Uri(new Uri(TestApp.Origin), consent.Headers.Location!.ToString()).Query);
+        return (q["state"]!, q["code"]!, cookie);
     }
 
-    /// <summary>The consent page of the stand-in: returns the address of the app with code and state.</summary>
-    public async Task<string> ConsentAsync(System.Collections.Specialized.NameValueCollection q, string[]? scopes = null, string? email = null)
+    /// <summary>The callback as the browser comes back from the provider: never the session cookie, only the flow cookie (when there is one). Returns the page that moves on into the app.</summary>
+    public async Task<string> CallbackAsync(string state, string code, string? flowCookie)
     {
-        var form = new List<KeyValuePair<string, string>> { new("client_id", q["client_id"]!), new("redirect_uri", q["redirect_uri"]!), new("state", q["state"]!), new("code_challenge", q["code_challenge"] ?? ""), new("include_granted_scopes", q["include_granted_scopes"] ?? ""), new("email", email ?? Email) };
-        foreach (var s in scopes ?? q["scope"]!.Split(' ')) form.Add(new("scope", s));
-        var approve = await Http.PostAsync("/standin/google/auth/approve", new FormUrlEncodedContent(form));
-        Assert.Equal(HttpStatusCode.Redirect, approve.StatusCode);
-        return approve.Headers.Location!.ToString().Replace(TestApp.Origin, "");
+        var req = new HttpRequestMessage(HttpMethod.Get, $"/outside/google/callback?code={Uri.EscapeDataString(code)}&state={Uri.EscapeDataString(state)}");
+        if (flowCookie is not null) req.Headers.Add("Cookie", flowCookie);
+        var res = await Http.SendAsync(req);
+        return System.Net.WebUtility.HtmlDecode(await res.Content.ReadAsStringAsync());
     }
 
-    public Task<HttpResponseMessage> ReturnAsync(string back, string? cookie)
+    /// <summary>The finish under the person's own session: "ok" or the error code.</summary>
+    public async Task<string> FinishAsync()
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, back);
-        if (cookie is not null) req.Headers.Add("Cookie", cookie);                       // never the session cookie
-        return Http.SendAsync(req);
+        var r = await Run(app.Svc<Calendar.Services.FinishGoogle>(), new None());
+        return r.Ok ? "ok" : r.Error!.Code;
     }
+
+    public Task<Result<None>> DisconnectAsync(bool deleteOwnCalendar = false) => Run(app.Svc<Calendar.Services.DisconnectGoogle>(), new Calendar.Services.DisconnectGoogleInput(deleteOwnCalendar));
 }
 
 internal static class TestPeople

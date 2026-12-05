@@ -1,0 +1,152 @@
+using Base.Core;
+using Base.Data;
+using Npgsql;
+
+namespace Calendar.Google;
+
+/// <summary>
+/// What the app knows of a person's Google connection: the base's account row (<c>outside_accounts</c>: the label, the scopes, the state) joined with what the sync keeps for the person (<c>google_state</c>).
+/// No token is in it: tokens are the base's and reach a worker only through <c>OutsideTokens</c>. The label is personal: never in a log or an address.
+/// </summary>
+public sealed record ConnectionRow(Guid UserId, string AccountLabel, string Scopes, string Status, string? StatusReason, DateTimeOffset? CalendarsSyncedAt, DateTimeOffset? ActiveUntil);
+
+public sealed record CalendarRow(Guid Id, Guid UserId, string GoogleId, string Summary, string AccessRole, bool IsOwn, bool Chosen, string AiVisibility,
+    bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState);
+
+/// <summary>
+/// Everything the Google part keeps in the database besides the connection itself (the base's outside accounts keep the connection): the person's calendars, when the list was read, whether the app is open and the own
+/// calendar kept at a disconnect. Every statement names the owner (DATA-03). The stores open connections of their own (the sync runs without a request).
+/// </summary>
+public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
+{
+    /// <summary>The provider's name in the base's outside accounts.</summary>
+    public const string Provider = "google";
+
+    private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state";
+
+    // ---------- the connection of a person ----------
+
+    private static ConnectionRow ReadConn(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.TextOrNull(4), r.IsDBNull(5) ? null : r.Time(5), r.IsDBNull(6) ? null : r.Time(6));
+
+    /// <summary>The person's Google connection, or null when there is none (not connected, or disconnected).</summary>
+    public Task<ConnectionRow?> GetConnectionAsync(Guid userId, CancellationToken ct = default) =>
+        db.FirstAsync("""
+            select a.user_id, a.account_label, a.scopes, a.state, a.state_reason, s.calendars_synced_at, s.active_until
+            from outside_accounts a left join google_state s on s.user_id = a.user_id
+            where a.user_id = $1 and a.provider = 'google'
+            """, ReadConn, ct, userId);
+
+    public Task<bool> AnyNeedsReconnectAsync(CancellationToken ct = default) =>
+        db.ScalarAsync<bool>("select exists (select 1 from outside_accounts where provider = 'google' and state = 'needs_reconnect')", ct);
+
+    /// <summary>The people the sync works for: connected (not "needs_reconnect") and active.</summary>
+    public Task<List<Guid>> ConnectedUsersAsync(CancellationToken ct = default) =>
+        db.QueryAsync("select a.user_id from outside_accounts a join users u on u.id = a.user_id where a.provider = 'google' and a.state = 'connected' and u.state = 'active'", r => r.GetGuid(0), ct);
+
+    public Task TouchActiveAsync(Guid userId, TimeSpan span, CancellationToken ct = default) =>
+        db.ExecAsync("""
+            insert into google_state (user_id, active_until) select $1, $2 where exists (select 1 from outside_accounts where user_id = $1 and provider = 'google')
+            on conflict (user_id) do update set active_until = $2
+            """, ct, userId, clock.GetUtcNow() + span);
+
+    public Task MarkCalendarsSyncedAsync(Guid userId, CancellationToken ct = default) => SetListReadAsync(userId, clock.GetUtcNow(), ct);
+
+    /// <summary>After a failed read of the list the next try is in ten minutes, not at the next tick.</summary>
+    public Task DelayCalendarListAsync(Guid userId, CancellationToken ct = default) => SetListReadAsync(userId, clock.GetUtcNow().AddHours(-6).AddMinutes(10), ct);
+
+    private Task SetListReadAsync(Guid userId, DateTimeOffset at, CancellationToken ct) =>
+        db.ExecAsync("insert into google_state (user_id, calendars_synced_at) values ($1, $2) on conflict (user_id) do update set calendars_synced_at = $2", ct, userId, at);
+
+    // ---------- the kept own calendar ----------
+
+    public Task<string?> KeptOwnCalendarAsync(Guid userId, CancellationToken ct = default) =>
+        db.ScalarAsync<string>("select kept_own_calendar_id from google_state where user_id = $1", ct, userId);
+
+    public Task SetKeptOwnCalendarAsync(Guid userId, string? id, CancellationToken ct = default) =>
+        db.ExecAsync("insert into google_state (user_id, kept_own_calendar_id) values ($1, $2) on conflict (user_id) do update set kept_own_calendar_id = $2", ct, userId, id);
+
+    // ---------- calendars ----------
+
+    private static CalendarRow ReadCal(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetBoolean(6), r.GetString(7),
+        r.GetBoolean(8), r.GetString(9), r.TextOrNull(10), r.IsDBNull(11) ? null : r.Time(11), r.Time(12), r.GetInt32(13), r.GetString(14));
+
+    public Task<List<CalendarRow>> ListCalendarsAsync(Guid userId, CancellationToken ct = default) =>
+        db.QueryAsync($"select {CalColumns} from google_calendar where user_id = $1 and hidden_at is null order by is_own desc, lower(summary)", ReadCal, ct, userId);
+
+    public Task<CalendarRow?> FindCalendarAsync(Guid userId, Guid id, CancellationToken ct = default) =>
+        db.FirstAsync($"select {CalColumns} from google_calendar where user_id = $1 and id = $2", ReadCal, ct, userId, id);
+
+    public Task<CalendarRow?> OwnCalendarAsync(Guid userId, CancellationToken ct = default) =>
+        db.FirstAsync($"select {CalColumns} from google_calendar where user_id = $1 and is_own", ReadCal, ct, userId);
+
+    public Task<List<CalendarRow>> DueCalendarsAsync(Guid userId, CancellationToken ct = default) =>
+        db.QueryAsync($"select {CalColumns} from google_calendar where user_id = $1 and chosen and hidden_at is null and next_sync_at <= $2 order by is_own desc", ReadCal, ct, userId, clock.GetUtcNow());
+
+    /// <summary>Adds the calendars Google lists, updates names and roles, hides those that are gone. The own calendar is never touched by the list.</summary>
+    public async Task UpsertCalendarsAsync(Guid userId, IReadOnlyList<GoogleCalendarInfo> listed, CancellationToken ct = default)
+    {
+        await db.InTransactionAsync(async (conn, tx) =>
+        {
+            foreach (var c in listed)
+                await conn.ExecAsync(tx, """
+                    insert into google_calendar (id, user_id, google_id, summary, access_role) values ($1, $2, $3, $4, $5)
+                    on conflict (user_id, google_id) do update set summary = $4, access_role = $5, hidden_at = null
+                    """, ct, Ids.New(), userId, c.Id, c.Summary, c.AccessRole);
+            var ids = listed.Select(c => c.Id).ToArray();
+            await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and calendar_id in (select id from google_calendar where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own)", ct, userId, ids);
+            await conn.ExecAsync(tx, "update google_calendar set hidden_at = $3, sync_token = null, sync_state = 'needs_full' where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own", ct, userId, ids, clock.GetUtcNow());
+        }, ct);
+    }
+
+    public Task AddOwnCalendarAsync(Guid userId, string googleId, string summary, CancellationToken ct = default) =>
+        db.ExecAsync("""
+            insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen) values ($1, $2, $3, $4, 'owner', true, true)
+            on conflict (user_id, google_id) do update set is_own = true, chosen = true, hidden_at = null
+            """, ct, Ids.New(), userId, googleId, summary);
+
+    public Task<int> SetCalendarFlagsAsync(Guid userId, Guid id, bool? chosen, string? aiVisibility, bool? shared, string? familyVisibility, CancellationToken ct = default) =>
+        db.ExecAsync("""
+            update google_calendar set
+              chosen = case when is_own then true else coalesce($3, chosen) end,
+              ai_visibility = coalesce($4, ai_visibility),
+              shared_with_family = coalesce($5, shared_with_family),
+              family_visibility = coalesce($6, family_visibility),
+              next_sync_at = case when coalesce($3, chosen) and not chosen then now() else next_sync_at end
+            where user_id = $1 and id = $2
+            """, ct, userId, id, chosen, aiVisibility, shared, familyVisibility);
+
+    /// <summary>Un-ticking a calendar deletes what was read from it (ARCHITECTURE.md 11, point 6).</summary>
+    public Task ForgetCalendarContentAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
+        db.InTransactionAsync(async (conn, tx) =>
+        {
+            await conn.ExecAsync(tx, "delete from entry where user_id = $1 and calendar_id = $2 and readonly", ct, userId, calendarId);
+            await conn.ExecAsync(tx, "update google_calendar set sync_token = null, sync_state = 'needs_full', synced_at = null where user_id = $1 and id = $2", ct, userId, calendarId);
+        }, ct);
+
+    /// <summary>
+    /// What the app keeps of a person's Google data goes, in one transaction: the cached events of read calendars, the own calendar's entries when the person does not keep the calendar, the queue, the notices and the calendars themselves. The connection
+    /// itself is the base's (<c>OutsideConnect.DisconnectAsync</c>), which the caller runs after this. <paramref name="keepOwnCalendarId"/> is remembered for a reconnect to the same account.
+    /// </summary>
+    public Task ForgetAllAsync(Guid userId, bool dropOwnEntries, string? keepOwnCalendarId, CancellationToken ct = default) =>
+        db.InTransactionAsync(async (conn, tx) =>
+        {
+            await conn.ExecAsync(tx, "insert into google_state (user_id, kept_own_calendar_id, calendars_synced_at) values ($1, $2, null) on conflict (user_id) do update set kept_own_calendar_id = $2, calendars_synced_at = null", ct, userId, keepOwnCalendarId);
+            await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and fixed_source_id is null", ct, userId);     // fixed dates do not belong to Google
+            if (dropOwnEntries) await conn.ExecAsync(tx, "delete from entry where user_id = $1 and calendar_id is not null", ct, userId);
+            else await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null, calendar_id = null where user_id = $1 and calendar_id is not null", ct, userId);
+            await conn.ExecAsync(tx, "delete from outbox where user_id = $1", ct, userId);
+            await conn.ExecAsync(tx, "delete from sync_notice where user_id = $1", ct, userId);
+            await conn.ExecAsync(tx, "delete from google_calendar where user_id = $1", ct, userId);
+        }, ct);
+
+    public Task SaveSyncAsync(Guid calendarId, string? syncToken, string state, DateTimeOffset next, int idleStreak, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set sync_token = $2, sync_state = $3, next_sync_at = $4, idle_streak = $5, synced_at = case when $3 = 'error' then synced_at else $6 end where id = $1", ct,
+            calendarId, syncToken, state, next, idleStreak, clock.GetUtcNow());
+
+    public Task RescheduleAsync(Guid calendarId, DateTimeOffset next, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set next_sync_at = $2 where id = $1", ct, calendarId, next);
+
+    public Task SyncNowAsync(Guid userId, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set next_sync_at = now(), idle_streak = 0 where user_id = $1 and chosen", ct, userId);
+}

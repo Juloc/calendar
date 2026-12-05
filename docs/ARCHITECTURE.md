@@ -30,6 +30,11 @@ People come from the base (`users.id uuid`, roles `admin`/`member`; the owner is
 
 ### 1.1 `010_google.sql`: the connection, the calendars, what the AI may see
 
+> **Changed in 1.0 (migration `012_google_outside.sql`, base 1.4 outside account).** The connection is no longer the app's: the sign-in, the tokens (sealed by the base), the refresh, the revoke, the client id and secret and the account label are the base's `outside_accounts`, `outside_clients`, `outside_flows` and `outside_revoke_queue` (`OutsideConnect`, `OutsideTokens`, `OutsideStore`; provider `OutsideProviders.Google` with the three scopes in `Integrations/Google/GoogleProvider.cs`, and a hook that reads the account label from the primary calendar). The tables `google_client`, `google_connection`, `google_oauth_flow` and `google_revoke_queue` below are dropped; what stays of the connection is `google_state` (`user_id`, `calendars_synced_at`, `active_until`, `kept_own_calendar_id`). The connection a page shows is `outside_accounts` joined with `google_state` (`GoogleStore.GetConnectionAsync`). The rest of this section (calendars, entries, outbox) is as written.
+>
+> How the app uses it: `GoogleAccess.RunAsync` takes the access token only from `OutsideTokens.AccessTokenAsync(person, "google")`; on a 401 it calls `RejectedAsync` and retries once if the base says so; a person who needs to connect again stops the sync for that person only (the worker plans her again in 5 minutes). The connect ends in the service `FinishGoogle` (finish under the person's own session, then read the calendar list and make or find the own calendar), the disconnect is `DisconnectGoogle` (forget what was read, then the base's disconnect, which revokes). Folders by layer (SVC-01): `Data/Google`, `Logic/Google`, `Service/Google`, `Integrations/Google` (the Calendar API calls over `HttpClient`), `Workers` (`GoogleSyncWorker`, `GoogleSync`).
+> Tests: the base's stand-in is the Google sign-in (`BASE_OUTSIDE_STANDIN`), the app's `GoogleStandIn` answers only the Calendar API (`CALENDAR_GOOGLE_STANDIN`), see DECISIONS.md.
+
 ```sql
 -- The one Google client of the installation (decided 2026-11-25): entered once by the admin in the installation settings, see 2.4.
 -- The secret is encrypted with SecretBox (owner id = a fixed constant), is write-only and is never returned by any endpoint.
