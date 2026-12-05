@@ -12,17 +12,19 @@ public static class StandInFeeds
 {
     public static void Map(IEndpointRouteBuilder app)
     {
+        var time = app.ServiceProvider.GetRequiredService<TimeProvider>();
+        DateTime Today() => time.GetUtcNow().UtcDateTime.Date;     // CODE-05: the clock is the TimeProvider
         var g = app.MapGroup("/standin/feeds");
         g.AddEndpointFilter(async (ctx, next) => GoogleStandIn.IsLocalConnection(ctx.HttpContext) ? await next(ctx) : Results.NotFound());
         g.MapGet("/{name}.ics", (string name, HttpContext c) => name switch
         {
-            "waste" => Ics(Waste()),
-            "holidays" => Ics(Holidays()),
+            "waste" => Ics(Waste(Today())),
+            "holidays" => Ics(Holidays(Today())),
             "broken" => Results.Text("this is not a calendar", "text/plain"),
             "huge" => Ics("BEGIN:VCALENDAR\r\n" + string.Concat(Enumerable.Repeat("X-FILLER:" + new string('a', 1000) + "\r\n", 1100)) + "END:VCALENDAR\r\n"),
             "forever" => Ics(Forever()),
             "complex" => Ics(Complex()),
-            "bad-item" => Ics(BadItem()),
+            "bad-item" => Ics(BadItem(Today())),
             "private-redirect" => Results.Redirect("http://169.254.169.254/latest/meta-data/"),
             "local-redirect" => Results.Redirect("/standin/feeds/waste.ics"),
             "loop" => Results.Redirect("/standin/feeds/loop.ics"),
@@ -37,17 +39,15 @@ public static class StandInFeeds
     private static string Wrap(params string[] events) => "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//standin//EN\r\n" + string.Concat(events) + "END:VCALENDAR\r\n";
 
     /// <summary>Waste collection every second Tuesday, one week skipped (made up).</summary>
-    private static string Waste()
+    private static string Waste(DateTime today)
     {
-        var today = DateTime.UtcNow.Date;
         var tuesday = today.AddDays(-(((int)today.DayOfWeek + 5) % 7) - 14);     // a Tuesday two weeks back
         return Wrap($"BEGIN:VEVENT\r\nUID:waste-1@standin.example.com\r\nSUMMARY:Waste collection (example)\r\nDTSTART;VALUE=DATE:{D(tuesday)}\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU\r\nEXDATE;VALUE=DATE:{D(tuesday.AddDays(28))}\r\nEND:VEVENT\r\n");
     }
 
     /// <summary>Public holidays and school holidays, one with a folded line, escapes and a control character in the title.</summary>
-    private static string Holidays()
+    private static string Holidays(DateTime today)
     {
-        var today = DateTime.UtcNow.Date;
         return Wrap(
             $"BEGIN:VEVENT\r\nUID:h1@standin.example.com\r\nSUMMARY:Public holiday (example)\r\nDTSTART;VALUE=DATE:{D(today.AddDays(3))}\r\nEND:VEVENT\r\n",
             $"BEGIN:VEVENT\r\nUID:h2@standin.example.com\r\nSUMMARY:School holidays\\, first part\\; made up\r\n  (folded line)\u0007\r\nDTSTART;VALUE=DATE:{D(today.AddDays(10))}\r\nDTEND;VALUE=DATE:{D(today.AddDays(17))}\r\nEND:VEVENT\r\n",
@@ -69,7 +69,7 @@ public static class StandInFeeds
     }
 
     /// <summary>One event that cannot be read and one that can.</summary>
-    private static string BadItem() => Wrap(
+    private static string BadItem(DateTime today) => Wrap(
         "BEGIN:VEVENT\r\nUID:b1@standin.example.com\r\nSUMMARY:Broken date\r\nDTSTART:00010101T000000\r\nDTEND:99991231T235959\r\nEND:VEVENT\r\n",
-        $"BEGIN:VEVENT\r\nUID:b2@standin.example.com\r\nSUMMARY:Still fine (example)\r\nDTSTART;VALUE=DATE:{D(DateTime.UtcNow.Date.AddDays(2))}\r\nEND:VEVENT\r\n");
+        $"BEGIN:VEVENT\r\nUID:b2@standin.example.com\r\nSUMMARY:Still fine (example)\r\nDTSTART;VALUE=DATE:{D(today.AddDays(2))}\r\nEND:VEVENT\r\n");
 }
