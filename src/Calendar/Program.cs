@@ -32,7 +32,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     [
         new("/", "nav.day", "calendar", "entries.read"),
         new("/week", "nav.week", "grid", "entries.read"),
-        new("/plan", "nav.plan", "check-circle", "plans.read"),
+        new("/plan", "nav.plan", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Plan" marked
         new("/changes", "nav.changes", "activity", "plans.read"),
         new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
     ],
