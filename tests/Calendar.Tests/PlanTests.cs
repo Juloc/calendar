@@ -368,10 +368,10 @@ public class PlanTests
     public async Task The_plan_services_carry_their_marks_and_a_delete_always_asks()
     {
         await using var w = await PlanWorld.StartAsync(calendar: false);
-        var services = w.App.Services.GetServices<IService>().Where(s => s.GetType().Namespace == "Calendar.Services" && s.GetType().Name is "ReadRoutines" or "AddRoutine" or "UpdateRoutine" or "DeleteRoutine" or "PlanNow" or "ReadPlanState" or "ReadHints" or "ReadOverview" or "ReadPlanRuns" or "ReadPlanRun" or "UndoRun").ToList();
-        Assert.Equal(11, services.Count);
+        var services = w.App.Services.GetServices<IService>().Where(s => s.GetType().Namespace == "Calendar.Services" && s.GetType().Name is "ReadRoutines" or "AddRoutine" or "UpdateRoutine" or "DeleteRoutine" or "PlanNow" or "ReadPlanState" or "ReadHints" or "ReadOverview" or "ReadPlanRuns" or "ReadPlanRun" or "UndoRun" or "UndoAddRoutine").ToList();
+        Assert.Equal(12, services.Count);
         Assert.All(services, t => Assert.True(ToolMarks.IsTool(t.GetType()) ^ t.GetType().GetCustomAttributes(typeof(NoToolAttribute), false).Length == 1, $"{t.GetType().Name} carries exactly one of [Tool] and [NoTool]"));
-        Assert.Equal(["add_routine", "plan_now", "read_hints", "read_overview", "read_routines", "undo_run"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
+        Assert.Equal(["add_routine", "plan_now", "read_hints", "read_overview", "read_routines", "undo_add_routine", "undo_run"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(["plan_now", "undo_run"], services.Where(s => ToolMarks.Main(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteRoutine>().Info.Danger);
         Assert.All(services.Where(s => s is not DeleteRoutine && s.Info.Op != Op.Read), s => Assert.NotEqual(Danger.Dangerous, s.Info.Danger));

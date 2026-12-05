@@ -53,6 +53,8 @@ public sealed class ChangesPage(ReadPlanRuns read, TextCatalog texts) : Page
     {
         page.Title("change.title").Layout("narrow stack");
         page.Add(new Muted("change.intro"));
+        // what the AI changed is kept by the base (TOOL-06): its page shows every change with before and after, undo and restore; this is the way to it from here
+        page.Add(new Card("change.ai", new RowList([new ListRow(null, new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
         if (_runs.Count == 0) { page.Add(new EmptyState(Ic.List, "change.empty_title", "change.empty_text")); return; }
 
         // the toast of the newest run that is still standing and made something: the undo is one tap (a post, the same as the toast of the Day)

@@ -36,7 +36,7 @@ public sealed class ReadRoutines(TimeProvider clock) : Service<None, IReadOnlyLi
 [Tool]
 public sealed class AddRoutine : Service<RoutineRequest, RoutineRow>
 {
-    public override ServiceInfo Info => new(Op.Write, "plans.write");
+    public override ServiceInfo Info => new(Op.Write, "plans.write") { Undo = typeof(UndoAddRoutine) };
 
     protected override Error? Validate(RoutineRequest input) => RoutineRules.Check(input).V.Error;
 
@@ -49,7 +49,29 @@ public sealed class AddRoutine : Service<RoutineRequest, RoutineRow>
         var id = Ids.New();
         await c.Tx.ExecAsync(RoutineStore.InsertSql, c.Ct, [id, c.UserId, .. RoutineStore.Values(input!)]);
         await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);
-        return (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, id))[0];
+        var made = (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, id))[0];
+        if (c.Recording) c.Changed("create", AiRecords.RoutineEntity, id.ToString("D"), null, AiRecords.Shown(made));          // TOOL-06; its undo is UndoAddRoutine
+        return made;
+    }
+}
+
+/// <summary>
+/// The undo of <see cref="AddRoutine"/> (TOOL-03): takes the routine the AI made back, by its id, the way a delete of the routine does (its blocks that are still ahead and not decided by the person are removed first, as a run that can be taken back).
+/// One of another person, or one that is gone, is not found. stopgap: Execute, as <see cref="DeleteRoutine"/> (the note at the top of this file).
+/// </summary>
+[Tool]
+public sealed class UndoAddRoutine(RoutineStore routines, PlanStore plans, PlanService service) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
+        await service.RemoveRoutineAsync(c.UserId, c.In, c.Ct);
+        if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        c.Wrote();
+        return new None();
     }
 }
 

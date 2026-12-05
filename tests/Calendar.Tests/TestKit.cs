@@ -165,6 +165,22 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         return await rs.Run(service, input, default);
     }
 
+    /// <summary>
+    /// The call of a write tool through the tool door's hook: the framework gets the journal a tool call carries (<see cref="WriteHooks.Journal"/>), so <c>c.Recording</c> is true and the service tells what it changed and archived (TOOL-06).
+    /// Returns the answer and the journal; the base writes the journal to its tables after the service, which a test of the app does not repeat (the base has its own tests for that).
+    /// </summary>
+    public async Task<(Result<TOut> Result, AiChangeJournal Journal)> RunRecorded<TIn, TOut>(Service<TIn, TOut> service, TIn input)
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var rs = scope.ServiceProvider.GetRequiredService<RequestScope>();
+        rs.Enter();
+        rs.SetClient(new ClientInfo("127.0.0.1", "test agent"));
+        await rs.ResolveCallerAsync(Cookie[(Cookie.IndexOf('=') + 1)..], default);
+        var journal = new AiChangeJournal();
+        rs.NextWrite = new WriteHooks(Journal: journal);
+        return (await rs.Run(service, input, default), journal);
+    }
+
     public Task<(HttpStatusCode Status, JsonElement Body)> Get(string url) => SendAsync(HttpMethod.Get, url);
     public Task<(HttpStatusCode Status, JsonElement Body)> Post(string url, object? body = null) => SendAsync(HttpMethod.Post, url, body ?? new { });
     public Task<(HttpStatusCode Status, JsonElement Body)> Put(string url, object body) => SendAsync(HttpMethod.Put, url, body);

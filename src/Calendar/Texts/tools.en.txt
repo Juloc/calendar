@@ -51,3 +51,7 @@ read_hints.to = The last day, not before the first and at most 14 days later.
 read_overview = The overview of one day: dates, routines, tasks, what did not fit and the one hint that matters, as lines, or as the AI's wording when one is stored. Use it to tell the person about their day.
 read_overview.day = The day, in the form 2026-12-31.
 read_fixed_birthdays = Lists the person's birthdays (name, day, month, and the year when known), in the order of the year. They show as dates in the day and week view. Use it to see whose birthday is coming.
+undo_add_entry = Takes back an entry that add_entry made, by its id: the entry is deleted (also from the persons Google calendar). Only an entry made by hand goes. This changes data.
+undo_add_entry.id = The id of the entry that add_entry returned.
+undo_add_routine = Takes back a routine that add_routine made, by its id: the routine and its blocks that are still ahead and not decided by the person are removed. This changes data.
+undo_add_routine.id = The id of the routine that add_routine returned.

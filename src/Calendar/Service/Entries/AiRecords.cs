@@ -1,0 +1,33 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Calendar.Entries;
+using Calendar.Plans;
+
+namespace Calendar.Services;
+
+/// <summary>
+/// What the write tools tell the base's "AI changes" part (TOOL-06): an entry or a routine as the person reads it on "what my AI did" (<see cref="Shown(EntryRow)"/>), and a deleted entry as the archive keeps it so that
+/// <see cref="RestoreEntry"/> can put it back unchanged (<see cref="Archived"/>). Built only when the call is recorded (<c>c.Recording</c>), so a page's own writes cost nothing.
+/// </summary>
+internal static class AiRecords
+{
+    public const string EntryEntity = "entry", RoutineEntity = "routine";
+
+    /// <summary>The fields a person needs to see of an entry: no Google ids, no owner.</summary>
+    public static JsonObject Shown(EntryRow e) => new()
+    {
+        ["title"] = e.Title, ["start"] = e.StartsAt.ToString("o"), ["end"] = e.EndsAt.ToString("o"), ["allDay"] = e.AllDay, ["busy"] = e.Busy,
+        ["kind"] = e.Kind, ["origin"] = e.Origin, ["state"] = e.State, ["pinned"] = e.Pinned,
+    };
+
+    /// <summary>A routine as the person reads it: every value it has.</summary>
+    public static JsonNode Shown(RoutineRow r) => JsonSerializer.SerializeToNode(r, JsonSerializerOptions.Web)!;
+
+    /// <summary>Everything <see cref="RestoreEntry"/> needs to bring a deleted entry back as it was (the row is kept whole, never filtered).</summary>
+    public static JsonObject Archived(EntryRow e) => new()
+    {
+        ["id"] = e.Id.ToString("D"), ["calendarId"] = e.CalendarId?.ToString("D"), ["origin"] = e.Origin, ["kind"] = e.Kind, ["title"] = e.Title,
+        ["start"] = e.StartsAt.ToString("o"), ["end"] = e.EndsAt.ToString("o"), ["allDay"] = e.AllDay, ["zone"] = e.Zone, ["busy"] = e.Busy,
+        ["pinned"] = e.Pinned, ["state"] = e.State,
+    };
+}
