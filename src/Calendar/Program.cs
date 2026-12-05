@@ -97,7 +97,6 @@ app.Services.GetRequiredService<WriteNotifier>().Subscribe(done =>
 {
     if (done.Service == typeof(Calendar.Services.AddEntry) || done.Service == typeof(Calendar.Services.MoveEntry) || done.Service == typeof(Calendar.Services.DeleteEntry)) worker.Nudge();
 });
-// TODO(migrate-1.0): the other 0.x endpoints (Old/) are services now, one work package at a time (docs/migration-1.0.md)
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();
 return 0;
