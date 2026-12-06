@@ -156,3 +156,10 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 
 - **Settings Google buttons (2026-12-05):** "sync now" and "read calendars again" are Execute services, throttled to one call per ten seconds per person (like PlanNow, but longer: they call Google). The disconnect confirm page keeps the plain disconnect as the main button and has a second Dangerous button that also deletes the own calendar, because deleting is a different step than disconnecting.
 - **Morning run waits for a pending change (2026-12-05):** a run is labelled by what started it; when a change is pending at the first morning round, its own "event" run goes first and the morning run follows one round later.
+
+## Fix round 1: lost changes in the sync (2026-12-06, from the checked audit)
+
+- The outbox row carries a version from one sequence, and an acknowledgement deletes only the sent version. Reason: the worker reads the entry when it sends, so a change merged into the row during the send was deleted with the acknowledgement and never reached Google. A sequence (not a counter per row) because a row can be deleted and made again while a send is on its way.
+- "Insert then delete" becomes a queued delete as soon as the entry has a Google id, and storing Google's answer for an entry deleted meanwhile queues the delete. Reason: otherwise the event stays at Google with nothing here that would ever remove it.
+- An event that cannot be read counts as listed in a full read; one without an id stops the removals of that read. Reason: an unreadable event is still at Google, and treating it as deleted removed a family date here.
+- A write that does not get through for seven days is still dropped (ARCHITECTURE 2.5), but becomes a notice `not_sent` for its person and a warning with the count in the log. Reason: 2.5 promised "dropped with a note"; the code dropped it silently.

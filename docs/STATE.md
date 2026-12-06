@@ -1,5 +1,13 @@
 # State: where calendar stands (hand-over page)
 
+## Fix round 1: lost changes in the sync (2026-12-06, branch `claude/project-thread-msg33f`, not merged)
+
+- **Fixed:** (a) the outbox has a version, an acknowledgement deletes only the sent version (`013_outbox_version.sql`); "insert then delete" queues a delete once Google has answered; (b) an unreadable Google event counts as listed in a full read and is no longer taken for deleted; (c) a write dropped after seven days becomes a notice `not_sent` for its person and a warning in the log. Details in DECISIONS.md "Fix round 1".
+- **Tests added:** four in `IntegrationTests` (second change during a send, delete during an insert, unreadable event in a full read, the seven-day notice) and `EventJson.IdOf` in `PureTests`.
+- **Checked:** all migrations (base and app, 001 to 013) applied to a throwaway PostgreSQL 16, and the new statements (merge with version, acknowledgement by version, drop with notice, stored answer of a deleted entry) run there by hand.
+- **Not checked:** the build and the test suite (no .NET SDK in the cloud session that made this), the walkthrough, the Day page with a `not_sent` notice in a browser. Before the merge into dev: `scripts/test.sh` (full suite) and the walkthrough.
+- `build/ai-changes` was not touched; it changes neither the outbox nor the sync, so the merge order does not matter.
+
 ## Handover 2026-12-05 (work moves from the Windows PC to the Debian machine)
 
 - **In `dev` (a974256, also `migrate-1.0`):** calendar on base 2.0.0-dev.1 (base dev 8fff168). All pages are server pages: Day, Week, Plan, Routines, Changes, Run, Settings, Calendar detail, Fixed dates, Words sheet. Google runs on the base's outside account part (connect, disconnect with or without deleting the own calendar, sync now, read calendars again). 0.x leftovers are gone, and Fixed and Planner sit in the layers. Full suite 324 of 324, and the walkthrough has 0 faults.
