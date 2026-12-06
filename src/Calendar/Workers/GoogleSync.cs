@@ -5,7 +5,7 @@ namespace Calendar.Sync;
 
 /// <summary>
 /// Reads one calendar incrementally and applies what changed, by the rules of <see cref="SyncRules"/>. Never writes to Google (that is GoogleWriter's job).
-/// A 410 makes a full read; in a full read, entries that Google no longer lists are treated as deleted there.
+/// A 410 makes a full read; in a full read, entries that Google no longer lists are treated as deleted there (an event listed but unreadable counts as listed).
 /// </summary>
 public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleClient client, EntryStore entries, PlanSettingsStore plan, Calendar.Plans.PlanStore plans, TimeProvider clock, ILogger<GoogleSync> log)
 {
@@ -22,20 +22,23 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         {
             var full = cal.SyncToken is null || cal.SyncState == "needs_full";
             string? syncToken = full ? null : cal.SyncToken;
-            List<GoogleEvent> events;
-            string? nextToken;
-            try { (events, nextToken) = await ReadAllAsync(cal, syncToken, zone, ct); }
+            Read read;
+            try { read = await ReadAllAsync(cal, syncToken, zone, ct); }
             catch (GoogleException e) when (e.Failure == GoogleFailure.Gone && !full)
             {
                 full = true;
-                (events, nextToken) = await ReadAllAsync(cal, null, zone, ct);
+                read = await ReadAllAsync(cal, null, zone, ct);
             }
+            var (events, nextToken) = (read.Events, read.NextToken);
+            if (read.Skipped.Count > 0 || read.SkippedWithoutId) log.LogWarning("Events that could not be read were skipped: {Count}", read.Skipped.Count + (read.SkippedWithoutId ? 1 : 0));
 
             var changed = false;
             foreach (var ev in events) changed |= await ApplyAsync(cal, settings.Zone, ev, now, ct);
-            if (full)
+            // in a full read, what Google no longer lists is gone there. An event that was listed but could not be read is still there (it is kept as it was);
+            // one without an id makes the whole list uncertain, so nothing is removed this time
+            if (full && !read.SkippedWithoutId)
             {
-                var seen = events.Select(e => e.Id).ToHashSet();
+                var seen = events.Select(e => e.Id).Concat(read.Skipped).ToHashSet();
                 foreach (var gone in await entries.LiveOfCalendarAsync(cal.UserId, cal.Id, ct))
                     if (!seen.Contains(gone.GoogleEventId!))
                         changed |= await ApplyAsync(cal, settings.Zone, new GoogleEvent(gone.GoogleEventId!, "cancelled", null, null, null, false, true, null, null, null), now, ct);
@@ -68,9 +71,13 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         }
     }
 
-    private async Task<(List<GoogleEvent>, string?)> ReadAllAsync(CalendarRow cal, string? syncToken, TimeZoneInfo zone, CancellationToken ct)
+    private sealed record Read(List<GoogleEvent> Events, string? NextToken, List<string> Skipped, bool SkippedWithoutId);
+
+    private async Task<Read> ReadAllAsync(CalendarRow cal, string? syncToken, TimeZoneInfo zone, CancellationToken ct)
     {
         var all = new List<GoogleEvent>();
+        var skipped = new List<string>();
+        var withoutId = false;
         string? page = null, next = null;
         var pages = 0;
         do
@@ -80,10 +87,12 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             var pageToken = page;
             var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, ct), ct);
             all.AddRange(p.Events);
+            if (p.Skipped is not null) skipped.AddRange(p.Skipped);
+            withoutId |= p.SkippedWithoutId;
             page = p.NextPageToken;
             next = p.NextSyncToken ?? next;
         } while (page is not null);
-        return (all, next);
+        return new(all, next, skipped, withoutId);
     }
 
     /// <returns>true when something here changed (an echo of our own write or a no-op is not a change).</returns>
@@ -101,7 +110,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         var state = local is null ? null : new LocalState(local.Id, local.Title, local.StartsAt, local.EndsAt, local.AllDay, local.Busy, local.GoogleEtag, local.Pending, local.DeletedAt is not null);
         var d = SyncRules.Decide(cal.IsOwn, state, ev);
         if (d.Action == SyncAction.Create && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value)) return false;
-        if (d.DropPending) await entries.DropPendingAsync(local!.Id, ct);
+        if (d.DropPending) await entries.DropPendingAsync(cal.UserId, local!.Id, ct);
         switch (d.Action)
         {
             case SyncAction.Create:

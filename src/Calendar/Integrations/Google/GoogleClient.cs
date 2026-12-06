@@ -49,7 +49,9 @@ public sealed record GoogleEvent(string Id, string Status, string? Title, DateTi
 {
     public bool Cancelled => Status == "cancelled";
 }
-public sealed record EventPage(List<GoogleEvent> Events, string? NextPageToken, string? NextSyncToken);
+/// <param name="Skipped">The ids of events on the page that could not be read. They exist at Google, so a full read must not take them for deleted.</param>
+/// <param name="SkippedWithoutId">An event could not be read and had no id either: a full read cannot tell what is gone, so it removes nothing.</param>
+public sealed record EventPage(List<GoogleEvent> Events, string? NextPageToken, string? NextSyncToken, List<string>? Skipped = null, bool SkippedWithoutId = false);
 
 /// <summary>
 /// The HTTP side of the Google APIs of this app (Calendar, and the reads of Tasks). The sign-in, the tokens and the revoke are the base's (<c>OutsideClient</c>); a token is handed in by the caller (<see cref="GoogleAccess"/>).
@@ -91,9 +93,18 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
         // no timeMin/timeMax: Google does not allow them together with a sync token (events.list reference); the window is applied by the caller
         var q = "singleEvents=true&maxResults=" + PageSize + "&fields=" + Uri.EscapeDataString(EventFields) + (syncToken is null ? "" : "&syncToken=" + Uri.EscapeDataString(syncToken)) + (pageToken is null ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken));
         var body = await GetAsync(token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events?{q}", ct);
-        // an event that cannot be read (a date that overflows, a missing id) is skipped, never allowed to stop the calendar
-        var events = body.TryGetProperty("items", out var items) ? items.EnumerateArray().Select(e => EventJson.TryParse(e, zone)).OfType<GoogleEvent>().ToList() : [];
-        return new(events, body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null, body.TryGetProperty("nextSyncToken", out var ns) ? ns.GetString() : null);
+        // an event that cannot be read (a date that overflows, a missing id) is skipped, never allowed to stop the calendar; its id is kept so a full read still counts it as there
+        var events = new List<GoogleEvent>();
+        var skipped = new List<string>();
+        var withoutId = false;
+        if (body.TryGetProperty("items", out var items))
+            foreach (var e in items.EnumerateArray())
+            {
+                if (EventJson.TryParse(e, zone) is { } ev) events.Add(ev);
+                else if (EventJson.IdOf(e) is { } id) skipped.Add(id);
+                else withoutId = true;
+            }
+        return new(events, body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null, body.TryGetProperty("nextSyncToken", out var ns) ? ns.GetString() : null, skipped, withoutId);
     }
 
     // ---------- Google Tasks: reads only, there is no method here that sends anything else ----------
@@ -230,6 +241,10 @@ public static class EventJson
         try { return Parse(e, zone); }
         catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException or KeyNotFoundException or OverflowException) { return null; }
     }
+
+    /// <summary>The id of an event that may not be readable otherwise; null when there is none that <see cref="Parse"/> would take.</summary>
+    public static string? IdOf(JsonElement e) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() is { Length: > 0 and <= 1024 } s ? s : null;
 
     /// <summary>Text from outside: control characters (also NUL) removed, at most <paramref name="max"/> characters.</summary>
     public static string Clean(string? text, int max = 500) => TextClean.Clean(text, max);

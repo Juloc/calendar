@@ -30,7 +30,7 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
     /// <summary>One round for every connected person. Public so tests drive it without waiting.</summary>
     public async Task RunOnceAsync(CancellationToken ct)
     {
-        await entries.DropStaleOutboxAsync(ct);
+        if (await entries.DropStaleOutboxAsync(ct) is > 0 and var dropped) log.LogWarning("Writes given up after seven days: {Count}", dropped);     // each one is a notice for its person
         // named signals (CONTRACT-01): never made from a call to Google, only from what this app knows about itself
         health.Set("outbox_stuck", await entries.HasOldOutboxAsync(ct));
         health.Set("needs_reconnect", await store.AnyNeedsReconnectAsync(ct));
@@ -64,16 +64,16 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
             switch (result)
             {
                 case WriteResult.Done or WriteResult.Refused:
-                    await entries.CompleteOutboxAsync(row.EntryId, ct);
+                    await entries.CompleteOutboxAsync(row, ct);          // only the version that was sent: a change made meanwhile stays queued
                     if (result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
                     break;
                 case WriteResult.Conflict:
                     // Google's version changed or is gone: read the calendar now; the sync decides (Google wins) and drops this row
-                    await entries.FailOutboxAsync(row.EntryId, code ?? "conflict", TimeSpan.FromSeconds(30), ct);
+                    await entries.FailOutboxAsync(row, code ?? "conflict", TimeSpan.FromSeconds(30), ct);
                     if (await store.OwnCalendarAsync(userId, ct) is { } own) await store.RescheduleAsync(own.Id, clock.GetUtcNow(), ct);
                     break;
                 default:
-                    await entries.FailOutboxAsync(row.EntryId, code ?? "retry", GoogleWriter.Backoff(row.Attempts), ct);
+                    await entries.FailOutboxAsync(row, code ?? "retry", GoogleWriter.Backoff(row.Attempts), ct);
                     if (code is "Unavailable" or "RateLimited") return;      // do not hammer a calendar that is failing; the next round tries again
                     break;
             }

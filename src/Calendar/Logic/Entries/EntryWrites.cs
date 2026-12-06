@@ -49,10 +49,12 @@ public static class EntryWrites
     {
         var existing = (await tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), ct, userId, entryId)).FirstOrDefault();
         var op = EntryStore.MergeOp(existing, wanted);
+        // "none" holds only while Google has never answered: an insert that is on its way (or done, not yet acknowledged) has given the entry an id, and then the event must be deleted there
+        if (op == "none" && (await tx.QueryAsync("select google_event_id is not null from entry where user_id = $1 and id = $2", r => r.GetBoolean(0), ct, userId, entryId)).FirstOrDefault()) op = "delete";
         if (op == "none") { await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, entryId); return; }
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op) values ($1, $2, $3)
-            on conflict (entry_id) do update set op = $3, attempts = 0, next_try_at = now(), last_error = null
+            on conflict (entry_id) do update set op = $3, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
             """, ct, entryId, userId, op);
     }
 }

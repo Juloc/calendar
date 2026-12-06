@@ -17,7 +17,8 @@ public static class EntryDtos
     public static EntryDto Own(EntryRow e, bool own = true) => new(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, own, true, e.Pending, e.Pinned, e.State, e.CalendarId);
 }
 
-public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts);
+/// <summary>A queued write. <paramref name="Version"/> changes with every change merged into the row, so a send acknowledges only what it read (ARCHITECTURE.md 3.2).</summary>
+public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts, long Version = 0);
 
 public sealed record NoticeRow(Guid Id, Guid EntryId, string Kind, JsonElement Lost, DateTimeOffset CreatedAt);
 
@@ -100,25 +101,46 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         await using var cmd = conn.Cmd(tx, "select op from outbox where entry_id = $1 for update", entryId);
         var existing = await cmd.ExecuteScalarAsync(ct) as string;
         var op = MergeOp(existing, wanted);
-        if (op == "none") { await conn.ExecAsync(tx, "delete from outbox where entry_id = $1", ct, entryId); return; }
+        // "none" holds only while Google has never answered: an insert that is on its way (or done, not yet acknowledged) has given the entry an id, and then the event must be deleted there
+        if (op == "none")
+        {
+            await using var has = conn.Cmd(tx, "select google_event_id is not null from entry where user_id = $1 and id = $2", userId, entryId);
+            if (await has.ExecuteScalarAsync(ct) is true) op = "delete";
+        }
+        if (op == "none") { await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2", ct, userId, entryId); return; }
         await conn.ExecAsync(tx, """
             insert into outbox (entry_id, user_id, op) values ($1, $2, $3)
-            on conflict (entry_id) do update set op = $3, attempts = 0, next_try_at = now(), last_error = null
+            on conflict (entry_id) do update set op = $3, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
             """, ct, entryId, userId, op);
     }
 
     public Task<List<OutboxRow>> DueOutboxAsync(Guid userId, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("select entry_id, user_id, op, attempts from outbox where user_id = $1 and next_try_at <= $2 order by created_at limit $3",
-            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3)), ct, userId, clock.GetUtcNow(), limit);
+        db.QueryAsync("select entry_id, user_id, op, attempts, version from outbox where user_id = $1 and next_try_at <= $2 order by created_at limit $3",
+            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)), ct, userId, clock.GetUtcNow(), limit);
 
-    public Task CompleteOutboxAsync(Guid entryId, CancellationToken ct = default) => db.ExecAsync("delete from outbox where entry_id = $1", ct, entryId);
+    /// <summary>
+    /// The row is done, but only in the version that was sent: a change that came in while the write was on its way has a new version and stays queued
+    /// (else the acknowledgement of the first write would delete the second, and Google would never get it).
+    /// </summary>
+    public Task<int> CompleteOutboxAsync(OutboxRow sent, CancellationToken ct = default) =>
+        db.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2 and version = $3", ct, sent.UserId, sent.EntryId, sent.Version);
 
-    public Task FailOutboxAsync(Guid entryId, string code, TimeSpan wait, CancellationToken ct = default) =>
-        db.ExecAsync("update outbox set attempts = attempts + 1, last_error = $2, next_try_at = $3 where entry_id = $1", ct, entryId, code, clock.GetUtcNow() + wait);
+    /// <summary>A failed try backs off, again only for the version that was sent: a newer change is due at once and keeps its count.</summary>
+    public Task FailOutboxAsync(OutboxRow sent, string code, TimeSpan wait, CancellationToken ct = default) =>
+        db.ExecAsync("update outbox set attempts = attempts + 1, last_error = $4, next_try_at = $5 where user_id = $1 and entry_id = $2 and version = $3", ct, sent.UserId, sent.EntryId, sent.Version, code, clock.GetUtcNow() + wait);
 
-    /// <summary>Rows that never got through for a week are dropped; the entries stay (ARCHITECTURE.md 2.5).</summary>
+    /// <summary>
+    /// Rows that never got through for a week are dropped; the entries stay (ARCHITECTURE.md 2.5). Never silently: in the same statement each dropped row
+    /// becomes a notice <c>not_sent</c> for its owner, with the entry's values, so the person sees that Google does not have this change.
+    /// </summary>
     public Task<int> DropStaleOutboxAsync(CancellationToken ct = default) =>
-        db.ExecAsync("delete from outbox where created_at < now() - interval '7 days'", ct);
+        db.ExecAsync("""
+            with dropped as (delete from outbox where created_at < now() - interval '7 days' returning entry_id, user_id, op)
+            insert into sync_notice (id, user_id, entry_id, kind, lost)
+            select gen_random_uuid(), d.user_id, d.entry_id, 'not_sent',
+                   jsonb_build_object('title', e.title, 'start', e.starts_at, 'end', e.ends_at, 'allDay', e.all_day, 'op', d.op)
+            from dropped d join entry e on e.id = d.entry_id and e.user_id = d.user_id
+            """, ct);
 
     public Task<int> OutboxCountAsync(Guid userId, CancellationToken ct = default) => db.ScalarAsync<long>("select count(*) from outbox where user_id = $1", ct, userId).ContinueWith(t => (int)t.Result);
 
@@ -127,8 +149,16 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- applying what came from Google (no outbox) ----------
 
+    /// <summary>
+    /// Stores what Google answered. When the entry was deleted here while its insert was on its way (the merge then dropped the queued insert, so nothing
+    /// would ever remove the new event), a delete is queued in the same statement.
+    /// </summary>
     public Task SetSentAsync(Guid entryId, string googleEventId, string? etag, DateTimeOffset? updated, CancellationToken ct = default) =>
-        db.ExecAsync("update entry set google_event_id = $2, google_etag = $3, google_updated = $4 where id = $1", ct, entryId, googleEventId, etag, updated);
+        db.ExecAsync("""
+            with sent as (update entry set google_event_id = $2, google_etag = $3, google_updated = $4 where id = $1 returning id, user_id, deleted_at, calendar_id)
+            insert into outbox (entry_id, user_id, op) select id, user_id, 'delete' from sent where deleted_at is not null and calendar_id is not null
+            on conflict (entry_id) do update set op = 'delete', attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+            """, ct, entryId, googleEventId, etag, updated);
 
     public Task InsertFromGoogleAsync(Guid userId, Guid calendarId, bool own, string zone, string googleEventId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy,
         string? etag, DateTimeOffset? updated, CancellationToken ct = default) =>
@@ -146,7 +176,8 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task SoftDeleteFromGoogleAsync(Guid id, CancellationToken ct = default) =>
         db.ExecAsync("update entry set deleted_at = coalesce(deleted_at, now()), updated_at = now(), state = case when origin in ('routine', 'task') then 'cancelled' else state end where id = $1", ct, id);
 
-    public Task DropPendingAsync(Guid entryId, CancellationToken ct = default) => CompleteOutboxAsync(entryId, ct);
+    /// <summary>Google's version won (3.3): the queued change of this entry is dropped, whatever its version (the person is told by a notice).</summary>
+    public Task DropPendingAsync(Guid userId, Guid entryId, CancellationToken ct = default) => db.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, entryId);
 
     /// <summary>Entries of a calendar that Google did not list in a full read: gone at Google.</summary>
     public Task<List<EntryRow>> LiveOfCalendarAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
