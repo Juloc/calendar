@@ -46,6 +46,7 @@ sync.synced = Abgeglichen
 sync.to_settings = Einstellungen öffnen
 notice.google_won = Deine Änderung an „{title}“ wurde durch die neuere Version von Google ersetzt. Sie steht unten, falls du sie neu eintragen willst.
 notice.deleted_in_google = „{title}“ wurde in Google gelöscht, während du es hier geändert hast. Es ist auch hier weg.
+notice.not_sent = Eine Änderung an „{title}“ kam eine Woche lang nicht bei Google an und wurde aufgegeben. Hier stimmt der Termin, bei Google womöglich nicht.
 notice.was = Deins war: {title}, {when}
 notice.ok = Verstanden
 google.title = Google

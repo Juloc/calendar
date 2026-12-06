@@ -146,6 +146,8 @@ create table outbox (
 );
 ```
 
+> **Changed in fix round 1 (2026-12-06, migration `013_outbox_version.sql`).** The table as built has one row per entry (merged, `entry_id` is the key) and a `version` from the sequence `outbox_version`: every change merged into the row takes a new number, and the worker's acknowledgement deletes only the version it sent (`EntryStore.CompleteOutboxAsync`), so a change made while a write is on its way stays queued. A merge of "insert then delete" drops the row only while the entry has no Google id; once Google has answered (also an answer stored after the delete, `SetSentAsync`), a delete is queued. A row older than seven days is dropped with a `sync_notice` of kind `not_sent` for its person (2.5), never silently.
+
 A row of `outbox` can only be made for an entry whose calendar has `is_own` (a trigger-free check in the one function that enqueues, plus a test; see rule "write only the own calendar" in 2.2).
 
 ### 1.3 `012_tasks.sql` (milestone 4; written now so the planner's input is clear)
@@ -436,6 +438,7 @@ For the own calendar and every chosen read calendar, the worker keeps an **incre
 
 1. First time (or `sync_state='needs_full'`): `events.list` with `singleEvents=true`, and (to be able to use a sync token later) **no** `timeMin`/`timeMax`: `syncToken` cannot be combined with `timeMin/timeMax/updatedMin/orderBy/q/iCalUID/...` (documented), and with a `syncToken` `showDeleted` cannot be false. So the first full list uses the same parameters as every later one (`singleEvents=true`, `maxResults=2500`) and the app **filters by time on its side** when writing `entry` rows: it stores only today − 7 days to today + 120 days; older and further events are dropped. Recurring events come expanded because of `singleEvents=true`; an infinite recurrence is expanded by Google only up to the page limits, so the window filter also bounds storage. The guide says `nextSyncToken` arrives only on the last page.
 2. Later: `events.list` with the `syncToken`; changed events and deleted ones (`status='cancelled'`) arrive; each is applied to `entry`.
+   An event the app cannot read (a date that overflows, a broken field) is skipped and logged by count, never applied. In a full read its id still counts as listed, so it is not taken for deleted; an unreadable event without an id makes the list uncertain, and that full read removes nothing (fix round 1, 2026-12-06).
 3. `410 GONE` (`fullSyncRequired`, also for ACL changes): wipe that calendar's `entry` rows **of origin `google`** (never the app's own `routine/task/ai/hand` entries of the own calendar: those are matched again by `calEntry` and `google_event_id`) and run step 1.
 4. Applying a change to the **own calendar**:
    - Event unknown to us (no `google_event_id` match, no `calEntry`): the person made it in Google's app. New entry `origin='google'`, `pinned=true`, `kind='event'`, **never moved by the planner**.

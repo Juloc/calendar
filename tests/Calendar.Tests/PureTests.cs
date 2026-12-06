@@ -160,6 +160,12 @@ public class PureTests
         Assert.Null(EventJson.TryParse(JsonDocument.Parse("""{"id":"a","start":{"date":"not a date"},"end":{"date":"x"}}""").RootElement, zone));
         Assert.Null(EventJson.TryParse(JsonDocument.Parse("""{"start":{"date":"2026-12-01"}}""").RootElement, zone));
         Assert.NotNull(EventJson.TryParse(JsonDocument.Parse("""{"id":"a","start":{"date":"2026-12-01"},"end":{"date":"2026-12-02"}}""").RootElement, zone));
+        // the id of a skipped event is still known, so a full read does not take it for deleted
+        Assert.Equal("a", EventJson.IdOf(JsonDocument.Parse("""{"id":"a","start":{"date":"not a date"},"end":{"date":"x"}}""").RootElement));
+        Assert.Null(EventJson.IdOf(JsonDocument.Parse("""{"start":{"date":"2026-12-01"}}""").RootElement));
+        Assert.Null(EventJson.IdOf(JsonDocument.Parse("""{"id":""}""").RootElement));
+        Assert.Null(EventJson.IdOf(JsonDocument.Parse("""{"id":7}""").RootElement));
+        Assert.Null(EventJson.IdOf(JsonDocument.Parse("""[1]""").RootElement));
     }
 
     [Fact]
