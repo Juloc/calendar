@@ -121,8 +121,10 @@ public class FixedTests
         // the window is the one a fortnight after it and the next one, the skipped week, is a month later.
         var waste = (await MineWide(w, w.Anna)).Where(e => e.Title!.StartsWith("Waste")).Select(e => e.Start).OrderBy(x => x).ToList();
         Assert.True(waste.Count >= 4);
-        Assert.All(waste.Zip(waste.Skip(1)), p => Assert.True((p.Second - p.First).TotalDays % 14 == 0));        // every second Tuesday
-        Assert.Equal(1, waste.Zip(waste.Skip(1)).Count(p => (p.Second - p.First).TotalDays == 28));              // the skipped one makes exactly one gap of 28 days
+        // the gaps are counted in whole days: across a change to or from summer time two local midnights are an hour more or less than whole days apart in UTC
+        var gaps = waste.Zip(waste.Skip(1), (a, b) => (int)Math.Round((b - a).TotalDays)).ToList();
+        Assert.All(gaps, g => Assert.Equal(0, g % 14));                                                           // every second Tuesday
+        Assert.Equal(1, gaps.Count(g => g == 28));                                                               // the skipped one makes exactly one gap of 28 days
     }
 
     [Theory]
