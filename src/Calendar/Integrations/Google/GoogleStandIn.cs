@@ -98,6 +98,12 @@ public sealed class GoogleStandIn
         }
     }
 
+    /// <summary>Makes an event one that the app cannot read (a start that is no date), as a real calendar may hold one; its id stays.</summary>
+    public void BreakEvent(string email, string calendarId, string eventId)
+    {
+        lock (_gate) { var cal = _accounts[email].Calendars[calendarId]; var ev = cal.Events.Single(e => e.Id == eventId); ev.Body["start"] = new JsonObject { ["date"] = "not a date" }; Touch(cal, ev); }
+    }
+
     public void DeleteEventAtGoogle(string email, string calendarId, string eventId)
     {
         lock (_gate) { var cal = _accounts[email].Calendars[calendarId]; var ev = cal.Events.Single(e => e.Id == eventId); ev.Status = "cancelled"; Touch(cal, ev); }

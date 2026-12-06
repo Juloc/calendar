@@ -319,6 +319,78 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task A_change_made_while_the_last_one_is_on_its_way_reaches_Google_too()
+    {
+        await using var w = await StartAsync();
+        var entries = w.App.Services.GetRequiredService<EntryStore>();
+        var writer = w.App.Services.GetRequiredService<GoogleWriter>();
+        var id = (await w.Make(w.Anna, "Lunch (example)", Tomorrow(12))).Id;
+        await w.Round();
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+
+        // the worker's steps one by one: it takes the row and sends it, the person moves the entry again, then the first send is acknowledged
+        Assert.True((await w.Move(w.Anna, id, "Lunch at two (example)", Tomorrow(14))).Ok);
+        var sending = (await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single();
+        Assert.Equal(WriteResult.Done, (await writer.SendAsync(sending, Ct)).Result);
+        Assert.True((await w.Move(w.Anna, id, "Lunch at four (example)", Tomorrow(16))).Ok);
+        Assert.Equal(0, await entries.CompleteOutboxAsync(sending, Ct));                                     // the acknowledgement is for the first change only...
+        Assert.Equal(1, await w.Count("select count(*) from outbox where user_id = $1 and entry_id = $2", w.Anna.Id, id));     // ...the second still waits
+
+        await w.Round();
+        Assert.Contains(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Lunch at four (example)" && e.Start == Tomorrow(16));
+        Assert.Equal(0, await w.Count("select count(*) from outbox"));
+        Assert.Equal("Lunch at four (example)", (await w.Mine(w.Anna)).Single(e => e.Id == id).Title);
+    }
+
+    [Fact]
+    public async Task An_entry_deleted_while_its_insert_is_on_its_way_is_deleted_at_Google_too()
+    {
+        await using var w = await StartAsync();
+        var entries = w.App.Services.GetRequiredService<EntryStore>();
+        var writer = w.App.Services.GetRequiredService<GoogleWriter>();
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+
+        // sent, not yet acknowledged, then deleted: the queued insert must not just vanish, the event exists at Google
+        var first = (await w.Make(w.Anna, "Short-lived (example)", Tomorrow(9))).Id;
+        var sending = (await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single();
+        Assert.Equal(WriteResult.Done, (await writer.SendAsync(sending, Ct)).Result);
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), first)).Ok);
+        await entries.CompleteOutboxAsync(sending, Ct);
+        Assert.Equal("delete", await w.Db.Data.ScalarAsync<string>("select op from outbox where user_id = $1 and entry_id = $2", Ct, w.Anna.Id, first));
+
+        // deleted before Google's answer was stored: storing it queues the delete
+        var second = (await w.Make(w.Anna, "Gone at once (example)", Tomorrow(11))).Id;
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), second)).Ok);
+        Assert.Equal(0, await w.Count("select count(*) from outbox where entry_id = $1", second));           // nothing was sent yet, so nothing waits (as before)
+        await entries.SetSentAsync(second, "ev-answer-late", null, null, Ct);                                // the answer of an insert that was on its way
+        Assert.Equal("delete", await w.Db.Data.ScalarAsync<string>("select op from outbox where user_id = $1 and entry_id = $2", Ct, w.Anna.Id, second));
+
+        await w.Db.Data.ExecAsync("delete from outbox where entry_id = $1", Ct, second);                       // (the made-up event id is not at the stand-in)
+        await w.Round();
+        Assert.DoesNotContain(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Short-lived (example)");
+        Assert.Equal(0, await w.Count("select count(*) from outbox"));
+    }
+
+    [Fact]
+    public async Task A_write_that_does_not_get_through_for_a_week_is_dropped_with_a_notice()
+    {
+        await using var w = await StartAsync();
+        w.Google.SetDown(true);
+        var id = (await w.Make(w.Anna, "Never arrived (example)", Tomorrow(9))).Id;
+        await w.Round();
+        await w.Db.Data.ExecAsync("update outbox set created_at = now() - interval '8 days'", Ct);
+        await w.Round();
+
+        Assert.Equal(0, await w.Count("select count(*) from outbox"));
+        Assert.Contains("Never arrived", await w.Text(w.Anna));                                                // the entry stays here
+        var notice = Assert.Single((await w.Anna.Run(w.Svc<ReadNotices>(), new None())).Value);              // and the person is told, not left to guess
+        Assert.Equal("not_sent", notice.Kind);
+        Assert.Equal(id, notice.EntryId);
+        Assert.Equal("Never arrived (example)", notice.Lost.GetProperty("title").GetString());
+        Assert.Empty((await w.Ben.Run(w.Svc<ReadNotices>(), new None())).Value);
+    }
+
+    [Fact]
     public async Task Writes_wait_through_an_outage_and_a_quota_answer_and_then_go_through()
     {
         await using var w = await StartAsync();
@@ -354,6 +426,27 @@ public class IntegrationTests
         var body = await w.Text(w.Anna);
         Assert.DoesNotContain("Team meeting", body);
         Assert.Contains("New one", body);
+    }
+
+    [Fact]
+    public async Task An_event_that_cannot_be_read_is_not_taken_for_deleted_in_a_full_read()
+    {
+        await using var w = await StartAsync();
+        await w.Choose(w.Anna, await w.CalId(w.Anna, "Anna's work"), true);
+        await w.Round();
+        Assert.Contains("Team meeting", await w.Text(w.Anna));
+        var gid = w.Google.EventsOf("anna@example.com", "work-anna@example.com").Single().Id;
+        var gone = w.Google.AddEvent("anna@example.com", "work-anna@example.com", "Cancelled later (example)", Tomorrow(15), Tomorrow(16));
+        await w.Sync(w.Anna);
+        Assert.Contains("Cancelled later", await w.Text(w.Anna));
+
+        w.Google.BreakEvent("anna@example.com", "work-anna@example.com", gid);                                // still there, but the app cannot read it now
+        w.Google.ExpireSyncTokens();
+        w.Google.DeleteEventAtGoogle("anna@example.com", "work-anna@example.com", gone);
+        await w.Sync(w.Anna);
+        var body = await w.Text(w.Anna);
+        Assert.Contains("Team meeting", body);                                                                // kept as it was
+        Assert.DoesNotContain("Cancelled later", body);                                                       // what is really gone still goes
     }
 
     [Fact]
