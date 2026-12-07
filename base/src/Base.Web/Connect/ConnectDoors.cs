@@ -137,8 +137,12 @@ internal static class ConnectDoors
     private static async Task WriteGranted(HttpContext ctx, ConnectRedeemed granted, ConnectOptions options)
     {
         IReadOnlyDictionary<string, JsonNode?>? extra = null;
-        try { extra = options.ExtraFor is { } forKey ? forKey(granted.App, !granted.KeyKept) : options.Extra?.Invoke(granted.App); }
-        catch (Exception e) when (e is not OperationCanceledException) { extra = null; }       // a hook that fails never loses the key the person just allowed: the answer has the fields of the protocol
+        try
+        {
+            extra = options.ExtraForAsync is { } forKeyAsync ? await forKeyAsync(granted.App, !granted.KeyKept, ctx.RequestAborted)
+                : options.ExtraFor is { } forKey ? forKey(granted.App, !granted.KeyKept) : options.Extra?.Invoke(granted.App);
+        }
+        catch (Exception) when (!ctx.RequestAborted.IsCancellationRequested) { extra = null; }       // a hook that fails never loses the key the person just allowed: the answer has the fields of the protocol
 
         ctx.Response.StatusCode = StatusCodes.Status200OK;
         ctx.Response.ContentType = "application/json; charset=utf-8";
@@ -179,7 +183,15 @@ internal static class ConnectDoors
         if (!limiter.TryBegin(key, MaxRunning)) { await Problem(ctx, StatusCodes.Status429TooManyRequests, "rate_limited", "Too many requests at the same moment. Try again.", 1); return; }
         try
         {
-            var result = await Scope(ctx).Run(ctx.RequestServices.GetRequiredService<UnlinkConnect>(), ConnectedApps.BearerOf(ctx.Request) ?? "", ctx.RequestAborted);
+            Result<ConnectedApp> result;
+            try { result = await Scope(ctx).Run(ctx.RequestServices.GetRequiredService<UnlinkConnect>(), ConnectedApps.BearerOf(ctx.Request) ?? "", ctx.RequestAborted); }
+            catch (Exception e) when (!ctx.RequestAborted.IsCancellationRequested)
+            {
+                // the change was undone (a hook of the granter failed): the app is told plainly, and may try again
+                ctx.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Base.Connect").LogError(e, "Unlinking a connected app failed and was undone.");
+                await Problem(ctx, StatusCodes.Status500InternalServerError, "server_error", "The key could not be taken back. Try again.");
+                return;
+            }
             if (!result.Ok)
             {
                 if (limiter.Wait(key) > TimeSpan.Zero) { await Limited(ctx, key); return; }

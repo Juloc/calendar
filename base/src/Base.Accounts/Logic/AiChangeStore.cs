@@ -3,8 +3,8 @@ using Npgsql;
 
 namespace Base.Accounts;
 
-/// <summary>One change of an AI as the page shows it (<see cref="AiChangeStore.ListSql"/>): the call it belongs to, the thing, before and after as JSON text, and the archive of a delete with whether it was restored and whether the archived row still exists (<c>ArchiveKept</c>: false once the purge took it, then nothing can be restored).</summary>
-public sealed record AiChangeRow(long Id, long CallLine, DateTimeOffset At, string Tool, string Kind, string Entity, string EntityId, string? Before, string? After, Guid? ArchiveId, DateTimeOffset? RestoredAt, bool ArchiveKept);
+/// <summary>One change of an AI as the page shows it (<see cref="AiChangeStore.ListSql"/>): the call it belongs to, the thing, before and after as JSON text, the time the call was undone (<c>UndoneAt</c>, set on every change of the call), and the archive of a delete with whether it was restored and whether the archived row still exists (<c>ArchiveKept</c>: false once the purge took it, then nothing can be restored).</summary>
+public sealed record AiChangeRow(long Id, long CallLine, DateTimeOffset At, string Tool, string Kind, string Entity, string EntityId, string? Before, string? After, Guid? ArchiveId, DateTimeOffset? RestoredAt, bool ArchiveKept, DateTimeOffset? UndoneAt = null);
 
 /// <summary>A change to store: the strings are JSON text already cleaned and cut by the caller (the base's tool door).</summary>
 public sealed record AiChangeEntry(string Kind, string Entity, string EntityId, string? Before, string? After, Guid? ArchiveId);
@@ -29,20 +29,20 @@ public static class AiChangeStore
 
     /// <summary>The newest changes of one person, with the state of the archive of a delete (one statement on the request's read connection).</summary>
     public const string ListSql = """
-        select c.id, c.call_line, c.at, c.tool, c.kind, c.entity, c.entity_id, c.before_json::text, c.after_json::text, c.archive_id, a.restored_at, a.id is not null
+        select c.id, c.call_line, c.at, c.tool, c.kind, c.entity, c.entity_id, c.before_json::text, c.after_json::text, c.archive_id, a.restored_at, a.id is not null, c.undone_at
         from ai_changes c left join ai_archive a on a.id = c.archive_id and a.user_id = c.user_id
         where c.user_id = $1 order by c.id desc limit $2
         """;
 
     /// <summary>One change of one person by its id (the same columns).</summary>
     public const string OneSql = """
-        select c.id, c.call_line, c.at, c.tool, c.kind, c.entity, c.entity_id, c.before_json::text, c.after_json::text, c.archive_id, a.restored_at, a.id is not null
+        select c.id, c.call_line, c.at, c.tool, c.kind, c.entity, c.entity_id, c.before_json::text, c.after_json::text, c.archive_id, a.restored_at, a.id is not null, c.undone_at
         from ai_changes c left join ai_archive a on a.id = c.archive_id and a.user_id = c.user_id
         where c.user_id = $1 and c.id = $2
         """;
 
     public static AiChangeRow ReadRow(NpgsqlDataReader r) =>
-        new(r.GetInt64(0), r.GetInt64(1), r.Time(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.TextOrNull(7), r.TextOrNull(8), r.IsDBNull(9) ? null : r.GetGuid(9), r.IsDBNull(10) ? null : r.Time(10), r.GetBoolean(11));
+        new(r.GetInt64(0), r.GetInt64(1), r.Time(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.TextOrNull(7), r.TextOrNull(8), r.IsDBNull(9) ? null : r.GetGuid(9), r.IsDBNull(10) ? null : r.Time(10), r.GetBoolean(11), r.IsDBNull(12) ? null : r.Time(12));
 
     /// <summary>
     /// Writes the changes of one call, inside the transaction of the write (ONE statement: all the rows, and the trim of the older rows of this person to <see cref="KeepChanges"/>; the change of a delete whose archived row still waits for a restore is never trimmed, it is the only way to the Restore button). The archive itself has its own age limit (<see cref="PurgeAsync"/>).
@@ -83,6 +83,24 @@ public static class AiChangeStore
         var rows = await tx.QueryAsync("update ai_archive set restored_at = $3 where id = $1 and user_id = $2 and restored_at is null returning tool, entity, entity_id, content::text",
             static r => new AiRestoreClaim(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)), ct, archive, person, now);
         return rows.Count == 1 ? rows[0] : null;
+    }
+
+    /// <summary>The state of the undo of each call of a person that has changes: the call line and whether it was undone (every change of a call carries the same mark). A call without a row here has no change, so no undo is offered for it (decision 383).</summary>
+    public const string UndoStateSql = "select call_line, bool_or(undone_at is not null) from ai_changes where user_id = $1 group by call_line";
+
+    /// <summary>
+    /// Claims the undo of one call of the person inside the caller's transaction, which is the transaction of the undo itself (decision 383): the changes of the call that are not undone yet get <c>undone_at</c>, and true is returned when there were any.
+    /// So a failed undo (an error or an exception) rolls the mark back with it and the person may press again, and a crash between the mark and the undo cannot happen. The call line must still be the person's own <c>tool.call</c> line of
+    /// <paramref name="tool"/> that ran in the mode <c>do_and_tell</c> with <paramref name="id"/> (checked again here, inside the transaction). Two presses at once cannot both claim it: the update waits for the row lock of the first and then finds the rows marked
+    /// (read committed re-reads the row), so no advisory lock is needed.
+    /// </summary>
+    public static async ValueTask<bool> ClaimUndoAsync(SqlTx tx, Guid person, long callLine, string tool, Guid id, DateTimeOffset now, CancellationToken ct)
+    {
+        var lines = await tx.QueryAsync("select detail from account_audit where id = $1 and user_id = $2 and event = $3", static r => r.GetString(0), ct, callLine, person, AuditStore.ToolCallEvent);
+        if (lines.Count != 1) return false;
+        var d = AuditStore.Details(lines[0]);
+        if (d.GetValueOrDefault("mode") != "do_and_tell" || d.GetValueOrDefault("result") != "ok" || d.GetValueOrDefault("tool") != tool || !Guid.TryParse(d.GetValueOrDefault("id"), out var made) || made != id) return false;
+        return await tx.ExecAsync("update ai_changes set undone_at = $3 where user_id = $1 and call_line = $2 and undone_at is null", ct, person, callLine, now) > 0;
     }
 
     /// <summary>

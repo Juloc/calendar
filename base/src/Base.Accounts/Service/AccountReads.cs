@@ -22,7 +22,7 @@ public sealed class ReadAccount : Service<int, AccountView>
         var batch = c.Sql.Batch();
         var recovery = batch.Add(UserStore.RecoveryLeftSql, static r => r.GetInt64(0), c.UserId);
         var devices = batch.Add(SessionStore.ListSql, r => SessionStore.ReadItem(r, current), c.UserId);
-        var history = batch.Add(AuditStore.ListForUserSql, AuditStore.Read, c.Caller.Name, Math.Clamp(c.In, 1, 200));
+        var history = batch.Add(AuditStore.ListForUserSql, AuditStore.Read, c.UserId, Math.Clamp(c.In, 1, 200));
         await batch.RunAsync(c.Ct);
         return new AccountView((int)recovery.Items[0], devices.Items, history.Items);
     }

@@ -7,7 +7,7 @@ namespace Base.Web;
 /// <summary>The provider a service is about: its name in the app's configuration (<see cref="OutsideProvider.Name"/>).</summary>
 public sealed record OutsideProviderInput(string Provider);
 
-/// <summary>The client an administrator enters for a provider: the id and the secret the provider's console gave.</summary>
+/// <summary>The client an administrator enters for a provider: the id and the secret the provider's console gave. An empty secret keeps the stored one (decision 381); there is none to keep on a first save, which is refused.</summary>
 public sealed record OutsideClientInput(string Provider, string ClientId, string ClientSecret);
 
 internal static class OutsideInputs
@@ -32,7 +32,7 @@ public sealed class SaveOutsideClient(OutsideRegistry registry, OutsideStore sto
         if (OutsideInputs.Unknown(registry, input.Provider) is { } unknown) return unknown;
         var v = new Validator();
         var id = v.Text("client_id", input.ClientId, 200);
-        var secret = v.Text("client_secret", input.ClientSecret, 500);
+        var secret = v.OptionalText("client_secret", input.ClientSecret, 500);
         if (id.Any(char.IsWhiteSpace)) v.Fail("client_id", Validator.NotValid);
         if (secret.Any(char.IsWhiteSpace)) v.Fail("client_secret", Validator.NotValid);
         return v.Error;
@@ -42,9 +42,38 @@ public sealed class SaveOutsideClient(OutsideRegistry registry, OutsideStore sto
     {
         // while the stand-in is on, only a stand-in client is taken: a real secret is never stored next to a made-up server
         if (standIn.Refuses(c.In.ClientId.Trim())) return Error.Invalid("outside.standin_client", "While the stand-in is on, only a stand-in client is taken.");
-        await store.SetClientAsync(c.In.Provider, c.In.ClientId.Trim(), c.In.ClientSecret.Trim(), c.Ct);
+        var secret = c.In.ClientSecret.Trim();
+        if (secret.Length == 0)
+        {
+            // no new secret: the stored one stays (the id alone changes); a first save needs the secret
+            if (await store.GetClientAsync(c.In.Provider, c.Ct) is not { } stored) return new Error(ErrorKind.Invalid, "invalid", "Some fields are not valid.", new Dictionary<string, string> { ["client_secret"] = Validator.NotValid });
+            secret = stored.ClientSecret;
+        }
+        await store.SetClientAsync(c.In.Provider, c.In.ClientId.Trim(), secret, c.Ct);
         return new None();
     }
+}
+
+/// <summary>One provider of the app as the administrator sees its client: whether it is set and its id, never the secret nor its sealed form. The callback is the path; the page puts this server's origin before it.</summary>
+public sealed record OutsideClientView(string Name, string Display, string? ClientId, bool SecretSet, string CallbackPath);
+
+public sealed record OutsideClientsView(IReadOnlyList<OutsideClientView> Providers);
+
+/// <summary>The clients of the installation for the page of the settings: per provider the id (or none), whether a secret is stored, and the address to register at the provider.</summary>
+[NoTool("A client of the installation is the administrator's setting.")]
+public sealed class ReadOutsideClients(OutsideRegistry registry) : Service<None, OutsideClientsView>
+{
+    public override ServiceInfo Info => new(Op.Read, BasePermissions.Settings, Area.Admin);
+
+    protected override async ValueTask<Result<OutsideClientsView>> Run(Call<None> c)
+    {
+        var rows = (await c.Sql.QueryAsync("select provider, client_id, secret_sealed <> '' from outside_clients", static r => (Provider: r.GetString(0), Id: r.GetString(1), Set: r.GetBoolean(2)), c.Ct)).ToDictionary(r => r.Provider);
+        return new OutsideClientsView([.. registry.All.Select(p => rows.TryGetValue(p.Name, out var r)
+            ? new OutsideClientView(p.Name, Title(p.Name), r.Id, r.Set, p.CallbackPath)
+            : new OutsideClientView(p.Name, Title(p.Name), null, false, p.CallbackPath))]);
+    }
+
+    private static string Title(string name) => char.ToUpperInvariant(name[0]) + name[1..];
 }
 
 /// <summary>Finishes a connect under the person's own session: the code that came back to the callback waits in THEIR flow for THIS session, and only here is it exchanged (<see cref="OutsideConnect.FinishAsync"/>). The answer is the label of the account, never a token.</summary>

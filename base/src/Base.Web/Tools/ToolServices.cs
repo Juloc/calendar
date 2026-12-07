@@ -113,7 +113,7 @@ internal sealed record ToolActivityRow(long Line, DateTimeOffset At, string Clie
 /// <summary>The calls of the person's AI and the changes it made (TOOL-06), both newest first.</summary>
 internal sealed record ToolActivity(IReadOnlyList<ToolActivityRow> Rows, IReadOnlyList<AiChangeRow> Changes);
 
-/// <summary>The newest calls of the person's own AI (TOOL-05, from the history by the person's name, never another's) with the undo state of each. A read.</summary>
+/// <summary>The newest calls of the person's own AI (TOOL-05, from the history by the person's id, never another's) with the undo state of each, read from their changes (decision 383). A read.</summary>
 [NoTool("what an AI did is for the person to see (TOOL-05)")]
 internal sealed class ReadToolActivity(IServiceProvider services) : Service<None, ToolActivity>
 {
@@ -128,59 +128,55 @@ internal sealed class ReadToolActivity(IServiceProvider services) : Service<None
     protected override async ValueTask<Result<ToolActivity>> Run(Call<None> c)
     {
         var catalog = services.GetRequiredService<ToolCatalog>();
-        // the calls and the changes in ONE trip (two statements)
+        // the calls, the changes and the undo state of each call in ONE trip (three statements)
         var batch = c.Sql.Batch();
-        var called = batch.Add(AuditStore.ToolActivitySql, AuditStore.Read, c.Caller.Name, Limit, RefusedLimit, Limit * 2);
+        var called = batch.Add(AuditStore.ToolActivitySql, AuditStore.Read, c.UserId, Limit, RefusedLimit);
         var changed = batch.Add(AiChangeStore.ListSql, AiChangeStore.ReadRow, c.UserId, ChangeLimit);
+        var states = batch.Add(AiChangeStore.UndoStateSql, static r => (Line: r.GetInt64(0), Undone: r.GetBoolean(1)), c.UserId);
         await batch.RunAsync(c.Ct);
         var lines = called.Items;
-        var undone = lines.Where(l => l.Event == AuditStore.ToolUndoEvent).Select(l => AuditStore.Details(l.Detail ?? "").GetValueOrDefault("of")).Where(o => o is not null).ToHashSet();
+        var undoState = states.Items.ToDictionary(x => x.Line, x => x.Undone);          // a call without a change is not in it: nothing to undo, nothing undone
         var rows = new List<ToolActivityRow>();
-        foreach (var l in lines.Where(l => l.Event is AuditStore.ToolCallEvent or AuditStore.ToolCallRefusedEvent))
+        foreach (var l in lines)
         {
             var d = AuditStore.Details(l.Detail ?? "");
             var tool = d.GetValueOrDefault("tool") ?? "";
             var mode = d.GetValueOrDefault("mode");
             Guid? id = Guid.TryParse(d.GetValueOrDefault("id"), out var made) ? made : null;
-            var isUndone = undone.Contains(l.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            var canUndo = mode == AiToolState.DoAndTell && d.GetValueOrDefault("result") == "ok" && id is not null && !isUndone && catalog.ByName.TryGetValue(tool, out var entry) && entry.UndoTool is not null;
+            var hasChanges = undoState.TryGetValue(l.Id, out var isUndone);
+            var canUndo = mode == AiToolState.DoAndTell && d.GetValueOrDefault("result") == "ok" && id is not null && hasChanges && !isUndone && catalog.ByName.TryGetValue(tool, out var entry) && entry.UndoTool is not null;
             rows.Add(new ToolActivityRow(l.Id, l.At, d.GetValueOrDefault("client") ?? "", tool, d.GetValueOrDefault("result") ?? "", mode, id, canUndo, isUndone));
         }
         return new ToolActivity(rows, changed.Items);
     }
 }
 
-/// <summary>What <see cref="ClaimToolUndo"/> found: the tool that undoes the call and the id to undo.</summary>
-internal sealed record ToolUndoClaim(string UndoTool, Guid Id);
+/// <summary>What <see cref="ReadToolUndo"/> found: the tool that undoes the call and the tool that was called, the id to undo and the address of the person (for the history line of the undo).</summary>
+internal sealed record ToolUndoClaim(string UndoTool, string Tool, Guid Id, string? Ip);
 
 /// <summary>
-/// The first step of undoing a call of an AI from the page (TOOL-03): marks the person's OWN line as undone, before the undo runs, so a second press, or two at once, finds it claimed and does nothing (an undo must never run twice: it works from an id alone). The
-/// line must be the person's, a <c>do_and_tell</c> call that went well, with an id and a tool that still names its undo; otherwise "not found" and nothing is marked. When the undo then fails, <see cref="ReleaseToolUndo"/> takes the mark back.
+/// The first step of undoing a call of an AI from the page (TOOL-03): looks at the person's OWN line and says which tool undoes it and with which id. It marks nothing: the mark (<see cref="AiChangeStore.ClaimUndoAsync"/>) is made by the page inside the transaction of the undo itself
+/// (a hook of <c>RequestScope.NextWrite</c>), so an undo that fails or throws rolls the mark back with everything else, while a second press, or two at once, finds it marked and does nothing (decision 383). The line must be the person's, a <c>do_and_tell</c> call that went well, with an id,
+/// a tool that still names its undo, changes of the call that are kept and none of them undone; otherwise "not found".
 /// </summary>
 [NoTool("an AI never undoes its own work (TOOL-03, TOOL-04)")]
-internal sealed class ClaimToolUndo(IServiceProvider services, AuditStore audit) : Service<long, ToolUndoClaim>
+internal sealed class ReadToolUndo(IServiceProvider services) : Service<long, ToolUndoClaim>
 {
-    public override ServiceInfo Info => new(Op.Write, Permissions.Session);
+    public override ServiceInfo Info => new(Op.Read, Permissions.Session);
 
     protected override async ValueTask<Result<ToolUndoClaim>> Run(Call<long> c)
     {
-        var claimed = await audit.ClaimUndoAsync(c.Tx, c.Caller.Name, c.In, c.Client.Address, c.Ct);
-        if (claimed is not { } line) return Error.NotFound("tool.undo_unavailable", "This call cannot be undone (anymore).");
-        if (!services.GetRequiredService<ToolCatalog>().ByName.TryGetValue(line.Tool, out var entry) || entry.UndoTool is null) return Error.NotFound("tool.undo_unavailable", "This call cannot be undone (anymore).");       // the mark is rolled back with the error
-        return new ToolUndoClaim(entry.UndoTool, line.Id);
-    }
-}
-
-/// <summary>Takes the mark of a claimed undo back when the undo itself failed, so the person may press again.</summary>
-[NoTool("an AI never undoes its own work (TOOL-03, TOOL-04)")]
-internal sealed class ReleaseToolUndo(AuditStore audit) : Service<long, None>
-{
-    public override ServiceInfo Info => new(Op.Write, Permissions.Session);
-
-    protected override async ValueTask<Result<None>> Run(Call<long> c)
-    {
-        await audit.ReleaseUndoAsync(c.Tx, c.Caller.Name, c.In, c.Ct);
-        return new None();
+        var unavailable = Error.NotFound("tool.undo_unavailable", "This call cannot be undone (anymore).");
+        var batch = c.Sql.Batch();
+        var lines = batch.Add("select detail from account_audit where id = $1 and user_id = $2 and event = $3", static r => r.GetString(0), c.In, c.UserId, AuditStore.ToolCallEvent);
+        var states = batch.Add(AiChangeStore.UndoStateSql, static r => (Line: r.GetInt64(0), Undone: r.GetBoolean(1)), c.UserId);
+        await batch.RunAsync(c.Ct);
+        if (lines.Items.Count != 1 || !states.Items.Any(s => s.Line == c.In && !s.Undone)) return unavailable;
+        var d = AuditStore.Details(lines.Items[0]);
+        var tool = d.GetValueOrDefault("tool") ?? "";
+        if (d.GetValueOrDefault("mode") != AiToolState.DoAndTell || d.GetValueOrDefault("result") != "ok" || !Guid.TryParse(d.GetValueOrDefault("id"), out var id)
+            || !services.GetRequiredService<ToolCatalog>().ByName.TryGetValue(tool, out var entry) || entry.UndoTool is null) return unavailable;
+        return new ToolUndoClaim(entry.UndoTool, tool, id, c.Client.Address);
     }
 }
 
@@ -198,15 +194,17 @@ internal sealed class ReadAiChange(IServiceProvider services) : Service<long, Ai
         var rows = await c.Sql.QueryAsync(AiChangeStore.OneSql, AiChangeStore.ReadRow, c.Ct, c.UserId, c.In);
         if (rows.Count != 1) return Error.NotFound();
         var change = rows[0];
-        // the undo of the call the change belongs to: the same conditions as the list of calls (a do-and-tell call that went well, not undone before, with a tool that names its undo)
-        var lines = await c.Sql.QueryAsync("select id, at, user_name, event, detail, ip from account_audit where user_name = $1 and (id = $2 or (event = $3 and detail like $4))", AuditStore.Read, c.Ct, c.Caller.Name, change.CallLine, AuditStore.ToolUndoEvent, $"of={change.CallLine} %");
-        var call = lines.FirstOrDefault(l => l.Id == change.CallLine && l.Event == AuditStore.ToolCallEvent);
+        // the undo of the call the change belongs to: a do-and-tell call that went well, with a tool that names its undo, and the change itself not undone (every change of a call carries the same mark)
         var canUndo = false;
-        if (call is not null && !lines.Any(l => l.Event == AuditStore.ToolUndoEvent))
+        if (change.UndoneAt is null)
         {
-            var d = AuditStore.Details(call.Detail ?? "");
-            canUndo = d.GetValueOrDefault("mode") == AiToolState.DoAndTell && d.GetValueOrDefault("result") == "ok" && Guid.TryParse(d.GetValueOrDefault("id"), out _)
-                && services.GetRequiredService<ToolCatalog>().ByName.TryGetValue(d.GetValueOrDefault("tool") ?? "", out var entry) && entry.UndoTool is not null;
+            var lines = await c.Sql.QueryAsync("select detail from account_audit where id = $1 and user_id = $2 and event = $3", static r => r.GetString(0), c.Ct, change.CallLine, c.UserId, AuditStore.ToolCallEvent);
+            if (lines.Count == 1)
+            {
+                var d = AuditStore.Details(lines[0]);
+                canUndo = d.GetValueOrDefault("mode") == AiToolState.DoAndTell && d.GetValueOrDefault("result") == "ok" && Guid.TryParse(d.GetValueOrDefault("id"), out _)
+                    && services.GetRequiredService<ToolCatalog>().ByName.TryGetValue(d.GetValueOrDefault("tool") ?? "", out var entry) && entry.UndoTool is not null;
+            }
         }
         return new AiChangeDetail(change, canUndo);
     }

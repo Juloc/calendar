@@ -21,6 +21,7 @@ public static class AccountsModule
         services.AddSingleton(new AccountOptions(issuer));
         services.AddSingleton(new SecretBox(secretKey));
         services.AddSingleton(new SetupCode(fixedSetupCode));
+        services.AddSingleton<EmergencyAccess>();           // closed until a file in the data folder opens it at the start (decision 384)
         services.AddSingleton<UserStore>();
         services.AddSingleton<SessionStore>();
         services.AddSingleton<AccessTokenStore>();

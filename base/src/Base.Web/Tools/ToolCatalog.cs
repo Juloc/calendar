@@ -46,10 +46,10 @@ internal abstract class ToolBinder
     public abstract ValueTask<ToolRun> RunAsync(RequestScope scope, JsonElement arguments, CancellationToken ct, ToolWriteFrame? frame = null);
 
     /// <summary>
-    /// Runs the service for a PAGE with one id as its input (the undo from the page "what my AI did": the person's own session, a normal post). Only for a service whose input is a <see cref="Guid"/>, which the start checked for every undo
+    /// Runs the service for a PAGE with one id as its input (the undo from the page "what my AI did": the person's own session, a normal post), with <paramref name="hooks"/> that run inside its transaction (the claim of the undo, decision 383). Only for a service whose input is a <see cref="Guid"/>, which the start checked for every undo
     /// (<see cref="ServiceInfo.Undo"/>); any other is a mistake of the code.
     /// </summary>
-    public abstract ValueTask<ToolRun> RunForPageAsync(PageContext page, Guid id);
+    public abstract ValueTask<ToolRun> RunForPageAsync(PageContext page, Guid id, WriteHooks? hooks = null);
 }
 
 /// <summary>
@@ -78,10 +78,10 @@ internal sealed class ToolBinder<TIn, TOut>(Service<TIn, TOut> service, ToolShap
         return property is null ? static _ => null : input => property.GetValue(input) as Guid?;
     }
 
-    public override async ValueTask<ToolRun> RunForPageAsync(PageContext page, Guid id)
+    public override async ValueTask<ToolRun> RunForPageAsync(PageContext page, Guid id, WriteHooks? hooks = null)
     {
         if (typeof(TIn) != typeof(Guid)) throw new InvalidOperationException($"{service.GetType().Name} does not take one id.");
-        return Done(await page.Run(service, (TIn)(object)id));
+        return Done(hooks is null ? await page.Run(service, (TIn)(object)id) : await page.Run(service, (TIn)(object)id, hooks));
     }
 
     public override async ValueTask<ToolRun> RunAsync(RequestScope scope, JsonElement arguments, CancellationToken ct, ToolWriteFrame? frame = null)

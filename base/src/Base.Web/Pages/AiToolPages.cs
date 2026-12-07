@@ -122,11 +122,11 @@ internal sealed class AiToolPage(ReadFreedTools read, FreeTool free, UnfreeTool 
 
 /// <summary>
 /// "What my AI did" (1.3, TOOL-05, TOOL-03), for every signed-in person: their own calls through the tool door, newest first, with the tool, the time, the client and the result. A call that ran in the mode "do it, tell me, let me undo" has an Undo button that runs the
-/// undo of the tool AS THE PERSON in the browser: a normal post with their own session, never the token. It is offered once per call (the first step marks the line, so a second press does nothing), and a failure of the undo takes the mark back. The history holds an id and
+/// undo of the tool AS THE PERSON in the browser: a normal post with their own session, never the token. It is offered once per call (the undo marks the call's changes inside its own transaction, so a second press does nothing, and a failure of the undo leaves no mark), and only while the changes of the call are kept (decision 383). The history holds an id and
 /// never a value (TOOL-05), so the page says which kind of thing was done, not its content.
 /// </summary>
 [Page(AiActivityPage.Address, Permissions.Session, MaxBody = 4096)]
-internal sealed class AiActivityPage(ReadToolActivity read, ClaimToolUndo claim, ReleaseToolUndo release, IServiceProvider services, BaseAppOptions options) : Page
+internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUndo, IServiceProvider services, BaseAppOptions options) : Page
 {
     public const string Address = "/settings/ai-activity";
 
@@ -188,28 +188,29 @@ internal sealed class AiActivityPage(ReadToolActivity read, ClaimToolUndo claim,
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         if (!long.TryParse(form.Get("line"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var line)) return PageResult.Redirect(Address);
-        return await Undo(c, services, claim, release, line);
+        return await Undo(c, services, readUndo, line);
     }
 
     /// <summary>
-    /// Undoes one call from the page, the person's own act: claims the line (once), then runs the undo service as them, with their session and their permission, as from any page (the tool door's token is not here). A failure takes the claim back so the person
-    /// may press again. Shared with the page of one change.
+    /// Undoes one call from the page, the person's own act: looks at the line (<see cref="ReadToolUndo"/>), then runs the undo service as them, with their session and their permission, as from any page (the tool door's token is not here). The mark "undone" is made INSIDE the
+    /// transaction of the undo (after the AUTH-12 check, before the service), together with the history line, so an undo that fails or throws rolls the mark back with everything else and the person may press again, while a second press, or two at once, finds the call marked and
+    /// does nothing (decision 383). Shared with the page of one change.
     /// </summary>
-    internal static async ValueTask<PageResult> Undo(PageContext c, IServiceProvider services, ClaimToolUndo claim, ReleaseToolUndo release, long line)
+    internal static async ValueTask<PageResult> Undo(PageContext c, IServiceProvider services, ReadToolUndo readUndo, long line)
     {
-        var claimed = await c.Run(claim, line);
-        if (!claimed.Ok) return PageResult.From(claimed.Error!);
-        var catalog = services.GetRequiredService<ToolCatalog>();
-        ToolRun run;
-        try { run = await catalog.ByName[claimed.Value.UndoTool].Binder.RunForPageAsync(c, claimed.Value.Id); }
-        catch (Exception e) when (e is not OperationCanceledException)
+        var found = await c.Run(readUndo, line);
+        if (!found.Ok) return PageResult.From(found.Error!);
+        var undo = found.Value;
+        var clock = services.GetRequiredService<TimeProvider>();
+        var audit = services.GetRequiredService<AuditStore>();
+        var claim = new WriteHooks(Before: async (tx, caller, ct) =>
         {
-            await c.Run(release, line);
-            throw;
-        }
-        if (run.Ok) return PageResult.Redirect(Address, "aiact.undone_saved");
-        await c.Run(release, line);
-        return PageResult.From(run.Error!);
+            if (!await AiChangeStore.ClaimUndoAsync(tx, caller.UserId, line, undo.Tool, undo.Id, clock.GetUtcNow(), ct)) return Error.NotFound("tool.undo_unavailable", "This call cannot be undone (anymore).");
+            await audit.AddAsync(tx, caller.Name, AuditStore.ToolUndoEvent, undo.Ip, $"of={line} tool={undo.Tool}", ct);          // for the history only: the state is on the changes
+            return null;
+        });
+        var run = await services.GetRequiredService<ToolCatalog>().ByName[undo.UndoTool].Binder.RunForPageAsync(c, undo.Id, claim);
+        return run.Ok ? PageResult.Redirect(Address, "aiact.undone_saved") : PageResult.From(run.Error!);
     }
 
     public override void Define(PageBody page)
@@ -261,7 +262,7 @@ internal sealed class AiActivityPage(ReadToolActivity read, ClaimToolUndo claim,
 /// person's own session, never the token, once (the first step claims the line or the archived row, so a second press does nothing). Another person's change is a 404.
 /// </summary>
 [Page(AiActivityPage.Address + "/changes/{id}", Permissions.Session, MaxBody = 4096)]
-internal sealed class AiChangePage(ReadAiChange read, ClaimToolUndo claimUndo, ReleaseToolUndo releaseUndo, ReadAiRestore readRestore, IServiceProvider services) : Page
+internal sealed class AiChangePage(ReadAiChange read, ReadToolUndo readUndo, ReadAiRestore readRestore, IServiceProvider services) : Page
 {
     private AiChangeDetail? _detail;
 
@@ -282,7 +283,7 @@ internal sealed class AiChangePage(ReadAiChange read, ClaimToolUndo claimUndo, R
         if (!found.Ok) return PageResult.From(found.Error!);
         var change = found.Value.Change;
         var what = form.Get("do");
-        if (what == "undo" && found.Value.CanUndo) return await AiActivityPage.Undo(c, services, claimUndo, releaseUndo, change.CallLine);
+        if (what == "undo" && found.Value.CanUndo) return await AiActivityPage.Undo(c, services, readUndo, change.CallLine);
         if (what != "restore" || change.ArchiveId is not { } archive) return PageResult.Redirect(AiActivityPage.Address);
         // the archive id comes from the person's own change, never from the form: nobody restores a row by naming it
         var waiting = await c.Run(readRestore, archive);

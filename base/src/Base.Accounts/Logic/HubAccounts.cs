@@ -48,15 +48,10 @@ public sealed class HubAccounts(UserStore users, SessionStore sessions, AuditSto
         }
         else if (user.Role != who.Role)
         {
-            // the same protection as for an administrator's change (AUTH-12): the last active administrator keeps the role, the sign-in still succeeds
-            if (await users.TrySetRoleAsync(user.Id, who.Role!, ct))
-                await AuditAsync(user.Name, "person.role", ip, $"by the central sign-in, {user.Role} to {who.Role}");
-            else
-            {
-                await AuditAsync(user.Name, "hub.role_kept", ip, $"the central sign-in said {who.Role}, not applied: the last administrator keeps the role {user.Role}");
-                log.LogWarning("Central sign-in: the role {Role} for {User} was not applied, the last administrator keeps {Kept}", Truncate(who.Role), user.Name, user.Role);
-                who = who with { Role = user.Role };
-            }
+            // the hub always decides the role, also for the last active administrator (decision 384, AUTH-12): the protection of the last administrator is for changes made inside the app.
+            // When the hub takes admin from the last one, nobody administers the app until the hub gives the role admin to somebody (AUTH-09 lets only that in) or the emergency access is used (AUTH-16)
+            await users.SetRoleByHubAsync(user.Id, who.Role!, ct);
+            await AuditAsync(user.Name, "person.role", ip, $"by the central sign-in, {user.Role} to {who.Role}");
         }
         var token = await sessions.CreateAsync(user.Id, ip, userAgent, ct, hubSid: who.Sid, hubHint: who.Hint, confirmedAt: who.AuthTime);
         if (confirm is not null)

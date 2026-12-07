@@ -125,6 +125,7 @@ public sealed class RevokeConnectedApp(ConnectStore store, AuditStore audit) : S
         var app = await store.RevokeByIdAsync(c.Tx, c.In, c.Ct);
         if (app is null) return Error.NotFound("connect.app_unknown", "This app is not connected (anymore).");
         await audit.AddAsync(c.Tx, c.Caller.Name, "connect.revoke", c.Client.Address, $"{app.Name} ({app.Origin})", c.Ct);
+        await store.NotifyChangedAsync(c.Tx, app, app.Scopes, [], c.Ct);       // the granter's hook (ConnectOptions.OnChanged) runs in this transaction; if it throws, the revoke is undone
         return new None();
     }
 }

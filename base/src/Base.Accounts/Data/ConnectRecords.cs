@@ -32,6 +32,20 @@ public sealed record ConnectOptions
     /// </summary>
     public Func<ConnectedApp, bool, IReadOnlyDictionary<string, JsonNode?>?>? ExtraFor { get; init; }
 
+    /// <summary>
+    /// Like <see cref="ExtraFor"/>, and used before it (and before <see cref="Extra"/>) when set, but it may await: a granter that must read or write something of its own to make its fields (a second key, a client of a hub) does not need a trick around the
+    /// synchronous hook. The same rules: a failure never reaches the answer (the key the person allowed is not lost, the answer has the fields of the protocol), and the reserved names are ignored. The token is the request's.
+    /// </summary>
+    public Func<ConnectedApp, bool, CancellationToken, ValueTask<IReadOnlyDictionary<string, JsonNode?>?>>? ExtraForAsync { get; init; }
+
+    /// <summary>
+    /// Runs INSIDE the transaction of every change of a grant that takes rights or the key away or adds rights, after the row changed, so what the granter keeps beside it (a second key, a table of its own) can never differ from the grant:
+    /// the administrator takes the key back (<c>scopesAfter</c> empty), the app unlinks itself (<c>DELETE /api/connect/me</c>, <c>scopesAfter</c> empty), an exchange changes the scopes (rights added, or narrowed by a new key). An exchange that
+    /// leaves the scopes as they were (a new key with the same rights, a kept key and nothing added) does not call it. It gets the open transaction (<see cref="Base.Data.SqlTx"/>: its statements are part of the change; it is not to be committed or
+    /// rolled back by the hook), the app as it is AFTER the change, and the scopes before and after. If it throws, the whole change is undone (the key, the history entry, the proof) and the caller gets the normal error of that door or page.
+    /// </summary>
+    public Func<Base.Data.SqlTx, ConnectedApp, IReadOnlyList<string>, IReadOnlyList<string>, CancellationToken, ValueTask>? OnChanged { get; init; }
+
     public bool Enabled => Scopes.Count > 0;
 
     /// <summary>The value of an app that does not offer connect.</summary>
