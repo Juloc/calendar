@@ -556,3 +556,16 @@ aiact.entity.routine = Routine
 change.ai = What the AI did
 change.ai_row = Changes of the AI
 change.ai_sub = What your AI added, moved or deleted, with undo and restore.
+
+# views (2026-12-11)
+nav.schedule = Schedule
+nav.month = Month
+nav.menu = Menu
+schedule.label = Days with entries
+schedule.more = Load more
+schedule.earlier = Earlier days
+schedule.empty = Nothing planned in this time.
+month.label = Month
+month.prev = Previous month
+month.next = Next month
+day.more = Overview and hints
