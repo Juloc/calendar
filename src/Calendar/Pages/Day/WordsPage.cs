@@ -76,12 +76,12 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
             if (!added.Ok) return PageResult.From(added.Error!);
             start = added.Value.Start;
         }
-        return PageResult.Redirect("/?day=" + Days.Iso(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, _zone).DateTime)), "ai.parse.done");
+        return PageResult.Redirect("/day?day=" + Days.Iso(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, _zone).DateTime)), "ai.parse.done");
     }
 
     public override void Define(PageBody page)
     {
-        var close = "/?day=" + Days.Iso(_day);
+        var close = "/day?day=" + Days.Iso(_day);
         page.Title("ai.words.title");
         if (_preview is { } p) { Proposal(page, p, close); return; }
 

@@ -24,12 +24,14 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
     private PlanStateView _state = new([], null, false);
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private bool _canWrite;
+    private Func<string, bool> _allows = static _ => false;
     private string _here = "/plan";
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
+        _allows = c.Allows;
         _here = c.Here;
         var routines = await c.Run(readRoutines, new None());
         if (!routines.Ok) { c.Fail(routines.Error!); return; }
@@ -55,6 +57,7 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
     public override void Define(PageBody page)
     {
         page.Title("plan.title").Layout("columns");
+        page.TopBarSlot(new Components.MenuDrawer(_allows, "/plan"));
         if (_canWrite) page.Action(new PostButton("/plan/now", "plan.run") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Refresh, Fields = [("next", _here)] });
 
         if (_state.Waiting) page.Add(new Notice("info", new T("plan.waiting")));
