@@ -12,3 +12,6 @@ TestResults/
 # the key file of a local dotnet run; not a folder rule, because git on Windows ignores case and would hide the code folders Data/
 *.key
 shots/
+
+# crash dumps of the runtime never go into git (base LESSONS)
+core.[0-9]*
