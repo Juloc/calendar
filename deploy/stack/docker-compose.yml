@@ -1,107 +1,41 @@
-# Calendar: the production stack, for the owner's stack repository (docs/DEPLOY.md). Nothing here is deployed by this repository.
-#
-# The app and its PostgreSQL, and one volume ("data") that holds everything worth keeping: the database, the server's key file and the database password.
-# No variables, no .env file and no secret in this file (OPS-02): the init step makes a random database password at the very first start; the Google client and the
-# hub's AI key are typed into the app's settings and stored encrypted in the database. Only ONE port is published: 8107 on the Docker host; the reverse proxy (Caddy)
-# reaches the app through it. The image is pinned to a version tag built by .github/workflows/release.yml. To update: change the tag, then pull and up.
-#
-#   docker compose up -d
-#   docker compose logs app          # the setup code for the first account (the administrator)
+# Calendar: the production stack. The image comes from the GitHub workflow on version tags (dev tags too).
+# way back: image: ghcr.io/juloc/calendar:0.2.0 with docker-compose.yml.bak-0.2.0 (its volume calendar_data is kept untouched)
+# The 1.0 move starts on a new, empty database (BASE-MOVE question 3): the volumes are app and db, so the old volume "data" is not touched.
+# Port 8107 stays published, so the proxy's route to this host keeps working; the app also joins the proxy network.
 name: calendar
 
 services:
-  # Runs once before the others: lays out the volume (one folder each for PostgreSQL, the app, and the database password) and,
-  # at the very first start, makes a random database password. So this file holds no secret.
-  init:
-    image: postgres:18          # only for its shell tools; the image is needed anyway
-    user: "0:0"
-    restart: "no"
-    entrypoint:
-      - sh
-      - -c
-      - |
-        set -e
-        mkdir -p /vol/postgres /vol/app /vol/db-secret
-        if [ ! -s /vol/db-secret/password ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /vol/db-secret/password); fi
-        chown 1654:1654 /vol/app /vol/db-secret /vol/db-secret/password
-        chmod 700 /vol/app /vol/db-secret
-        chmod 400 /vol/db-secret/password
-    volumes:
-      - data:/vol
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-
-  db:
-    image: postgres:18
-    restart: unless-stopped
-    depends_on:
-      init:
-        condition: service_completed_successfully
-    environment:
-      POSTGRES_DB: app
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD_FILE: /run/db-secret/password
-    volumes:
-      - type: volume
-        source: data
-        target: /var/lib/postgresql
-        volume:
-          subpath: postgres
-      - type: volume
-        source: data
-        target: /run/db-secret
-        read_only: true
-        volume:
-          subpath: db-secret
-    # no published port: only the app reaches the database, on the internal network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d app"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   app:
-    image: ghcr.io/juloc/calendar:0.2.0
+    image: ghcr.io/juloc/calendar:1.0.0-dev.1
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
-      BASE_DB: "Host=db;Database=app;Username=app"
-      BASE_DB_PASSWORD_FILE: /run/db-secret/password
+      BASE_DB: Host=db;Database=postgres;Username=postgres
     volumes:
-      # the server's key file (secret.key): must survive an update, or nobody could sign in afterwards
-      - type: volume
-        source: data
-        target: /data
-        volume:
-          subpath: app
-      - type: volume
-        source: data
-        target: /run/db-secret
-        read_only: true
-        volume:
-          subpath: db-secret
-    # the reverse proxy with HTTPS is in front of it; the port itself is reachable from the local network too (see docs/DEPLOY.md)
+      - app:/data
     ports:
       - "8107:8080"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    # the server asks itself (the runtime image has no curl): healthy means the server answers and the database too
-    healthcheck:
-      test: ["CMD", "dotnet", "Calendar.dll", "health"]
-      interval: 30s
-      timeout: 10s
-      start_period: 40s
-      retries: 3
+    networks:
+      - default
+      - proxy
+    depends_on:
+      - db
+
+  db:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust   # the database has no port and is not on the proxy network: only the app of this stack reaches it
+    volumes:
+      - db:/var/lib/postgresql
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.250.107.0/24
+  proxy:
+    external: true
 
 volumes:
-  data:
+  app:
+  db:
