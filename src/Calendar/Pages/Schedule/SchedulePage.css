@@ -1,0 +1,12 @@
+/* The schedule only (found by the name of the page class). Colours are the kit's tokens and the category colour --cat of a chip (COLOR-01). */
+.sch { display: flex; flex-direction: column; }
+.sch-week { margin: var(--s3) 0 var(--s1) 46px; padding-top: var(--s1); border-top: 1px solid var(--line-2); color: var(--text-2); font-size: var(--text-xs); }
+.sch-row { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: var(--s2); padding: 5px 0; }
+.sch-dn { display: flex; flex-direction: column; align-items: center; line-height: 1.1; color: var(--text-2); font-size: var(--text-xs); text-decoration: none; }
+.sch-dn b { min-width: 26px; height: 26px; border-radius: 50%; color: var(--text); font-size: 1rem; font-weight: 500; line-height: 26px; text-align: center; }
+.sch-row.today .sch-dn b { background: var(--accent); color: var(--on-accent); }
+.sch-chips { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sch-chip { display: block; min-width: 0; padding: 3px 8px; overflow: hidden; border-radius: 5px; background: color-mix(in oklab, var(--cat, var(--accent)) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--cat, var(--accent)); color: var(--text); font-size: var(--text-s); line-height: 1.25; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+a.sch-chip:hover { background: color-mix(in oklab, var(--cat, var(--accent)) 32%, var(--surface)); }
+.sch-more { margin: var(--s3) 0 0; text-align: center; }
+@media (min-width: 900px) { .sch { max-width: 720px; } }

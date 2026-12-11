@@ -1,0 +1,22 @@
+using Base.Ui;
+using Calendar.Components;
+using Calendar.Entries;
+
+namespace Calendar.Pages;
+
+/// <summary>What the schedule and the month pages share: an entry of a day as a coloured chip, and the page title of a month.</summary>
+internal static class ViewKit
+{
+    /// <summary>"Title · 9:00" for a timed entry, the title alone for an all-day one; the colour is the entry's, it leads to its page when the person may open it.</summary>
+    public static ChipItem Chip(TextSet set, ScheduleItem item, bool withTime)
+    {
+        var title = Rail.Title(set, item.Entry);
+        return new ChipItem(withTime && !item.AllDay ? title + " · " + ScheduleDays.Clock(item.Start) : title, Rail.Cat(item.Entry), item.Entry.Mine ? Rail.Href(item.Entry) : null);
+    }
+
+    /// <summary>"December 2026" / "Dezember 2026".</summary>
+    public static string MonthYear(TextSet set, DateOnly day) => DateWords.Plain(set, "date.month." + day.Month) + " " + day.Year.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>The first and last local day of the month of <paramref name="day"/>.</summary>
+    public static (DateOnly First, DateOnly Last) MonthOf(DateOnly day) => (new DateOnly(day.Year, day.Month, 1), new DateOnly(day.Year, day.Month, DateTime.DaysInMonth(day.Year, day.Month)));
+}
