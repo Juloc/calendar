@@ -2,6 +2,7 @@ using Base.Accounts;
 using Base.Ui;
 using Base.Web.Notifications;
 using Calendar.Entries;
+using Calendar.Pages;
 using Microsoft.Extensions.Hosting;
 using System.Globalization;
 

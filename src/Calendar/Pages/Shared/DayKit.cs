@@ -140,7 +140,7 @@ internal static class Rail
         return local.Hour * 60 + local.Minute;
     }
 
-    public static string Href(EntryDto e) => "/entries/" + e.Id.ToString("D");
+    public static string Href(EntryDto e) => "/entries/" + e.Id.ToString("D") + (e.OccurrenceDate is { } on ? "?on=" + on.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : "");          // an occurrence of a repeat names its date
 
     /// <summary>The block of the rail for a placed entry; one the person may open links to its page, what the family shares does not.</summary>
     public static TimeBlock Block(TextSet set, Placed p) => new(Title(set, p.Entry), p.Start, p.Minutes, Cat(p.Entry), p.Entry.Mine ? Href(p.Entry) : null);
