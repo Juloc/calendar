@@ -4,6 +4,9 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+## 1.0.0-dev.1 (dev tag, 2026-12-11)
+
+- Moved to the shared base 2.0 (dev.68): server pages, sign-in through the hub, the look of the app family; the AI's changes are recorded and can be undone where the base allows it.
 - Added: the image is published as `ghcr.io/juloc/calendar` on every version tag (dev tags too), and `store/install.json` lets the docker app's store install the app.
 - Fixed: a routine that runs "N times a week" is no longer planned into a week before its start date (or after its end date) and no longer shows up as "did not fit" there; in the week of its start date only the days from it count.
 - Moved to the shared base 0.5.0: the AI now goes through the base's one client, with the same messages as before. The hub's address and key are entered in the new "Connections" card of the settings (an administrator); the key you stored before moves over by itself. Each person switches the AI on and sets the daily limit in the base's AI card.
