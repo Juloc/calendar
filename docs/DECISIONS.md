@@ -169,7 +169,7 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 ## Daily use (2026-12-11, the owner's choices)
 
 - **Google Calendar is the model for layout and use** (the owner: "ich mag sehr Google Kalender, nimm das als Basis"): the schedule view (agenda) is the start page, month with titled chips, day with a now line, week (3 days on a phone, 7 wide), one quick entry sheet, a + button at the bottom right, a menu at the left instead of the bottom bar. Reason: the owner knows it and uses it daily; the mockup of 2026-12-11 was approved. Only the layout and the flow are taken, not its colours, logo or names.
-- **Controls are compact** in Calendar (a marked stopgap in `app.css`), and the base chief is told that the kit's controls are too big for a dense app. Reason: the owner found the controls "zu groß"; a change of the kit's size changes every app and is the base's decision (C-04, C-14).
+- **The base's control sizes stay** (the owner, 2026-12-11, through the JulOS chief: "base wie war passt schon"; the earlier "zu groß" came from an odd screenshot). Calendar makes no compact stopgap; a control that overflows or is cut is fixed as a bug, or reported to base with a picture.
 - **An entry gets repeat, place, note and a reminder**, and a quick entry without AI ("Dentist Fri 3 pm"). Reason: the owner chose all four; a calendar without repeat is not usable daily.
 - **Base 2.0.0-dev.68 through `sync-base.sh --head`**, and the live stack starts fresh on the store's two-volume shape (BASE-MOVE question 3), with port 8107 kept so the proxy route stays as it is.
 
