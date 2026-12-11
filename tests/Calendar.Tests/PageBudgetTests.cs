@@ -37,6 +37,7 @@ public partial class PageBudgetTests
             await db.Data.ExecAsync(statement, CancellationToken.None, admin.Id);
 
         var asked = 0;
+        var answered = new List<string>();
         foreach (var route in routes)
         {
             var request = new HttpRequestMessage(HttpMethod.Get, route);
@@ -44,6 +45,7 @@ public partial class PageBudgetTests
             var response = await admin.Http.SendAsync(request);
             if (response.StatusCode != HttpStatusCode.OK) continue;       // an address that only takes a form (a post) or leads on: the walkthrough sees it
             asked++;
+            answered.Add(route);
             var header = response.Headers.GetValues("X-Base-Counts").Single();
             var counts = Counts().Match(header);
             var budget = Budget().Match(response.Headers.GetValues("X-Base-Budget").Single());
@@ -56,5 +58,7 @@ public partial class PageBudgetTests
             Assert.True(own == 0 || response.Headers.GetValues("X-Base-Budget").Single().Contains("declared=1"), $"{route}: {own} connection(s) of its own behind an Execute service and no [Budget] that says why");
         }
         Assert.True(asked > 0, "no page answered 200: the test asked nothing");
+        // the daily-use views must be among the pages that were asked (a route that moved or a page that answered otherwise must not slip through)
+        foreach (var view in new[] { "/", "/day", "/week", "/month" }) Assert.Contains(view, answered);
     }
 }

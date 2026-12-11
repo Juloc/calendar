@@ -10,13 +10,13 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The Day page, the app's start page (the approved mock <c>live/calendar/day.html</c>): the days of the week as a strip, the morning overview (the numbers and the plain lines of the day), the hints about the plan, the notices of edits that
-/// Google replaced, the all-day things as chips, and the day as a time rail. A block opens its page, where it is ticked off or skipped (<see cref="EntryPage"/>); "New entry" and "Plan now" are the actions of the page (<see cref="PlanNowPage"/>
-/// brings the toast with its undo). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
+/// The Day page (the approved mockup of 2026-12-11, screen 3): a compact heading (the date, previous and next day, Today), the notices of edits that Google replaced, the all-day things as chips, the day as a time rail with a red line for now on
+/// today, and below it, folded (a <c>details</c>), the overview, the hints about the plan and the words field. A block opens its page, where it is ticked off or skipped (<see cref="EntryPage"/>); "+" at the bottom right makes a new entry,
+/// "Plan now" posts and brings the toast with its undo (<see cref="PlanNowPage"/>). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
 // BUDGET (PERF-02): the day needs five reads (the person's day window, the week's entries, the overview, the hints, the notices). The overview and the hints are Execute-style services over the planner's own connections, and the entries read marks
 // the Google connection as in use through the store's connection; so the page declares what it asks for, with the numbers the budget test holds. Moves into one read service when the planner's logic runs on the request's connection (docs/migration-1.0.md).
-[Page("/", "entries.read")]
+[Page("/day", "entries.read")]
 [Budget(Calls = 5, Trips = 18)]      // 18 once the plan has things that did not fit: the overview and the hints then read the routines and the plan's state (a fixed four trips, not one per row)
 public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadOverview readOverview, ReadHints readHints, ReadNotices readNotices, TextCatalog texts, TimeProvider clock) : Page
 {
@@ -27,7 +27,8 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day;
     private bool _family, _canAdd, _canPlan, _canPlanRead;
-    private string _here = "/";
+    private string _here = "/day";
+    private Func<string, bool> _allows = static _ => false;
     private IReadOnlyList<EntryDto> _entries = [];
     private OverviewView? _overview;
     private IReadOnlyList<HintDto> _hints = [];
@@ -38,6 +39,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
+        _allows = c.Allows;
         _canPlan = c.Allows("plans.write");
         _canPlanRead = c.Allows("plans.read");
         _here = c.Here;
@@ -67,79 +69,62 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     }
 
     /// <summary>The address of a day of this page (the family choice travels with it).</summary>
-    private string Address(DateOnly day) => "/?day=" + Days.Iso(day) + (_family ? "&family=1" : "");
+    private string Address(DateOnly day) => "/day?day=" + Days.Iso(day) + (_family ? "&family=1" : "");
 
     public override void Define(PageBody page)
     {
         page.TitleOf(DateWords.Long(_texts, _day));
+        page.TopBarSlot(new MenuDrawer(_allows, "/day"));
         page.Action(new LinkButton(Address(_day.AddDays(-1)), "day.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true })
-            .Action(new LinkButton(_family ? "/?family=1" : "/", "day.today", ButtonKind.Outline))
+            .Action(new LinkButton(_family ? "/day?family=1" : "/day", "day.today", ButtonKind.Outline))
             .Action(new LinkButton(Address(_day.AddDays(1)), "day.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true });
 
-        if (_canAdd) page.Add(WordsField());
-        page.Add(Strip());
-
-        var timed = Rail.Timed(_entries, _day, _zone);
-        var allDay = Rail.AllDay(_entries, _day, _zone);
-        page.Add(Hero(timed));
-        if (Overview() is { } overview) page.Add(overview);
-        foreach (var hint in _hints.Take(MaxHints))
-            // what did not fit leads to the Plan page, where it is listed and the routine can be changed (the mock's "Zum Plan")
-            page.Add(hint.Kind == "unplaced" && _canPlanRead
-                ? new Notice("warn", new HintLine(hint), new El(Tag.Div, new LinkButton("/plan", "day.to_plan", ButtonKind.Outline)).Class("cluster"))
-                : new Notice("warn", new HintLine(hint)));
-        if (_hints.Count > MaxHints) page.Add(new Muted(new Say("hint.more", ("n", (_hints.Count - MaxHints).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
+        // the notices of edits that Google replaced stay on top: each has its button
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
             page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),
                 new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster")));
         if (_notices.Count > MaxNotices) page.Add(new Muted(new Say("notice.more", ("n", (_notices.Count - MaxNotices).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
+
+        var timed = Rail.Timed(_entries, _day, _zone);
+        var allDay = Rail.AllDay(_entries, _day, _zone);
 
         // STOPGAP until base fixes: no all-day row in DayRail (see Components/Stopgaps.cs)
         var chips = new List<AllDayItem>();
         foreach (var e in allDay) chips.Add(new AllDayItem(Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
         page.Add(new AllDayChips(chips));
 
-        if (timed.Count == 0 && allDay.Count == 0)
-            page.Add(new EmptyState(Ic.Clock, "day.nothing_title", "day.nothing", _canAdd ? "/entries/new?day=" + Days.Iso(_day) : null, "day.add"));
-        else
-        {
-            var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, timed);
-            var blocks = new List<TimeBlock>(timed.Count);
-            foreach (var p in timed) blocks.Add(Rail.Block(_texts, p));
-            page.Add(new El(Tag.Section,
-                new El(Tag.H2, new Text(DateWords.Long(_texts, _day))).Class("ct"),
-                new DayRail("day.rail", blocks) { FromHour = from, ToHour = to, Now = _now }).Class("card").Class("pad").Class("stack"));
-        }
+        // the timeline is always there (an empty day is an empty timeline, with the line of now on today)
+        var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, timed);
+        var blocks = new List<TimeBlock>(timed.Count);
+        foreach (var p in timed) blocks.Add(Rail.Block(_texts, p));
+        page.Add(new El(Tag.Section, new DayRail("day.rail", blocks) { FromHour = from, ToHour = to, Now = _now }).Class("card").Class("pad").Class("stack").Class("day-rail"));
 
-        // the actions: "New entry" is the "+" of the phone; "Plan now" stands in its menu
-        var actions = new List<IComponent>(2);
-        if (_canAdd) actions.Add(new LinkButton("/entries/new?day=" + Days.Iso(_day), "day.add", ButtonKind.Primary) { IconName = Ic.Plus });
-        if (_canPlan) actions.Add(new PostButton("/plan/now", "day.plan_now") { Kind = ButtonKind.Outline, Mini = false, IconName = Ic.Refresh, Fields = [("next", _here)] });
-        if (actions.Count > 0) page.Add(new ActionBar(null, null, [.. actions]));
+        // the overview, the hints and the words field are folded below the timeline
+        var folded = new List<IComponent>();
+        if (_canAdd) folded.Add(WordsField());
+        folded.Add(Hero(timed));
+        if (Overview() is { } overview) folded.Add(overview);
+        foreach (var hint in _hints.Take(MaxHints))
+            // what did not fit leads to the Plan page, where it is listed and the routine can be changed (the mock's "Zum Plan")
+            folded.Add(hint.Kind == "unplaced" && _canPlanRead
+                ? new Notice("warn", new HintLine(hint), new El(Tag.Div, new LinkButton("/plan", "day.to_plan", ButtonKind.Outline)).Class("cluster"))
+                : new Notice("warn", new HintLine(hint)));
+        if (_hints.Count > MaxHints) folded.Add(new Muted(new Say("hint.more", ("n", (_hints.Count - MaxHints).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
+        page.Add(new FoldCard("day.more", [.. folded]));
+
+        // "Plan now" stands in the folded part's neighbour: a small link-button row; the "+" is the round button at the bottom right
+        if (_canPlan) page.Add(new El(Tag.Div, new PostButton("/plan/now", "day.plan_now") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("next", _here)] }).Class("cluster"));
+        if (_canAdd) page.Add(new AddFab("/entries/new?day=" + Days.Iso(_day)));
     }
 
     /// <summary>
-    /// "Say what you plan": one field above the week strip (the mock's words field). It posts to the Words sheet, which shows the AI's proposal beside the person's own sentence and makes nothing until the person confirms. The field is
+    /// "Say what you plan": one field in the folded part below the timeline. It posts to the Words sheet, which shows the AI's proposal beside the person's own sentence and makes nothing until the person confirms. The field is
     /// always there: without the hub's AI the sheet says why and leads to the form for an entry by hand.
     /// </summary>
     private IComponent WordsField() =>
         new Form("/words", new El(Tag.Div,
             new FormControl("text", "ai.parse.label", Form, maxLength: 500).LabelHidden("ai.parse.label").Hints("off"),
             new Button("ai.parse.go", ButtonKind.Primary) { IconName = Ic.Bolt, IconOnly = true }).Class("input-group"), new HiddenField("day", Days.Iso(_day)));
-
-    private IComponent Strip()
-    {
-        var monday = Days.Monday(_day);
-        var days = new StripDay[7];
-        for (var i = 0; i < 7; i++)
-        {
-            var d = monday.AddDays(i);
-            var due = 0;
-            foreach (var p in Rail.Timed(_entries, d, _zone)) if (p.Entry.Origin == "task" && p.Entry.State != "skipped") due++;
-            days[i] = new StripDay(new DayHead(Days.Weekday(d), d.Day, d == _today), due, d == _day, Address(d));
-        }
-        return new WeekStrip("day.strip", days);
-    }
 
     /// <summary>The big card: whether the day is planned, how much time is planned of the day's limit, and the numbers of dates, routines and tasks.</summary>
     private IComponent Hero(List<Placed> timed)
