@@ -64,10 +64,34 @@ public sealed class Tag
     // step 7a: the browser's own disclosure (a folding card, a menu, a split button) and the one custom element that closes it on a press outside
     public static readonly Tag Details = E("details"), Summary = E("summary"), BMenu = E("b-menu");
     // step 7b: the elements of the chart, the feed, the day list, the picker, the side panel and the file drop (the custom elements wrap working markup, CODE-06)
-    public static readonly Tag Figure = E("figure"), Figcaption = E("figcaption"), BChart = E("b-chart"), BFeed = E("b-feed"), BDays = E("b-days"), BPicker = E("b-picker"), BPanel = E("b-panel"), BDrop = E("b-drop"), BRegion = E("b-region");
+    public static readonly Tag Figure = E("figure"), Figcaption = E("figcaption"), BChart = E("b-chart"), BFeed = E("b-feed"), BDays = E("b-days"), BPicker = E("b-picker"), BPanel = E("b-panel"), BDrop = E("b-drop"), BRegion = E("b-region"), BLog = E("b-log");
 
     // step 7d: the element of a time (a moment the page names, with its machine-readable form)
-    public static readonly Tag Time = E("time"), BCopy = E("b-copy"), BZone = E("b-zone");
+    public static readonly Tag Time = E("time"), BCopy = E("b-copy"), BZone = E("b-zone"), BPasskey = E("b-passkey"), BPush = E("b-push"), BPillSel = E("b-pillsel"), BAutoStart = E("b-autostart");
+
+    // decision 389 part 5: the element that opens the Menu of an app, a dock item, a window or the desktop at the pointer (the Menu inside it works without script)
+    public static readonly Tag BContext = E("b-context");
+
+    // decision 390: the element of the desktop (windows: move, resize, snap, minimise, close) and the template its script copies a new window from
+    public static readonly Tag BDesk = E("b-desk"), Template = E("template");
+
+    // decision 395: the element of the app switcher inside the desk (Alt+Tab strip, the overview, the phone's cards; Switch.js)
+    public static readonly Tag BSwitch = E("b-switch");
+
+    // decision 402: the widget tiles of the desk (Widgets.js orders them by dragging; they work without it) and the frame of another app's widget
+    public static readonly Tag BWidgets = E("b-widgets"), Iframe = E("iframe");
+
+    // decision 392: the app grid with folders the person arranges by drag and drop (Grid.js); the grid works without it
+    public static readonly Tag BGrid = E("b-grid");
+
+    // decision 469: the home screen of a phone is arranged by holding and dragging (Home.js); it works without it
+    public static readonly Tag BHome = E("b-home");
+
+    // decision 398: the search panel of the desk types live (Search.js); the panel works without it
+    public static readonly Tag BSearch = E("b-search");
+
+    // decision 399: the notifications of the shell (Notify.js): the toast region and the live centre; the page works without it
+    public static readonly Tag BNotify = E("b-notify");
 
     public static readonly Tag Meta = V("meta"), Link = V("link"), Br = V("br"), Img = V("img"), Input = V("input");
 }

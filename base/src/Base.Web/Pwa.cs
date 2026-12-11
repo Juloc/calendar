@@ -69,6 +69,15 @@ internal static class Pwa
             hue = o.AccentHue;
             fill = FromOklch(0.483, 0.15, hue);                                  // the light-scheme accent of tokens.css for a hue
         }
+        return Finish(fill, hue);
+    }
+
+    /// <summary>The colours of an icon drawn for an app of another address (the desk's tiles): the light-scheme accent of a hue, or a neutral grey when the hue is not known.</summary>
+    public static ((double R, double G, double B) Fill, (double R, double G, double B) On, (double R, double G, double B) Page) ColoursOfHue(int? hue) =>
+        hue is { } h ? Finish(FromOklch(0.483, 0.15, h), h) : Finish(FromOklch(0.483, 0, 0), 0);
+
+    private static ((double R, double G, double B) Fill, (double R, double G, double B) On, (double R, double G, double B) Page) Finish((double, double, double) fill, double hue)
+    {
         var luminance = 0.2126 * Lin(fill.Item1) + 0.7152 * Lin(fill.Item2) + 0.0722 * Lin(fill.Item3);
         var on = luminance > 0.1795 ? (0.0, 0.0, 0.0) : (1.0, 1.0, 1.0);        // the same threshold as --on-accent
         return (fill, on, FromOklch(0.983, 0.008, hue));
@@ -134,6 +143,7 @@ internal static class Pwa
             w.WriteString("display", "standalone");
             w.WriteString("background_color", Hex(page));                         // the splash: the page colour with the icon on it
             w.WriteString("theme_color", Hex(page));
+            if (Base.Ui.IconSprite.Has(o.Icon)) w.WriteString("base_symbol", o.Icon);       // the app's own glyph name, for the themed icon of a desk that lists it (KIT-04, decision 468)
             w.WriteStartArray("icons");
             foreach (var (src, sizes, type, purpose) in new[]
             {
@@ -172,6 +182,7 @@ internal static class Pwa
     public static string PagesWorker(AppInfo info, string buildId)
     {
         var cache = $"{info.Id}-{info.Version}{(info.Commit is null ? "" : "+" + info.Commit)}-base{info.BaseVersion}-{buildId}";
+        string Json(string x) => JsonSerializer.Serialize(x);
         string Js(IEnumerable<string> xs) => "[" + string.Join(", ", xs.Select(x => "'" + x + "'")) + "]";
         return $$"""
             /* Service worker of {{info.Name}} (made by the base): the app can be installed and says so when there is no network.
@@ -206,6 +217,31 @@ internal static class Pwa
               // anything else (a part that arrives later, the colour of the person, the API): the network, never kept
             });
 
+            // The phone push (decision 403): a message of the server is shown as a notification, always (a browser wants one for every push). What it holds is plain text cut short (invisible and control characters become blanks), and the
+            // link is a path of THIS site only: another origin, a "//host" or a script address is not followed, the person lands on the list of notifications instead. The click brings a window of this site forward or opens one.
+            const APP = {{Json(info.Name)}};
+            const LIST = '{{Base.Ui.Bell.Address}}';
+            const plain = (x, n) => String(x == null ? '' : x).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+            const here = (u) => {
+              if (typeof u !== 'string' || !u) return LIST;
+              try { const x = new URL(u, self.location.origin); return x.origin === self.location.origin ? x.pathname + x.search + x.hash : LIST; } catch { return LIST; }
+            };
+            self.addEventListener('push', (e) => {
+              let m = null;
+              try { m = e.data ? e.data.json() : null; } catch { m = null; }
+              if (!m || typeof m !== 'object') m = {};
+              e.waitUntil(self.registration.showNotification(plain(m.t, 100) || APP, { body: plain(m.b, 300), tag: plain(m.g, 60) || 'push', icon: '/icon-192.png', data: { u: here(m.u) } }));
+            });
+            self.addEventListener('notificationclick', (e) => {
+              e.notification.close();
+              const url = here(e.notification.data && e.notification.data.u);
+              e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+                const open = list.find((c) => new URL(c.url).origin === self.location.origin);
+                if (!open) return self.clients.openWindow(url);
+                return open.focus().then((c) => (c && 'navigate' in c ? c.navigate(url) : c)).catch(() => self.clients.openWindow(url));
+              }));
+            });
+
             """;
     }
 
@@ -215,7 +251,7 @@ internal static class Pwa
         var name = System.Net.WebUtility.HtmlEncode(o.Name);
         return $$"""
             <!doctype html>
-            <html lang="en">
+            <html lang="en" data-radius="{{Base.Ui.Look.Word(o.Look.Radius)}}" data-density="{{Base.Ui.Look.Word(o.Look.Density)}}" data-elevation="{{Base.Ui.Look.Word(o.Look.Elevation)}}" data-font="{{Base.Ui.Look.Word(o.Look.Font)}}">
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">

@@ -46,6 +46,33 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// </summary>
     public IReadOnlyList<ApiDoor> Doors { get; init; } = [];
 
+    /// <summary>
+    /// The endpoints the app maps itself that are no page and no service (a sign-in centre's <c>/oidc/token</c>, a hook another server posts to), each with the proof it answers by instead of a session (SEC-03, SEC-07; decision 400). They join the base's list
+    /// (<see cref="RawDoors.Of"/>), so there is ONE list that a test of the host compares with the endpoints it really maps; the base maps nothing for them and checks only the declaration at the start (<see cref="RawDoors.Check"/>), and an own door
+    /// (<see cref="Doors"/>) may not cover one of them. Empty for most apps.
+    /// </summary>
+    public IReadOnlyList<RawDoor> RawDoors { get; init; } = [];
+
+    /// <summary>
+    /// The app takes people in by itself (decision 401, AUTH-11): the setting <c>people.registration</c> (an administrator invites, members may invite too, anybody may ask and an administrator approves, anybody may register; mode 1 until an administrator chooses), <c>/register</c>, <c>/people/invite</c> for a member and the approval on
+    /// the people pages exist only when this is set. <see cref="RegistrationOptions.Role"/> is the role of a person who comes in that way. For an app whose accounts are local; an ordinary app with a hub keeps the hub's flow. The app's hook (<see cref="IRegistrationHook"/>, registered in the services) writes its own rows in the same transaction.
+    /// </summary>
+    public RegistrationOptions? Registration { get; init; }
+
+    /// <summary>
+    /// The app tells people things through the hub (CONTRACT-04, decision 404): its code calls <see cref="HubMessages.QueueAsync"/> inside its writes, a background service sends the outbox to the hub's message door, and the connect page offers the tick for
+    /// the right <c>notify</c> (which asks for the sign-in through the hub with it: the hub writes only to people who hold a role in this app). Off by default: an app that does not send has no worker, no tick and no card, and a call to
+    /// <see cref="HubMessages.QueueAsync"/> is refused. The hub's scope <c>notify</c> is the right this app holds at the hub to SEND; it is not <see cref="ConnectScope.Notify"/>, the right a hub would be given to READ this app's notifications (decision 399, not built).
+    /// </summary>
+    public bool SendsHubMessages { get; init; }
+
+    /// <summary>
+    /// The extra rights this app may ask the hub (JulOS) for, beside the ones every app knows (<c>ai</c>, <c>signin</c>, <c>notify</c>), e.g. <c>["vault", "hosts"]</c> (decision 416). There is ONE connection to the hub and it carries all its rights: the
+    /// page <c>/settings/connect</c> shows one tick per name (the text <c>linkto.want.&lt;name&gt;</c> of the app's texts when it has one, else the name), the start accepts for the hub only these and the built-in ones, and the hub's key
+    /// (<see cref="Base.Accounts.AppConnections.GetAsync"/> of the hub's origin) holds the granted ones. Each name is a scope name (<see cref="Base.Accounts.ConnectRules.ScopeNameOk"/>), none of the built-in ones, no duplicate; a wrong list stops the start. Empty by default.
+    /// </summary>
+    public IReadOnlyList<string> HubScopes { get; init; } = [];
+
     /// <summary>The app's own settings (the base brings language, light or dark and the trusted proxies).</summary>
     public IReadOnlyList<SettingRule> Settings { get; init; } = [];
 
@@ -71,6 +98,12 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// <summary>The icon pack of the whole app, named once (KIT-01): <c>outline</c> (the default) or <c>filled</c>. The two are never mixed on a page.</summary>
     public string IconPack { get; init; } = "outline";
 
+    /// <summary>
+    /// The look of the app apart from its colour (COLOR-01): the radius, the density, the elevation and the font, each a named value; the server writes them as attributes on <c>&lt;html&gt;</c> of every page and <c>Kit/tokens.css</c> turns them into tokens.
+    /// The default is the "Airy" look of base 1.x. A person may choose their own density on the settings page; it wins over the app's.
+    /// </summary>
+    public Base.Ui.Look Look { get; init; } = Base.Ui.Look.Default;
+
     /// <summary>The colour of the app as an angle on the colour wheel (0 to 359): the same number as <c>--accent-hue</c> in its stylesheet (COLOR-01).</summary>
     public int AccentHue { get; init; } = 250;
 
@@ -85,6 +118,18 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// <c>/offline.html</c>. On by default. An app that must not be installed says so with false and its pages carry no script at all unless a part needs one.
     /// </summary>
     public bool Installable { get; init; } = true;
+
+    /// <summary>The frame of the app's pages (decision 438): <see cref="AppFrame.Menu"/> (the side menu on a wide screen and the pill of places on a phone, SHELL-01) or <see cref="AppFrame.TopBar"/> (no menu: one bar at the top with the app, a slot of the page, the bell, a gear to the settings and the person; for an app that is one workspace, the Files app). Under the settings both keep the menu of the areas.</summary>
+    public Base.Ui.AppFrame Frame { get; init; } = Base.Ui.AppFrame.Menu;
+
+    /// <summary>
+    /// The app's own tab of the person's AI area (decision 439, from the To-Do app): it stands first in the tab bar over the base's AI pages, and the area's entry ("AI") leads to it, so the app's AI
+    /// switches and the base's pages are ONE area. The app's page writes the same bar with <see cref="AiTabs.Bar"/> and is no place of its own. Null (default): the base's pages alone.
+    /// </summary>
+    public AiAppTab? AiTab { get; init; }
+
+    /// <summary>The base's own settings areas that need an administrator's permission carry the tag "Admin" (decision 441), as the app marks its own with <c>Place.TagKey = "shell.tag_admin"</c>. Default false: no tags.</summary>
+    public bool TagAdminAreas { get; init; }
 
     /// <summary>
     /// Which of the base's own pages the app shows (1.0): by default all of them. A page the app does not show is not there (404) and not in its menu. The pages of the door and the confirm page that a step with a step-up leads to are always there.
@@ -104,11 +149,37 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     public bool Embeddable { get; init; }
 
     /// <summary>
+    /// The app runs vendored WebAssembly in the browser (an Argon2 library, say, also inside a Web Worker its own server serves): every answer of the app then has <c>script-src 'self' 'wasm-unsafe-eval'</c> (SEC-02, decision 450). Nothing else changes: never
+    /// <c>'unsafe-eval'</c>, never <c>'unsafe-inline'</c>. A worker's script gets the policy of ITS answer, so this is the app's, not a page's. Off by default.
+    /// </summary>
+    public bool AllowWasm { get; init; }
+
+    /// <summary>
+    /// Extra origins the browser may connect to (<c>fetch</c>, WebSocket) beside the app itself, e.g. the owner's own password server that a vault in the browser talks to directly (SEC-02, decision 450). Asked for EVERY request, so the app returns a value it
+    /// holds in memory (cached from its settings), never one that does I/O. Each entry goes through <see cref="Base.Service.SecurityHeaders.ConnectOrigin"/>: an absolute <c>https</c> origin (a single <c>/</c> after it is fine), no user, no path, query or fragment,
+    /// no wildcard; written lower case, the default port left out, an international host in punycode. What is not such an origin is dropped, none twice, at most <see cref="Base.Service.SecurityHeaders.MaxConnectOrigins"/> (10). The function is the app's own code
+    /// and never a request value; if it throws, the answer has no extra origin (fail closed; logged once). Null (the default): <c>connect-src 'self'</c>.
+    /// </summary>
+    public Func<IServiceProvider, IReadOnlyList<string>>? ConnectSources { get; init; }
+
+    /// <summary>
     /// The app offers to connect other apps to itself (CONTRACT-03, the granting half of the connect protocol): an app of the family asks at <c>GET /connect</c>, an administrator allows it there (with a fresh proof), and the asking app's server fetches its
     /// key with a one-time code. The scopes are the app's own, declared once here, each with the text the consent page shows. Null (the default): <c>/connect</c> and <c>/api/connect/…</c> are not mapped at all, and a request to them is a 404.
     /// The key an app gets is checked by the app's own doors with <see cref="ConnectedApps"/> (SEC-07).
     /// </summary>
     public ConnectOptions? Connect { get; init; }
+
+    /// <summary>
+    /// The app has a desk (decision 389): a person's layout of the desktop (dock side, pinned apps, favourites, folders, widgets, windows, search sources) is kept at their account as settings of the person, read by <c>ReadDesk</c> and changed by <c>ChangeDesk</c>
+    /// (<c>POST /api/desk</c>). Allowed only together with <see cref="Connect"/>: the desk shows the apps that are connected, so the start fails without it. Null (the default): no desk setting, no service, no door.
+    /// </summary>
+    public Base.Web.Desk.DeskOptions? Desk { get; init; }
+
+    /// <summary>
+    /// The widgets the app gives to a desk (SHELL-04, decision 402): each a <see cref="Base.Ui.Widget"/> part at <c>/widgets/&lt;name&gt;</c> that draws its tile for the size it is asked. They are told in <c>/api/about</c> (id, name, sizes, path) so a hub
+    /// can list them, and a hub shows them in a frame of the exact tile size, so the app must be <see cref="Embeddable"/> for that. At most 12; a wrong declaration stops the start.
+    /// </summary>
+    public IReadOnlyList<Base.Web.Desk.WidgetInfo> Widgets { get; init; } = [];
 
     /// <summary>
     /// The limits of the tool door <c>POST /api/mcp/v1</c> that every app has (TOOL-02, TOOL-05): the requests of a token a minute, the size of an answer and of a request, the tools of a page of the list. The defaults suit an app; a value out of range stops the start.
@@ -120,7 +191,17 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// worker that revokes tokens are not there at all. The services and the tables are in every app.
     /// </summary>
     public OutsideOptions? Outside { get; init; }
+
+    /// <summary>
+    /// The file part (decision 407, FILE-01 to FILE-05): files a person keeps in the app, the quota, a download for the owner and a link that shares one file outward (<c>/f/&lt;token&gt;</c>). Null (the default): the doors <c>/files/upload</c>, <c>/files/&lt;id&gt;</c> and
+    /// <c>/f/&lt;token&gt;</c>, the pages <c>/files...</c>, the two settings and the worker that purges are not there at all; the services and the tables are in every app. <see cref="FilesOptions.Share"/> switches the link and its public door off for an app that wants files only inside.
+    /// </summary>
+    public FilesOptions? Files { get; init; }
 }
+
+/// <summary>What an app that uses the file part says about it (<see cref="BaseAppOptions.Files"/>).</summary>
+/// <param name="Share">Whether a person may share a file by link (the public door <c>/f/&lt;token&gt;</c>). Default true; false leaves that door and its pages out, the app's files are only for signed-in owners.</param>
+public sealed record FilesOptions(bool Share = true);
 
 /// <summary>
 /// A path prefix under /api with its own protection (SEC-07). For a request under it the guard asks for no <c>X-Base</c> header and no Origin, never reads the
@@ -212,3 +293,6 @@ public sealed record AppInfo(string Id, string Name, string Version, string? Com
         return reader.ReadToEnd().Trim();
     }
 }
+
+/// <summary>The app's own tab in the AI area (<see cref="BaseAppOptions.AiTab"/>): its page's address, the key of its words and its icon.</summary>
+public sealed record AiAppTab(string Path, string TextKey, string Icon);

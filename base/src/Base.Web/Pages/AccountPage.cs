@@ -6,19 +6,23 @@ using Base.Ui;
 namespace Base.Web.Pages;
 
 /// <summary>
-/// The account of the signed-in person (0.x: the cards of <c>ui/account.js</c>): the password, the authenticator with the recovery codes left, the devices (this one marked; end one, end all others) and the history of the account as a
+/// The account of the signed-in person (0.x: the cards of <c>ui/account.js</c>): the password, the authenticator with the recovery codes left, the passkeys (<see cref="PasskeysCard"/>), the devices (this one marked; end one, end all others) and the history of the account as a
 /// table. Every change is a page of its own with its own form (<c>/account/password</c>, <c>/account/authenticator</c>, the two device pages): this page only shows and leads there. A person who signed in through the hub has no password or
 /// authenticator here, which the card says. Any signed-in person, whatever the role (<see cref="Permissions.Session"/>).
 /// </summary>
 /// <remarks>One page read: <see cref="ReadAccount"/> sends the recovery codes left, the devices and the history as ONE batch, so the page is one call and two trips (the caller, then the batch), inside the default budget.</remarks>
 [Page("/account", Permissions.Session)]
-internal sealed class AccountPage(ReadAccount read, AppRoles roles) : Page
+internal sealed class AccountPage(ReadAccount read, Base.Web.Files.ReadFileUse readFiles, AppRoles roles, PasskeySite passkeySite, BaseAppOptions options, Microsoft.AspNetCore.Hosting.IWebHostEnvironment env) : Page
 {
     private int _recoveryLeft;
     private IReadOnlyList<SessionListItem> _devices = [];
     private IReadOnlyList<AuditEntry> _history = [];
+    private IReadOnlyList<PasskeyRow> _passkeys = [];
+    private IReadOnlyList<PushDevice> _push = [];
+    private IReadOnlyList<RememberedDevice> _remembered = [];
+    private FileUse? _files;
     private string _name = "", _role = "";
-    private bool _viaHub;
+    private bool _viaHub, _local;
 
     private static readonly Column<AuditEntry>[] HistoryColumns =
     [
@@ -43,11 +47,21 @@ internal sealed class AccountPage(ReadAccount read, AppRoles roles) : Page
         _recoveryLeft = account.Value.RecoveryLeft;
         _devices = account.Value.Devices;
         _history = account.Value.History;
+        _passkeys = account.Value.Passkeys;
+        _push = account.Value.Push;
+        _remembered = account.Value.Remembered;
+        _local = account.Value.Local;
+        // the space of the file part (decision 407): one more read, only for an app that has it
+        if (options.Files is not null)
+        {
+            var use = await c.Run(readFiles, default);
+            if (use.Ok) _files = use.Value;
+        }
     }
 
     public override void Define(PageBody page)
     {
-        page.Title("account.title");
+        page.Title("account.title").Layout("narrow stack");
         var rows = new List<IComponent> { new ListRow(new Initial(_name), new Text(_name), new RoleName(roles, _role)) };
         if (_viaHub)
             rows.Add(new El(Tag.Li, new El(Tag.Div, new Notice("", new T("account.via_hub"))).Class("row")));
@@ -57,13 +71,47 @@ internal sealed class AccountPage(ReadAccount read, AppRoles roles) : Page
             rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new RecoveryLeft(_recoveryLeft), new LinkButton("/account/authenticator", "account.totp_replace", ButtonKind.Outline)));
         }
         page.Add(new HeadedCard("account.security", null, new RowList([.. rows])));
+        // passkeys are for the accounts of this app: a person of the hub signs in and confirms there (AUTH-17)
+        if (_local) page.Add(new PasskeysCard(_passkeys, passkeySite.Available));
+        // the phone push is for every signed-in person, also one of the hub (decision 403): the subscription is of the person's id here
+        var pushAvailable = PushAvailability.Of(passkeySite, options, env);
+        if (PushCard.Shown(_push, pushAvailable)) page.Add(new PushCard(_push, pushAvailable, passkeySite.Available));
+
+        if (_files is { } files) page.Add(new Base.Web.Files.FilesCard(files));
 
         var devices = _devices.Select(d => (IComponent)new DeviceRow(d)).ToArray();
         IComponent? others = _devices.Count > 1 ? new LinkButton("/account/devices/end-others", "devices.end_others", ButtonKind.Quiet) : null;
         page.Add(new HeadedCard("devices.title", others, new RowList(devices)));
+        // the devices the sign-in remembers for 30 days (AUTH-18, decision 419): shown while there are any, each with its own button and one for all
+        if (_remembered.Count > 0)
+            page.Add(new HeadedCard("remembered.title", new LinkButton("/account/remembered/forget-all", "remembered.forget_all", ButtonKind.Quiet), new RowList([.. _remembered.Select(d => (IComponent)new RememberedRow(d))])));
 
         page.Add(new HeadedCard("history.title", null, new Table<AuditEntry>(_history, HistoryColumns, "history.empty") { LabelKey = "history.title" }));
     }
+}
+
+/// <summary>The label is "Firefox · Linux" (fixed words of the server, <see cref="DeviceLabels"/>): shown in the words of the person's language like a device of the list above ("Firefox on Linux").</summary>
+internal sealed class RememberedName(string label) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        if (label.Split(" · ") is [var browser, var os]) h.T("devices.on", ("browser", browser), ("os", os));
+        else if (label.Length > 0) h.Text(label);
+        else h.T("devices.unknown");
+    }
+}
+
+/// <summary>One remembered device (AUTH-18): its short name, since when and until when it skips the code, and the way to forget it. The name is a fixed word list of the server, never a piece of what the browser said.</summary>
+internal sealed class RememberedRow(RememberedDevice d) : IComponent
+{
+    private sealed class Sub(RememberedDevice d) : IComponent
+    {
+        public void Write(ref Html h) => h.T("remembered.sub", ("since", h.When(d.CreatedAt)), ("until", h.When(d.ExpiresAt)));
+    }
+
+    public void Write(ref Html h) =>
+        new ListRow(new Lead(d.Label.EndsWith("Android", StringComparison.Ordinal) || d.Label.EndsWith("iOS", StringComparison.Ordinal) ? Ic.Phone : Ic.Laptop), new RememberedName(d.Label), new Sub(d),
+            new LinkButton($"/account/remembered/{d.Id}/forget", "remembered.forget", ButtonKind.QuietDanger)).Write(ref h);
 }
 
 /// <summary>"3 recovery codes left": the number, never the codes (AUTH-07).</summary>

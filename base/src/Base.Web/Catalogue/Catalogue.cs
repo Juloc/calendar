@@ -12,6 +12,9 @@ internal sealed class ExampleAttribute(string group, string title, string note, 
     public string Title => title;
     public string Note => note;
     public Type[] Covers => covers;
+
+    /// <summary>The demo gets the whole width and the code stands under it: a part that is laid out by the width of its own panel (a table) must show its wide layout (decision 432).</summary>
+    public bool Wide { get; set; }
 }
 
 /// <summary>
@@ -20,7 +23,7 @@ internal sealed class ExampleAttribute(string group, string title, string note, 
 /// </summary>
 internal static class Catalogue
 {
-    internal sealed record Entry(string Group, string Id, string Title, string Note, Type[] Covers, Func<IComponent> Make, string Code);
+    internal sealed record Entry(string Group, string Id, string Title, string Note, Type[] Covers, Func<IComponent> Make, string Code, bool Wide = false);
 
     /// <summary>The groups, in the order the page shows them.</summary>
     public static readonly string[] Groups = ["Frame", "Actions", "Forms", "Lists", "Messages", "Dialogs", "Icons and marks", "Parts with script", "Building blocks"];
@@ -33,7 +36,7 @@ internal static class Catalogue
     public static IEnumerable<Type> Required(Assembly ui) =>
         ui.GetExportedTypes().Where(t => !t.IsInterface && (!t.IsAbstract || t.IsSealed) && (t.GetInterfaces().Contains(typeof(IComponent)) || Extra.Contains(t.Name)) && !t.IsAssignableTo(typeof(Attribute)));
 
-    private static readonly HashSet<string> Extra = ["RowAction", "Ic", "IconSprite", "IconSet", "Qr", "AccentPresets", "ErrorPages", "ButtonKind", "ColumnFrom", "RowKind", "ControlKind", "Choice", "NavLink", "FormState", "TableSelection", "BulkAction"];
+    private static readonly HashSet<string> Extra = ["RowAction", "Ic", "IconSprite", "IconSet", "Qr", "AccentPresets", "ErrorPages", "ButtonKind", "ColumnFrom", "RowKind", "ControlKind", "Choice", "NavLink", "FormState", "TableSelection", "BulkAction", "TableSort", "TablePanel", "TableMenu", "CardVariant", "ListVariant"];
 
     private static readonly Lazy<IReadOnlyList<Entry>> All = new(Build);
 
@@ -52,7 +55,7 @@ internal static class Catalogue
             .OrderBy(x => Array.IndexOf(Groups, x.Attr!.Group) is var g && g >= 0 ? g : throw new InvalidOperationException($"The group '{x.Attr.Group}' is not in the list of groups."))
             .ThenBy(x => x.Method.MetadataToken)
             .Select(x => new Entry(x.Attr!.Group, Slug(x.Attr.Title), x.Attr.Title, x.Attr.Note, x.Attr.Covers,
-                () => (IComponent)x.Method.Invoke(null, null)!, CodeOf(source, x.Method.Name)))
+                () => (IComponent)x.Method.Invoke(null, null)!, CodeOf(source, x.Method.Name), x.Attr.Wide))
             .ToArray();
         var twice = found.GroupBy(e => e.Id).FirstOrDefault(g => g.Count() > 1);
         return twice is null ? found : throw new InvalidOperationException($"Two examples have the title '{twice.First().Title}'.");
@@ -128,7 +131,7 @@ internal sealed class CatalogueView(string? only = null) : IComponent
 
     private static void Entry(ref Html h, Catalogue.Entry e, bool linked)
     {
-        h.Open(Tag.Section); h.Class("cat-item"u8); h.Set(Attr.Id, "c-" + e.Id);
+        h.Open(Tag.Section); h.Class("cat-item"u8); if (e.Wide) h.Class("wide"u8); h.Set(Attr.Id, "c-" + e.Id);
         h.Open(Tag.H3); h.Class("cat-title"u8);
         if (linked) { h.Open(Tag.A); h.Set(Attr.Href, "/base/catalog?only=" + e.Id); h.Text(e.Title); h.Close(Tag.A); } else h.Text(e.Title);
         h.Close(Tag.H3);
@@ -157,7 +160,7 @@ internal sealed class CatalogueView(string? only = null) : IComponent
 /// (any role). English only. A sent form of the page comes back to it with a hint, so the forms and the hint can be tried.
 /// </summary>
 [Page("/base/catalog", Permissions.Session)]
-[Budget(Kb = 420)]   // a developer's page: every component, both icon packs (about 190 symbols) and the code of each example; it is not a page of an app's people
+[Budget(Kb = 470)]   // (470 with the explorer table, the action pill and the settings areas, decisions 421 and 422) a developer's page: every component, both icon packs (about 190 symbols) and the code of each example; it is not a page of an app's people
 internal sealed class CataloguePage : Page
 {
     private string? _only;
@@ -172,4 +175,76 @@ internal sealed class CataloguePage : Page
 
     // the badges are the catalogue's own example of MenuBadge: a count on the first place and a dot on the second, whatever the app calls them
     public override void Define(PageBody page) => page.Title("catalog.title").Sub("catalog.sub").Badge("/", MenuBadge.Of(3)).Badge("/ask", MenuBadge.Dot).Add(new CatalogueView(_only));
+}
+
+/// <summary>
+/// The demo desk of the catalogue at <c>/base/catalog/desk</c> (SHELL-03, decision 389): a whole desktop shell with two example apps (their addresses are under <c>example.com</c>; the host of the demo lists four of them as programs a window may show, the fifth opens in a tab), the widgets, two windows and the launcher of a phone.
+/// It keeps no desk: the side of the dock is a form that comes back with the side in the address, and the other changes (a pin, a favourite) come back unchanged; a real desktop page hands the posted fields to
+/// <c>ChangeDesk</c>. English only, like the catalogue.
+/// </summary>
+[Page("/base/catalog/desk", Permissions.Session, Workspace = Workspace.Desktop)]
+internal sealed class CatalogueDeskPage(BaseAppOptions options) : Page
+{
+    private const string Path = "/base/catalog/desk";
+    private static readonly AppEntry[] Apps =
+    [
+        new("todo", "Todo", "/icon.svg", Path, "tasks", Symbol: "check"), new("calendar", "Calendar", "/icon.svg", "https://calendar.example.com/", "dates", Symbol: "calendar"),
+        new("notes", "Notes", "/icon.svg", "https://notes.example.com/", "school", Symbol: "school"), new("files", "Files", "/icon.svg", "https://files.example.com/", Symbol: "folder"),
+        new("docker", "Docker", "/icon.svg", "https://docker.example.com/", Symbol: "cpu"), new("caddy", "Caddy", "/icon.svg", "https://caddy.example.com/", Symbol: "shield"),
+    ];
+
+    /// <summary>What this host knows of the apps a window may show (a real desktop takes it from <c>DeskFrames</c>): four of the example apps; Caddy is not on it and opens in its own tab.</summary>
+    private static readonly string[] Framed = ["https://calendar.example.com", "https://notes.example.com", "https://files.example.com", "https://docker.example.com"];
+
+    private string _dock = DeskState.DefaultDock;
+    private string? _q;
+    private bool _live;
+    private bool _widgets;
+    private bool _empty;
+
+    /// <summary><c>?empty=1</c>: a desk with no favourites, pins or widgets (the phone's home then shows every app). <c>?live=1</c>: the two example windows show their programs in frames (the example addresses, so a walkthrough or a test routes them); by default they show their text, because the example hosts do not exist.</summary>
+    public override ValueTask Load(PageContext c) { _dock = DeskDock.Side(c.Query("dock")); _q = c.Query("q"); _live = c.Query("live") == "1"; _widgets = c.Query("widgets") == "1"; _empty = c.Query("empty") == "1"; return ValueTask.CompletedTask; }
+
+    public override ValueTask<PageResult> Post(PageContext c, FormData form) =>
+        ValueTask.FromResult(form.Get("kind") == "dock" && form.Get("value") is "left" or "right" or "bottom" ? PageResult.Redirect(Path + "?dock=" + form.Get("value")) : PageResult.Redirect(Path));
+
+    public override void Define(PageBody page)
+    {
+        var state = DeskState.Empty with
+        {
+            Dock = _dock, Widgets = [new DeskWidget("todo", "open", "1x1"), new DeskWidget("calendar", "today", "2x1"), new DeskWidget("todo", "list", "2x2")], Pinned = ["todo", "calendar", "files"], Favourites = ["todo", "calendar", "notes", "files"], Folders = [new DeskFolder("System", ["docker", "caddy"])],
+            Windows = [new DeskWindow("calendar", "https://calendar.example.com/", 0.06, 0.06, 0.42, 0.5, "normal"), new DeskWindow("notes", "https://notes.example.com/", 0.12, 0.14, 0.42, 0.5, "normal"), new DeskWindow("todo", Path, 0.2, 0.22, 0.5, 0.58, "normal")],
+        };
+        if (_empty) state = state with { Widgets = [], Pinned = [], Favourites = [], Folders = [] };         // ?empty=1: a desk nobody has set up yet (decision 467)
+        var tasks = new RowList(new ListRow(null, new Text("Call the dentist"), new Text("Today · 10:00")), new ListRow(null, new Text("Hand in the homework"), new Text("Today · 14:00")),
+            new ListRow(null, new Text("Weekly shopping"), new Text("Today")), new ListRow(null, new Text("Check the electricity bill"), new Text("Yesterday"))) { Variant = ListVariant.Dense };
+        var dates = new RowList(new ListRow(null, new Text("Dentist"), new Text("10:30")), new ListRow(null, new Text("Parents' evening"), new Text("14:00")), new ListRow(null, new Text("Training"), new Text("18:30"))) { Variant = ListVariant.Dense };
+        page.Title("catalog.title").Desktop(new DeskFrame(state, Apps, Path)
+        {
+            Query = _q,
+            SearchAt = options.Desk is null ? null : Base.Web.Desk.DeskPaths.Search,       // an app with a desk has the search of every source (decision 398)
+            Frames = Framed,
+            Windows = [new DeskWin(Apps[1], state.Windows[0], new El(Tag.Div, new El(Tag.H2, new Text("Next up")), dates).Class("d-demo")) { Live = _live }, new DeskWin(Apps[2], state.Windows[1], new El(Tag.Div, new El(Tag.H2, new Text("Notes")), new Text("A note about the week.")).Class("d-demo")) { Live = _live }, new DeskWin(Apps[0], state.Windows[2], new El(Tag.Div, new El(Tag.H2, new Text("Today")), tasks).Class("d-demo")) { Focus = true }],
+            WidgetCatalog = _empty ? [] : WidgetsDemo.All, WidgetsOpen = _widgets,
+            Glance = new El(Tag.Div, new El(Tag.B, new Text("Mon, 7 Dec")), new El(Tag.Span, new Text("10:30 Dentist · 7 tasks open"))).Class("d-glance"),
+        });
+    }
+}
+
+/// <summary>The widgets of the catalogue's demo desk: tiles written from the host's own markup (<see cref="WidgetEntry.Content"/>), one of each size; a real app's widget is a frame (decision 402).</summary>
+internal static class WidgetsDemo
+{
+    public static IReadOnlyList<WidgetEntry> All { get; } =
+    [
+        new("todo", "Todo", "open", "Open tasks", [WidgetSize.Small, WidgetSize.Wide], "/base/catalog", Number("7", "tasks open")),
+        new("calendar", "Calendar", "today", "Today", [WidgetSize.Wide, WidgetSize.Large], "/base/catalog", Dates()),
+        new("todo", "Todo", "list", "Task list", [WidgetSize.Large], "/base/catalog", Tasks()),
+    ];
+
+    public static IComponent Number(string value, string label) => new El(Tag.Div, new El(Tag.B, new Text(value)), new El(Tag.Span, new Text(label))).Class("d-big");
+
+    private static IComponent Dates() => new RowList(new ListRow(null, new Text("Dentist"), new Text("10:30")), new ListRow(null, new Text("Parents' evening"), new Text("14:00")), new ListRow(null, new Text("Training"), new Text("18:30"))) { Variant = ListVariant.Dense };
+
+    private static IComponent Tasks() => new RowList(new ListRow(null, new Text("Call the dentist"), new Text("Today · 10:00")), new ListRow(null, new Text("Hand in the homework"), new Text("Today · 14:00")),
+        new ListRow(null, new Text("Weekly shopping"), new Text("Today")), new ListRow(null, new Text("Check the electricity bill"), new Text("Yesterday")), new ListRow(null, new Text("Book the trip"), new Text("Friday"))) { Variant = ListVariant.Dense };
 }

@@ -2,7 +2,7 @@
 
 An app of the owner's family: the plan of the day. It reads the family's calendars, turns what the owner wants to do and the tasks of every area of his life into realistic blocks, and writes them into a calendar of its own.
 
-Built on the shared base of the app family. base version: **2.0.0-dev.3** (the copy in `base/`, synced with `sync-base.sh --head` from base dev; `base/COMMIT` names the commit; base releases 2.0.0 at the end). The copy is never edited here (CODE-07); the rulebook is [base/RULES.md](base/RULES.md). Our rules above come first and win where they differ.
+Built on the shared base of the app family. base version: **2.0.0-dev.68** (the copy in `base/`, synced with `sync-base.sh --head` from base dev; `base/COMMIT` names the commit; base releases 2.0.0 at the end). The copy is never edited here (CODE-07); the rulebook is [base/RULES.md](base/RULES.md). Our rules above come first and win where they differ.
 
 **Before any work in this repository read `docs/WORKING-RULES.md` (the full rules and the map) and `docs/STATE.md`. Look rules up by number in `base/RULES-INDEX.md` when it exists, else `grep -n 'RULE-ID' base/RULES.md`; never read RULES.md, GUIDE.md or DECISIONS.md whole.**
 

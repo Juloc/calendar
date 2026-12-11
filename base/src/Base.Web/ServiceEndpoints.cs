@@ -40,7 +40,12 @@ public static class ServiceEndpoints
     /// Every service the container knows that carries <see cref="ServiceEndpointAttribute"/> (the services of the base and of the app are registered from their assemblies, a test adds its own), in the order found. A wrong declaration stops the
     /// start with a sentence that says what is wrong.
     /// </summary>
-    public static IReadOnlyList<DeclaredEndpoint> Declared(IServiceProvider services, IReadOnlyList<ApiDoor> doors) => Declared(services.GetServices<IService>(), doors);
+    public static IReadOnlyList<DeclaredEndpoint> Declared(IServiceProvider services, IReadOnlyList<ApiDoor> doors)
+    {
+        // a service of the desk has an address only in an app that has a desk (decision 389)
+        var desk = services.GetService<BaseAppOptions>()?.Desk is not null;
+        return Declared(services.GetServices<IService>().Where(s => desk || s.GetType().GetCustomAttribute<Desk.OnlyWithDeskAttribute>() is null), doors);
+    }
 
     public static IReadOnlyList<DeclaredEndpoint> Declared(IEnumerable<IService> services, IReadOnlyList<ApiDoor> doors)
     {
@@ -129,7 +134,8 @@ public static class ServiceEndpoints
             var ct = ctx.RequestAborted;
             var scope = ctx.RequestServices.GetRequiredService<RequestScope>();
             scope.Enter();
-            scope.SetClient(clients?.Read(ctx) ?? new ClientInfo(ctx.Connection.RemoteIpAddress?.ToString() ?? "?", request.Headers.UserAgent.ToString(), ClientInfo.Plain(ctx.Connection.RemoteIpAddress)));
+            var client = clients?.Read(ctx) ?? new ClientInfo(ctx.Connection.RemoteIpAddress?.ToString() ?? "?", request.Headers.UserAgent.ToString(), ClientInfo.Plain(ctx.Connection.RemoteIpAddress));
+            scope.SetClient(client with { Device = DeviceMark.Read(request, app) });
             long max = Math.Min(at.MaxBody, ServiceEndpointAttribute.DefaultMaxBody);
 
             if (_info.Area == Area.Door)

@@ -54,6 +54,26 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Frame", "Action pill", "The page's main actions as a round, soft pill at the bottom centre of the content (on a phone above the bar of places): ActionBar with Pill. Every action stands in it as it is, a button may send a form that stands elsewhere on the page (Button.FormId). SelectionForm and SelectionActions turn it into \"N selected, actions, clear\" while a check box of that form is ticked; without script the pill stays as it is. Here it is held in its box.", typeof(ActionBar))]
+    private static IComponent ActionPillExample()
+    {
+        // show
+        return new ActionBar(null, null,
+            new LinkButton("/base/catalog", "catalog.btn.quiet", ButtonKind.Quiet) { IconName = Ic.X },
+            new LinkButton("/base/catalog", "catalog.btn.primary", ButtonKind.Primary) { IconName = Ic.Check }) { Pill = true };
+        // end
+    }
+
+    [Example("Frame", "List of settings areas", "On a phone the settings are a list of areas (icon, name, a line, an arrow) and an area is a page of its own with a way back; a wide screen has the same areas in the side menu, which the settings switch to (decision 422). A page puts SettingsAreas first on its settings page; the frame writes it from the places that have a SettingsGroup. Here the markup is shown with made-up areas.", typeof(SettingsAreas))]
+    private static IComponent SettingsAreasExample()
+    {
+        // show
+        static IComponent Area(string icon, string title, string sub) =>
+            new El(Tag.A, new El(Tag.Span, new Icon(icon)).Class("area-mark"), new El(Tag.Span, new El(Tag.B, new T(title)), new El(Tag.Span, new T(sub))).Class("area-text"), new Icon(Ic.Right)).Class("area-item").Set(Attr.Href, "/base/catalog");
+        return new El(Tag.Nav, Area(Ic.Eye, "settings.appearance", "settings.sub.appearance"), Area(Ic.Shield, "account.title", "settings.sub.account"), Area(Ic.Sliders, "install.title", "settings.sub.install")).Class("area-list");
+        // end
+    }
+
     [Example("Frame", "Capsule and tabs", "A bar of links to states (capsule) or to pages (tabs). The page says which one is current, so it works without script and after a reload.", typeof(Capsule), typeof(Tabs), typeof(NavLink))]
     private static IComponent CapsuleTabsExample()
     {
@@ -123,6 +143,18 @@ internal static partial class CatalogueExamples
             new FormControl("q", "common.search", state, ControlKind.Search).LabelHidden("catalog.field.search"),
             new HiddenField("next", "/base/catalog"),
             new Button("common.save"));
+        // end
+    }
+
+    [Example("Forms", "Field, help and button in one line", "A form with Layout = \"line\": the field takes the room and its button is exactly as high, top and bottom level (UI-RULES D7). The example goes into the placeholder; a longer explanation is not a line under the field but the (i) beside it, whose text opens as a popover (InfoTip; also without script).", typeof(InfoTip))]
+    private static IComponent LineFormExample()
+    {
+        // show
+        return new Form("/base/catalog",
+            new FormControl("title", "catalog.field.title", FormState.Empty, maxLength: 100).LabelHidden("catalog.field.title_ph"),
+            new InfoTip("catalog-line-tip", "catalog.line.tip"),
+            new HiddenField("next", "/base/catalog"),
+            new Button("common.save")) { Layout = "line" };
         // end
     }
 
@@ -387,6 +419,50 @@ internal static partial class CatalogueExamples
             new El(Tag.Div,
                 new Badge("catalog.badge.open"), new Badge("catalog.badge.done", "ok"), new Badge("catalog.badge.late", "warn"),
                 new Badge("catalog.badge.failed", "danger"), new Badge("catalog.badge.new", "accent"), new Badge("catalog.badge.error", "fail")).Class("cluster")).Class("stack");
+        // end
+    }
+
+    [Example("Frame", "Search results and sources", "The search of the desk (SHELL-03, decision 398): a field (a GET form, so it works without script), the hits grouped by source, and the form that switches the sources of the person. The live panel of the desk fetches the same groups from the server.", typeof(SearchField), typeof(SearchResults), typeof(SearchSourceForm))]
+    private static IComponent SearchExample()
+    {
+        // show
+        var hits = new SearchGroup[]
+        {
+            new("apps", "catalog.search.apps", [new SearchHit("Calendar", "/base/catalog") { Image = "/icon.svg", Sub = "App" }]),
+            new("settings", "catalog.search.settings", [new SearchHit("Calendar settings", "/base/catalog") { Icon = Ic.Sliders }, new SearchHit("Time zone", "/base/catalog") { Icon = Ic.Clock, Sub = "Account" }]),
+        };
+        return new El(Tag.Div,
+            new SearchField("/base/catalog", "cal"),
+            new SearchResults("cal", hits),
+            new SearchSourceForm("/base/catalog", "cal", [new("apps", "catalog.search.apps", true), new("settings", "catalog.search.settings", true), new("contents", "catalog.search.contents", false)])).Class("stack");
+        // end
+    }
+
+    [Example("Messages", "Notifications", "What the bell opens, the centre of the desk and the page of the notifications: the entries grouped by app (on a phone as joined cards), newest first, an unread one with a dot, a warning or a danger tinted, a link in the title, and two small forms per entry (mark as read, dismiss) that work without script. The toast is the short line of a new one; it stays a few seconds and then fades.", typeof(NoticeList), typeof(NoticeToast), typeof(NoticeEntry))]
+    private static IComponent NoticeListExample()
+    {
+        // show
+        var now = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+        var entries = new NoticeEntry[]
+        {
+            new(3, "Todo", "One entry ticked off", "Well done.", "/", "ok", now.AddMinutes(-5), false),
+            new(2, "Todo", "The backup is late", "It has not run since yesterday evening.", null, "warn", now.AddHours(-3), false),
+            new(1, "Calendar", "The calendar could not be read", "", "https://calendar.example/status", "danger", now.AddDays(-1), true),
+        };
+        return new El(Tag.Div, new NoticeList(entries, "/base/catalog"), new El(Tag.Div, new NoticeToast(entries[0])).Class("toast-demo")).Class("stack");
+        // end
+    }
+
+    [Example("Messages", "State tag", "The state of an entry in a list: a soft tag with an icon, so the colour is never the only sign. Five states with their icon (active, attention, blocked, hidden, waiting); the words and the icon can be replaced.", typeof(StateTag))]
+    private static IComponent StateTagExample()
+    {
+        // show
+        return new El(Tag.Div,
+            new StateTag("ok"), new StateTag("warn"), new StateTag("blocked"), new StateTag("hidden"), new StateTag("waiting"),
+            new StateTag("ok") { Icon = Ic.Key, TextKey = "catalog.badge.done" },
+            // a badge has the icon of its kind by itself (decision 422), and Fixed gives a column of them one width
+            new Badge("catalog.badge.done", "ok") { Fixed = true }, new Badge("catalog.badge.late", "warn") { Fixed = true },
+            new Badge("catalog.badge.failed", "danger") { Fixed = true }, new Badge("catalog.badge.open", "no") { Fixed = true }).Class("cluster");
         // end
     }
 

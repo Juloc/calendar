@@ -7,7 +7,7 @@
 //
 //   dotnet run walkthrough.cs -- <address> <output folder> [setup code]
 //
-// An app is server pages that work without script. The tool makes its account through the door's own forms (the setup, then a sign-in with a recovery code), walks the door, every place of the menu, the paths of the pages
+// An app is server pages that work without script. The tool makes its account through the door's own forms (the setup, then a sign-in in two steps with a recovery code), walks the door, every place of the menu, the paths of the pages
 // file and one unknown address at 375, 820 and 1440 px, light and dark, once with script and once with script off (PAGE-01), and reads the server time and the counts of every page from its
 // answer headers (PERF-01, PERF-02). A line of the pages file may hold "{{select ...}}": the query runs in the throwaway database (WALK_SQL is the command that runs it) and its answer stands there.
 //
@@ -186,6 +186,9 @@ var skippedBehaviours = new List<string>();
         if (r.Script && r.DeferredFailed > 0) Fault($"{r.DeferredFailed} deferred part(s) failed to load");
         if (!r.Script && r.DeferredNoLink > 0) Fault($"{r.DeferredNoLink} deferred part(s) show no plain link without script (PAGE-01)");
         foreach (var form in r.FormsWithoutSubmit.Distinct()) Fault($"the form '{form}' has no way to be sent without script (PAGE-01)");
+        if (r.FillCards > 1) Fault($"{r.FillCards} cards have the accent fill, at most one per page (decision 387)");
+        foreach (var x in r.Sticking.Distinct()) Fault($"sticks out: {x} px (UI-06)");
+        if (r.BadRows.Count > 0) Fault($"{r.BadRows.Count} explorer row(s) are {string.Join("/", r.BadRows.Distinct().Order())} px high, not 32 to 36 (UI-17)");
         foreach (var b in r.ButtonsWithoutIcon.Distinct()) Fault($"the button '{b}' in an action row has no icon at its start (KIT-03)");
         foreach (var x in r.Console.Distinct()) Fault("console: " + x);
         foreach (var x in r.Requests.Distinct()) Fault("request: " + x);
@@ -334,12 +337,52 @@ var skippedBehaviours = new List<string>();
                   const bare = [...document.querySelectorAll('.sheet-foot .btn, .form-actions .btn, .btn-split .btn, .action-bar .btn')]
                     .filter((b) => !b.classList.contains('icon-only') && !b.closest('.bulk-tools') && !b.hasAttribute('aria-pressed') && b.textContent.trim().length > 0 && !b.querySelector('svg.icon') && (b.getClientRects().length > 0 || b.closest('.split-pop')))
                     .map((b) => b.textContent.trim().slice(0, 30));
+                  // decision 387: at most one card with the accent fill on a page (its own v-fill, or every plain card when the app's default is fill); the delete row is no card of this kind
+                  const fills = document.documentElement.dataset.cards === 'fill' ? document.querySelectorAll('.card:not(.delrow):not([class*="v-"]), .card.v-fill').length : document.querySelectorAll('.card.v-fill').length;
+                  // UI-06 (A6): nothing visibly reaches outside the nearest box that has a background, a border or round corners (a card, a row, a panel, a pill), nor outside the window;
+                  // what sits in a scroller (overflow other than visible), a popover, a fixed or sticky part, a picture, the screen-reader class or a hidden part is left out
+                  const boxCache = new WeakMap();
+                  const isBox = (cs) => (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') || parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0 || cs.borderTopLeftRadius !== '0px';
+                  const nameOf = (e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + [...e.classList].slice(0, 2).map((c) => '.' + c).join('');
+                  const outside = [];
+                  const reach = (e) => {
+                    const q = e.getBoundingClientRect();
+                    if (q.width === 0 || q.height === 0) return null;
+                    const cs = getComputedStyle(e);
+                    if (cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0' || cs.position === 'fixed' || cs.position === 'sticky' || e.classList.contains('sr-only') || e.matches(':popover-open, [hidden], [inert]')) return null;
+                    let box = null;
+                    for (let p = e.parentElement; p; p = p.parentElement) {
+                      const ps = getComputedStyle(p);
+                      if (ps.display === 'contents') continue;
+                      if (ps.overflowX !== 'visible' || ps.overflowY !== 'visible' || ps.position === 'fixed' || ps.transform !== 'none' || p.matches(':popover-open, .sr-only') || (ps.display === 'none')) return null;
+                      if (p === document.body || p === d) break;
+                      if (!box && isBox(ps)) box = p;
+                    }
+                    let miss = 0;
+                    if (q.right > w + 1) miss = Math.round(q.right - w); else if (q.left < -1) miss = Math.round(-q.left);
+                    if (box) {
+                      const b = box.getBoundingClientRect();
+                      if (b.width > 0) {
+                        const m = Math.max(q.right - b.right, b.left - q.left, q.bottom - b.bottom, b.top - q.top);
+                        if (m > 1.5 && q.right <= w + 1) return nameOf(e) + ' out of ' + nameOf(box) + ' by ' + Math.round(m);
+                      }
+                    }
+                    return miss > 0 ? nameOf(e) + ' out of the window by ' + miss : null;
+                  };
+                  for (const e of document.body.querySelectorAll('*')) {
+                    if (e.closest('svg') && e.tagName.toLowerCase() !== 'svg') continue;
+                    if (['SCRIPT', 'STYLE', 'TEMPLATE', 'OPTION', 'TR', 'TBODY', 'THEAD', 'COL', 'COLGROUP'].includes(e.tagName) || e.closest('template, b-switch, dialog:not([open])')) continue;
+                    const x = reach(e);
+                    if (x) { outside.push(x); if (outside.length >= 6) break; }
+                  }
+                  // UI-C1: rows of an explorer table are 32 to 36 px high on a wide window
+                  const tall = w >= 1000 ? [...document.querySelectorAll('.t-explorer tr.t-row')].filter((tr) => tr.getBoundingClientRect().height > 0).map((tr) => Math.round(tr.getBoundingClientRect().height)).filter((h) => h < 32 || h > 36) : [];
                   const parts = [...document.querySelectorAll('b-deferred')];
                   const deferred = { total: parts.length, srcs: parts.map((e) => e.dataset.src),
                     pending: parts.filter((e) => e.dataset.state !== 'done' && e.dataset.state !== 'failed').length, failed: parts.filter((e) => e.dataset.state === 'failed').length,
                     noLink: parts.filter((e) => { const a = e.querySelector('a.deferred-link'); if (!a) return true; const b = a.getBoundingClientRect(); return b.width === 0 || b.height === 0; }).length };
                   return JSON.stringify({ width: Math.max(d.scrollWidth, document.body ? document.body.scrollWidth : 0), view: w, shift: window.__shift || 0, shiftInfo: (window.__shiftInfo || []).join(' | ') + ' || font: ' + performance.getEntriesByType('resource').filter((e) => e.name.includes('.woff2')).map((e) => Math.round(e.startTime) + '-' + Math.round(e.responseEnd)).join(',') + ' paint: ' + performance.getEntriesByType('paint').map((e) => e.name + '@' + Math.round(e.startTime)).join(','), tables: loose, height: Math.max(d.scrollHeight, window.innerHeight),
-                    content: main.innerText.trim().length, title: document.title.trim().length > 0 && !!heading && heading.innerText.trim().length > 0, unsent, bare, deferred });
+                    fills, outside, rowHeights: tall, content: main.innerText.trim().length, title: document.title.trim().length > 0 && !!heading && heading.innerText.trim().length > 0, unsent, bare, deferred });
                 })()
                 """))!;
             current = null;
@@ -348,6 +391,9 @@ var skippedBehaviours = new List<string>();
             r.Tables = (int)m["tables"]!;
             r.Shift = (double)m["shift"]!;
             if ((r.Shift > ShiftLimit && Environment.GetEnvironmentVariable("WALK_SHIFTINFO") == "1") || Environment.GetEnvironmentVariable("WALK_SHIFTINFO") == "all") Console.Error.WriteLine($"shift {page} {view.Name} {r.Shift:0.000}: {(string)m["shiftInfo"]!}");
+            r.FillCards = (int)m["fills"]!;
+            r.Sticking.AddRange(m["outside"]!.AsArray().Select(n => (string)n!));
+            r.BadRows.AddRange(m["rowHeights"]!.AsArray().Select(n => (int)n!));
             r.HasContent = (int)m["content"]! > 0;
             r.HasTitle = (bool)m["title"]!;
             r.FormsWithoutSubmit.AddRange(m["unsent"]!.AsArray().Select(n => (string)n!));
@@ -426,22 +472,26 @@ var skippedBehaviours = new List<string>();
                 if (seed.ExitCode != 0) return "The step after the setup failed (WALK_AFTER_SETUP).";
             }
 
-            // the door with an account: sign out through the person menu's own form, walk it, and sign in again through its form with a recovery code
+            // the door with an account: sign out through the form that ends the settings menu (decision 423), walk it, and sign in again through its two forms (decision 417): name and password, then a recovery code
+            await Open(address + "/settings");
             await Navigate("document.querySelector('form[action=\"/sign-out\"] button').click()");
-            if (pictures.Count == 0 && recovery.Count > 0)
-            {
-                await WalkAsync("sign-in", "/sign-in");
-                await WalkAsync("sign-in-recovery", "/sign-in?recovery=1");
-            }
+            if (pictures.Count == 0 && recovery.Count > 0) await WalkAsync("sign-in", "/sign-in");
             await Open(address + "/sign-in");
-            await DoorPicture("sign-in-code", "#f-code", "f-code", "482913");
-            await Behave("the sign-in: the password has an eye, the code is one input that is big and in the middle", expect => DoorFields(expect, "the sign-in", password: true, code: true, codes: false));
+            await Behave("the sign-in, step 1: the password has an eye and there is no code input", expect => DoorFields(expect, "the sign-in", password: true, code: false, codes: false));
             await Behave("the sign-in without script: the password field is the plain password field", expect => DoorNoScript(expect, "/sign-in"));
-            await Open(address + "/sign-in?recovery=1");
-            await Behave("the sign-in with a recovery code: the password has an eye", expect => DoorFields(expect, "the sign-in with a recovery code", password: true, code: false, codes: false));
             if (recovery.Count == 0) return "The setup showed no recovery codes to sign in with.";
-            await Open(address + "/sign-in?recovery=1");
-            await Fill(("user", who), ("password", pass), ("code", recovery[0]));
+            await Open(address + "/sign-in");
+            await Fill(("user", who), ("password", pass));
+            await Navigate("document.querySelector('main form button[type=submit]').click()");
+            // step 2: the pending step's cookie is in the browser now
+            if (pictures.Count == 0) { await WalkAsync("sign-in-code", "/sign-in/code"); await WalkAsync("sign-in-recovery", "/sign-in/code?recovery=1"); }
+            await Open(address + "/sign-in/code");
+            await DoorPicture("sign-in-code", "#f-code", "f-code", "482913");
+            await Behave("the sign-in, step 2: the code is one input that is big and in the middle and there is no password", expect => DoorFields(expect, "the second step", password: false, code: true, codes: false));
+            await Open(address + "/sign-in/code?recovery=1");
+            await Behave("the sign-in with a recovery code: a plain text field and no password", expect => DoorFields(expect, "the second step with a recovery code", password: false, code: false, codes: false));
+            await Open(address + "/sign-in/code?recovery=1");
+            await Fill(("code", recovery[0]));
             await Navigate("document.querySelector('main form button[type=submit]').click()");
             if (!await Shell()) return "The sign-in with a recovery code did not work.";
         }
@@ -531,7 +581,7 @@ var skippedBehaviours = new List<string>();
     }
 
     // a real click: the mouse moves to the element, presses and releases (so a handler on the row, the button or the box sees what a person's click does)
-    async Task Click(string selector, int index = 0, bool navigates = false)
+    async Task Click(string selector, int index = 0, bool navigates = false, string button = "left", int modifiers = 0)
     {
         // a dialog page rises with a spring for 0.6 s: a click measured while it moves lands beside the button (the cause of the eye of 'f-current' that "did not hide again"): wait until nothing animates
         for (var i = 0; i < 40 && await Eval("document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity)") == "true"; i++) await Task.Delay(100);
@@ -545,7 +595,7 @@ var skippedBehaviours = new List<string>();
             Touch();
         }
         foreach (var type in new[] { "mouseMoved", "mousePressed", "mouseReleased" })
-            await cdp.Send("Input.dispatchMouseEvent", new JsonObject { ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = type == "mouseMoved" ? "none" : "left", ["clickCount"] = type == "mouseMoved" ? 0 : 1 });
+            await cdp.Send("Input.dispatchMouseEvent", new JsonObject { ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = type == "mouseMoved" ? "none" : button, ["clickCount"] = type == "mouseMoved" ? 0 : 1, ["modifiers"] = modifiers });
         if (navigates) await Rest(began); else await Task.Delay(150);
     }
 
@@ -748,12 +798,14 @@ var skippedBehaviours = new List<string>();
     {
         // the head of a phone lies over the page's text once the page scrolled (found when looking at step 5: the app name stood on top of a row). It must be a glass surface from the first byte, with no script:
         // the check reads the colour of the head while the page is scrolled and wants it mostly opaque, and takes one more picture of a long page scrolled down. Tried against the see-through head first.
-        // the pill of a phone holds every place and is swiped sideways: the place you are in must stand inside its visible box on every page (1.0.1, found by an app with eight places: nothing scrolled the
-        // current one into view). CSS does it (scroll-initial-target, Chromium); a browser without it starts at the left, which this check cannot see: it runs in Chromium.
+        // the pill of a phone holds every place and is swiped sideways; it starts at its first place on every page, so the places never jump from page to page (decision 444, the owner's choice of 10 Dec; it
+        // replaces 1.0.1's "the current place is scrolled into view")
         await SetView(375, 812);
-        await Behave("the current place stands inside the pill of a phone, whichever place it is", async expect =>
+        await Behave("the pill of a phone starts at its first place on every page", async expect =>
         {
             await Open(address + "/");
+            // an app with the top bar (decision 438) has no places in a pill: nothing to check (decision 462)
+            if (await Eval("String(!!document.querySelector('.shell.topbar'))") == "true") return;
             var hrefs = (await Q("[...document.querySelectorAll('.shell-tabs .tab')].map(a => a.getAttribute('href'))")) as JsonArray;
             expect(hrefs is { Count: > 0 }, "the pill of the phone has no place");
             if (hrefs is null) return;
@@ -762,16 +814,8 @@ var skippedBehaviours = new List<string>();
             {
                 await Open(address + href);
                 await Task.Delay(150);
-                var box = await Q("""
-                    (() => {
-                      const s = document.querySelector('.shell-tabs .tabs-scroll'), t = s?.querySelector('.tab[aria-current="page"]');
-                      if (!t) return null;
-                      const a = s.getBoundingClientRect(), b = t.getBoundingClientRect();
-                      return { left: b.left - a.left, right: a.right - b.right, places: s.querySelectorAll('.tab').length };
-                    })()
-                    """);
-                if (box is null) continue;       // a page that is not one of the places (no current tab) has nothing to check
-                if ((double)box["left"]! < -1 || (double)box["right"]! < -1) worst = $"{href}: the current place lies outside the pill (left {(double)box["left"]!:0}, right {(double)box["right"]!:0} px; {box["places"]} places)";
+                var left = await Eval("String(Math.round(document.querySelector('.shell-tabs .tabs-scroll')?.scrollLeft ?? 0))");
+                if (left != "0") worst = $"{href}: the pill is scrolled by {left} px";
             }
             expect(worst.Length == 0, worst);
             await Shot("pill-current-phone");
@@ -875,6 +919,44 @@ var skippedBehaviours = new List<string>();
             expect(await Eval("document.querySelector('input[name=confirm]') !== null") == "true", "the confirmation page asks nothing (no confirm field)");
         });
 
+        await BehaveOwn("several rows: shift and a click chooses the range, a right click on a chosen row opens the menu of the selection (wide)", async expect =>
+        {
+            // decision 439
+            await Open(address + "/");
+            if (await Eval("(document.querySelector('[data-select]')?.getBoundingClientRect().height ?? 0) > 0") == "true") await Click("[data-select]");      // an explorer's boxes are always there
+            await Click("tbody input.t-check", 0);
+            await Click("tbody input.t-check", 2, modifiers: 8);
+            expect(await Eval("document.querySelectorAll('tbody input.t-check:checked').length") == "3", "shift and a click did not choose the three rows of the range");
+            await Click("tbody tr.t-row td.c-title", 1, button: "right");
+            expect(await Eval("document.querySelector('.t-bulk-menu .menu')?.getBoundingClientRect().height > 0") == "true", "a right click on a chosen row did not open the menu of the selection");
+            expect(await Eval("document.querySelector('.t-bulk-menu .menu button[name=do][value=delete]')?.getAttribute('form') === document.querySelector('tbody input.t-check').getAttribute('form')") == "true", "the menu of the selection does not hold the bulk button of the selection's form");
+            await Press("Escape");
+            expect(await Eval("document.querySelector('.t-bulk-menu details[open]') === null") == "true", "Escape did not close the menu of the selection");
+            await Click("tbody input.t-check", 1);
+            await Click("tbody input.t-check", 2);
+            await Click("tbody tr.t-row td.c-title", 0, button: "right");
+            expect(await Eval("document.querySelector('.t-bulk-menu details[open]') === null") == "true", "with one row chosen the right click opened the menu of the selection");
+            await Press("Escape");
+        });
+
+        await BehaveOwn("a right click on a table's header hides and shows a column the person may hide (wide)", async expect =>
+        {
+            // decision 445: the catalogue's explorer table marks its target and state columns Hideable
+            await Open(address + "/base/catalog");
+            const string table = "b-table[data-cols]";
+            expect(await Eval($"document.querySelectorAll('{table} thead th[data-col]').length >= 2") == "true", "the explorer of the catalogue has no column the person may hide");
+            await Click($"{table} thead th.c-title", 0, button: "right");
+            expect(await Eval("document.querySelectorAll('.t-cols-menu .menu [role=menuitemcheckbox][aria-checked=true]').length >= 2") == "true", "a right click on the header did not open the menu of the columns with a tick each");
+            await Click(".t-cols-menu .menu [role=menuitemcheckbox]", 0);
+            expect(await Eval($"getComputedStyle(document.querySelector('{table} thead th[data-col]')).display === 'none' && [...document.querySelectorAll('{table} tbody tr.t-row')].every((r) => getComputedStyle(r.children[[...r.closest('table').querySelectorAll('thead th')].indexOf(r.closest('table').querySelector('thead th[data-col]'))]).display === 'none')") == "true", "the column is not hidden in the header and every row");
+            expect(await Eval($"[...document.querySelectorAll('{table} table')].every((t) => t.scrollWidth <= t.parentElement.clientWidth + 1)") == "true", "the table is wider than its card after a column was hidden");
+            await Click($"{table} thead th.c-title", 0, button: "right");
+            expect(await Eval("document.querySelector('.t-cols-menu .menu [role=menuitemcheckbox]')?.getAttribute('aria-checked')") == "false", "the hidden column has a tick in the menu");
+            await Click(".t-cols-menu .menu [role=menuitemcheckbox]", 0);
+            expect(await Eval($"getComputedStyle(document.querySelector('{table} thead th[data-col]')).display !== 'none'") == "true", "the column did not come back");
+            await Shot("table-columns-wide");
+        });
+
         await SetView(375, 812);
         await BehaveOwn("choosing rows on a phone: the boxes appear on two-line rows after Select", async expect =>
         {
@@ -888,6 +970,55 @@ var skippedBehaviours = new List<string>();
             expect(await Eval("(() => { const b = document.querySelector('.selection-bar').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; })()") == "true", "the bar does not fit the phone");
             await Shot("select-phone");
             await Press("Escape");
+        });
+
+        await BehaveOwn("the desk on a phone: the home screen has icons and a dock, Back shows home and keeps the app in the overview, close all ends on home, a swipe up from the edge opens the apps", async expect =>
+        {
+            await Open(address + "/base/catalog/desk?live=1");
+            const string desk = "document.querySelector('b-desk')";
+            expect(await Eval("document.querySelectorAll('.launcher .l-fav .tl').length >= 3 && document.querySelectorAll('.launcher .l-dock .tl').length >= 1") == "true", "the home screen of a phone shows no icons or no dock");
+            await Shot("desk-phone-home");
+            async Task Back()
+            {
+                var history = await cdp.Send("Page.getNavigationHistory", new JsonObject());
+                var at = (int)history!["currentIndex"]!;
+                await cdp.Send("Page.navigateToHistoryEntry", new JsonObject { ["entryId"] = (int)history["entries"]![at - 1]!["id"]! });
+                await Task.Delay(400);
+            }
+            await Click(".launcher .l-fav a[data-frame]", 0);
+            expect(await Until($"{desk}.classList.contains('sw-app')"), "a tap on an app did not open it full screen");
+            await Shot("desk-phone-app");
+            await Back();
+            expect(await Until($"!{desk}.classList.contains('sw-app')"), "Back left the app open");
+            expect(await Eval("document.querySelector(\".d-work > .d-win[data-app='calendar']\") !== null") == "true", "Back closed the app: it must stay in the overview");
+            expect(await Eval("location.pathname") == "/base/catalog/desk", "Back left the page");
+            await Back();
+            expect(await Eval("location.pathname") == "/base/catalog/desk", "Back on the home screen left the page");
+            await Click(".launcher .l-fav a[data-frame]", 0);
+            await Click("[data-switch='home']");
+            await Click(".launcher .l-fav a[data-frame]", 1);
+            await Click("[data-switch='home']");
+            await Click("button[popovertarget='l-recents']");
+            expect(await Until($"{desk}.classList.contains('sw-cards')"), "the recents button did not open the apps");
+            await Shot("desk-phone-overview");
+            await Back();
+            expect(await Until($"!{desk}.classList.contains('sw-cards')"), "Back did not close the overview");
+            await Click("button[popovertarget='l-recents']");
+            expect(await Until($"{desk}.classList.contains('sw-cards')"), "the recents button did not open the apps again");
+            await Click("[data-switch='clear']");
+            expect(await Until($"!{desk}.classList.contains('sw-cards') && !{desk}.classList.contains('sw-app') && {desk}.querySelectorAll('.d-work > .d-win').length === 0", 4000), "close all left the overview open or an app open");
+            // a swipe up from the bottom edge opens the overview
+            foreach (var (type, y) in new[] { ("mouseMoved", 805), ("mousePressed", 805), ("mouseMoved", 740), ("mouseMoved", 690), ("mouseReleased", 690) })
+                await cdp.Send("Input.dispatchMouseEvent", new JsonObject { ["type"] = type, ["x"] = 187, ["y"] = y, ["button"] = type == "mouseMoved" ? "none" : "left", ["clickCount"] = type == "mouseMoved" ? 0 : 1 });
+            expect(await Until($"{desk}.classList.contains('sw-cards')"), "a swipe up from the bottom edge did not open the overview");
+            // a desk nobody has set up: every app on the home screen and four in the dock, never an empty screen
+            await Open(address + "/base/catalog/desk?empty=1");
+            expect(await Eval("document.querySelectorAll('.launcher .l-fav .tl').length >= 6 && document.querySelectorAll('.launcher .l-dock .tl').length === 4") == "true", "an empty desk shows an empty home screen on a phone");
+            await Shot("desk-phone-empty");
+            await SetView(375, 812, dark: true);
+            await Open(address + "/base/catalog/desk?empty=1");
+            await Shot("desk-phone-empty-dark");
+            await SetView(375, 812);
         });
 
         await SetView(1440, 900);
@@ -1237,6 +1368,11 @@ sealed class View(string page, string name, int width)
     public bool HasTitle { get; set; } = true;
     public List<string> FormsWithoutSubmit { get; } = [];
     public List<string> ButtonsWithoutIcon { get; } = [];
+    /// <summary>How many cards have the accent fill (decision 387): more than one is a fault, the fill is for the one number that matters.</summary>
+    public int FillCards { get; set; }
+    /// <summary>Parts that stick out of their box or the window (UI-06) and the heights of explorer rows outside 32 to 36 px on a wide window (UI-17).</summary>
+    public List<string> Sticking { get; } = [];
+    public List<int> BadRows { get; } = [];
     /// <summary>The deferred parts of the page (step 5): how many, how many had not arrived when the page was at rest, how many failed, how many have no plain link, and their addresses.</summary>
     public int Deferred { get; set; }
     public int DeferredPending { get; set; }

@@ -436,7 +436,8 @@ public class AiParseTests
         var after = await Dump();
         foreach (var t in tables)
         {
-            if (t == "ai_calls") continue;
+            // ai_calls counts the call; ai_people is the base's note of who used the AI (base 2.0): both are bookkeeping, the marker check below still holds
+            if (t is "ai_calls" or "ai_people") { Assert.DoesNotContain("MARKER-8842", after[t]); continue; }
             Assert.True(before[t] == after[t], $"table {t} changed by a parse");
             Assert.DoesNotContain("MARKER-8842", after[t]);
         }

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Base.Accounts;
 using Base.Service;
 
 namespace Base.Web.Settings;
@@ -78,15 +79,27 @@ public sealed class SettingRules
 
     public SettingRule? Find(SettingScope scope, string key) => _rules.GetValueOrDefault((scope, key));
 
-    /// <summary>The settings every app has: language, light or dark, the own colour (0.5.1) and the time zone (1.0) per person, the trusted proxies for the installation, and those of the AI (<see cref="HubAi.Rules"/>).</summary>
+    /// <summary>The setting of an app that takes people in by itself (<see cref="BaseAppOptions.Registration"/>, decision 401): one of the four words of <see cref="RegistrationWords"/>; the rule is not there for any other app.</summary>
+    public static IReadOnlyList<SettingRule> OfRegistration => [SettingRule.OneOf(RegistrationPolicy.SettingKey, SettingScope.Instance, [.. RegistrationWords.All])];
+
+    /// <summary>The two settings of the file part (decision 407, FILE-01), only for an app that sets <see cref="BaseAppOptions.Files"/>: the largest file and the space of a person, in megabytes. They are changed on <c>/settings/installation</c>.</summary>
+    public static IReadOnlyList<SettingRule> OfFiles =>
+    [
+        SettingRule.Int(FileRules.MaxMbKey, SettingScope.Instance, 1, FileRules.MaxMbLimit),
+        SettingRule.Int(FileRules.QuotaMbKey, SettingScope.Instance, 1, FileRules.QuotaMbLimit),
+    ];
+
+    /// <summary>The settings every app has: language, light or dark, the own colour (0.5.1) and the time zone (1.0) per person, the trusted proxies and the address of the app (for passkeys) for the installation, and those of the AI (<see cref="HubAi.Rules"/>).</summary>
     public static IReadOnlyList<SettingRule> OfTheBase =>
     [
         SettingRule.OneOf("lang", SettingScope.Person, "de", "en", "system"),
         SettingRule.OneOf("scheme", SettingScope.Person, "auto", "light", "dark"),
         SettingRule.Colour("accent", SettingScope.Person),
+        SettingRule.OneOf("density", SettingScope.Person, "app", "compact", "normal", "airy"),     // the person's density wins over the app's; "app" gives it back (COLOR-01)
         SettingRule.OneOf(Zones.Key, SettingScope.Person, [Zones.Device, .. Zones.Offered]),
         SettingRule.Zone(Zones.DeviceKey, SettingScope.Person),
         SettingRule.Zone(Zones.Key, SettingScope.Instance),
+        new(PasskeySite.SettingKey, SettingScope.Instance, PasskeySite.NormalizeSetting),       // the address of the app, the one thing passkeys are bound to (AUTH-17): an origin with a host name, nothing else
         SettingRule.TextList(ProxyTrust.SettingKey, SettingScope.Instance, maxItems: 20, maxLength: 50, itemOk: s => ProxyTrust.TryParseNetwork(s, out _)),
         SettingRule.Int(AiChangeJob.KeepDaysKey, SettingScope.Instance, AiChangeJob.MinKeepDays, AiChangeJob.MaxKeepDays),         // how many days the archive and the changes of an AI are kept (TOOL-06)
         .. HubAi.Rules,

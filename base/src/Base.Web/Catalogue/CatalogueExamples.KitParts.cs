@@ -39,6 +39,17 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Lists", "Facts", "A list of facts: the name at the left and the value at the right, as the page of a person shows them. The names are text keys; a value is any part, so it may be a badge.", typeof(Facts))]
+    private static IComponent FactsExample()
+    {
+        // show
+        return new Card(null, new Facts(
+            ("people.col.role", new Text("Member")),
+            ("people.col.state", new Badge("catalog.badge.done", "ok")),
+            ("people.col.last", new Text("Today, 09:12"))));
+        // end
+    }
+
     [Example("Lists", "Result box", "The result box: a round mark that is done (green) or neutral, a heading and a line.", typeof(ResultBox))]
     private static IComponent KitResultExample()
     {
@@ -73,6 +84,26 @@ internal static partial class CatalogueExamples
             new CountChip("/base/catalog", "catalog.kp.chip.all", 14, true),
             new CountChip("/base/catalog?open=1", "catalog.kp.chip.open", 11, false),
             new CountChip("/base/catalog?late=1", "catalog.kp.chip.late", 2, false));
+        // end
+    }
+
+    [Example("Lists", "Chips with a label and numbers", "Chips with ShowLabel write their group's label in front (for a bar with several groups), and a chip's Count stands small after its words, also for words from data (decision 439).", typeof(Chips), typeof(Chip))]
+    private static IComponent KitLabelChipsExample()
+    {
+        // show
+        return new Chips("catalog.kp.filter",
+            new Chip("/base/catalog", "catalog.kp.chip.all", true, Count: 14),
+            new Chip("/base/catalog?area=home", null, Text: "Home", Count: 9),
+            new Chip("/base/catalog?area=work", null, Text: "Work", Count: 5)) { ShowLabel = true };
+        // end
+    }
+
+    [Example("Lists", "Twelve months", "One square per month, the oldest first: a month that was done is filled and holds the first letter of who did it most. No colour for a person; a screen reader hears one sentence (decision 439).", typeof(MonthSquares), typeof(MonthSquare))]
+    private static IComponent KitMonthSquaresExample()
+    {
+        // show
+        var first = new DateOnly(2026, 1, 1);
+        return new MonthSquares([.. Enumerable.Range(0, 12).Select(i => new MonthSquare(first.AddMonths(i), i % 3 == 1 ? 0 : 1, i % 2 == 0 ? "Alex" : "Sam"))]);
         // end
     }
 

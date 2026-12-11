@@ -41,7 +41,10 @@ public sealed class ListRow(IComponent? lead, IComponent title, IComponent? sub,
     }
 }
 
-/// <summary>A list in a card without padding of its own: its rows (<see cref="ListRow"/>, <see cref="AddRow"/>) are lines.</summary>
+/// <summary>
+/// A list in a card without padding of its own: its rows (<see cref="ListRow"/>, <see cref="AddRow"/>) are lines. <see cref="Variant"/> names this list's own look (<see cref="ListVariant"/>, written as the class <c>v-dense</c> and
+/// so on, decision 387): <c>Dense</c> low rows with a status dot and every second row tinted, <c>Group</c> for a list of <see cref="RowGroup"/>, <c>Tiles</c> one tile per row; null leaves it to the app's default (<c>data-lists</c> on the page).
+/// </summary>
 public sealed class RowList : IComponent
 {
     private readonly IEnumerable<IComponent> _rows;
@@ -50,11 +53,27 @@ public sealed class RowList : IComponent
 
     public RowList(IEnumerable<IComponent> rows) => _rows = rows;
 
+    public ListVariant? Variant { get; init; }
+
     public void Write(ref Html h)
     {
-        h.Open(Tag.Ul); h.Class("list"u8);
+        h.Open(Tag.Ul); h.Class("list"u8); if (Variant is { } v) h.Class(Look.ListClasses[(int)v]);
         foreach (var r in _rows) r.Write(ref h);
         h.Close(Tag.Ul);
+    }
+}
+
+/// <summary>A group of rows for a <see cref="RowList"/> in the <see cref="ListVariant.Group"/> look: a small title and its rows in one block; the groups are parted by space only (no line).</summary>
+public sealed class RowGroup(string titleKey, params IComponent[] rows) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.Li); h.Class("grp"u8);
+        h.Open(Tag.H3); h.Class("grp-title"u8); h.T(titleKey); h.Close(Tag.H3);
+        h.Open(Tag.Ul); h.Class("grp-rows"u8);
+        foreach (var r in rows) r.Write(ref h);
+        h.Close(Tag.Ul);
+        h.Close(Tag.Li);
     }
 }
 
