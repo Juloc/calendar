@@ -2,7 +2,6 @@ using Base.Core;
 using Base.Data;
 using Base.Service;
 using Calendar.Entries;
-using Calendar.Pages;
 using Calendar.Reminders;
 using Calendar.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,6 +36,7 @@ public class EntryFieldTests
     private static EntryInput Input(string title, DateTimeOffset start, int minutes = 60, string? location = null, string? notes = null, string? color = null, string? recur = null, int? remind = null) =>
         new(title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), null, null, null, location, notes, color, recur, remind);
 
+    private static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     private static EntryDto Ok(Result<EntryDto> r) { Assert.True(r.Ok, r.Error?.Code); return r.Value; }
 
     [Fact]
@@ -109,7 +109,7 @@ public class EntryFieldTests
         await using var w = await StartAsync();
         var series = Ok(await w.Add(w.Anna, Input("Choir (example)", Day(-7, 18), recur: "FREQ=WEEKLY", location: "Hall (example)", remind: 10)));
         var date = (await w.List(w.Anna, Day(0, 0), Day(8, 0))).First(e => e.SeriesId == series.Id).OccurrenceDate!.Value;
-        var one = Ok(await w.Anna.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, Days.Iso(date)), Input("Choir, moved (example)", Day(0, 20).AddDays((date.DayNumber - DateOnly.FromDateTime(DateTime.UtcNow).DayNumber)), location: "Church (example)"))));
+        var one = Ok(await w.Anna.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, Iso(date)), Input("Choir, moved (example)", Day(0, 20).AddDays((date.DayNumber - DateOnly.FromDateTime(DateTime.UtcNow).DayNumber)), location: "Church (example)"))));
         Assert.NotEqual(series.Id, one.Id);
         Assert.Null(one.Recur);
         var list = await w.List(w.Anna, Day(0, 0), Day(8, 0));
@@ -118,8 +118,8 @@ public class EntryFieldTests
         Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select cardinality(exdates) from entry where id = $1", Ct, series.Id));
         Assert.Equal(2, await w.Db.Data.ScalarAsync<long>("select count(*) from outbox where user_id = $1", Ct, w.Anna.Id));          // the series (EXDATE) and the new entry are queued for Google
         // a date that is no occurrence, and a repeat on the one entry, are refused
-        Assert.False((await w.Anna.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, Days.Iso(date.AddDays(1))), Input("x", Day(1, 9))))).Ok);
-        Assert.False((await w.Anna.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, Days.Iso(date.AddDays(7))), Input("x", Day(1, 9), recur: "FREQ=DAILY")))).Ok);
+        Assert.False((await w.Anna.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, Iso(date.AddDays(1))), Input("x", Day(1, 9))))).Ok);
+        Assert.False((await w.Anna.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, Iso(date.AddDays(7))), Input("x", Day(1, 9), recur: "FREQ=DAILY")))).Ok);
     }
 
     [Fact]
@@ -128,11 +128,11 @@ public class EntryFieldTests
         await using var w = await StartAsync();
         var series = Ok(await w.Add(w.Anna, Input("Choir (example)", Day(-7, 18), recur: "FREQ=WEEKLY")));
         var date = (await w.List(w.Anna, Day(0, 0), Day(8, 0))).First(e => e.SeriesId == series.Id).OccurrenceDate!.Value;
-        Assert.True((await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(series.Id, Days.Iso(date)))).Ok);
+        Assert.True((await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(series.Id, Iso(date)))).Ok);
         var list = await w.List(w.Anna, Day(0, 0), Day(15, 0));
         Assert.DoesNotContain(list, e => e.OccurrenceDate == date);
         Assert.Contains(list, e => e.OccurrenceDate == date.AddDays(7));
-        Assert.False((await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(series.Id, Days.Iso(date)))).Ok);          // already gone
+        Assert.False((await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(series.Id, Iso(date)))).Ok);          // already gone
         Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), series.Id)).Ok);
         Assert.DoesNotContain(await w.List(w.Anna, Day(0, 0), Day(15, 0)), e => e.SeriesId == series.Id);
     }
@@ -142,7 +142,7 @@ public class EntryFieldTests
     {
         await using var w = await StartAsync();
         var series = Ok(await w.Add(w.Anna, Input("Annas choir (example)", Day(-7, 18), recur: "FREQ=WEEKLY", location: "Annas hall (example)", notes: "private (example)", remind: 10)));
-        var date = Days.Iso(DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-7)));
+        var date = Iso(DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-7)));
         Assert.DoesNotContain(await w.List(w.Ben, Day(-1, 0), Day(30, 0)), e => e.Title is not null && e.Title.Contains("Annas"));
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<ReadEntry>(), series.Id)).Error!.Kind);
         Assert.False((await w.Ben.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, date), Input("mine now", Day(1, 9))))).Ok);
