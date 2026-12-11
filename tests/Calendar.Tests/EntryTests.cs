@@ -225,15 +225,15 @@ public class EntryTests
     public async Task A_member_holds_the_entry_permissions_and_every_entry_service_carries_one_mark_for_the_tool_door()
     {
         await using var w = await StartAsync();
-        var services = w.App.Services.GetServices<IService>().Where(s => s.GetType().Namespace == "Calendar.Services" && s.GetType().Name is "ReadEntries" or "AddEntry" or "MoveEntry" or "DeleteEntry" or "ReadNotices" or "WriteNoticeSeen" or "SetBlockState").ToList();
-        Assert.Equal(7, services.Count);
+        var services = w.App.Services.GetServices<IService>().Where(s => s.GetType().Namespace == "Calendar.Services" && s.GetType().Name is "ReadEntries" or "AddEntry" or "MoveEntry" or "DeleteEntry" or "ReadNotices" or "WriteNoticeSeen" or "SetBlockState" or "UndoAddEntry").ToList();
+        Assert.Equal(8, services.Count);
         foreach (var s in services)
         {
             var t = s.GetType();
             Assert.True(ToolMarks.IsTool(t) ^ t.GetCustomAttributes(typeof(NoToolAttribute), false).Length == 1, $"{t.Name} carries exactly one of [Tool] and [NoTool]");
             Assert.Equal(Area.User, s.Info.Area);
         }
-        Assert.Equal(["add_entry", "delete_entry", "move_entry", "read_entries", "set_block_state"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
+        Assert.Equal(["add_entry", "delete_entry", "move_entry", "read_entries", "set_block_state", "undo_add_entry"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(["add_entry", "move_entry", "set_block_state"], services.Where(s => ToolMarks.Main(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteEntry>().Info.Danger);                                      // a delete always asks
         Assert.All(services.Where(s => s.Info.Op != Op.Read && s is not DeleteEntry), s => Assert.NotEqual(Danger.Dangerous, s.Info.Danger));

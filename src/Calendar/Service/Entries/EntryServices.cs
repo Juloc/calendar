@@ -4,6 +4,7 @@ using Calendar.Entries;
 using Calendar.Google;
 using Calendar.Plans;
 using Calendar.Tasks;
+using System.Text.Json.Nodes;
 
 namespace Calendar.Services;
 
@@ -65,7 +66,7 @@ public sealed class ReadEntry : Service<Guid, EntryDto>
 [Tool(Main = true)]
 public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, PlanStore plans) : Service<EntryInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoAddEntry) };
 
     protected override Error? Validate(EntryInput input) => EntryRules.Check(input).V.Error;
 
@@ -77,6 +78,7 @@ public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, Pla
         var zone = (await settings.GetAsync(c.UserId, c.Ct)).Zone;
         var row = await EntryWrites.CreateHandAsync(c.Tx, c.UserId, own.Id, entry, zone, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        if (c.Recording) c.Changed("create", AiRecords.EntryEntity, row.Id.ToString("D"), null, AiRecords.Shown(row));          // TOOL-06; its undo is UndoAddEntry
         return EntryDtos.Own(row);
     }
 }
@@ -108,6 +110,7 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
         var row = await EntryWrites.UpdateAsync(c.Tx, c.UserId, c.In.Id, entry with { Kind = kind }, c.Ct);
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));          // TOOL-06: before and after (no undo: the base's undo works from an id alone)
         return EntryDtos.Own(row);
     }
 }
@@ -119,7 +122,7 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
 [Tool]
 public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous };
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, Restore = typeof(RestoreEntry) };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
@@ -128,6 +131,7 @@ public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<G
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
         if (!await EntryWrites.DeleteAsync(c.Tx, c.UserId, c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        c.Archive(AiRecords.EntryEntity, existing.Id.ToString("D"), AiRecords.Archived(existing));          // TOOL-06: the AI's delete is never final (false for a page); RestoreEntry puts it back
         return new None();
     }
 }
@@ -176,9 +180,79 @@ public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
 
     protected override async ValueTask<Result<EntryDto>> Run(Call<BlockStateInput> c)
     {
+        var before = c.Recording ? await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct) : null;
         if (!await TaskBlocks.SetStateAsync(c.Tx, c.UserId, c.In.Id, c.In.State, c.Ct)) return Error.NotFound();          // state and done minutes in one step
         if (c.In.State != "done") await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);                          // time came free (or was taken back): the plan is made again
         var row = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
-        return row is null ? Error.NotFound() : EntryDtos.Own(row);
+        if (row is null) return Error.NotFound();
+        if (before is not null) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(before), AiRecords.Shown(row));          // TOOL-06 (no undo: it would need the before state, the base's undo has an id only)
+        return EntryDtos.Own(row);
+    }
+}
+
+/// <summary>
+/// The undo of <see cref="AddEntry"/> (TOOL-03): takes back the entry the AI made, by its id. Only an entry made by hand goes; one of another person, one that is gone or one that does not exist is not found. It is queued for deletion at Google like
+/// any delete.
+/// </summary>
+[Tool]
+public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "entries.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
+        if (existing is null || existing.DeletedAt is not null || existing.Origin != "hand") return Error.NotFound();
+        if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        if (!await EntryWrites.DeleteAsync(c.Tx, c.UserId, c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        return new None();
+    }
+}
+
+/// <summary>
+/// Puts back an entry the AI deleted (TOOL-06), for the person who asks: the archived row brings the entry back as it was (title, times, calendar, origin, kind, state). An entry is only marked deleted for 30 days, so it is made alive again;
+/// when it was purged meanwhile it is made again with the same id. At Google: a delete that was not sent yet is withdrawn, one that was sent is answered by a new event. An entry that is alive is <c>entry.exists</c>, a calendar that is not the person's own or is gone is not found
+/// An entry of a calendar that is only read is never touched.
+/// </summary>
+[NoTool("the base puts back what the AI deleted: the button on 'what my AI did'")]
+public sealed class RestoreEntry(PlanStore plans) : Service<AiArchived, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "entries.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<AiArchived> c)
+    {
+        if (c.In.Entity != AiRecords.EntryEntity || JsonNode.Parse(c.In.Json) is not JsonObject row || !Guid.TryParse(c.In.Id, out var id)) return Error.Conflict("entry.not_restorable", "This entry cannot be put back.");
+        var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, id, c.Ct);
+        if (existing is not null && existing.DeletedAt is null) return Error.Conflict("entry.exists", "This entry exists again.");
+        if (existing is { Readonly: true }) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        var calendar = Guid.TryParse((string?)row["calendarId"], out var cal) ? cal : (Guid?)null;
+        var title = (string)row["title"]!; var start = DateTimeOffset.Parse((string)row["start"]!); var end = DateTimeOffset.Parse((string)row["end"]!);
+        var kind = (string)row["kind"]!; var state = (string)row["state"]!; var allDay = (bool)row["allDay"]!; var busy = (bool)row["busy"]!; var pinned = (bool)row["pinned"]!;
+        if (existing is null)
+        {
+            if (calendar is not null && (await c.Tx.QueryAsync("select id from google_calendar where id = $1 and user_id = $2 and is_own", r => r.GetGuid(0), c.Ct, calendar, c.UserId)).Count == 0)
+                return Error.NotFound();          // a calendar that is not the person's own (or gone): nothing to put it back into, and a stranger learns nothing
+            await c.Tx.ExecAsync("insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, state) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)", c.Ct,
+                id, c.UserId, calendar, (string)row["origin"]!, kind, title, start, end, allDay, (string)row["zone"]!, busy, pinned, state);
+            if (calendar is not null) await EntryWrites.EnqueueAsync(c.Tx, id, c.UserId, "insert", c.Ct);
+        }
+        else
+        {
+            await c.Tx.ExecAsync("update entry set deleted_at = null, state = $3, title = $4, starts_at = $5, ends_at = $6, all_day = $7, busy = $8, kind = $9, pinned = $10, updated_at = now() where user_id = $1 and id = $2", c.Ct,
+                c.UserId, id, state, title, start, end, allDay, busy, kind, pinned);
+            if (existing.CalendarId is not null)
+            {
+                var pending = (await c.Tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), c.Ct, c.UserId, id)).FirstOrDefault();
+                if (pending == "delete") await c.Tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", c.Ct, c.UserId, id);          // not sent yet: the event is still there, unchanged
+                else
+                {
+                    await c.Tx.ExecAsync("update entry set google_event_id = null, google_etag = null where user_id = $1 and id = $2", c.Ct, c.UserId, id);          // sent already: the event is gone, a new one is made
+                    await EntryWrites.EnqueueAsync(c.Tx, id, c.UserId, "insert", c.Ct);
+                }
+            }
+        }
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        return new None();
     }
 }
