@@ -11,8 +11,9 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The Week page (the approved mock <c>live/calendar/week.html</c>): the seven days as a strip, the hints of the week with the day in front, the all-day things as chips, the choice "Show family" (a get form, so it works without script),
-/// and the week as a grid of blocks, a column for each day. Moving between weeks is the arrows and "Today" in the heading; a day of the strip leads to its Day page. The person is the caller; the services read only their own rows (DATA-03).
+/// The Week page (the approved mockup of 2026-12-11): the week as a grid of blocks, a column for each day, with the titles on the blocks. Below 600 px it is three days (the shown day and the two after it), from 600 px seven (the week of the shown day);
+/// both are written and the style shows one of them (<c>WeekPage.css</c>), so there is no script (PAGE-01). The hints of the week, the all-day things as chips and the one choice "Show the family" (a link that toggles it) stand above the grid. The
+/// arrows and "Today" in the heading move by three days on a phone and by a week on a wide screen. The person is the caller; the services read only their own rows (DATA-03).
 /// </summary>
 // BUDGET (PERF-02): four reads (the day window, the week's entries, the hints, the notices); the hints read through the planner's own connection and the entries read marks the Google connection as in use through the store's connection,
 // so the page declares what it asks for, with the numbers the budget test holds (the same reason as the Day page).
@@ -26,7 +27,8 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day, _monday;
-    private bool _family, _canAdd, _canPlan;
+    private bool _family, _canAdd;
+    private Func<string, bool> _allows = static _ => false;
     private string _here = "/week";
     private IReadOnlyList<EntryDto> _entries = [];
     private IReadOnlyList<HintDto> _hints = [];
@@ -37,7 +39,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
-        _canPlan = c.Allows("plans.write");
+        _allows = c.Allows;
         _here = c.Here;
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
@@ -49,7 +51,9 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         _family = c.QueryFlag("family") == true;
         _now = Days.Now(_today, _today, clock.GetUtcNow(), _zone);
 
-        var range = new EntryRange(Days.Start(_monday, _zone).ToString("o"), Days.Start(_monday.AddDays(7), _zone).ToString("o"), _family ? "family" : null);
+        // the week of the shown day, and the three days of a phone from it (they may reach into the next week)
+        var last = _monday.AddDays(7) > _day.AddDays(3) ? _monday.AddDays(7) : _day.AddDays(3);
+        var range = new EntryRange(Days.Start(_monday, _zone).ToString("o"), Days.Start(last, _zone).ToString("o"), _family ? "family" : null);
         var view = await c.Run(readEntries, range);
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine, .. view.Value.Family];
@@ -62,23 +66,29 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     }
 
     /// <summary>The address of a week of this page (the family choice travels with it); <paramref name="day"/> is any day of it.</summary>
-    private string Week(DateOnly day) => "/week?day=" + Days.Iso(day) + (_family ? "&family=1" : "");
+    private string Week(DateOnly day, bool family) => "/week?day=" + Days.Iso(day) + (family ? "&family=1" : "");
 
-    private string DayAddress(DateOnly day) => "/?day=" + Days.Iso(day) + (_family ? "&family=1" : "");
+    private const int PhoneDays = 3;
 
     public override void Define(PageBody page)
     {
-        page.TitleOf(DateWords.Say(_texts, "week.page_title", ("d", DateWords.Short(_texts, _monday))));
-        page.Action(new LinkButton(Week(_monday.AddDays(-7)), "week.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true })
+        page.TitleOf(ViewKit.MonthYear(_texts, _day));
+        page.TopBarSlot(new MenuDrawer(_allows, "/week"));
+        // a phone moves by its three days, a wide screen by a week: both pairs are links, the style shows one pair
+        page.Action(Only("v-phone", new LinkButton(Week(_day.AddDays(-PhoneDays), _family), "day.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true }))
+            .Action(Only("v-wide", new LinkButton(Week(_day.AddDays(-7), _family), "week.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true }))
             .Action(new LinkButton(_family ? "/week?family=1" : "/week", "day.today", ButtonKind.Outline))
-            .Action(new LinkButton(Week(_monday.AddDays(7)), "week.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true });
+            .Action(Only("v-phone", new LinkButton(Week(_day.AddDays(PhoneDays), _family), "day.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true }))
+            .Action(Only("v-wide", new LinkButton(Week(_day.AddDays(7), _family), "week.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true }));
 
-        var days = new List<DateOnly>(7);
-        for (var i = 0; i < 7; i++) days.Add(_monday.AddDays(i));
-        var placed = new List<Placed>[7];
-        for (var i = 0; i < 7; i++) placed[i] = Rail.Timed(_entries, days[i], _zone);
+        var week = new List<DateOnly>(7);
+        for (var i = 0; i < 7; i++) week.Add(_monday.AddDays(i));
+        var phone = new List<DateOnly>(PhoneDays);
+        for (var i = 0; i < PhoneDays; i++) phone.Add(_day.AddDays(i));
+        var placed = new Dictionary<DateOnly, List<Placed>>(10);
+        foreach (var d in week.Concat(phone)) if (!placed.ContainsKey(d)) placed[d] = Rail.Timed(_entries, d, _zone);
 
-        page.Add(Strip(days, placed));
+        page.Add(new El(Tag.Div, new FamilyToggle(Week(_day, !_family), _family)).Class("cluster"));
         foreach (var hint in _hints.Take(MaxHints))
         {
             var prefix = Days.Parse(hint.Day) is { } d ? DateWords.WeekdayShort(_texts, d) + " · " : "";
@@ -90,52 +100,32 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
                 new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster")));
         if (_notices.Count > MaxNotices) page.Add(new Muted(new Say("notice.more", ("n", (_notices.Count - MaxNotices).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
 
+        var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed.Values.SelectMany(p => p));
+        page.Add(Variant("v-wide", week, placed, from, to, DateWords.WeekRange(_texts, _monday), "week.grid"));
+        page.Add(Variant("v-phone", phone, placed, from, to, DateWords.Short(_texts, phone[0]) + " – " + DateWords.Short(_texts, phone[^1]), "week.grid"));
+        if (_canAdd) page.Add(new AddFab("/entries/new?day=" + Days.Iso(week.Contains(_today) ? _today : _monday)));
+    }
+
+    private static IComponent Only(string cls, IComponent part) => new El(Tag.Span, part).Class(cls);
+
+    /// <summary>One form of the week (three days or seven): the all-day things of its days above a grid of blocks, in a card.</summary>
+    private IComponent Variant(string cls, List<DateOnly> days, Dictionary<DateOnly, List<Placed>> placed, int from, int to, string heading, string labelKey)
+    {
         // STOPGAP until base fixes: no all-day row in WeekGrid (see Components/Stopgaps.cs): the all-day things stand above the grid, each with its day in front
         var chips = new List<AllDayItem>();
         foreach (var d in days)
             foreach (var e in Rail.AllDay(_entries, d, _zone))
                 chips.Add(new AllDayItem(DateWords.WeekdayShort(_texts, d) + " · " + Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
-        page.Add(new AllDayChips(chips));
-
-        page.Add(new Form("/week", new HiddenField("day", Days.Iso(_day)), new FormSwitch("family", "week.family", Form, _family, "week.family_hint"), new Button("week.apply", ButtonKind.Outline)) { Get = true, Layout = "stack" });
-
-        var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed.SelectMany(p => p));
-        var heads = new List<DayHead>(7);
+        var heads = new List<DayHead>(days.Count);
         var blocks = new List<(int Day, TimeBlock Block)>();
-        for (var i = 0; i < 7; i++)
+        for (var i = 0; i < days.Count; i++)
         {
             heads.Add(new DayHead(Days.Weekday(days[i]), days[i].Day, days[i] == _today));
-            foreach (var p in placed[i]) blocks.Add((i, Rail.Block(_texts, p)));
+            foreach (var p in placed[days[i]]) blocks.Add((i, Rail.Block(_texts, p)));
         }
-        page.Add(new El(Tag.Section,
-            new El(Tag.H2, new Text(DateWords.WeekRange(_texts, _monday))).Class("ct"),
-            new WeekGrid("week.grid", heads, blocks) { FromHour = from, ToHour = to, Now = days.Contains(_today) ? _now : null }).Class("card").Class("pad").Class("stack"));
-
-        // STOPGAP until base fixes: WeekGrid hides the titles of its blocks below 600 px (see Components/Stopgaps.cs)
-        var agenda = new List<AgendaDay>(7);
-        for (var i = 0; i < 7; i++)
-        {
-            var rows = new List<AgendaRow>(placed[i].Count);
-            foreach (var p in placed[i]) rows.Add(new AgendaRow(TimeGrid.Range(p.Start, p.Minutes), Rail.Title(_texts, p.Entry), Rail.Cat(p.Entry), p.Entry.Mine ? Rail.Href(p.Entry) : null));
-            agenda.Add(new AgendaDay(DateWords.WeekdayShort(_texts, days[i]), DayAddress(days[i]), rows));
-        }
-        page.Add(new WeekAgenda("week.agenda", agenda));
-
-        var actions = new List<IComponent>(2);
-        if (_canAdd) actions.Add(new LinkButton("/entries/new?day=" + Days.Iso(days.Contains(_today) ? _today : _monday), "day.add", ButtonKind.Primary) { IconName = Ic.Plus });
-        if (_canPlan) actions.Add(new PostButton("/plan/now", "day.plan_now") { Kind = ButtonKind.Outline, Mini = false, IconName = Ic.Refresh, Fields = [("next", _here)] });
-        if (actions.Count > 0) page.Add(new ActionBar(null, null, [.. actions]));
-    }
-
-    private IComponent Strip(List<DateOnly> days, List<Placed>[] placed)
-    {
-        var strip = new StripDay[7];
-        for (var i = 0; i < 7; i++)
-        {
-            var due = 0;
-            foreach (var p in placed[i]) if (p.Entry.Origin == "task" && p.Entry.State != "skipped") due++;
-            strip[i] = new StripDay(new DayHead(Days.Weekday(days[i]), days[i].Day, days[i] == _today), due, days[i] == _today, DayAddress(days[i]));
-        }
-        return new WeekStrip("day.strip", strip);
+        return new El(Tag.Section,
+            new El(Tag.H2, new Text(heading)).Class("ct"),
+            new AllDayChips(chips),
+            new WeekGrid(labelKey, heads, blocks) { FromHour = from, ToHour = to, Now = days.Contains(_today) ? _now : null }).Class("card").Class("pad").Class("stack").Class("wk-card").Class(cls);
     }
 }

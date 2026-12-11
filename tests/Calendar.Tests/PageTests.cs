@@ -47,7 +47,7 @@ public class PageTests
         Assert.True(mine.Ok && his.Ok, mine.Error?.Code + his.Error?.Code);
         var iso = day.ToString("yyyy-MM-dd");
 
-        foreach (var url in new[] { "/?day=" + iso, "/week?day=" + iso, "/?day=" + iso + "&family=1", "/week?day=" + iso + "&family=1" })
+        foreach (var url in new[] { "/day?day=" + iso, "/week?day=" + iso, "/day?day=" + iso + "&family=1", "/week?day=" + iso + "&family=1", "/?from=" + iso, "/month?m=" + iso[..7] })
         {
             var (status, html) = await GetAsync(anna, url);
             Assert.Equal(HttpStatusCode.OK, status);

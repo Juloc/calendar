@@ -28,15 +28,9 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     AccentHue = 28,                                  // the hue for /api/about and the hub tile; the colour is AccentColor
     AccentColor = "#1f1f1f",                          // the same colour as --accent-color in Assets/app.css (COLOR-01): graphite like Caddy
     Start = "/",
-    // the menu: the day (the start page) and the week; the other places come with their pages (docs/migration-1.0.md)
-    Places =
-    [
-        new("/", "nav.day", "calendar", "entries.read"),
-        new("/week", "nav.week", "grid", "entries.read"),
-        new("/plan", "nav.plan", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Plan" marked
-        new("/changes", "nav.changes", "activity", "plans.read"),
-        new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
-    ],
+    // the menu: the places of Components/Stopgaps.cs (AppPlaces); the frame is the top bar with a hamburger menu, not the bottom pill (the owner's approved mockup of 2026-12-11, docs/DECISIONS.md "Daily use")
+    Places = [.. Calendar.Components.AppPlaces.All],
+    Frame = Base.Ui.AppFrame.TopBar,
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),

@@ -556,3 +556,16 @@ aiact.entity.routine = Routine
 change.ai = Was die KI getan hat
 change.ai_row = Änderungen der KI
 change.ai_sub = Was deine KI eingetragen, verschoben oder gelöscht hat, mit Rückgängig und Wiederherstellen.
+
+# views (2026-12-11)
+nav.schedule = Terminübersicht
+nav.month = Monat
+nav.menu = Menü
+schedule.label = Tage mit Einträgen
+schedule.more = Mehr laden
+schedule.earlier = Frühere Tage
+schedule.empty = In dieser Zeit ist nichts geplant.
+month.label = Monat
+month.prev = Voriger Monat
+month.next = Nächster Monat
+day.more = Übersicht und Hinweise

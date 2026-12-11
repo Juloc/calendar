@@ -39,11 +39,13 @@ public sealed class ChangesPage(ReadPlanRuns read, TextCatalog texts) : Page
     private TextSet _texts = TextSet.Empty;
     private IReadOnlyList<RunRow> _runs = [];
     private bool _canWrite;
+    private Func<string, bool> _allows = static _ => false;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
+        _allows = c.Allows;
         var runs = await c.Run(read, new None());
         if (!runs.Ok) { c.Fail(runs.Error!); return; }
         _runs = runs.Value;
@@ -52,6 +54,7 @@ public sealed class ChangesPage(ReadPlanRuns read, TextCatalog texts) : Page
     public override void Define(PageBody page)
     {
         page.Title("change.title").Layout("narrow stack");
+        page.TopBarSlot(new Components.MenuDrawer(_allows, "/changes"));
         page.Add(new Muted("change.intro"));
         // what the AI changed is kept by the base (TOOL-06): its page shows every change with before and after, undo and restore; this is the way to it from here
         page.Add(new Card("change.ai", new RowList([new ListRow(null, new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
