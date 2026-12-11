@@ -2,6 +2,7 @@ using Base.Core;
 using Base.Data;
 using Base.Service;
 using Calendar.Entries;
+using Calendar.Pages;
 using Calendar.Reminders;
 using Calendar.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -148,7 +149,7 @@ public class EntryFieldTests
         Assert.False((await w.Ben.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(series.Id, date))).Ok);
         Assert.False((await w.Ben.Run(w.Svc<MoveEntry>(), new MoveEntryInput(series.Id, "mine now", Day(1, 9).ToString("o"), Day(1, 10).ToString("o"), Recur: "FREQ=DAILY"))).Ok);
         Assert.False((await w.Ben.Run(w.Svc<DeleteEntry>(), series.Id)).Ok);
-        var row = await w.Db.Data.FirstAsync("select title, recur, cardinality(exdates), deleted_at is null from entry where id = $1", r => (r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetBoolean(3)), Ct, series.Id);
+        var row = (await w.Db.Data.QueryAsync("select title, recur, cardinality(exdates), deleted_at is null from entry where id = $1", r => (r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetBoolean(3)), Ct, series.Id)).Single();
         Assert.Equal(("Annas choir (example)", "FREQ=WEEKLY", 0, true), row);
         Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1", Ct, w.Ben.Id));
     }
