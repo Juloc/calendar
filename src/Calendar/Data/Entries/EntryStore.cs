@@ -6,19 +6,28 @@ using Npgsql;
 namespace Calendar.Entries;
 
 public sealed record EntryRow(Guid Id, Guid UserId, Guid? CalendarId, string? GoogleEventId, string? GoogleEtag, DateTimeOffset? GoogleUpdated, string Origin, string Kind, string Title,
-    DateTimeOffset StartsAt, DateTimeOffset EndsAt, bool AllDay, string Zone, bool Busy, bool Pinned, bool Readonly, string State, DateTimeOffset? DeletedAt, bool Pending);
+    DateTimeOffset StartsAt, DateTimeOffset EndsAt, bool AllDay, string Zone, bool Busy, bool Pinned, bool Readonly, string State, DateTimeOffset? DeletedAt, bool Pending,
+    string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, DateOnly[]? Exdates = null, int? RemindMinutes = null);
 
-/// <summary>What a page gets. <c>Title</c> is null for somebody else's entry that is shared as "busy" only.</summary>
-public sealed record EntryDto(Guid Id, string? Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string Origin, string Kind, bool Readonly, bool Own, bool Mine, bool Pending, bool Pinned, string State, Guid? CalendarId);
+/// <summary>
+/// What a page gets. <c>Title</c> is null for somebody else's entry that is shared as "busy" only. An entry that repeats comes as its occurrences: <c>Id</c> and <c>SeriesId</c> are the series' id, <c>Start</c> and <c>End</c> are the
+/// occurrence's, <c>OccurrenceDate</c> is its local date (in <c>Zone</c>); a link to one occurrence is <c>/entries/{id}?on={date}</c>. A single entry has no series id and no date.
+/// </summary>
+public sealed record EntryDto(Guid Id, string? Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string Origin, string Kind, bool Readonly, bool Own, bool Mine, bool Pending, bool Pinned, string State, Guid? CalendarId,
+    Guid? SeriesId = null, DateOnly? OccurrenceDate = null, string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null, string? Zone = null, DateOnly[]? Exdates = null);
 
 public static class EntryDtos
 {
     /// <summary>The row of the person's own entry as a page gets it (no Google ids, no user id).</summary>
-    public static EntryDto Own(EntryRow e, bool own = true) => new(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, own, true, e.Pending, e.Pinned, e.State, e.CalendarId);
+    public static EntryDto Own(EntryRow e, bool own = true) => new(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, own, true, e.Pending, e.Pinned, e.State, e.CalendarId,
+        null, null, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Zone, e.Exdates);
 }
 
 /// <summary>A queued write. <paramref name="Version"/> changes with every change merged into the row, so a send acknowledges only what it read (ARCHITECTURE.md 3.2).</summary>
 public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts, long Version = 0);
+
+/// <summary>What Google knows of an event besides title and time: place, note, colour name, repeat (canonical rule, dates taken out), reminder minutes.</summary>
+public sealed record EntryExtras(string? Location, string? Notes, string? Color, string? Recur, DateOnly[] Exdates, int? RemindMinutes);
 
 public sealed record NoticeRow(Guid Id, Guid EntryId, string Kind, JsonElement Lost, DateTimeOffset CreatedAt);
 
@@ -30,12 +39,13 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 {
     internal const string Cols = """
         e.id, e.user_id, e.calendar_id, e.google_event_id, e.google_etag, e.google_updated, e.origin, e.kind, e.title, e.starts_at, e.ends_at, e.all_day, e.zone, e.busy, e.pinned,
-        e.readonly, e.state, e.deleted_at, exists (select 1 from outbox o where o.entry_id = e.id)
+        e.readonly, e.state, e.deleted_at, exists (select 1 from outbox o where o.entry_id = e.id),
+        e.location, e.notes, e.color, e.recur, e.exdates, e.remind_minutes
         """;
 
     internal static EntryRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.TextOrNull(3), r.TextOrNull(4), r.IsDBNull(5) ? null : r.Time(5),
         r.GetString(6), r.GetString(7), r.GetString(8), r.Time(9), r.Time(10), r.GetBoolean(11), r.GetString(12), r.GetBoolean(13), r.GetBoolean(14), r.GetBoolean(15), r.GetString(16),
-        r.IsDBNull(17) ? null : r.Time(17), r.GetBoolean(18));
+        r.IsDBNull(17) ? null : r.Time(17), r.GetBoolean(18), r.TextOrNull(19), r.TextOrNull(20), r.TextOrNull(21), r.TextOrNull(22), r.GetFieldValue<DateOnly[]>(23), r.IsDBNull(24) ? null : r.GetInt16(24));
 
     public Task<EntryRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) =>
         db.FirstAsync($"select {Cols} from entry e where e.user_id = $1 and e.id = $2", Read, ct, userId, id);
@@ -48,7 +58,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>The person's own entries of a range ($1 owner, $2 from, $3 to, $4 limit); the statement of <see cref="ListMineAsync"/> and of the service that reads it on the request's connection.</summary>
     internal static readonly string MineSql = $"""
         select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
-        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2 and (g.id is null or g.hidden_at is null)
+        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
         order by e.starts_at, e.id limit $4
         """;
 
@@ -58,10 +68,31 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
         """;
 
-    internal static EntryDto ReadMine(NpgsqlDataReader r) { var e = Read(r); return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, r.GetBoolean(19), true, e.Pending, e.Pinned, e.State, e.CalendarId); }
+    internal static EntryDto ReadMine(NpgsqlDataReader r)
+    {
+        var e = Read(r);
+        return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, r.GetBoolean(25), true, e.Pending, e.Pinned, e.State, e.CalendarId,
+            null, null, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Zone, e.Exdates);
+    }
 
-    public Task<List<EntryDto>> ListMineAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
-        db.QueryAsync(MineSql, ReadMine, ct, userId, from, to, limit);
+    /// <summary>
+    /// The rows of <see cref="MineSql"/> as the views need them: an entry that repeats is replaced by its occurrences inside [from, to) (each with its series id and date), the rest passes. In order of the start; at most <paramref name="limit"/>.
+    /// Every read that a page, the overview or the planner makes goes through here, so a repeat shows everywhere without the page knowing.
+    /// </summary>
+    public static List<EntryDto> Occurrences(IEnumerable<EntryDto> rows, DateTimeOffset from, DateTimeOffset to, int limit)
+    {
+        var all = new List<EntryDto>();
+        foreach (var e in rows)
+        {
+            if (e.Recur is null || e.Zone is null) { if (e.End > from) all.Add(e); continue; }
+            foreach (var o in Recurrence.Expand(e.Start, e.End, e.AllDay, e.Zone, e.Recur, e.Exdates ?? [], from, to))
+                all.Add(e with { Start = o.Start, End = o.End, SeriesId = e.Id, OccurrenceDate = o.Date });
+        }
+        return all.OrderBy(e => e.Start).ThenBy(e => e.Id).Take(limit).ToList();
+    }
+
+    public async Task<List<EntryDto>> ListMineAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
+        Occurrences(await db.QueryAsync(MineSql, ReadMine, ct, userId, from, to, limit), from, to, limit);
 
     /// <summary>
     /// What the other people share with the viewer: only busy entries of calendars their owner shared, and the title only where the owner chose "everything".
@@ -161,17 +192,26 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             """, ct, entryId, googleEventId, etag, updated);
 
     public Task InsertFromGoogleAsync(Guid userId, Guid calendarId, bool own, string zone, string googleEventId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy,
-        string? etag, DateTimeOffset? updated, CancellationToken ct = default) =>
+        string? etag, DateTimeOffset? updated, EntryExtras? extras = null, CancellationToken ct = default) =>
         db.ExecAsync("""
-            insert into entry (id, user_id, calendar_id, google_event_id, google_etag, google_updated, origin, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly)
-            values ($1, $2, $3, $4, $5, $6, 'google', $7, $8, $9, $10, $11, $12, $13, $14)
+            insert into entry (id, user_id, calendar_id, google_event_id, google_etag, google_updated, origin, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, location, notes, color, recur, exdates, remind_minutes)
+            values ($1, $2, $3, $4, $5, $6, 'google', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
             on conflict (calendar_id, google_event_id) where google_event_id is not null do nothing
-            """, ct, Ids.New(), userId, calendarId, googleEventId, etag, updated, title, start, end, allDay, zone, busy, own, !own);
+            """, ct, Ids.New(), userId, calendarId, googleEventId, etag, updated, title, start, end, allDay, zone, busy, own, !own,
+            extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], (short?)extras?.RemindMinutes);
 
-    public Task UpdateFromGoogleAsync(Guid id, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, string? etag, DateTimeOffset? updated, bool pin, CancellationToken ct = default) =>
+    /// <param name="keepExdates">Dates taken out here that Google's version does not name (an edited occurrence of the series, told by its own event) stay out.</param>
+    public Task UpdateFromGoogleAsync(Guid id, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, string? etag, DateTimeOffset? updated, bool pin, EntryExtras? extras = null, CancellationToken ct = default) =>
         db.ExecAsync("""
-            update entry set title = $2, starts_at = $3, ends_at = $4, all_day = $5, busy = $6, google_etag = $7, google_updated = $8, pinned = pinned or $9, deleted_at = null, updated_at = now() where id = $1
-            """, ct, id, title, start, end, allDay, busy, etag, updated, pin);
+            update entry set title = $2, starts_at = $3, ends_at = $4, all_day = $5, busy = $6, google_etag = $7, google_updated = $8, pinned = pinned or $9, deleted_at = null, updated_at = now(),
+              location = $10, notes = $11, color = $12, recur = $13, remind_minutes = $15,
+              exdates = (select coalesce(array_agg(distinct d order by d), '{}') from unnest(exdates || $14::date[]) d)
+            where id = $1
+            """, ct, id, title, start, end, allDay, busy, etag, updated, pin, extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], (short?)extras?.RemindMinutes);
+
+    /// <summary>One occurrence of a series is gone or was edited at Google: its date is taken out of the series here (no write back).</summary>
+    public Task AddExdateFromGoogleAsync(Guid userId, Guid id, DateOnly date, CancellationToken ct = default) =>
+        db.ExecAsync("update entry set exdates = (select array_agg(distinct d order by d) from unnest(exdates || $3::date) d), updated_at = now() where user_id = $1 and id = $2 and recur is not null and not ($3 = any(exdates)) and cardinality(exdates) < 500", ct, userId, id, date);
 
     public Task SoftDeleteFromGoogleAsync(Guid id, CancellationToken ct = default) =>
         db.ExecAsync("update entry set deleted_at = coalesce(deleted_at, now()), updated_at = now(), state = case when origin in ('routine', 'task') then 'cancelled' else state end where id = $1", ct, id);

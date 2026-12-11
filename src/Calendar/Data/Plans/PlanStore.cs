@@ -36,11 +36,20 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     public Task PurgeOldRunsAsync(CancellationToken ct = default) => db.ExecAsync("delete from plan_run where created_at < now() - interval '90 days'", ct);
 
     /// <summary>The person's own dates in the range that block time: busy, with a time of day, not made by the planner (those are the "existing" blocks).</summary>
-    public Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default) =>
-        db.QueryAsync("""
-            select starts_at, ends_at, kind from entry
-            where user_id = $1 and origin not in ('routine', 'task') and busy and not all_day and deleted_at is null and state in ('planned', 'done') and starts_at < $3 and ends_at > $2
-            """, r => new BusySpan(r.Time(0), r.Time(1), r.GetString(2) == "appointment" ? "appointment" : "event"), ct, userId, from, to);
+    public async Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
+    {
+        var rows = await db.QueryAsync("""
+            select starts_at, ends_at, kind, all_day, recur, exdates, zone from entry
+            where user_id = $1 and origin not in ('routine', 'task') and busy and not all_day and deleted_at is null and state in ('planned', 'done') and starts_at < $3 and (ends_at > $2 or recur is not null)
+            """, r => (Start: r.Time(0), End: r.Time(1), Kind: r.GetString(2) == "appointment" ? "appointment" : "event", Recur: r.TextOrNull(4), Ex: r.GetFieldValue<DateOnly[]>(5), Zone: r.GetString(6)), ct, userId, from, to);
+        var spans = new List<BusySpan>();
+        foreach (var e in rows)
+        {
+            if (e.Recur is null) { spans.Add(new BusySpan(e.Start, e.End, e.Kind)); continue; }
+            foreach (var o in Calendar.Entries.Recurrence.Expand(e.Start, e.End, false, e.Zone, e.Recur, e.Ex, from, to)) spans.Add(new BusySpan(o.Start, o.End, e.Kind));          // a repeat blocks time on every one of its days
+        }
+        return spans;
+    }
 
     // ---------- applying a run ----------
 

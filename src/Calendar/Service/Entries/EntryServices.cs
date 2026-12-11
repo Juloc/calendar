@@ -39,7 +39,7 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         var family = c.In.Scope == "family" ? batch.Add(EntryStore.FamilySql, EntryStore.ReadFamily, c.UserId, from, to, EntryRules.MaxRows) : null;
         await batch.RunAsync(c.Ct);
         var others = family?.Items ?? [];
-        return new EntriesView(mine.Items, others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows);
+        return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows);
     }
 }
 
@@ -84,10 +84,23 @@ public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, Pla
 }
 
 /// <summary>An entry with its new values. Only the id, the title and the two moments are needed.</summary>
-public sealed record MoveEntryInput(Guid Id, string Title, string Start, string End, bool? AllDay = null, bool? Busy = null, string? Kind = null)
+public sealed record MoveEntryInput(Guid Id, string Title, string Start, string End, bool? AllDay = null, bool? Busy = null, string? Kind = null,
+    string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null)
 {
-    public EntryInput Entry => new(Title, Start, End, AllDay, Busy, Kind);
+    /// <summary>The rule the entry has stays as it is (the sheet could not show it: a rule of Google's own app); <c>Recur</c> is ignored then.</summary>
+    public bool KeepRepeat { get; init; }
+
+    public EntryInput Entry => new(Title, Start, End, AllDay, Busy, Kind, Location, Notes, Color, Recur, RemindMinutes);
 }
+
+/// <summary>One occurrence of a series: the series' id and the local date of the occurrence (2000 to 2100).</summary>
+public sealed record OccurrenceRef(Guid Id, string Date)
+{
+    public DateOnly? Day => DateOnly.TryParseExact(Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d) && d.Year is >= 2000 and <= 2100 ? d : null;
+}
+
+/// <summary>"This one only" of a series: its values become a single entry of their own, and the date is taken out of the series (an EXDATE at Google).</summary>
+public sealed record MoveOccurrenceInput(OccurrenceRef At, EntryInput Entry);
 
 /// <summary>
 /// Changes or moves one of the person's own entries and pins it (the person has placed it). An entry of a calendar that is only read is <c>entry.read_only</c> (the app writes only into its own calendar); one of another person, one that is gone
@@ -107,11 +120,62 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
         var kind = existing.Origin is "routine" or "task" ? existing.Kind : entry.Kind;     // a block of a routine keeps its kind; moving it pins it
-        var row = await EntryWrites.UpdateAsync(c.Tx, c.UserId, c.In.Id, entry with { Kind = kind }, c.Ct);
+        var row = await EntryWrites.UpdateAsync(c.Tx, c.UserId, c.In.Id, entry with { Kind = kind, Recur = c.In.KeepRepeat ? existing.Recur : entry.Recur }, c.Ct);
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));          // TOOL-06: before and after (no undo: the base's undo works from an id alone)
         return EntryDtos.Own(row);
+    }
+}
+
+/// <summary>
+/// Changes one occurrence of a series only: the date is taken out of the series and the values the person gave are made a single entry in the same calendar, in one transaction (both are queued for Google). The date must be an occurrence of
+/// the series; a series of another person, a read only one or one that does not repeat is not found or a conflict, like <see cref="MoveEntry"/>.
+/// </summary>
+[NoTool("the entry sheet's 'this one only'; the AI moves an entry through move_entry")]
+public sealed class MoveOccurrence(PlanStore plans) : Service<MoveOccurrenceInput, EntryDto>
+{
+    public override ServiceInfo Info => new(Op.Write, "entries.write");
+
+    protected override Error? Validate(MoveOccurrenceInput input)
+    {
+        var v = EntryRules.Check(input.Entry with { Recur = null }).V;
+        if (input.At.Day is null) v.Fail("date", Validator.NotValid);
+        if (!string.IsNullOrWhiteSpace(input.Entry.Recur)) v.Fail("recur", Validator.NotValid);          // one occurrence is one entry: it does not repeat
+        return v.Error;
+    }
+
+    protected override async ValueTask<Result<EntryDto>> Run(Call<MoveOccurrenceInput> c)
+    {
+        var (_, entry) = EntryRules.Check(c.In.Entry);
+        var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.At.Id, c.Ct);
+        if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
+        if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.At.Day!.Value) is null) return Error.NotFound();
+        if (!await EntryWrites.AddExdateAsync(c.Tx, c.UserId, series.Id, c.In.At.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
+        var row = await EntryWrites.CreateHandAsync(c.Tx, c.UserId, series.CalendarId.Value, entry with { Recur = null }, series.Zone, c.Ct);
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        return EntryDtos.Own(row);
+    }
+}
+
+/// <summary>"This one only" of a delete: the date is taken out of the series (queued for Google as an EXDATE).</summary>
+[NoTool("the entry sheet's 'delete this one'; the AI deletes through delete_entry")]
+public sealed class DeleteOccurrence(PlanStore plans) : Service<OccurrenceRef, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "entries.write");
+
+    protected override Error? Validate(OccurrenceRef input) { var v = new Validator(); if (input.Day is null) v.Fail("date", Validator.NotValid); return v.Error; }
+
+    protected override async ValueTask<Result<None>> Run(Call<OccurrenceRef> c)
+    {
+        var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
+        if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
+        if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.Day!.Value) is null) return Error.NotFound();
+        if (!await EntryWrites.AddExdateAsync(c.Tx, c.UserId, series.Id, c.In.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        return new None();
     }
 }
 
