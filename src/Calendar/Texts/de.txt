@@ -103,6 +103,7 @@ plan.saved = Gespeichert
 err.google.not_configured = Die Administration hat Google noch nicht eingerichtet.
 err.google.not_connected = Google ist nicht verbunden. Verbinde es in den Einstellungen.
 err.google.flow_expired = Die Anmeldung bei Google hat zu lange gedauert oder wurde zweimal benutzt. Bitte neu starten.
+err.google.own_not_missing = Der eigene Kalender ist bei Google nicht verschwunden; es gibt nichts neu anzulegen.
 err.google.unreachable = Google ist gerade nicht erreichbar. Deine Änderungen warten und werden später gesendet.
 err.google.exchange_failed = Google hat die Anmeldung nicht akzeptiert.
 err.google.refused = Google hat die Anfrage abgelehnt.

@@ -365,6 +365,7 @@ public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
 public sealed record SendFailures(int Count, bool OwnCalendarMissing);
 
 /// <summary>F37: the entries whose write to Google failed at least three times (nothing else told the person). Reads only the person's own outbox rows (DATA-03).</summary>
+[NoTool("the warning on the Google card in the settings; not a step for the AI")]
 public sealed class ReadSendFailures : Service<None, SendFailures>
 {
     public override ServiceInfo Info => new(Op.Read, "entries.read");
@@ -378,6 +379,7 @@ public sealed class ReadSendFailures : Service<None, SendFailures>
 }
 
 /// <summary>F37: whether one entry of the person keeps failing to be written to Google (the sheet then says so instead of "Waiting for Google").</summary>
+[NoTool("the entry sheet's own warning; the AI reads entries through read_entries")]
 public sealed class ReadEntryFailing : Service<Guid, bool>
 {
     public override ServiceInfo Info => new(Op.Read, "entries.read");
