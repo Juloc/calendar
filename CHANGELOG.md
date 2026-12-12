@@ -4,6 +4,11 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The entry sheet is tidier: the custom-repeat fields, "repeat until" and "pause after" show only when they fit; one hint for the quick line; the head and the buttons have room, and Delete, Cancel and Save stand in one row.
+- "Keine Uhrzeit? Als Aufgabe an To-Do" sends the day only, never a time.
+- After a delete, add or save you land in the view you came from (schedule, day, week or month). A delete shows "Undo" in its toast.
+- "Done" and "Skip" on a block of a routine say so in the toast; "Delete all" of a series is marked as dangerous; an end before the start says "The end must be after the start."
+
 ## 1.0.0-dev.4 (dev tag, 2026-12-12)
 
 - The new-entry sheet has "No time? As a task to To-Do": the line goes to To-Do as a task due on the sheet's day instead of becoming an entry. Shown when Calendar is connected to To-Do and the person signs in through the centre.
