@@ -28,3 +28,8 @@ body:has(.app-fab) .shell.topbar .shell-main { padding-bottom: calc(72px + env(s
 /* a part written twice, one for a phone and one for a wide screen (no script): the other one is hidden */
 @media (min-width: 600px) { html .v-phone { display: none; } }
 @media (max-width: 599px) { html .v-wide { display: none; } }
+
+/* Fields that only fit one choice of another field show only then (no script; the server ignores what is hidden anyway). :has() reads the chosen option. */
+#dialog-form:not(:has(select[name="repeat"] > option[value="custom"]:checked)) .cluster:has([name="every"]) { display: none; }
+#dialog-form:has(select[name="repeat"] > option[value="none"]:checked) .field:has([name="until"]) { display: none; }
+#dialog-form:not(:has(select[name="kind"] > option[value="break"]:checked)) .field:has([name="afterWorkMinutes"]) { display: none; }
