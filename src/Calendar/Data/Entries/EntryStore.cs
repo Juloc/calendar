@@ -99,17 +99,20 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// This is the one query across people; it selects the title through a CASE, so a hidden title never leaves the database.
     /// </summary>
     internal const string FamilySql = """
-        select e.id, case when g.family_visibility = 'all' then e.title else null end, e.starts_at, e.ends_at, e.all_day, e.state
+        select e.id, case when g.family_visibility = 'all' then e.title else null end, e.starts_at, e.ends_at, e.all_day, e.state, e.recur, e.zone, e.exdates
         from entry e join google_calendar g on g.id = e.calendar_id
         where e.user_id <> $1 and g.shared_with_family and g.family_visibility <> 'none' and g.chosen and g.hidden_at is null
-          and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+          and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
         order by e.starts_at, e.id limit $4
         """;
 
-    internal static EntryDto ReadFamily(NpgsqlDataReader r) => new(r.GetGuid(0), r.TextOrNull(1), r.Time(2), r.Time(3), r.GetBoolean(4), true, "family", "event", true, false, false, false, false, r.GetString(5), null);
+    internal static EntryDto ReadFamily(NpgsqlDataReader r) => new(r.GetGuid(0), r.TextOrNull(1), r.Time(2), r.Time(3), r.GetBoolean(4), true, "family", "event", true, false, false, false, false, r.GetString(5), null,
+        Recur: r.TextOrNull(6), Zone: r.GetString(7), Exdates: r.GetFieldValue<DateOnly[]>(8));
 
-    public Task<List<EntryDto>> ListFamilyAsync(Guid viewerId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
-        db.QueryAsync(FamilySql, ReadFamily, ct, viewerId, from, to, limit);
+    /// A shared calendar may hold a repeat (the own calendar is read as series), so the family gets its occurrences too; the rule itself stays here.
+    public async Task<List<EntryDto>> ListFamilyAsync(Guid viewerId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
+        Occurrences(await db.QueryAsync(FamilySql, ReadFamily, ct, viewerId, from, to, limit), from, to, limit)
+            .Select(e => e with { Recur = null, Exdates = null }).ToList();
 
     // The changes by the person (create, edit, delete a hand entry) are in Logic/Entries/EntryWrites.cs: they run in the transaction of their service.
 
