@@ -159,3 +159,25 @@ public sealed class MonthChips(string labelKey, IReadOnlyList<MonthCell> cells) 
         h.Close(Tag.Table);
     }
 }
+
+/// <summary>
+/// A form of one button like <c>PostButton</c> (full size), whose button also carries <c>formaction</c> = the form's own address.
+/// </summary>
+// Stopgap until base fixes DialogHost post() (formaction of the submitter); base chief told 12 Dec. Remove when base > dev.71 has the fix.
+public sealed class ActionButton(string action, string labelKey) : IComponent
+{
+    public ButtonKind Kind { get; init; } = ButtonKind.Quiet;
+    public string? IconName { get; init; }
+    public bool IconOnly { get; init; }
+    public (string Name, string Value)[] Fields { get; init; } = [];
+    public string? Name { get; init; }
+    public string? Value { get; init; }
+
+    public void Write(ref Html h)
+    {
+        var children = new List<IComponent>();
+        foreach (var f in Fields) children.Add(new HiddenField(f.Name, f.Value));
+        children.Add(new Button(labelKey, Kind) { IconName = IconName, IconOnly = IconOnly, Name = Name, Value = Value, FormAction = action });
+        new Form(action, [.. children]) { Layout = "" }.Write(ref h);
+    }
+}
