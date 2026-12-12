@@ -345,6 +345,22 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Frame", "Dock pills of an app", "The sub-items an app that opted in shows in the desk's dock next to its icon (decision 475, BaseAppOptions.Dock; for Remote: the windows of the remote machine). The app calls baseDock.set([{ id, title, active, count?, icon? }]) (Kit/dock.js) and baseDock.onPick(fn); the desk (Desk.js) draws one button per item with text only, the active one carries aria-current, a click brings the app's window to the front and sends the id back to that frame only. The markup here is what the script makes, written with the same classes; with no script there are no pills. At the left or right edge of the screen only the round mark of a pill shows.", typeof(DeskDock))]
+    private static IComponent DockPillsExample()
+    {
+        // show
+        static IComponent Pill(string title, bool active, string? count = null)
+        {
+            var pill = new El(Tag.Button, new El(Tag.Span, new Text(title[..1])).Class("pi"), new El(Tag.Span, new Text(title)).Class("t")).Class("d-pill").Set(Attr.Type, "button").Set(Attr.AriaLabel, title).Set(Attr.Title, title);
+            if (active) pill.Set(Attr.AriaCurrent, "true");
+            if (count is not null) pill.Add(new El(Tag.Span, new Text(count)).Class("n"));
+            return pill;
+        }
+        return new El(Tag.Div,
+            new El(Tag.Span, Pill("Terminal", true), Pill("Editor", false, "3"), Pill("Browser: a page with a very long title that is cut", false)).Class("d-pills").Set(Attr.Role, "group").Set(Attr.AriaLabel, "Remote")).Class("d-dock").Class("inline");
+        // end
+    }
+
     [Example("Frame", "Widget tiles", "The three sizes of a widget tile on the desk and on a phone's home (SHELL-04, decision 402): 1x1 (one cell), 2x1 (two cells side by side) and 2x2 (a block of four), each a box of a fixed height, so a tile never changes its room (SHELL-02). WidgetFrame(entry, size, action) writes one: a skeleton of the exact box, the content, a grip that only the script shows (Widgets.js orders the tiles by dragging) and the context menu (the sizes the widget has, earlier, later, remove; posts to the desktop page, kind widget and widget_move). The content of an app's widget is its own Widget part (a Part that draws for ?size=), shown in a sandboxed frame of the tile's size, never as foreign markup in the desk; a host's own tile may pass its own content (WidgetEntry.Content) as here. The person chooses at /base/catalog/desk?widgets=1.", typeof(WidgetFrame), typeof(WidgetEntry), typeof(Widget), typeof(WidgetSize))]
     private static IComponent WidgetTilesExample()
     {

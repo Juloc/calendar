@@ -27,7 +27,7 @@ public sealed class DeskWin(AppEntry app, DeskWindow place, IComponent body) : I
     /// <summary>A fraction of the work area as the step of 5 % a stylesheet class names (0 to 100).</summary>
     private static string Step(string prefix, double fraction) => prefix + ((int)Math.Round(Math.Clamp(fraction, 0, 1) * 20, MidpointRounding.AwayFromZero) * 5).ToString(CultureInfo.InvariantCulture);
 
-    private static readonly Attr DataApp = Attr.Data("app"), DataHref = Attr.Data("href"), DataFrame = Attr.Data("frame"), DataAct = Attr.Data("act");
+    private static readonly Attr DataApp = Attr.Data("app"), DataHref = Attr.Data("href"), DataFrame = Attr.Data("frame"), DataDock = Attr.Data("dock"), DataAct = Attr.Data("act");
 
     public void Write(ref Html h) => Write(ref h, false);
 
@@ -46,11 +46,13 @@ public sealed class DeskWin(AppEntry app, DeskWindow place, IComponent body) : I
         if (place.State is "min" or "max" or "left" or "right") h.Class("st-" + place.State);
         h.Class(Step("wx-", place.X)); h.Class(Step("wy-", place.Y)); h.Class(Step("ww-", place.W)); h.Class(Step("wh-", place.H));
         h.Set(Attr.AriaLabel, app.Name);
-        h.Set(DataApp, app.Id); h.Set(DataHref, place.Href); if (framed && Live) h.Flag(DataFrame);
+        var filled = Symbols?.Fill([app])[0] ?? app;
+        h.Set(DataApp, app.Id); h.Set(DataHref, place.Href);
+        if (framed && Live) { h.Flag(DataFrame); if (filled.Dock) h.Flag(DataDock); }      // data-dock: only the window of an app whose manifest opted in (decision 475)
         var a = app;
         var title = new Inline((ref Html w) =>
         {
-            new AppIcon(Symbols?.Fill([a])[0] ?? a).Write(ref w);
+            new AppIcon(filled).Write(ref w);
             w.Open(Tag.B); w.Text(a.Name); w.Close(Tag.B);
             w.Open(Tag.Span); w.Class("d-grow"u8); w.Close(Tag.Span);
             // minimise, maximise and close: buttons that only the script of the desk shows (b-desk:defined), a window without script is where the desk left it

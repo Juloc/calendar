@@ -33,7 +33,7 @@ public sealed class DeskIcons(Func<string, ForeignAppIcon?> apps, DeskIconHttp h
 
     public const int MaxManifestBytes = 16 * 1024;
 
-    private sealed record Sym(string? Symbol, string Origin, DateTimeOffset Until);
+    private sealed record Sym(string? Symbol, string Origin, DateTimeOffset Until, bool Dock = false);
 
     private sealed class Slot
     {
@@ -98,17 +98,28 @@ public sealed class DeskIcons(Func<string, ForeignAppIcon?> apps, DeskIconHttp h
     /// <summary>
     /// The symbol a manifest announces (<c>base_symbol</c>): only when the body is small JSON, an object, and the value is the name of a symbol of the kit's icon set; anything else (not JSON, another type, an unknown name, a script-like string) is none.
     /// </summary>
-    internal static string? ParseSymbol(ReadOnlySpan<byte> body)
+    internal static string? ParseSymbol(ReadOnlySpan<byte> body) => ParseManifest(body).Symbol;
+
+    /// <summary>
+    /// Whether a manifest opts in to the dock (<c>base_dock</c>, decision 475): only when the body is small JSON, an object, and the value is the boolean <c>true</c>. The string "true", 1, an object, an array, false or a missing key are all no.
+    /// </summary>
+    internal static bool ParseDock(ReadOnlySpan<byte> body) => ParseManifest(body).Dock;
+
+    /// <summary>What the desk reads of a manifest (a body of at most <see cref="MaxManifestBytes"/> that is a JSON object): the symbol and the dock opt-in, each strict; anything else is none.</summary>
+    internal static (string? Symbol, bool Dock) ParseManifest(ReadOnlySpan<byte> body)
     {
-        if (body.Length is 0 or > MaxManifestBytes) return null;
+        if (body.Length is 0 or > MaxManifestBytes) return (null, false);
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(body.ToArray(), new System.Text.Json.JsonDocumentOptions { MaxDepth = 16 });
-            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("base_symbol", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return (null, false);
+            var root = doc.RootElement;
+            var symbol = root.TryGetProperty("base_symbol", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
                 && v.GetString() is { Length: <= 64 } name && Base.Ui.IconSprite.Has(name) ? name : null;
+            var dock = root.TryGetProperty("base_dock", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.True;
+            return (symbol, dock);
         }
-        catch (System.Text.Json.JsonException) { return null; }
+        catch (System.Text.Json.JsonException) { return (null, false); }
     }
 
     private Slot? SlotFor(string id) => _slots.Count >= MaxEntries && !_slots.ContainsKey(id) ? null : _slots.GetOrAdd(id, _ => new Slot());
@@ -120,10 +131,16 @@ public sealed class DeskIcons(Func<string, ForeignAppIcon?> apps, DeskIconHttp h
         // the caller holds SymGate; it is released here
         try
         {
-            var symbol = ParseSymbol(await FetchBodyAsync(app.Origin, "/manifest.webmanifest", MaxManifestBytes, ct) ?? []);
-            // a failed refresh keeps the symbol that was good, for a shorter time
-            if (symbol is null && slot.Sym is { Symbol: { } old } before && before.Origin == app.Origin) slot.Sym = new Sym(old, app.Origin, time.GetUtcNow() + FailedFor);
-            else slot.Sym = new Sym(symbol, app.Origin, time.GetUtcNow() + (symbol is null ? FailedFor : GoodFor));
+            var body = await FetchBodyAsync(app.Origin, "/manifest.webmanifest", MaxManifestBytes, ct);
+            var (symbol, dock) = ParseManifest(body ?? []);
+            var before = slot.Sym is { } s && s.Origin == app.Origin ? s : null;
+            // a failed fetch keeps what was good (the symbol, the dock opt-in) for a shorter time; a manifest that has no symbol keeps the good symbol, but the dock opt-in always follows the manifest read last
+            if (body is null && before is not null) slot.Sym = before with { Until = time.GetUtcNow() + FailedFor };
+            else
+            {
+                var kept = symbol ?? before?.Symbol;
+                slot.Sym = new Sym(kept, app.Origin, time.GetUtcNow() + (body is null ? FailedFor : GoodFor), dock);      // a manifest that was read is an answer (also "no symbol, no dock") for the full time; only a failed fetch is asked again soon
+            }
         }
         finally { slot.SymGate.Release(); }
     }
@@ -131,10 +148,15 @@ public sealed class DeskIcons(Func<string, ForeignAppIcon?> apps, DeskIconHttp h
     /// <summary>
     /// The symbol the app announces in its manifest, from the cache; null when none is known yet. A page never waits: a stale or missing entry starts one fetch in the background (one at a time per app) and the page shows the letter this time.
     /// </summary>
-    public string? Symbol(string id)
+    public string? Symbol(string id) => Cached(id)?.Symbol;
+
+    /// <summary>Whether the app's manifest opts in to the dock (<c>base_dock: true</c>, decision 475), from the same cache and the same fetch as the symbol; false until known.</summary>
+    public bool Dock(string id) => Cached(id)?.Dock ?? false;
+
+    private Sym? Cached(string id)
     {
         if (!DeskPaths.IsIconId(id) || apps(id) is not { } app || SlotFor(id) is not { } slot) return null;
-        var kept = slot.Sym is { } s && s.Origin == app.Origin ? s.Symbol : null;
+        var kept = slot.Sym is { } s && s.Origin == app.Origin ? s : null;
         if (Fresh(slot, app) || !slot.SymGate.Wait(0)) return kept;
         if (Fresh(slot, app)) { slot.SymGate.Release(); return kept; }       // another refresh finished between the two looks
         _ = Task.Run(() => RefreshSymbolAsync(slot, app, CancellationToken.None));
@@ -160,10 +182,12 @@ public sealed class DeskIcons(Func<string, ForeignAppIcon?> apps, DeskIconHttp h
         var filled = new List<AppEntry>(list.Count);
         foreach (var a in list)
         {
-            if (a.Symbol is null && DeskPaths.IsIconId(a.Id) && apps(a.Id) is { } foreign)
+            if (DeskPaths.IsIconId(a.Id) && apps(a.Id) is { } foreign)
             {
-                var symbol = foreign.Icon is { } own && Base.Ui.IconSprite.Has(own) ? own : Symbol(a.Id);
-                filled.Add(symbol is null ? a : a with { Symbol = symbol });
+                var manifest = Cached(a.Id);
+                var symbol = a.Symbol ?? (foreign.Icon is { } own && Base.Ui.IconSprite.Has(own) ? own : manifest?.Symbol);
+                var dock = a.Dock || (manifest?.Dock ?? false);
+                filled.Add(symbol == a.Symbol && dock == a.Dock ? a : a with { Symbol = symbol, Dock = dock });
             }
             else filled.Add(a);
         }
