@@ -406,7 +406,7 @@ public class IntegrationTests
         await w.Make(w.Anna, "Waiting for Google (example)", Tomorrow(9));
         await w.Db.Data.ExecAsync("update outside_accounts set state = 'needs_reconnect' where user_id = $1 and provider = 'google'", Ct, w.Anna.Id);
         for (var i = 0; i < 3; i++) await w.App.Worker.SyncPersonAsync(w.Anna.Id, Ct);
-        Assert.Equal(0, await w.Count("select attempts from outbox where user_id = $1", w.Anna.Id));          // no attempt counted while not connected
+        Assert.Equal(0, await w.Count("select count(*) from outbox where user_id = $1 and attempts > 0", w.Anna.Id));          // no attempt counted while not connected
         Assert.Empty(w.Google.EventsOf("anna@example.com", w.Google.OwnCalendarId("anna@example.com")!));
 
         await w.Db.Data.ExecAsync("update outside_accounts set state = 'connected' where user_id = $1 and provider = 'google'", Ct, w.Anna.Id);
