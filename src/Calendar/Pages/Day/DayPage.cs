@@ -14,7 +14,7 @@ namespace Calendar.Pages;
 /// <summary>
 /// The Day page (the approved mockup of 2026-12-11, screen 3): a compact heading (the date, previous and next day, Today), the notices of edits that Google replaced, the all-day things as chips, the day as a time rail with a red line for now on
 /// today, and below it, folded (a <c>details</c>), the overview, the hints about the plan and the words field. A block opens its page, where it is ticked off or skipped (<see cref="EntryPage"/>); "+" at the bottom right makes a new entry,
-/// "Plan now" posts and brings the toast with its undo (<see cref="PlanNowPage"/>). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
+/// "Plan now" stands on the Plan page only (the fold here leads there); its toast with the undo comes back to the page it was pressed on (<see cref="PlanNowPage"/>). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
 // BUDGET (PERF-02): the day needs five reads (the person's day window, the week's entries, the overview, the hints, the notices). The overview and the hints are Execute-style services over the planner's own connections, and the entries read marks
 // the Google connection as in use through the store's connection; so the page declares what it asks for, with the numbers the budget test holds. Moves into one read service when the planner's logic runs on the request's connection (docs/migration-1.0.md).
@@ -28,7 +28,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day;
-    private bool _ai, _family, _noFamily, _canAdd, _canPlan, _canPlanRead;
+    private bool _ai, _family, _noFamily, _canAdd, _canPlanRead;
     private string _here = "/day";
     private Func<string, bool> _allows = static _ => false;
     private IReadOnlyList<EntryDto> _entries = [];
@@ -43,7 +43,6 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
         _allows = c.Allows;
-        _canPlan = c.Allows("plans.write");
         _canPlanRead = c.Allows("plans.read");
         _ai = c.Caller is { } me && await hubAi.AvailableAsync(me.UserId, c.Ct);          // one way to make an entry (C1): the words field only with the AI
         _here = c.Here;
@@ -124,6 +123,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         var folded = new List<IComponent>();
         if (_canAdd && _ai) folded.Add(WordsField());
         folded.Add(Hero(timed));
+        if (_canPlanRead) folded.Add(new El(Tag.Div, new LinkButton("/plan", "day.open_plan", ButtonKind.Quiet) { IconName = Ic.Right }).Class("cluster"));
         if (Overview() is { } overview) folded.Add(overview);
         foreach (var hint in _hints.Take(MaxHints))
             // what did not fit leads to the Plan page, where it is listed and the routine can be changed (the mock's "Zum Plan")
@@ -133,8 +133,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         if (_hints.Count > MaxHints) folded.Add(new Muted(new Say("hint.more", ("n", (_hints.Count - MaxHints).ToString(System.Globalization.CultureInfo.InvariantCulture)))));
         page.Add(new FoldCard("day.more", [.. folded]));
 
-        // "Plan now" stands in the folded part's neighbour: a small link-button row; the "+" is the round button at the bottom right
-        if (_canPlan) page.Add(new El(Tag.Div, new PostButton("/plan/now", "day.plan_now") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("next", _here)] }).Class("cluster"));
+        // "Plan now" stands once, on the Plan page (C2); here the fold shows the state of the plan and leads there. The "+" is the round button at the bottom right
         if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_day), From)));
     }
 
