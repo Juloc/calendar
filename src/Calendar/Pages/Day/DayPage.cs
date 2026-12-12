@@ -131,7 +131,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         page.Add(new FoldCard("day.more", [.. folded]));
 
         // "Plan now" stands once, on the Plan page (C2); here the fold shows the state of the plan and leads there. The "+" is the round button at the bottom right
-        if (_canAdd) ViewKit.AddNew(page, FromView.Add("/entries/new?day=" + Days.Iso(_day), From));
+        if (_canAdd) ViewKit.AddNew(page, FromView.Add("/entries/quick?day=" + Days.Iso(_day), From));
     }
 
     /// <summary>

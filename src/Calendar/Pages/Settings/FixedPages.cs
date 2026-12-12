@@ -175,7 +175,7 @@ public sealed class FixedLinkDeletePage(ReadFixedSources read, DeleteFixedSource
     }
 
     public override void Define(PageBody page) =>
-        page.Title("fixed.remove_title").AddDialog(new Confirm("fixed.remove_title", "fixed.remove_text", "title", _source.Title, "common.delete", "/settings/fixed/links/" + _source.Id.ToString("D") + "/delete", "/settings/fixed") { IconName = Ic.Trash });
+        page.Title("fixed.remove_title").AddDialog(new Confirm("fixed.remove_named", "fixed.remove_text", "title", _source.Title, "common.delete", "/settings/fixed/links/" + _source.Id.ToString("D") + "/delete", "/settings/fixed") { IconName = Ic.Trash, TitleValues = [("title", _source.Title)] });
 }
 
 /// <summary>Reads a link again now (the service allows one read in thirty seconds); goes back to the list. A failure stays on the link and is shown there.</summary>
@@ -216,5 +216,5 @@ public sealed class FixedBirthdayDeletePage(ReadFixedBirthdays read, DeleteFixed
     }
 
     public override void Define(PageBody page) =>
-        page.Title("fixed.birthday_remove_title").AddDialog(new Confirm("fixed.birthday_remove_title", "fixed.birthday_remove_text", "name", _birthday.Name, "common.delete", "/settings/fixed/birthdays/" + _birthday.Id.ToString("D") + "/delete", "/settings/fixed#birthdays") { IconName = Ic.Trash });
+        page.Title("fixed.birthday_remove_title").AddDialog(new Confirm("fixed.birthday_remove_named", "fixed.birthday_remove_text", "name", _birthday.Name, "common.delete", "/settings/fixed/birthdays/" + _birthday.Id.ToString("D") + "/delete", "/settings/fixed#birthdays") { IconName = Ic.Trash, TitleValues = [("name", _birthday.Name)] });
 }

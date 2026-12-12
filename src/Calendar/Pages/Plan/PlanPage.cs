@@ -10,19 +10,17 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The Plan page (the approved mock <c>live/calendar/plan.html</c>): what did not fit in the last plan, the routines with how each did lately (pause or resume, open to change, add one), and the plan settings (time zone, the day, the limit,
-/// the buffers around dates, how far ahead). "Plan now" is the action of the page (<see cref="PlanNowPage"/> brings the toast with its undo). Tasks are not here: they come from the todo app (docs/DECISIONS.md), so the mock's tabs for tasks
+/// The Plan page (the approved mock <c>live/calendar/plan.html</c>): what did not fit in the last plan, the routines with how each did lately (pause or resume, open to change, add one). "Time and day" (time zone, the day, the limit, the buffers, how far ahead) is on the Settings page again (UI-12, base dev.71). "Plan now" is the action of the page (<see cref="PlanNowPage"/> brings the toast with its undo). Tasks are not here: they come from the todo app (docs/DECISIONS.md), so the mock's tabs for tasks
 /// and Google Tasks are left out. The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
-// BUDGET (PERF-02): three reads (routines with their numbers, the plan's state, the settings); each is a service of its own with its own trip.
+// BUDGET (PERF-02): two reads (routines with their numbers, the plan's state); each is a service of its own with its own trip.
 [Page("/plan", "plans.read")]
-[Budget(Calls = 3, Trips = 5)]
-public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState, ReadPlanSettings readSettings, UpdatePlanSettings update, TextCatalog texts) : Page
+[Budget(Calls = 2, Trips = 4)]
+public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState, TextCatalog texts) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private IReadOnlyList<RoutineView> _routines = [];
     private PlanStateView _state = new([], null, false);
-    private PlanSettings _settings = PlanSettingsStore.Defaults;
     private bool _canWrite;
     private string _here = "/plan";
 
@@ -37,19 +35,6 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
         var state = await c.Run(readState, new None());
         if (!state.Ok) { c.Fail(state.Error!); return; }
         _state = state.Value;
-        var settings = await c.Run(readSettings, new None());
-        if (!settings.Ok) { c.Fail(settings.Error!); return; }
-        _settings = settings.Value;
-    }
-
-    /// <summary>The plan settings from the form (<see cref="PlanSettingsForm"/>); the answer is this page again with what was typed.</summary>
-    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
-    {
-        var (input, bad) = PlanSettingsForm.Read(form);
-        if (input is null) return PageResult.From(bad!);
-        var result = await c.Run(update, input);
-        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
-        return PageResult.Redirect("/plan", "plan.saved");
     }
 
     public override void Define(PageBody page)
@@ -60,7 +45,6 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
         if (_state.Waiting) page.Add(new Notice("info", new T("plan.waiting")));
         if (_state.Unplaced.Count > 0) page.Add(Unplaced());
         page.Add(Routines());
-        page.Add(Settings());
     }
 
     private IComponent Unplaced()
@@ -93,5 +77,4 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
         return new Card("routine.title", new Muted("routine.intro"), rows.Count == 0 ? new EmptyState(Ic.Clock, "routine.empty_title", "routine.empty_text") : new RowList(rows));
     }
 
-    private IComponent Settings() => new Card("plan.settings_title", new Form("/plan", PlanSettingsForm.Fields(Form, _settings, _canWrite)) { Id = PlanSettingsForm.Id });
 }

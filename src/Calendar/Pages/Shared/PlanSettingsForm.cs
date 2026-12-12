@@ -15,7 +15,8 @@ internal static class PlanSettingsForm
 {
     public const string Id = "plan-settings";
 
-    public static IComponent[] Fields(FormState state, PlanSettings s, bool canWrite)
+    /// <summary>The fields; with <paramref name="saveInForm"/> false the page brings Save and Cancel itself (<c>ActionBar.ShowOnChangeOf</c>, UI-12: they appear once something changed).</summary>
+    public static IComponent[] Fields(FormState state, PlanSettings s, bool canWrite, bool saveInForm = true)
     {
         IComponent Number(string name, string label, int value, string min, string max) =>
             new FormControl(name, label, state, ControlKind.Number, start: value.ToString(CultureInfo.InvariantCulture)).Required().Range(min, max).Hints(null, "numeric");
@@ -28,7 +29,7 @@ internal static class PlanSettingsForm
             new FieldPair(Number("bufferAppointmentBefore", "plan.buf_appt_before", s.BufferAppointmentBefore, "0", "240"), Number("bufferAppointmentAfter", "plan.buf_appt_after", s.BufferAppointmentAfter, "0", "240")),
             Number("horizonDays", "plan.horizon", s.HorizonDays, "1", "42"),
         };
-        if (canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
+        if (canWrite && saveInForm) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
         return [.. fields];
     }
 

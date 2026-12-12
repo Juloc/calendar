@@ -12,14 +12,14 @@ The owner said yes to base's family pattern sheet on 12 Dec 2026 (base `docs/PAT
 - Remove the stopgaps `MenuDrawer` and `AddFab` (Components/Stopgaps.cs, app.css) and tell the base chief they are gone.
 - The person button on a PC opens base's small menu (Konto, Darstellung, Abmelden).
 
-## After base round 2 (dialogs, Undo, confirm)
+## After base round 2 (dialogs, Undo, confirm) - done (night 12 Dec, on dev.71)
 
 - A new entry: a small dialog over the view it came from with title, date, from/to, and "Weitere Optionen", which opens the entry's own page with all fields (repeat, place, reminder, colour, note, kind). Editing an entry: its own page (it has more than six fields).
 - Delete of one entry or one occurrence: at once, with the Undo toast and base's 30-day bin; no question. "This one or all" of a series stays a small choice dialog over the entry page.
 - Done and Skip of a routine block: at once with Undo.
-- Remove Calendar's own from-view and undo code where base's parts do the same.
+- Remove Calendar's own from-view and undo code where base's parts do the same. Left: `FromView` (the return to the view for the full page and for a page without script) and the own undo services (Google outbox and planner state); the toast, the purge and the confirm are base's. No row menus: a row opens its own page.
 
-## Settings (with base's settings page)
+## Settings (with base's settings page) - done (night 12 Dec, on dev.71); the connections page and the groups Personal/Administration are base's
 
 - One settings page in the normal menu with sections: personal first (Google, calendars, time and day, fixed dates and birthdays), then "Administration" for admins, and base's one Connections page (centre, other apps, outside accounts with the Google client).
 - "Zeit und Tag" moves back from the Plan page into this page's personal section; the Plan page keeps the routines and "Jetzt planen".

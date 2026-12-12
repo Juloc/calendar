@@ -183,7 +183,7 @@ public sealed class RoutineDeletePage(ReadRoutines read, DeleteRoutine delete) :
     public override void Define(PageBody page)
     {
         var here = "/routines/" + _routine.Id.ToString("D");
-        page.Title("routine.delete_title").AddDialog(new Confirm("routine.delete_title", "routine.delete_text", "title", _routine.Title, "common.delete", here + "/delete", here) { IconName = Ic.Trash });
+        page.Title("routine.delete_title").AddDialog(new Confirm("routine.delete_named", "routine.delete_text", "title", _routine.Title, "common.delete", here + "/delete", here) { IconName = Ic.Trash, TitleValues = [("title", _routine.Title)] });
     }
 }
 

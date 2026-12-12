@@ -73,7 +73,7 @@ public partial class SettingsPageTests
     }
 
     [Fact]
-    public async Task The_settings_page_lists_the_areas_and_leads_to_the_plan_for_time_and_day()
+    public async Task The_settings_page_lists_the_areas_and_holds_time_and_day()
     {
         await using var db = await TestDb.CreateAsync();
         using var app = new TestApp(db);
@@ -81,10 +81,9 @@ public partial class SettingsPageTests
         var (status, html) = await GetAsync(anna, "/settings");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("area-list", html);                                  // F34: the list of the areas and sign-out for a phone
-        Assert.Contains("href=\"/plan\"", html);                            // F20: "Time and day" lives on the Plan page
-        Assert.DoesNotContain("name=\"dayStart\"", html);
+        Assert.Contains("name=\"dayStart\"", html);                        // UI-12 (base dev.71): "Time and day" is back in the settings
         (_, html) = await GetAsync(anna, "/plan");
-        Assert.Contains("name=\"dayStart\"", html);
+        Assert.DoesNotContain("name=\"dayStart\"", html);                  // and no longer on the Plan page
     }
 
     [Fact]

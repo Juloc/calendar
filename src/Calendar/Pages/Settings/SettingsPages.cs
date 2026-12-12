@@ -37,8 +37,8 @@ internal static class CalendarWords
 // BUDGET (PERF-02): four reads (the Google connection, the calendars, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
 // package 7); so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/settings", "plans.read")]
-[Budget(Calls = 5, Trips = 8)]
-public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, ReadSendFailures readFailures, TextCatalog texts) : Page
+[Budget(Calls = 6, Trips = 9)]
+public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, ReadSendFailures readFailures, ReadPlanSettings readSettings, UpdatePlanSettings update, TextCatalog texts) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private OutsideAccountView _google = OutsideStore.NoView(GoogleProvider.Name);
@@ -46,6 +46,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
     private IReadOnlyList<CalendarDto> _calendars = [];
     private int _links, _birthdays;
     private SendFailures _failures = new(0, false);
+    private PlanSettings _plan = PlanSettingsStore.Defaults;
     private bool _canWrite, _canFixed, _canOutside;
 
     public override async ValueTask Load(PageContext c)
@@ -62,10 +63,23 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _calendars = calendars.Value;
+        var plan = await c.Run(readSettings, new None());
+        if (!plan.Ok) { c.Fail(plan.Error!); return; }
+        _plan = plan.Value;
         if ((await c.Run(readFailures, new None())) is { Ok: true } failures) _failures = failures.Value;          // F37: a write to Google that keeps failing is said here
         if (!_canFixed) return;
         if ((await c.Run(readSources, new None())) is { Ok: true } sources) _links = sources.Value.Count;
         if ((await c.Run(readBirthdays, new None())) is { Ok: true } birthdays) _birthdays = birthdays.Value.Count;
+    }
+
+    /// <summary>"Time and day" (the plan settings) from the form; the answer is this page again with what was typed.</summary>
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var (input, bad) = PlanSettingsForm.Read(form);
+        if (input is null) return PageResult.From(bad!);
+        var result = await c.Run(update, input);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        return PageResult.Redirect("/settings", "plan.saved");
     }
 
     public override void Define(PageBody page)
@@ -74,8 +88,9 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         page.Add(new SettingsAreas());
         page.Add(Google());
         page.Add(Calendars());
-        // "Time and day" stands once, on the Plan page (docs/DECISIONS.md); here a row leads there
-        page.Add(new Card("plan.settings_title", new RowList(new ListRow(new Lead(Ic.Clock), new T("settings.time_link"), new T("settings.time_link_sub"), []) { Href = "/plan" })));
+        // personal first (UI-12): Google, calendars, time and day, fixed dates; "Administration" and the connections are the base's areas in the list above
+        page.Add(new Card("plan.settings_title", new Form("/settings", PlanSettingsForm.Fields(Form, _plan, _canWrite, saveInForm: false)) { Id = PlanSettingsForm.Id }));
+        if (_canWrite) page.Add(new ActionBar(null, null, new LinkButton("/settings", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save", ButtonKind.Primary) { FormId = PlanSettingsForm.Id, IconName = Ic.Check }) { ShowOnChangeOf = PlanSettingsForm.Id });
         if (_canFixed) page.Add(Fixed());
     }
 

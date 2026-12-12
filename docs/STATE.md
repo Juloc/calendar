@@ -11,6 +11,8 @@ Every session updates this page at the end of its work. Short on purpose (about 
 - **Live:** nothing runs on the server now. The owner chose the store (2026-12-11): the hand stack and its volumes were taken down, the docker app keeps a copy of the 0.2.0 volume. **The owner installs Calendar from the store** (version 1.0.0-dev.2 is published), makes the first account or signs in through the hub, then connects Google ([FIRST-RUN.md](FIRST-RUN.md)). The store still lists Calendar as installed until the docker app can forget an old stack.
 - Scope: [SCOPE.md](SCOPE.md); design: [ARCHITECTURE.md](ARCHITECTURE.md); decisions: [DECISIONS.md](DECISIONS.md); lessons: [LESSONS.md](LESSONS.md); with To-Do: [DATES-WITH-TODO.md](DATES-WITH-TODO.md).
 
+- **On base 2.0.0-dev.71 (night 12 Dec, build/base-71):** "+ New" is base's `InHeadWide`, a new entry opens a small dialog (`/entries/quick`), a single entry is deleted at once with Undo and the 30-day bin (`AddBinPurge("entry")`), Done and Skip have Undo, "Time and day" is on the Settings page. Not looked at in a browser yet (no browser in this build): 375 and 1440, light and dark.
+
 ## Next step
 
 1. Due tasks of To-Do as a small line on the day: built on `build/todo-line` (2026-12-12, `TodoSyncWorker`, migration 016, ARCHITECTURE 7.1); needs the administrator's connect with the scope `plan` and To-Do's door live. "As a task to To-Do" on the new-entry sheet is built on `build/todo-send` (`SendAsTask`, `TodoClient.SendTaskAsync`, shared `TodoLink`; needs To-Do's `POST /api/v1/items` live and the person's switch on). Still open: progress back.
