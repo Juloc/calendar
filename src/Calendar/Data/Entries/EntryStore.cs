@@ -179,6 +179,18 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             from dropped d join entry e on e.id = d.entry_id and e.user_id = d.user_id
             """, ct);
 
+    /// <summary>The attempts after which a write to Google counts as failing: the person is told (F37).</summary>
+    public const int FailingAttempts = 3;
+
+    /// <summary>How many of the person's own rows keep failing to be written to Google, and the last error of the newest of them. Only this person's rows (DATA-03).</summary>
+    public static readonly string FailingSql = $"""
+        select count(*), (select f.last_error from outbox f where f.user_id = $1 and f.attempts >= {FailingAttempts} order by f.created_at desc limit 1)
+        from outbox o where o.user_id = $1 and o.attempts >= {FailingAttempts}
+        """;
+
+    /// <summary>Whether this one entry of the person keeps failing to be written to Google.</summary>
+    public static readonly string EntryFailingSql = $"select exists (select 1 from outbox o where o.user_id = $1 and o.entry_id = $2 and o.attempts >= {FailingAttempts})";
+
     public Task<int> OutboxCountAsync(Guid userId, CancellationToken ct = default) => db.ScalarAsync<long>("select count(*) from outbox where user_id = $1", ct, userId).ContinueWith(t => (int)t.Result);
 
     public Task<bool> HasOldOutboxAsync(CancellationToken ct = default) =>

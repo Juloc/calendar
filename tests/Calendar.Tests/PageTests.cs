@@ -1,6 +1,7 @@
 using System.Net;
 using Base.Core;
 using Base.Data;
+using Base.Service;
 using Calendar.Entries;
 using Calendar.Services;
 
@@ -89,5 +90,27 @@ public class PageTests
         }
         var (_, sheet) = await GetAsync(anna, "/entries/" + mine.Value.Id.ToString("D") + "?from=%2Fday%3Fday%3D" + iso);
         Assert.Contains("/delete?from=%2Fday%3Fday%3D" + iso, sheet);
+    }
+
+    [Fact]
+    public async Task The_count_of_entries_that_fail_to_reach_Google_counts_only_the_persons_own_rows()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        var ben = await TestPeople.PersonAsync(app, "ben", "member");
+        await OwnCalendarAsync(db, anna);
+        await OwnCalendarAsync(db, ben);
+        var at = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(10), TimeSpan.Zero);
+        var mine = await anna.Run(app.Svc<AddEntry>(), new EntryInput("Annas (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        var his = await ben.Run(app.Svc<AddEntry>(), new EntryInput("Bens (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        Assert.True(mine.Ok && his.Ok);
+        Assert.Equal(0, (await anna.Run(app.Svc<ReadSendFailures>(), new None())).Value.Count);       // a first try is not a failure
+        await db.Data.ExecAsync("update outbox set attempts = 3, last_error = 'NotFound'", Ct);        // both keep failing
+        var seen = (await anna.Run(app.Svc<ReadSendFailures>(), new None())).Value;
+        Assert.Equal(1, seen.Count);                                                                      // hers only, not his
+        Assert.True(seen.OwnCalendarMissing);
+        Assert.True((await anna.Run(app.Svc<ReadEntryFailing>(), mine.Value.Id)).Value);
+        Assert.False((await anna.Run(app.Svc<ReadEntryFailing>(), his.Value.Id)).Value);               // an entry of his says nothing to her
     }
 }

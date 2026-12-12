@@ -360,3 +360,28 @@ public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
         return new None();
     }
 }
+
+/// <summary>What keeps failing to be written to Google for the person: how many entries, and whether the last error says the own calendar is gone at Google (NotFound).</summary>
+public sealed record SendFailures(int Count, bool OwnCalendarMissing);
+
+/// <summary>F37: the entries whose write to Google failed at least three times (nothing else told the person). Reads only the person's own outbox rows (DATA-03).</summary>
+public sealed class ReadSendFailures : Service<None, SendFailures>
+{
+    public override ServiceInfo Info => new(Op.Read, "entries.read");
+
+    protected override async ValueTask<Result<SendFailures>> Run(Call<None> c)
+    {
+        var rows = await c.Sql.QueryAsync(EntryStore.FailingSql, r => (Count: (int)r.GetInt64(0), Error: r.IsDBNull(1) ? null : r.GetString(1)), c.Ct, c.UserId);
+        var (count, error) = rows.Count == 0 ? (0, null) : rows[0];
+        return new SendFailures(count, count > 0 && error == "NotFound");
+    }
+}
+
+/// <summary>F37: whether one entry of the person keeps failing to be written to Google (the sheet then says so instead of "Waiting for Google").</summary>
+public sealed class ReadEntryFailing : Service<Guid, bool>
+{
+    public override ServiceInfo Info => new(Op.Read, "entries.read");
+
+    protected override async ValueTask<Result<bool>> Run(Call<Guid> c) =>
+        (await c.Sql.QueryAsync(EntryStore.EntryFailingSql, r => r.GetBoolean(0), c.Ct, c.UserId, c.In)) is [true];
+}
