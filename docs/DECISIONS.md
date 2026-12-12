@@ -185,3 +185,12 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 - **Not built yet: "as a task to To-Do"** (the door of To-Do is not ready). The planner's busy times include every occurrence of a repeat.
 - **A shared repeat reaches the family as its occurrences, without its rule** (2026-12-12, review): the own calendar is read as series, so the family read expands it like the person's own; the rule and the dates taken out stay with the owner. Reason: otherwise a shared weekly date showed once, at its first day.
 - **The colour chosen on an entry colours its chip and block**, mapped on the kit's nearest category colour (graphite takes caramel, the kit has no grey); without a choice the colour of its origin stays. Reason: a colour the sheet offers must show.
+
+## To-Do line (2026-12-12)
+
+- **To-Do's due items are a read-only copy, synced every 5 minutes, not read by the page.** Reason: the page must not wait for another app, and it still shows what was read last when To-Do is away (rule 4 of the working rules).
+- **The key is the base's connection of kind `app` with the scope `plan`, and it goes only to that connection's address.** Reason: no new sign-in prompt (CONTRACT-03), and a key sent to any other host would be lost to it.
+- **An item shows on its due day only, as a neutral `☐ Title` chip, first on its day.** Reason: the owner's mockup; a due item is not an appointment, so it takes no calendar colour, and it must not look like something Calendar owns.
+- **A person is matched by `users.hub_sub`; the page reads rows by the caller's `user_id`.** Reason: DATA-03, and a name is never an identity.
+- **The other side's data is cut to fixed limits (2000 items, 200 characters, no control or direction characters) and a bad row is skipped.** Reason: what another app sends is data, not a promise; its words are never logged or shown as an error.
+- **The pages get the items in the batch of the entries read (`EntryRange.Todo`, hidden from the AI tool by `JsonIgnore`).** Reason: no extra trip, so the page budgets stay as they were; the AI does not read To-Do's items through Calendar.

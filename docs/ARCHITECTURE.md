@@ -604,6 +604,18 @@ One small API, a **door** in the base's sense (`BaseAppOptions.Doors`, `new ApiD
 
 Until an app exists, its **area** is just a label of the person's areas.
 
+### 7.1 The line of To-Do's due items (the other way: Calendar reads)
+
+Calendar reads To-Do's door `GET /api/v1/plannable` (To-Do's ARCHITECTURE, section 9) and shows its open items with a due day as a small read-only line on that day: `☐ Title` first on its day in the schedule, in the all-day row of Day and Week, as a chip in the month. The tap on a chip of the schedule, the Day or the Week opens the item in To-Do (`<origin>/items/<id>`); a month chip is inside its cell's link and leads to the day.
+
+- **The key** is the base's: the administrator connects at `/settings/connect` as "Another app" with the scope `plan`; the worker finds the connection of kind `app` that holds `plan`, opens its key with `AppConnections` and sends it only to that connection's own address (`TodoClient`, no redirect, 20 s limit). Without such a connection nothing is sent and the copy is removed.
+- **The copy** is two tables (migration 016): `todo_item` (`user_id`, `item_id`, `occurrence`, `title` up to 200, `due_on`, `due_time`, `version`; primary key `(user_id, item_id, occurrence)`; goes with the person) and `todo_cursor` (one row: To-Do's cursor and the origin the links are built on).
+- **The worker** (`TodoSyncWorker`) runs every 5 minutes: a full read (no cursor, a changed origin, or `410 cursor_expired`) replaces every row; a read since the cursor drops what the answer names (done, dropped, a chore's occurrence that moved, an item that lost its day) and the ids in `gone`, then upserts the open ones with a day. The cursor is saved in the same transaction. A failure keeps the copy and logs a fixed code only (`Unreachable`, `Refused`, `Expired`, `Bad`, `TooLarge`), never the other side's words.
+- **The mapper** (`TodoRules.Map`, pure) takes at most 2000 items, cuts a title to 200 characters, drops control and direction characters, and skips a row whose id, state, occurrence, version or due day is not as To-Do writes it; an answer without a cursor is refused as a whole.
+- **People** are matched by `users.hub_sub`; a person who does not sign in through the hub has no match and gets nothing. A page reads only the caller's rows (`user_id`, DATA-03), in the same trip as the entries (`EntryRange.Todo` adds two statements to the batch of `ReadEntries`; the field is not part of the AI tool's input or output).
+- **Not built:** progress back to To-Do, planning items into blocks, "as a task" on the sheet, items that are overdue (an item shows on its due day only).
+
+
 ## 8. The pages (content only, phone first)
 
 The shell has a bottom bar of at most five places (SHELL-01): **Day**, **Week**, **Plan** (routines and tasks together in two tabs), **Changes**, **Settings**; "Tasks" and "Routines" are tabs inside Plan so the bar stays at five. Kit parts used: `shell()`, `field()`, `openDialog()` (sheet on a phone), `confirmDialog()`, `emptyState()`, lists with cursors (LIST-01), cards, chips, toast, icons from the one icon file. Texts through `t()` in German and English.
