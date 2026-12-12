@@ -4,6 +4,10 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+## 1.0.0-dev.3 (dev tag, 2026-12-12)
+
+- To-Do's open tasks with a due day show as a small line on their day (schedule, day, week, month); a tap opens the task in To-Do. It needs Calendar connected to To-Do ("Connect to another app", right "plan") and the person signing in through the centre.
+
 ## 1.0.0-dev.2 (dev tag, 2026-12-12)
 
 - New views after the owner's choice: a schedule of the coming days is the start page, a month with titled chips, a day with a line for now, a week of three days on a phone and seven on a wide screen. A menu at the left and one "+" at the bottom right replace the bar at the bottom.
