@@ -368,7 +368,7 @@ public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, Mov
             e.RemindMinutes?.ToString(CultureInfo.InvariantCulture) ?? "", e.Color ?? "", e.Notes ?? "", "this");
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, e.RemindMinutes?.ToString(CultureInfo.InvariantCulture)),
-            [.. before], [new LinkButton(here + "/delete" + query, "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash }]));
+            [new El(Tag.Div, [.. before]).Class("sheet-info")], [new LinkButton(here + "/delete" + query, "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true }]));
     }
 
     private static IComponent[] StateButtons(EntryDto e, string next) => e.State == "planned"

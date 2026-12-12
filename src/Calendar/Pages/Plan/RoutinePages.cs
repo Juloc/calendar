@@ -154,7 +154,7 @@ public sealed class RoutinePage(ReadRoutines read, UpdateRoutine update, TextCat
     {
         var here = "/routines/" + _routine.Id.ToString("D");
         page.Title("routine.edit").AddDialog(EntryForm.Dialog("routine.edit", "/plan", here, Form, "common.save", RoutineForm.Fields(Form, _texts, RoutineForm.Of(_routine)), [],
-            [new LinkButton(here + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash }]));
+            [new LinkButton(here + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true }]));
     }
 }
 
