@@ -383,7 +383,9 @@ public class IntegrationTests
         await w.Db.Data.ExecAsync("update entry set deleted_at = now() - interval '31 days' where id = $1", Ct, old);
         await w.Db.Data.ExecAsync("update entry set deleted_at = now() - interval '29 days' where id = $1", Ct, fresh);
 
-        var worker = w.App.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<Base.Web.BinPurgeWorker>().Single();
+        var tables = w.App.Services.GetRequiredService<Base.Web.BinTables>();          // the test host removes the hosted services; the worker is made by hand
+        Assert.Contains("entry", tables.Names);
+        var worker = new Base.Web.BinPurgeWorker(w.Db.Data, TimeProvider.System, tables, Microsoft.Extensions.Logging.Abstractions.NullLogger<Base.Web.BinPurgeWorker>.Instance);
         Assert.Equal(1, await worker.RunOnceAsync(Ct));
         Assert.Equal(0L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1", Ct, old));
         Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(old, null))).Error!.Kind);   // too old: gone
