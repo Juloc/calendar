@@ -64,6 +64,7 @@ builder.Services.AddSingleton<Calendar.Reminders.ReminderWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Reminders.ReminderWorker>());
 builder.Services.AddSingleton(Calendar.TodoLine.TodoHttp.Create());
 builder.Services.AddSingleton<Calendar.TodoLine.TodoClient>();
+builder.Services.AddSingleton<Calendar.TodoLine.TodoLink>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoStore>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.TodoLine.TodoSyncWorker>());

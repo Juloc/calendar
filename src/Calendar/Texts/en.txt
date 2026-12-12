@@ -623,3 +623,14 @@ err.entry.too_many_changes = Too many days of this series have been changed.
 
 # todo line (2026-12-12)
 todo.open = Open in To-Do
+
+# todo send (2026-12-12)
+entry.todo.send = No time? As a task to To-Do
+entry.todo.sent = Sent to To-Do
+err.todo.no_hub = Only people who sign in through the hub can send tasks to To-Do.
+err.todo.not_connected = Calendar is not connected to To-Do.
+err.todo.off = To-Do does not take tasks from Calendar for you. Switch on “Plan my items in the calendar” in To-Do.
+err.todo.invalid = To-Do did not accept this task. Check the title and the note.
+err.todo.taken = This task was sent before. Open the sheet again.
+err.todo.refused = To-Do refused the connection. Ask the administrator to connect again.
+err.todo.unreachable = To-Do cannot be reached now. Try again later.

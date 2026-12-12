@@ -18,7 +18,7 @@ public partial class SettingsPageTests
     [GeneratedRegex("""<input[^>]*type="hidden"[^>]*>""")]
     private static partial Regex Hidden();
 
-    private static async Task<(HttpStatusCode Status, string Html)> GetAsync(Person p, string url)
+    internal static async Task<(HttpStatusCode Status, string Html)> GetAsync(Person p, string url)
     {
         var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Add("Cookie", p.Cookie);

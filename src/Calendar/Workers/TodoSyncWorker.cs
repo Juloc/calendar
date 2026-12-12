@@ -1,7 +1,4 @@
-using Base.Accounts;
-using Base.Data;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 
 namespace Calendar.TodoLine;
 
@@ -11,9 +8,9 @@ namespace Calendar.TodoLine;
 /// (<see cref="AppConnections"/>) and goes only to the connection's own address. A person is matched by <c>users.hub_sub</c>; people who do not sign in through the hub get nothing. Without such a connection (or when it lost the scope) the copy is removed.
 /// Nothing but a fixed code is logged: never the other side's words, a title or the key.
 /// </summary>
-public sealed class TodoSyncWorker(NpgsqlDataSource db, AppConnections connections, TodoClient client, TodoStore store, ILogger<TodoSyncWorker> log) : BackgroundService
+public sealed class TodoSyncWorker(TodoLink todo, TodoClient client, TodoStore store, ILogger<TodoSyncWorker> log) : BackgroundService
 {
-    public const string Scope = "plan";
+    public const string Scope = TodoLink.Scope;
     public static readonly TimeSpan Every = TimeSpan.FromMinutes(5);
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -31,7 +28,7 @@ public sealed class TodoSyncWorker(NpgsqlDataSource db, AppConnections connectio
     /// <returns><c>none</c> (no connection with the scope), <c>ok</c>, or the fixed code of the failure.</returns>
     public async Task<string> RunOnceAsync(CancellationToken ct)
     {
-        var link = await FindAsync(ct);
+        var link = await todo.FindAsync(ct);
         if (link is null)
         {
             if (await store.CursorAsync(ct) is not null) await store.ClearAsync(ct);
@@ -50,13 +47,5 @@ public sealed class TodoSyncWorker(NpgsqlDataSource db, AppConnections connectio
         await store.ApplyAsync(link.Origin, batch, people, ct);
         if (batch.Skipped > 0 || batch.Cut) log.LogInformation("To-Do read: {Skipped} rows skipped, cut {Cut}", batch.Skipped, batch.Cut);
         return "ok";
-    }
-
-    /// <summary>The connection of another app that holds the scope <c>plan</c> (the newest one), with its key; null when there is none.</summary>
-    private async Task<AppConnection?> FindAsync(CancellationToken ct)
-    {
-        var rows = await db.QueryAsync(AppConnectionStore.ListSql, AppConnectionStore.Read, ct);
-        var row = rows.FirstOrDefault(r => r.Kind == ConnectionKind.App && r.Scopes.Contains(Scope));
-        return row is null ? null : await connections.GetAsync(row.Origin, ct);
     }
 }
