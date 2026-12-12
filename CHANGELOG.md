@@ -4,6 +4,13 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The morning plan runs again (the date of the last morning run was read wrongly and stopped it for good).
+- Every entry link and "+" of a view brings you back to that view; a delete opened from the day lands on the day.
+- "Show family" is the same switch on Day, Week, Month and Schedule and stays on when you move between them.
+- One way to make an entry: the words field appears only when the AI is connected; otherwise "/words" opens the form with your text as the title.
+- "Plan now" stands once, on the Plan page; the day's fold shows the plan and a link "Open the plan". A To-Do chip has an "external" icon and says it opens To-Do.
+- Schedule on a wide screen: the title stands over the centred list.
+- When writing to Google keeps failing, the Google card says how many entries and when the own calendar is missing; the entry says "Could not be written to Google".
 - The entry sheet is tidier: the custom-repeat fields, "repeat until" and "pause after" show only when they fit; one hint for the quick line; the head and the buttons have room, and Delete, Cancel and Save stand in one row.
 - "Keine Uhrzeit? Als Aufgabe an To-Do" sends the day only, never a time.
 - After a delete, add or save you land in the view you came from (schedule, day, week or month). A delete shows "Undo" in its toast.
