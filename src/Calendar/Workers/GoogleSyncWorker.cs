@@ -58,6 +58,8 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
 
     private async Task DrainOutboxAsync(Guid userId, CancellationToken ct)
     {
+        // R3-6: without a connection there is no token; the rows wait (no try, no count) until she is connected, then they are due at once
+        if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return;
         foreach (var row in await entries.DueOutboxAsync(userId, 25, ct))
         {
             var (result, code) = await writer.SendAsync(row, ct);
@@ -72,6 +74,9 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
                     await entries.FailOutboxAsync(row, code ?? "conflict", TimeSpan.FromSeconds(30), ct);
                     if (await store.OwnCalendarAsync(userId, ct) is { } own) await store.RescheduleAsync(own.Id, clock.GetUtcNow(), ct);
                     break;
+                case WriteResult.Retry when code == "no_token":
+                    await entries.DeferOutboxAsync(row, code, TimeSpan.FromMinutes(1), ct);          // no token is not a failed try: it is not counted
+                    return;
                 default:
                     await entries.FailOutboxAsync(row, code ?? "retry", GoogleWriter.Backoff(row.Attempts), ct);
                     if (code is "Unavailable" or "RateLimited") return;      // do not hammer a calendar that is failing; the next round tries again

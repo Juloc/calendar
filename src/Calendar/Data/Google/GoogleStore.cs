@@ -169,6 +169,10 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     public Task RescheduleAsync(Guid calendarId, DateTimeOffset next, CancellationToken ct = default) =>
         db.ExecAsync("update google_calendar set next_sync_at = $2 where id = $1", ct, calendarId, next);
 
-    public Task SyncNowAsync(Guid userId, CancellationToken ct = default) =>
-        db.ExecAsync("update google_calendar set next_sync_at = now(), idle_streak = 0 where user_id = $1 and chosen", ct, userId);
+    /// <summary>"Sync now": the person's calendars are due at once and her waiting outbox rows are tried at once (R3-6; DATA-03: only her rows).</summary>
+    public async Task SyncNowAsync(Guid userId, CancellationToken ct = default)
+    {
+        await db.ExecAsync("update google_calendar set next_sync_at = now(), idle_streak = 0 where user_id = $1 and chosen", ct, userId);
+        await db.ExecAsync("update outbox set next_try_at = now() where user_id = $1 and next_try_at > now()", ct, userId);
+    }
 }

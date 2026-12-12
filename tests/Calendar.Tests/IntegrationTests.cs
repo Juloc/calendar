@@ -400,6 +400,33 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task Without_a_connection_a_waiting_write_is_not_tried_or_counted_and_goes_through_at_once_when_connected()
+    {
+        await using var w = await StartAsync();
+        await w.Make(w.Anna, "Waiting for Google (example)", Tomorrow(9));
+        await w.Db.Data.ExecAsync("update outside_accounts set state = 'needs_reconnect' where user_id = $1 and provider = 'google'", Ct, w.Anna.Id);
+        for (var i = 0; i < 3; i++) await w.App.Worker.SyncPersonAsync(w.Anna.Id, Ct);
+        Assert.Equal(0, await w.Count("select attempts from outbox where user_id = $1", w.Anna.Id));          // no attempt counted while not connected
+        Assert.Empty(w.Google.EventsOf("anna@example.com", w.Google.OwnCalendarId("anna@example.com")!));
+
+        await w.Db.Data.ExecAsync("update outside_accounts set state = 'connected' where user_id = $1 and provider = 'google'", Ct, w.Anna.Id);
+        await w.App.Worker.SyncPersonAsync(w.Anna.Id, Ct);
+        Assert.Equal(0, await w.Count("select count(*) from outbox"));                                        // connected again: sent at once
+    }
+
+    [Fact]
+    public async Task Sync_now_makes_the_persons_waiting_writes_due_at_once_and_only_hers()
+    {
+        await using var w = await StartAsync();
+        await w.Make(w.Anna, "Anna waits (example)", Tomorrow(9));
+        await w.Make(w.Ben, "Ben waits (example)", Tomorrow(9));
+        await w.Db.Data.ExecAsync("update outbox set next_try_at = now() + interval '1 hour'", Ct);
+        await w.App.Services.GetRequiredService<GoogleStore>().SyncNowAsync(w.Anna.Id, Ct);
+        Assert.Equal(1, await w.Count("select count(*) from outbox where user_id = $1 and next_try_at <= now()", w.Anna.Id));
+        Assert.Equal(0, await w.Count("select count(*) from outbox where user_id = $1 and next_try_at <= now()", w.Ben.Id));
+    }
+
+    [Fact]
     public async Task Writes_wait_through_an_outage_and_a_quota_answer_and_then_go_through()
     {
         await using var w = await StartAsync();

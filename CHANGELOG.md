@@ -4,6 +4,11 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A To-Do chip keeps its title and the "opens To-Do" icon on one line; a long title is cut with an ellipsis.
+- On a wide screen "+ New" stands in the page head of every view; on a phone the round "+" above the pill stays.
+- On the wide schedule the "Show family" switch stands in the same centred column as the title and the list.
+- The pill says "Overview" (Übersicht) for the schedule; the page title stays "Schedule".
+- While Google is not connected, waiting entries are not tried and not counted; once connected they go at once. "Sync now" also tries your waiting entries at once.
 - The Calendar uses the base's phone shell (base 2.0.0-dev.70): the pill with Schedule, Day, Week, Month and "More" (Plan, Changes), the round "+" above it, the calm top bar with the title and the menu; on a wide screen the side menu and "+ New". The own hamburger menu and round button are gone.
 - When the own calendar is gone at Google, the Google card has the button "Make the own calendar again": the waiting entries are then written into the new calendar.
 - The morning plan runs again (the date of the last morning run was read wrongly and stopped it for good).

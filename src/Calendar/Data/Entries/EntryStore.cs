@@ -166,6 +166,10 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task FailOutboxAsync(OutboxRow sent, string code, TimeSpan wait, CancellationToken ct = default) =>
         db.ExecAsync("update outbox set attempts = attempts + 1, last_error = $4, next_try_at = $5 where user_id = $1 and entry_id = $2 and version = $3", ct, sent.UserId, sent.EntryId, sent.Version, code, clock.GetUtcNow() + wait);
 
+    /// <summary>A write that could not even be tried (no token): it waits, the count of attempts stays as it was (R3-6).</summary>
+    public Task DeferOutboxAsync(OutboxRow sent, string code, TimeSpan wait, CancellationToken ct = default) =>
+        db.ExecAsync("update outbox set last_error = $4, next_try_at = $5 where user_id = $1 and entry_id = $2 and version = $3", ct, sent.UserId, sent.EntryId, sent.Version, code, clock.GetUtcNow() + wait);
+
     /// <summary>
     /// Rows that never got through for a week are dropped; the entries stay (ARCHITECTURE.md 2.5). Never silently: in the same statement each dropped row
     /// becomes a notice <c>not_sent</c> for its owner, with the entry's values, so the person sees that Google does not have this change.
