@@ -634,3 +634,7 @@ err.todo.invalid = To-Do hat diese Aufgabe nicht angenommen. Prüfe Titel und No
 err.todo.taken = Diese Aufgabe wurde schon gesendet. Öffne das Blatt neu.
 err.todo.refused = To-Do hat die Verbindung abgelehnt. Bitte den Administrator, neu zu verbinden.
 err.todo.unreachable = To-Do ist gerade nicht erreichbar. Versuche es später noch einmal.
+google.open_outside = Verbindungen nach außen einrichten
+google.open_outside_sub = Dort trägt die Administration die Zugangsdaten für Google ein.
+settings.time_link = Zeit und Tag
+settings.time_link_sub = Zeitzone, Tagesbeginn und Grenzen stehen auf der Seite Plan.

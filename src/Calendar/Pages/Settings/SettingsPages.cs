@@ -30,29 +30,29 @@ internal static class CalendarWords
 }
 
 /// <summary>
-/// The Settings page (the approved mock <c>live/calendar/settings.html</c>): the person's calendars (each opens its own page for what is read, what the AI may see and what the family sees), the plan's time and day, and the way to the fixed dates.
+/// The Settings page (the approved mock <c>live/calendar/settings.html</c>): the person's calendars (each opens its own page for what is read, what the AI may see and what the family sees), a row to the plan's time and day (they stand on the Plan page), and the way to the fixed dates.
 /// Google is connected on the base's Connections page; where no calendar is there yet, the card says so (Google comes with its own work, docs/migration-1.0.md). Tasks, areas and the keys for other apps are not here: tasks live in the todo
 /// app (docs/DECISIONS.md). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
-// BUDGET (PERF-02): five reads (the Google connection, the calendars, the plan settings, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
+// BUDGET (PERF-02): four reads (the Google connection, the calendars, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
 // package 7); so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/settings", "plans.read")]
-[Budget(Calls = 5, Trips = 8)]
-public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadPlanSettings readSettings, UpdatePlanSettings update, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, TextCatalog texts) : Page
+[Budget(Calls = 4, Trips = 7)]
+public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, TextCatalog texts) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private OutsideAccountView _google = OutsideStore.NoView(GoogleProvider.Name);
     private string? _outcome;
     private IReadOnlyList<CalendarDto> _calendars = [];
-    private PlanSettings _settings = PlanSettingsStore.Defaults;
     private int _links, _birthdays;
-    private bool _canWrite, _canFixed;
+    private bool _canWrite, _canFixed, _canOutside;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
         _canFixed = c.Allows("fixed.read");
+        _canOutside = c.Allows(BasePermissions.Settings);      // the base's page for the keys of outside accounts asks for this one
         // the base's callback sends the person back here with one of four words (a fixed set, never a word of Google's)
         _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" ? c.Query("result") : null;
         var google = await c.Run(readGoogle, new OutsideProviderInput(GoogleProvider.Name));
@@ -61,30 +61,19 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _calendars = calendars.Value;
-        var settings = await c.Run(readSettings, new None());
-        if (!settings.Ok) { c.Fail(settings.Error!); return; }
-        _settings = settings.Value;
         if (!_canFixed) return;
         if ((await c.Run(readSources, new None())) is { Ok: true } sources) _links = sources.Value.Count;
         if ((await c.Run(readBirthdays, new None())) is { Ok: true } birthdays) _birthdays = birthdays.Value.Count;
     }
 
-    /// <summary>The plan settings from the form (<see cref="PlanSettingsForm"/>); the answer is this page again with what was typed.</summary>
-    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
-    {
-        var (input, bad) = PlanSettingsForm.Read(form);
-        if (input is null) return PageResult.From(bad!);
-        var result = await c.Run(update, input);
-        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
-        return PageResult.Redirect("/settings", "plan.saved");
-    }
-
     public override void Define(PageBody page)
     {
         page.Title("settings.title").Layout("columns");
+        page.Add(new SettingsAreas());
         page.Add(Google());
         page.Add(Calendars());
-        page.Add(new Card("plan.settings_title", new Form("/settings", PlanSettingsForm.Fields(Form, _settings, _canWrite)) { Id = PlanSettingsForm.Id }));
+        // "Time and day" stands once, on the Plan page (docs/DECISIONS.md); here a row leads there
+        page.Add(new Card("plan.settings_title", new RowList(new ListRow(new Lead(Ic.Clock), new T("settings.time_link"), new T("settings.time_link_sub"), []) { Href = "/plan" })));
         if (_canFixed) page.Add(Fixed());
     }
 
@@ -99,6 +88,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         body.Add(new Muted("google.intro"));
         if (_outcome == "ready") body.Add(new Notice("ok", new El(Tag.B, new T("google.finish_title")), new Text(" "), new T("google.finish_text"), new El(Tag.Div, new PostButton("/settings/google/finish", "google.finish_go") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check }).Class("cluster")));
         else if (_outcome is "denied" or "failed" or "noclient") body.Add(new Notice("warn", new T(_outcome switch { "denied" => "google.denied", "noclient" => "google.not_set", _ => "google.failed" })));
+        if (_outcome == "noclient" && _canOutside) body.Add(new RowList(new ListRow(new Lead(Ic.External), new T("google.open_outside"), new T("google.open_outside_sub"), []) { Href = OutsideClientsPages.Address }));
         switch (_google.State)
         {
             case "connected":
