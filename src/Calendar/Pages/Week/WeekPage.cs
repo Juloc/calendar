@@ -106,7 +106,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed.Values.SelectMany(p => p));
         page.Add(Variant("v-wide", week, placed, from, to, DateWords.WeekRange(_texts, _monday), "week.grid"));
         page.Add(Variant("v-phone", phone, placed, from, to, DateWords.Short(_texts, phone[0]) + " – " + DateWords.Short(_texts, phone[^1]), "week.grid"));
-        if (_canAdd) ViewKit.AddNew(page, FromView.Add("/entries/new?day=" + Days.Iso(week.Contains(_today) ? _today : _monday), From));
+        if (_canAdd) ViewKit.AddNew(page, FromView.Add("/entries/quick?day=" + Days.Iso(week.Contains(_today) ? _today : _monday), From));
     }
 
     private static IComponent Only(string cls, IComponent part) => new El(Tag.Span, part).Class(cls);

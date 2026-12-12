@@ -79,6 +79,6 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
         // more days: first the same start with more days, at the end of what one read holds the next days
         var more = _days < MaxDays ? Address(_from, _days + Step) : Address(_from.AddDays(_days), Step);
         page.Add(new El(Tag.P, new El(Tag.A, new T("schedule.more")).Set(Attr.Href, more).Class("btn").Class("outline")).Class("sch-more"));
-        if (_canAdd) ViewKit.AddNew(page, FromView.Add("/entries/new?day=" + Days.Iso(_from), From));
+        if (_canAdd) ViewKit.AddNew(page, FromView.Add("/entries/quick?day=" + Days.Iso(_from), From));
     }
 }
