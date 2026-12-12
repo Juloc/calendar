@@ -565,6 +565,7 @@ change.ai_sub = Was deine KI eingetragen, verschoben oder gelöscht hat, mit Rü
 
 # views (2026-12-11)
 nav.schedule = Terminübersicht
+nav.schedule_short = Übersicht
 nav.month = Monat
 schedule.label = Tage mit Einträgen
 schedule.more = Mehr laden

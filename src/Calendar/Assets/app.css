@@ -57,3 +57,9 @@
 .fold-card .block.vals .kv .v { text-align: left; }
 .ov-list > div { padding: 1px 0; }
 .ov-more { color: var(--text-2); font-size: var(--text-s); }
+
+/* R3-1: a To-Do chip keeps its title and the "opens To-Do" icon on one line: the icon after the text, the text cut with an ellipsis when it is too long */
+.sch-chip.todo, .mc-chip.todo, .chip.todo { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.chip.todo { display: inline-flex; }
+.todo > .chip-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo > .icon, .todo > svg { flex: none; width: 1em; height: 1em; }

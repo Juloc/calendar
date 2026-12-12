@@ -31,7 +31,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     // the places (SHELL-01): the base's phone pill shows the first four and "More" (Plan, Changes); the settings are the foot place (the ⋮ menu of a phone)
     Places =
     [
-        new("/", "nav.schedule", "list", "entries.read"),
+        new("/", "nav.schedule_short", "list", "entries.read"),
         new("/day", "nav.day", "calendar", "entries.read", Also: ["/entries", "/words"]),      // the pages of one entry and of the quick words belong to the day
         new("/week", "nav.week", "sidebar", "entries.read"),
         new("/month", "nav.month", "grid", "entries.read"),

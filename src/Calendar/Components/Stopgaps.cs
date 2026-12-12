@@ -23,7 +23,7 @@ public sealed class AllDayChips(IReadOnlyList<AllDayItem> items) : IComponent
             h.Open(link ? Tag.A : Tag.Span); h.Class("chip"u8); if (item.Todo) h.Class("todo"u8); if (link) h.Set(Attr.Href, item.Href!);
             if (item.Todo && link) h.AttrT(Attr.AriaLabel, "todo.open_title", ("title", item.OpenTitle ?? item.Text));
             if (!item.Todo) new TintDot(item.Cat).Write(ref h);
-            h.Text(item.Text);
+            if (item.Todo) { h.Open(Tag.Span); h.Class("chip-t"u8); h.Text(item.Text); h.Close(Tag.Span); } else h.Text(item.Text);      // R3-1: the title is cut, the icon stays on its line
             if (item.Todo && link) Icon.Write(ref h, Ic.External);          // it leaves the calendar (C7)
             h.Close(link ? Tag.A : Tag.Span);
         }
@@ -117,7 +117,7 @@ public sealed class ScheduleList(string labelKey, IReadOnlyList<ScheduleRow> row
         var link = chip.Href is not null;
         h.Open(link ? Tag.A : Tag.Span); h.Class(cls); h.Class(chip.Todo ? "todo" : Cats.Class(chip.Cat)); if (link) h.Set(Attr.Href, chip.Href!);
         if (chip.Todo && link) h.AttrT(Attr.AriaLabel, "todo.open_title", ("title", chip.OpenTitle ?? chip.Text));
-        h.Text(chip.Text);
+        if (chip.Todo) { h.Open(Tag.Span); h.Class("chip-t"u8); h.Text(chip.Text); h.Close(Tag.Span); } else h.Text(chip.Text);      // R3-1: the title is cut, the icon stays on its line
         if (chip.Todo && link) Icon.Write(ref h, Ic.External);          // it leaves the calendar (C7)
         h.Close(link ? Tag.A : Tag.Span);
     }
