@@ -27,7 +27,7 @@ public partial class SettingsPageTests
     }
 
     /// <summary>Posts a form as the page's own form would: the hidden fields of the form on the page <paramref name="from"/> (its token) travel along with the fields given.</summary>
-    private static Task<(HttpStatusCode Status, string Html)> PostAsync(Person p, string from, string action, params (string Name, string Value)[] fields) => PostToAsync(p, from, action, action, fields);
+    internal static Task<(HttpStatusCode Status, string Html)> PostAsync(Person p, string from, string action, params (string Name, string Value)[] fields) => PostToAsync(p, from, action, action, fields);
 
     /// <summary>The same, sent to another address than the form's own (what a person who knows another person's address would try).</summary>
     private static async Task<(HttpStatusCode Status, string Html)> PostToAsync(Person p, string from, string action, string target, params (string Name, string Value)[] fields)

@@ -1,0 +1,31 @@
+using System.Net;
+using Base.Data;
+
+namespace Calendar.Tests;
+
+/// <summary>The entry sheet posted as a browser posts it: "Read the line" fills the fields, Save adds the entry (a post does not run the page's Load, so the page must find its texts itself).</summary>
+public class EntrySheetPageTests
+{
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    [Fact]
+    public async Task Read_the_line_fills_the_fields_and_save_adds_the_entry()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false)", Ct, Guid.CreateVersion7(), anna.Id);
+        var day = DateTime.UtcNow.Date.AddDays(3).ToString("yyyy-MM-dd");
+        var form = "/entries/new?day=" + day;
+
+        var (status, html) = await SettingsPageTests.PostAsync(anna, form, form, ("title", "Dentist (example) 3 pm"), ("act", "read"));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("value=\"15:00\"", html);
+
+        // Save straight from the line, the other fields as the sheet shows them: the line is read on save
+        (status, _) = await SettingsPageTests.PostAsync(anna, form, form, ("title", "Dentist (example) 3 pm"), ("date", day), ("start", "09:00"), ("end", "10:00"), ("busy", "1"), ("kind", "event"),
+            ("repeat", "none"), ("every", "2"), ("unit", "week"));
+        Assert.True(status is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, "save answered " + status);
+        Assert.Equal(1L, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and title like 'Dentist (example)%'", Ct, anna.Id));
+    }
+}

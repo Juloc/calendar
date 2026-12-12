@@ -84,8 +84,15 @@ internal static class Rail
 {
     public static bool IsBlock(EntryDto e) => e.Origin is "routine" or "task";
 
-    /// <summary>The colour of an entry (0 to 9, the colours of a calendar): dates, routines, tasks, fixed dates and what the family shares each have their own.</summary>
-    public static int Cat(EntryDto e) => e.Origin switch
+    /// <summary>The colour of an entry (0 to 9, the colours of a calendar): the colour the person chose for it, else dates, routines, tasks, fixed dates and what the family shares each have their own.</summary>
+    public static int Cat(EntryDto e) => e.Color switch
+    {
+        // the eight colours of the entry sheet (Google's names) on the kit's nearest category colour; the kit has no grey, so graphite takes caramel
+        "blueberry" => 0, "banana" => 1, "basil" => 2, "peacock" => 4, "tangerine" => 5, "grape" => 6, "tomato" => 8, "graphite" => 9,
+        _ => OriginCat(e),
+    };
+
+    private static int OriginCat(EntryDto e) => e.Origin switch
     {
         "family" => 2,
         "fixed" => e.Kind == "birthday" ? 7 : 1,

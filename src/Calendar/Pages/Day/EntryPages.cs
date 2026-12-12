@@ -221,6 +221,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Te
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);          // a post does not run Load, and the date field is written in the page's language
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) return PageResult.Fail(settings.Error!);
         var zone = Days.Zone(settings.Value.Zone);
@@ -286,6 +287,7 @@ public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, Mov
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);          // a post does not run Load, and the date field is written in the page's language
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) return PageResult.Fail(settings.Error!);
         var zone = Days.Zone(settings.Value.Zone);
