@@ -105,14 +105,14 @@ public class TodoSendTests
         Assert.Contains("value=\"todo\"", await SheetAsync(anna));
 
         var form = "/entries/new?day=2026-12-14";
-        var (status, _) = await SettingsPageTests.PostAsync(anna, form, form, ("title", "Water the plants (example)"), ("date", "2026-12-14"), ("start", "09:00"), ("end", "10:00"), ("allDay", "1"), ("busy", "1"), ("kind", "event"),
+        var (status, _) = await SettingsPageTests.PostAsync(anna, form, form, ("title", "Water the plants (example)"), ("date", "2026-12-14"), ("start", "09:00"), ("end", "10:00"), ("busy", "1"), ("kind", "event"),
             ("repeat", "none"), ("every", "2"), ("unit", "week"), ("notes", "the ones on the sill"), ("act", "todo"));
         Assert.True(status is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, "answered " + status);
         var sent = Assert.Single(app.Todo.Sent);
         var body = JsonDocument.Parse(sent.Body).RootElement;
         Assert.Equal("Water the plants (example)", body.GetProperty("title").GetString());
         Assert.Equal("2026-12-14", body.GetProperty("dueOn").GetString());
-        Assert.False(body.TryGetProperty("dueTime", out _));                                  // all day: no time
+        Assert.False(body.TryGetProperty("dueTime", out _));                                  // never a time, whatever the time fields hold (they hold 09:00 here)
         Assert.Equal("the ones on the sill", body.GetProperty("note").GetString());
         Assert.True(Guid.TryParse(body.GetProperty("ref").GetString(), out _));
         Assert.Equal(0L, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1", Ct, anna.Id));

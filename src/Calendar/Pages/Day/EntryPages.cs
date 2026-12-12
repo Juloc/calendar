@@ -19,6 +19,40 @@ internal sealed record Sheet(string Title, string Date, string Start, string End
         f.Get("place"), f.Get("remind"), f.Get("color"), f.Get("notes"), f.Get("scope"));
 }
 
+/// <summary>
+/// The view a sheet was opened from, so a save, an add or a delete goes back to it: <c>/</c>, <c>/day</c>, <c>/week</c> or <c>/month</c>, with a day (<c>?day=yyyy-MM-dd</c>) or without. Nothing else is accepted (no open redirect, no other page, no other
+/// query); what is not one of these is null and the caller falls back to today's <c>/</c>. It comes as <c>from</c> (a query value or a hidden form field) or, when the view did not say, from the Referer of the request (only its path and day are looked at).
+/// </summary>
+public static class FromView
+{
+    private static readonly string[] Paths = ["/", "/day", "/week", "/month"];
+
+    public static string? Parse(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw) || raw.Length > 40) return null;
+        var q = raw.IndexOf('?');
+        var path = q < 0 ? raw : raw[..q];
+        if (Array.IndexOf(Paths, path) < 0) return null;
+        if (q < 0) return path;
+        var rest = raw[(q + 1)..];
+        if (!rest.StartsWith("day=", StringComparison.Ordinal)) return null;
+        var text = rest[4..];
+        return Days.Parse(text) is { } d && text == Days.Iso(d) ? path + "?day=" + text : null;
+    }
+
+    /// <summary>The view of a request: <c>from</c> of the form, else of the address, else the page the person came from.</summary>
+    public static string? Of(PageContext c, FormData? form = null)
+    {
+        if (Parse(form?.Get("from")) ?? Parse(c.Query("from")) is { } given) return given;
+        return Uri.TryCreate(c.Request.Headers.Referer.ToString(), UriKind.Absolute, out var u) && string.Equals(u.Authority, c.Request.Host.Value, StringComparison.OrdinalIgnoreCase) ? Parse(u.AbsolutePath + u.Query) : null;
+    }
+
+    /// <summary>The address with <c>from</c> added (when there is one).</summary>
+    public static string Add(string url, string? from) => from is null ? url : url + (url.Contains('?') ? "&" : "?") + "from=" + Uri.EscapeDataString(from);
+
+    public static IComponent[] Hidden(string? from) => from is null ? [] : [new HiddenField("from", from)];
+}
+
 /// <summary>The form of an entry, shared by the page of a new one and the page of an existing one.</summary>
 internal static class EntryForm
 {
@@ -45,20 +79,20 @@ internal static class EntryForm
         if (isNew)
         {
             list.Add(new Button("entry.quick.read", ButtonKind.Quiet) { FormId = Id, Name = "act", Value = "read", IconName = Ic.Check });
-            list.Add(new El(Tag.P, new Say(recognised is null ? "entry.quick.hint2" : "entry.quick.recognised", ("what", recognised ?? ""))).Class("muted"));
+            if (recognised is not null) list.Add(new El(Tag.P, new Say("entry.quick.recognised", ("what", recognised))).Class("muted"));
         }
         list.AddRange(
         [
             // STOPGAP until base fixes: the date field follows the browser's language (see Pages/Shared/DateText.cs)
-            new FormControl("date", "entry.date", state, ControlKind.Text, 10, s.Date).Required().Placeholder("date.placeholder").Hint("date.hint").Hints("off", "numeric"),
-            new El(Tag.Div,
+            new FormControl("date", "entry.date", state, ControlKind.Text, 10, s.Date).Required().Placeholder("date.placeholder").Hints("off", "numeric"),
+            new FieldPair(
                 new FormControl("start", "entry.start", state, ControlKind.Time, start: s.Start),
-                new FormControl("end", "entry.end", state, ControlKind.Time, start: s.End)).Class("cluster"),
+                new FormControl("end", "entry.end", state, ControlKind.Time, start: s.End)),
             new FormSwitch("allDay", "entry.all_day", state, s.AllDay),
             new FormSelect("repeat", "entry.repeat", state, repeats, s.Repeat),
-            new El(Tag.Div,
+            new FieldPair(
                 new FormControl("every", "entry.repeat.every", state, ControlKind.Number, 2, s.Every),
-                new FormSelect("unit", "entry.repeat.unit", state, Units, s.Unit)).Class("cluster"),
+                new FormSelect("unit", "entry.repeat.unit", state, Units, s.Unit)),
             new FormControl("until", "entry.repeat.until", state, ControlKind.Text, 10, s.Until).Placeholder("date.placeholder").Hints("off", "numeric"),
             new FormControl("place", "entry.location", state, maxLength: EntryRules.MaxLocation, start: s.Place).Hints("off"),
             new FormSelect("remind", "entry.remind", state, [.. reminds], s.Remind),
@@ -211,6 +245,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
     private DateOnly _day;
     private Sheet? _sheet;                  // set by "Read the line": the form shows the values the line gave
     private string? _recognised;
+    private string? _from;                  // the view the sheet was opened from (FromView)
     private string? _sendRef;               // the sheet's own id for "As a task to To-Do" (null: the button is not offered); a repeat of the same press answers the same item
 
     private async ValueTask OfferTaskAsync(PageContext c, string? keep = null)
@@ -222,6 +257,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         await OfferTaskAsync(c);
+        _from = FromView.Of(c);
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
@@ -234,6 +270,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
         if (!settings.Ok) return PageResult.Fail(settings.Error!);
         var zone = Days.Zone(settings.Value.Zone);
         var today = Days.Today(clock, zone);
+        _from = FromView.Of(c, form);
         var sheet = Sheet.FromForm(form);
         var quick = QuickEntry.Parse(sheet.Title, DateText.Parse(sheet.Date) ?? today);
         var fresh = EntryForm.New(_texts, DateText.Parse(sheet.Date) ?? today);
@@ -250,29 +287,28 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
         if (quick.Recognised && sheet with { Title = "", Scope = "" } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
         if (form.Get("act") == "todo")
         {
-            // no time: the line goes to To-Do as a task on the day of the sheet (a time only when the entry is not all day); nothing is made here
+            // no time: the line goes to To-Do as a task on the day of the sheet, never with a time, whatever the time fields hold; nothing is made here
             var day = DateText.Parse(sheet.Date);
             var due = new Validator();
             if (day is null) due.Fail("date", string.IsNullOrWhiteSpace(sheet.Date) ? Validator.Required : Validator.NotValid);
-            if (!sheet.AllDay && !TimeOnly.TryParse(sheet.Start, CultureInfo.InvariantCulture, out _)) due.Fail("start", string.IsNullOrWhiteSpace(sheet.Start) ? Validator.Required : Validator.NotValid);
             if (due.Error is { } wrong) return PageResult.From(wrong);
-            var sent = await c.Run(sendTask, new TaskSendInput(sheet.Title, Days.Iso(day!.Value), sheet.AllDay ? null : TimeOnly.Parse(sheet.Start, CultureInfo.InvariantCulture).ToString("HH:mm", CultureInfo.InvariantCulture), sheet.Notes, form.Get("ref")));
+            var sent = await c.Run(sendTask, new TaskSendInput(sheet.Title, Days.Iso(day!.Value), null, sheet.Notes, form.Get("ref")));
             if (!sent.Ok) return sent.Error!.Fields is { Count: > 0 } ? PageResult.From(sent.Error!) : PageResult.Again(sent.Error!);
-            return PageResult.Redirect("/?day=" + Days.Iso(day.Value), "entry.todo.sent");
+            return PageResult.Redirect(_from ?? "/", "entry.todo.sent");
         }
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
         if (input is null) return PageResult.From(error!);
         var result = await c.Run(add, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
-        return PageResult.Redirect("/?day=" + Days.Iso(EntryForm.LocalDay(result.Value.Start, zone)), "entry.added");
+        return PageResult.Redirect(_from ?? "/", "entry.added");
     }
 
     public override void Define(PageBody page)
     {
-        var close = "/?day=" + Days.Iso(_day);
+        var close = _from ?? "/?day=" + Days.Iso(_day);
         var sheet = _sheet ?? EntryForm.New(_texts, _day);
         page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, "entry.add",
-            EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: false, series: false, isNew: true, _recognised, sendRef: _sendRef), [], []));
+            [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: false, series: false, isNew: true, _recognised, sendRef: _sendRef), .. FromView.Hidden(_from)], [], []));
     }
 }
 
@@ -288,11 +324,13 @@ public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, Mov
     private EntryDto _entry = default!;
     private DateOnly _day;
     private bool _canWrite;
+    private string? _from;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("entries.write");
+        _from = FromView.Of(c);
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
@@ -332,13 +370,13 @@ public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, Mov
             ? await c.Run(moveOne, new MoveOccurrenceInput(new OccurrenceRef(id, Days.Iso(series.OccurrenceDate!.Value)), input))
             : await c.Run(move, new MoveEntryInput(id, input.Title, input.Start, input.End, input.AllDay, input.Busy, input.Kind, input.Location, input.Notes, input.Color, input.Recur, input.RemindMinutes) { KeepRepeat = keep });
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
-        return PageResult.Redirect("/?day=" + Days.Iso(EntryForm.LocalDay(result.Value.Start, zone)), "entry.saved");
+        return PageResult.Redirect(FromView.Of(c, form) ?? "/", "entry.saved");
     }
 
     public override void Define(PageBody page)
     {
         var e = _entry;
-        var close = "/?day=" + Days.Iso(_day);
+        var close = _from ?? "/?day=" + Days.Iso(_day);
         var here = "/entries/" + e.Id.ToString("D");
         var query = EntryForm.OnQuery(e);
         var before = new List<IComponent>();
@@ -368,8 +406,8 @@ public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, Mov
         var sheet = new Sheet(e.Title ?? "", DateText.Format(_texts, _day), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
             e.RemindMinutes?.ToString(CultureInfo.InvariantCulture) ?? "", e.Color ?? "", e.Notes ?? "", "this");
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
-            EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, e.RemindMinutes?.ToString(CultureInfo.InvariantCulture)),
-            [.. before], [new LinkButton(here + "/delete" + query, "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash }]));
+            [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, e.RemindMinutes?.ToString(CultureInfo.InvariantCulture)), .. FromView.Hidden(_from)],
+            [new El(Tag.Div, [.. before]).Class("sheet-info")], [new LinkButton(FromView.Add(here + "/delete" + query, _from), "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true }]));
     }
 
     private static IComponent[] StateButtons(EntryDto e, string next) => e.State == "planned"
@@ -384,9 +422,11 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
 {
     private EntryDto _entry = default!;
     private DateOnly _day;
+    private string? _from;
 
     public override async ValueTask Load(PageContext c)
     {
+        _from = FromView.Of(c);
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         var zone = Days.Zone(settings.Value.Zone);
@@ -406,11 +446,13 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
         if (!entry.Ok) return PageResult.Fail(entry.Error!);
         var occurrence = EntryForm.Occurrence(entry.Value, c.Query("on"), zone);
         if (occurrence is null) return PageResult.Fail(Error.NotFound());
-        var day = EntryForm.LocalDay(occurrence.Start, zone);
-        var result = occurrence.SeriesId is not null && form.Get("scope") != "all"
-            ? await c.Run(deleteOne, new OccurrenceRef(entry.Value.Id, Days.Iso(occurrence.OccurrenceDate!.Value)))
-            : await c.Run(delete, entry.Value.Id);
-        return result.Ok ? PageResult.Redirect("/?day=" + Days.Iso(day), "entry.deleted") : PageResult.From(result.Error!);
+        var one = occurrence.SeriesId is not null && form.Get("scope") != "all";
+        var date = one ? Days.Iso(occurrence.OccurrenceDate!.Value) : null;
+        var result = one ? await c.Run(deleteOne, new OccurrenceRef(entry.Value.Id, date!)) : await c.Run(delete, entry.Value.Id);
+        if (!result.Ok) return PageResult.From(result.Error!);
+        var back = FromView.Of(c, form);
+        var undo = FromView.Add("/entries/" + entry.Value.Id.ToString("D") + "/undo" + (date is null ? "" : "?on=" + date), back);
+        return PageResult.Redirect(back ?? "/", "entry.deleted", null, new HintAction(undo, "day.undo", Post: true));
     }
 
     public override void Define(PageBody page)
@@ -418,14 +460,31 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
         var here = "/entries/" + _entry.Id.ToString("D");
         if (_entry.SeriesId is null)
         {
-            page.Title("entry.delete_title").AddDialog(new Confirm("entry.delete_title", "entry.delete_text", "title", _entry.Title ?? "", "common.delete", here + "/delete", here) { IconName = Ic.Trash });
+            page.Title("entry.delete_title").AddDialog(new Confirm("entry.delete_title", "entry.delete_text", "title", _entry.Title ?? "", "common.delete", here + "/delete", FromView.Add(here, _from))
+                { IconName = Ic.Trash, Fields = _from is null ? [] : [("from", _from)] });
             return;
         }
         var query = EntryForm.OnQuery(_entry);
-        page.Title("entry.delete_title").AddDialog(new DialogCard("entry.delete_title", here + query,
-            [new El(Tag.P, new Say("entry.delete_series_text", ("title", _entry.Title ?? ""))), new Form(here + "/delete" + query, []) { Id = EntryForm.Id }], [],
-            [new LinkButton(here + query, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X },
+        var back = FromView.Add(here + query, _from);
+        page.Title("entry.delete_title").AddDialog(new DialogCard("entry.delete_title", back,
+            [new El(Tag.P, new Say("entry.delete_series_text", ("title", _entry.Title ?? ""))), new Form(here + "/delete" + query, FromView.Hidden(_from)) { Id = EntryForm.Id }], [],
+            [new LinkButton(back, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X },
              new Button("entry.delete_this", ButtonKind.Danger) { FormId = EntryForm.Id, Name = "scope", Value = "this", IconName = Ic.Trash },
-             new Button("entry.delete_all", ButtonKind.Outline) { FormId = EntryForm.Id, Name = "scope", Value = "all", IconName = Ic.Trash }]));
+             new Button("entry.delete_all", ButtonKind.Danger) { FormId = EntryForm.Id, Name = "scope", Value = "all", IconName = Ic.Trash }]));
+    }
+}
+
+/// <summary>"Undo" of the toast after a delete: the entry (or the date of "delete this one") comes back, and the person goes back to the view (<c>from</c>). It is a post with the form token, and the service names the owner (DATA-03).</summary>
+[Page("/entries/{id:guid}/undo", "entries.write", PostOnly = true, MaxBody = 4096)]
+public sealed class UndoDeletePage(UndoDelete undo) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(undo, new UndoDeleteInput(c.RouteGuid("id") ?? Guid.Empty, c.Query("on")));
+        return result.Ok ? PageResult.Redirect(FromView.Parse(c.Query("from")) ?? "/", "entry.undone") : PageResult.From(result.Error!);
     }
 }

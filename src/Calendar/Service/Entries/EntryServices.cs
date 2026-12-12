@@ -332,3 +332,31 @@ public sealed class RestoreEntry(PlanStore plans) : Service<AiArchived, None>
         return new None();
     }
 }
+
+/// <summary>What the toast of a delete takes back: the entry (<c>Date</c> null) or one date of a series that "delete this one" took out.</summary>
+public sealed record UndoDeleteInput(Guid Id, string? Date)
+{
+    public DateOnly? Day => Date is null ? null : new OccurrenceRef(Id, Date).Day;
+}
+
+/// <summary>
+/// "Undo" in the toast after a delete from the sheet: clears <c>deleted_at</c> of the person's own entry (or puts the date of "delete this one" back into the series) and queues the write to Google again. Another person's entry, one that is not
+/// deleted, or a read-only one is not found: nothing changes (DATA-03, the owner is in every statement).
+/// </summary>
+[NoTool("the toast after a delete on the entry sheet; the AI's delete is taken back through the archive")]
+public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "entries.write");
+
+    protected override Error? Validate(UndoDeleteInput input) { var v = new Validator(); if (input.Date is not null && input.Day is null) v.Fail("date", Validator.NotValid); return v.Error; }
+
+    protected override async ValueTask<Result<None>> Run(Call<UndoDeleteInput> c)
+    {
+        var restored = c.In.Day is { } day
+            ? await EntryWrites.RemoveExdateAsync(c.Tx, c.UserId, c.In.Id, day, c.Ct)
+            : await EntryWrites.RestoreAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
+        if (!restored) return Error.NotFound();
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        return new None();
+    }
+}

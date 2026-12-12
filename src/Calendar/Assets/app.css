@@ -28,3 +28,16 @@ body:has(.app-fab) .shell.topbar .shell-main { padding-bottom: calc(72px + env(s
 /* a part written twice, one for a phone and one for a wide screen (no script): the other one is hidden */
 @media (min-width: 600px) { html .v-phone { display: none; } }
 @media (max-width: 599px) { html .v-wide { display: none; } }
+
+/* Fields that only fit one choice of another field show only then (no script; the server ignores what is hidden anyway). :has() reads the chosen option. */
+#dialog-form:not(:has(select[name="repeat"] > option[value="custom"]:checked)) .fld-pair:has([name="every"]) { display: none; }
+#dialog-form:has(select[name="repeat"] > option[value="none"]:checked) .field:has([name="until"]) { display: none; }
+#dialog-form:not(:has(select[name="kind"] > option[value="break"]:checked)) .field:has([name="afterWorkMinutes"]) { display: none; }
+
+/* The head of the edit sheet (when, source note, state, Done/Skip): one column with room between its lines, and room before the first field. */
+.sheet-info { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); margin: var(--s2) 0 var(--s4); }
+.sheet-info > p { margin: 0; }
+.sheet-info > .cluster { gap: var(--s3); }
+/* The foot with a Delete (an icon button) at the start, Cancel and Save at the end: one row on a phone and wide, never a second row (F14) */
+.sheet-foot:has(> .sheet-foot-start) { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+.sheet-foot-start .btn.icon-only { width: auto; min-width: 52px; }
