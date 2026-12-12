@@ -13,7 +13,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Next step
 
-1. Due tasks of To-Do as a small line on the day (the owner's choice): waits for To-Do's door `GET /api/v1/plannable`. Then "as a task to To-Do" on the entry sheet.
+1. Due tasks of To-Do as a small line on the day: built on `build/todo-line` (2026-12-12, `TodoSyncWorker`, migration 016, ARCHITECTURE 7.1); needs the administrator's connect with the scope `plan` and To-Do's door live. Then progress back and "as a task to To-Do" on the entry sheet.
 2. The README pictures (`docs/screenshots/`) still show the old views: new ones with made-up data before the next release (C-12).
 3. (done) `build/ai-changes` is merged: the AI's write tools tell the base's AI changes part (TOOL-06).
 4. Small open points of the entry work:
@@ -31,14 +31,14 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Waiting on others
 
-- To-Do's plannable door (see Next step 1).
+- To-Do's plannable door live, and the administrator's connect with `plan` (see Next step 1).
 - The base: the stopgaps in `Components/Stopgaps.cs`, `app.css` and `WeekPage.css` (`MenuDrawer`, `AddFab`, `AppPlaces`, `FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week, `Cats.Class`, `DateText`), the missing calendar glyph; told to the JulOS chief for the base chief.
 - The store catalog entry: the docker-app chat adds Calendar after its "exists" guard is live.
 
 ## Known deviations and not verified
 
 - Page budgets of Day and Week are declared higher (planner and Google store use own connections). A very busy week goes over 100 kB.
-- Not checked: anything with the real Google (consent, scopes, a series edited in Google's app, EXDATE round trip); the real hub and model; a reminder push on a real phone; "all of the series" with a moved date in the browser (tested in code only); the English and German texts on every page; a summer-time day on screen.
+- Not checked: the To-Do line against the real To-Do door (only a stand-in handler); anything with the real Google (consent, scopes, a series edited in Google's app, EXDATE round trip); the real hub and model; a reminder push on a real phone; "all of the series" with a moved date in the browser (tested in code only); the English and German texts on every page; a summer-time day on screen.
 
 ## Open questions for the owner
 

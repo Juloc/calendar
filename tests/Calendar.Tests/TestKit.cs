@@ -78,6 +78,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
     public List<string> Log { get; } = [];                                                                  // every log line of the app (to search it for a text that must not be there)
     public GoogleSyncWorker Worker => Services.GetRequiredService<GoogleSyncWorker>();
     public NpgsqlDataSource Db => db.Data;
+    public StubTodo Todo { get; } = new();                                                                  // the door of To-Do, as a stand-in handler (no network)
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -91,6 +92,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
             // the app talks to the stand-in through memory, not through a socket; the background worker is stopped (the tests drive it by hand)
             s.AddSingleton(new GoogleHttp(new HttpClient(new MemoryHandler(this))));
             s.AddSingleton(new Base.Web.OutsideHttp(new HttpClient(new MemoryHandler(this))));          // the base's calls to the provider (token, refresh, revoke, the account hook)
+            s.AddSingleton(new Calendar.TodoLine.TodoHttp(new HttpClient(Todo)));
             s.RemoveAll<Microsoft.Extensions.Hosting.IHostedService>();
             s.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp => new Idle());
             s.AddTransient<IStartupFilter, Remote>();
@@ -339,4 +341,19 @@ internal sealed class FakeGateway : IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync() { await _app.StopAsync(); await _app.DisposeAsync(); }
+}
+
+/// <summary>To-Do's door <c>GET /api/v1/plannable</c> as a handler in memory: it records what it is asked (address and key) and answers what a test says.</summary>
+internal sealed class StubTodo : HttpMessageHandler
+{
+    public List<(string Url, string? Authorization)> Seen { get; } = [];
+    public Func<string, (HttpStatusCode Status, string Body)> Respond { get; set; } = _ => (HttpStatusCode.ServiceUnavailable, "");
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        string url = request.RequestUri!.ToString();
+        lock (Seen) Seen.Add((url, request.Headers.Authorization?.ToString()));
+        var (status, body) = Respond(url);
+        return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") });
+    }
 }

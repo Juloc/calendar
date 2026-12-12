@@ -620,3 +620,6 @@ entry.delete_all = Delete all
 entry.reminder.title = {title}
 entry.reminder.body = {time}{place}
 err.entry.too_many_changes = Too many days of this series have been changed.
+
+# todo line (2026-12-12)
+todo.open = Open in To-Do

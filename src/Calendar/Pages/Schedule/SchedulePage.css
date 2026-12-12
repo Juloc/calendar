@@ -10,3 +10,6 @@
 a.sch-chip:hover { background: color-mix(in oklab, var(--cat, var(--accent)) 32%, var(--surface)); }
 .sch-more { margin: var(--s3) 0 0; text-align: center; }
 @media (min-width: 900px) { .sch { max-width: 720px; } }
+/* To-Do's items on their day: neutral (no calendar colour), read only (the kit's tokens, COLOR-01) */
+.sch-chip.todo { --cat: var(--text-2); background: var(--surface-2); }
+a.sch-chip.todo:hover { background: color-mix(in oklab, var(--text-2) 14%, var(--surface)); }

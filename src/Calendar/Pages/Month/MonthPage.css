@@ -10,3 +10,5 @@ a.mc-day:hover { background: var(--surface-1); }
 .mc-chip { display: block; min-width: 0; padding: 0 3px; overflow: hidden; border-radius: 3px; background: color-mix(in oklab, var(--cat, var(--accent)) 22%, var(--surface)); box-shadow: inset 2px 0 0 var(--cat, var(--accent)); color: var(--text); font-size: 10px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .mc-more { padding-left: 3px; color: var(--text-2); font-size: 10px; line-height: 14px; }
 @media (min-width: 600px) { .mc-day { min-height: 96px; padding: 3px 4px; } .mc-chip { padding: 0 5px; font-size: var(--text-xs); line-height: 17px; } .mc-more { font-size: var(--text-xs); } .mc-day > b { align-self: flex-start; } }
+/* To-Do's items in a cell: neutral, like the schedule's */
+.mc-chip.todo { --cat: var(--text-2); background: var(--surface-2); }

@@ -1,4 +1,5 @@
 using Calendar.Planner;
+using Calendar.TodoLine;
 
 namespace Calendar.Entries;
 
@@ -6,16 +7,16 @@ namespace Calendar.Entries;
 public readonly record struct ScheduleItem(EntryDto Entry, int Start, bool AllDay);
 
 /// <summary>A local day of the schedule with what it holds: the all-day entries first, then the timed ones in time order.</summary>
-public readonly record struct ScheduleDay(DateOnly Day, IReadOnlyList<ScheduleItem> Items);
+public readonly record struct ScheduleDay(DateOnly Day, IReadOnlyList<ScheduleItem> Items, IReadOnlyList<TodoDue>? Todo = null);
 
 /// <summary>The pure part of the schedule and the month: which entries stand on which local day. No database, no page (ARCHITECTURE.md 1.4: a day is a date in the zone of the person's plan settings).</summary>
 public static class ScheduleDays
 {
     /// <summary>
     /// The days from <paramref name="from"/> for <paramref name="days"/> days that hold something, in order; a day with nothing is left out. An entry that spans several days stands on each of them (cut to the day); a cancelled one stands nowhere.
-    /// Within a day the all-day entries come first (by title), then the timed ones by start (the longer first), then by title.
+    /// <paramref name="todo"/> are To-Do's items with a due day: a day that holds only those stays in, and they come before everything (the page puts them first). Within a day the all-day entries come first (by title), then the timed ones by start (the longer first), then by title.
     /// </summary>
-    public static List<ScheduleDay> Group(IReadOnlyList<EntryDto> entries, DateOnly from, int days, TimeZoneInfo zone)
+    public static List<ScheduleDay> Group(IReadOnlyList<EntryDto> entries, DateOnly from, int days, TimeZoneInfo zone, IReadOnlyList<TodoDue>? todo = null)
     {
         var result = new List<ScheduleDay>();
         for (var i = 0; i < days; i++)
@@ -31,11 +32,12 @@ public static class ScheduleDays
                 if (e.AllDay) allDay.Add(new ScheduleItem(e, 0, true));
                 else timed.Add(new ScheduleItem(e, e.Start < start ? 0 : Minute(e.Start, zone), false));
             }
-            if (allDay.Count == 0 && timed.Count == 0) continue;
+            var due = todo is null ? null : todo.Where(t => t.Day == day).ToList();
+            if (allDay.Count == 0 && timed.Count == 0 && (due is null || due.Count == 0)) continue;
             allDay.Sort(static (a, b) => string.CompareOrdinal(a.Entry.Title, b.Entry.Title));
             timed.Sort(static (a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : a.Entry.End != b.Entry.End ? b.Entry.End.CompareTo(a.Entry.End) : string.CompareOrdinal(a.Entry.Title, b.Entry.Title));
             allDay.AddRange(timed);
-            result.Add(new ScheduleDay(day, allDay));
+            result.Add(new ScheduleDay(day, allDay, due));
         }
         return result;
     }

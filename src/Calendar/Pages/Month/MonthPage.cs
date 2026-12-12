@@ -7,6 +7,7 @@ using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
+using Calendar.TodoLine;
 
 namespace Calendar.Pages;
 
@@ -37,9 +38,9 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
         _today = Days.Today(clock, _zone);
         (_first, _last) = ViewKit.MonthOf(ParseMonth(c.Query("m")) ?? _today);
 
-        var view = await c.Run(readEntries, new EntryRange(Days.Start(_first, _zone).ToString("o"), Days.Start(_last.AddDays(1), _zone).ToString("o")));
+        var view = await c.Run(readEntries, new EntryRange(Days.Start(_first, _zone).ToString("o"), Days.Start(_last.AddDays(1), _zone).ToString("o")) { Todo = new TodoSpan(_first, _last.AddDays(1)) });
         if (!view.Ok) { c.Fail(view.Error!); return; }
-        _shown = ScheduleDays.Group(view.Value.Mine, _first, _last.Day, _zone);
+        _shown = ScheduleDays.Group(view.Value.Mine, _first, _last.Day, _zone, view.Value.Todo);
     }
 
     /// <summary>The first day of a month of the address (<c>2026-12</c>); null for anything else and for a year outside 2001 to 2099.</summary>
@@ -69,8 +70,12 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
             var more = 0;
             if (inMonth && byDay.TryGetValue(day, out var held))
             {
-                var (shown, rest) = ScheduleDays.Cut(held.Items.Count);
-                for (var k = 0; k < shown; k++) chips.Add(ViewKit.Chip(_texts, held.Items[k], false) with { Href = null });
+                // To-Do's items first, then the entries; the cell is a link already, so a chip has none of its own
+                var all = new List<ChipItem>(held.Items.Count + (held.Todo?.Count ?? 0));
+                foreach (var due in held.Todo ?? []) all.Add(ViewKit.TodoChip(due, false) with { Href = null });
+                foreach (var item in held.Items) all.Add(ViewKit.Chip(_texts, item, false) with { Href = null });
+                var (shown, rest) = ScheduleDays.Cut(all.Count);
+                chips.AddRange(all.Take(shown));
                 more = rest;
             }
             cells.Add(new MonthCell(day, inMonth, day == _today, "/day?day=" + Days.Iso(day), chips, more));

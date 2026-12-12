@@ -2,7 +2,7 @@
 
 Calendar and To-Do are one focus pair. This page is calendar's view; To-Do's chat writes its own view in its repository.
 
-**The owner decided on 2026-12-11:** tasks with a due day show in Calendar as a small line on their day, planned blocks in the timeline, and ticking goes back to To-Do (points 1 and 2 below). Points 3 and the open questions 2 and 3 are still to be agreed with To-Do's chat.
+**The owner decided on 2026-12-11:** tasks with a due day show in Calendar as a small line on their day, planned blocks in the timeline, and ticking goes back to To-Do (points 1 and 2 below). Point 1 is built (ARCHITECTURE 7.1). Points 3 and the open questions 2 and 3 are still to be agreed with To-Do's chat.
 
 ## What each app owns
 
