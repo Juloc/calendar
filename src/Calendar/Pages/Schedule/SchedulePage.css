@@ -6,7 +6,7 @@
 .sch-dn b { min-width: 26px; height: 26px; border-radius: 50%; color: var(--text); font-size: 1rem; font-weight: 500; line-height: 26px; text-align: center; }
 .sch-row.today .sch-dn b { background: var(--accent); color: var(--on-accent); }
 .sch-chips { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.sch-chip { display: block; min-width: 0; padding: 3px 8px; overflow: hidden; border-radius: 5px; background: color-mix(in oklab, var(--cat, var(--accent)) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--cat, var(--accent)); color: var(--text); font-size: var(--text-s); line-height: 1.25; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.sch-chip { display: block; min-width: 0; padding: 3px 8px; overflow: hidden; border-radius: 5px; background: color-mix(in oklab, var(--cat, var(--accent)) var(--cat-fill), var(--surface)); box-shadow: inset 3px 0 0 var(--cat, var(--accent)); color: var(--text); font-size: var(--text-s); line-height: 1.25; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 a.sch-chip:hover { background: color-mix(in oklab, var(--cat, var(--accent)) 32%, var(--surface)); }
 .sch-more { margin: var(--s3) 0 0; text-align: center; }
 @media (min-width: 900px) { .sch { width: 100%; max-width: 880px; margin-inline: auto; } .sch-chip { padding: 4px 10px; font-size: var(--text-m); } }      /* F01: a centred list of a readable width instead of a narrow column at the left */

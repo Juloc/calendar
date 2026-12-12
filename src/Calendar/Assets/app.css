@@ -6,10 +6,22 @@
 :root[data-scheme="dark"] { --accent-color: #e8e8e8; }
 :root[data-scheme="light"] { --accent-color: #1f1f1f; }
 
+/* ---- colours of entries (F24): the fill of a chip or block is a share of its colour; in dark it is stronger so the colours read as colours (the text stays the near-white --text on it, AA) ---- */
+:root { --cat-fill: 22%; }
+@media (prefers-color-scheme: dark) { :root { --cat-fill: 40%; } }
+:root[data-scheme="dark"] { --cat-fill: 40%; }
+:root[data-scheme="light"] { --cat-fill: 22%; }
+/* "tomato" (cat 8) is a clear red, apart from the pink (3) of the own calendar */
+.cat-8 { --cat: light-dark(oklch(0.60 0.23 27), oklch(0.68 0.23 27)); }
+.tg .tg-block { background: color-mix(in oklab, var(--cat, var(--accent)) var(--cat-fill), var(--surface)); }
+.tg a.tg-block:hover { background: color-mix(in oklab, var(--cat, var(--accent)) calc(var(--cat-fill) + 12%), var(--surface)); }
+
 /* STOPGAP until base fixes: a block of the time rail of 15 or 30 minutes is one or two rows high (12 or 24 px), too low for a title over a time. In the Day and the Week such a block puts the title and the time on one line. */
 .tg-block.tg-s-1, .tg-block.tg-s-2 { flex-direction: row; align-items: center; gap: var(--s2); padding-top: 0; padding-bottom: 0; }
 .tg-block.tg-s-1 { font-size: 11px; line-height: 1; }
-.tg-block.tg-s-1 > span, .tg-block.tg-s-2 > span { flex: none; }
+.tg-block.tg-s-1 > b, .tg-block.tg-s-2 > b { flex: 0 1 auto; min-width: 2ch; }
+/* F18: the title comes first and is kept; the time gives way (shrinks to nothing) before the title is cut */
+.tg-block.tg-s-1 > span, .tg-block.tg-s-2 > span { flex: 0 1000 auto; min-width: 0; }
 .tg-week .tg-block.tg-s-1, .tg-week .tg-block.tg-s-2 { gap: 0; }
 
 /* ---- navigation of the daily-use views (the owner's approved mockup of 2026-12-11) ---- */
