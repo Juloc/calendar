@@ -13,6 +13,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - Day: the arrow of "Overview and hints" turns, the words field's button sits inside the card, the plan line wraps, the overview is a list.
 - Schedule: a centred list of a readable width on a wide screen. Month: the grid fills the screen; a phone shows more of each title. Week and day: a short entry keeps its title and drops the time first; "Show family" says so when nothing comes.
 - Entry colours are stronger in dark mode and "tomato" is a clear red. On Changes the undo of the last run is a row of the list.
+- Developers can connect Google locally through the stand-ins (the consent now ends connected as a made-up account).
 
 ## 1.0.0-dev.4 (dev tag, 2026-12-12)
 

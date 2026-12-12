@@ -25,6 +25,7 @@ public sealed class GoogleStandIn
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Account> _accounts = new();
+    private readonly List<string> _seedOrder = [];            // the made-up accounts in the order they were made: "account-N" of the base's stand-in is the Nth
     private readonly Dictionary<string, List<(string List, string Id, string Title, string Notes, string? Due, bool Completed)>> _tasks = new();
     private int _failStatus; private string _failReason = ""; private int _failCount; private bool _down; private bool _forgetSyncTokens;
 
@@ -64,6 +65,7 @@ public sealed class GoogleStandIn
         a.Calendars["family-dates@example.com"] = new Cal { Id = "family-dates@example.com", Summary = "Family dates", Role = "reader" };
         a.Calendars["work-" + who.ToLowerInvariant() + "@example.com"] = new Cal { Id = "work-" + who.ToLowerInvariant() + "@example.com", Summary = who + "'s work", Role = "owner" };
         _accounts[email] = a;
+        _seedOrder.Add(email);
         var day = time.GetUtcNow().UtcDateTime.Date.AddHours(9);
         AddEvent(email, "family-dates@example.com", "Dentist (example)", day.AddHours(1), day.AddHours(2));
         AddEvent(email, "work-" + who.ToLowerInvariant() + "@example.com", "Team meeting (example)", day.AddHours(3), day.AddHours(4));
@@ -206,9 +208,16 @@ public sealed class GoogleStandIn
             if (_down) return Results.StatusCode(503);
             if (_failCount > 0) { _failCount--; return Error(_failStatus, _failReason); }
             var bearer = c.Request.Headers.Authorization.ToString();
-            if (!bearer.StartsWith("Bearer ") || outside.AccountOf(bearer[7..]) is not { } email || !_accounts.TryGetValue(email, out var account)) return Error(401, "authError");
+            if (!bearer.StartsWith("Bearer ") || outside.AccountOf(bearer[7..]) is not { } who || Resolve(who) is not { } email || !_accounts.TryGetValue(email, out var account)) return Error(401, "authError");
             return run(account, email);
         }
+    }
+
+    /// <summary>The made-up account a consent signed in: an address of ours as it is; "account-N" (what the base's stand-in signs in when nobody chose: N from 1) is the Nth made-up account (anna, ben, cara), so a local connect finds a primary calendar.</summary>
+    private string? Resolve(string who)
+    {
+        if (_accounts.ContainsKey(who)) return who;
+        return who.StartsWith("account-", StringComparison.Ordinal) && int.TryParse(who["account-".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= 1 && n <= _seedOrder.Count ? _seedOrder[n - 1] : null;
     }
 
     private static IResult Error(int status, string reason) => Results.Json(new { error = new { code = status, errors = new[] { new { reason } } } }, statusCode: status);
