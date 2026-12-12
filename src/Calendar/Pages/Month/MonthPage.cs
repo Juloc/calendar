@@ -23,7 +23,7 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
     private TextSet _texts = TextSet.Empty;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _first, _last;
-    private bool _canAdd;
+    private bool _canAdd, _family, _noFamily;
     private Func<string, bool> _allows = static _ => false;
     private List<ScheduleDay> _shown = [];
 
@@ -38,24 +38,27 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
         _today = Days.Today(clock, _zone);
         (_first, _last) = ViewKit.MonthOf(ParseMonth(c.Query("m")) ?? Days.Parse(c.Query("day")) ?? _today);
 
-        var view = await c.Run(readEntries, new EntryRange(Days.Start(_first, _zone).ToString("o"), Days.Start(_last.AddDays(1), _zone).ToString("o")) { Todo = new TodoSpan(_first, _last.AddDays(1)) });
+        _family = c.QueryFlag("family") == true;
+        var view = await c.Run(readEntries, new EntryRange(Days.Start(_first, _zone).ToString("o"), Days.Start(_last.AddDays(1), _zone).ToString("o"), _family ? "family" : null) { Todo = new TodoSpan(_first, _last.AddDays(1)) });
         if (!view.Ok) { c.Fail(view.Error!); return; }
-        _shown = ScheduleDays.Group(view.Value.Mine, _first, _last.Day, _zone, view.Value.Todo);
+        _noFamily = _family && view.Value.Family.Count == 0;
+        _shown = ScheduleDays.Group([.. view.Value.Mine, .. view.Value.Family], _first, _last.Day, _zone, view.Value.Todo);
     }
 
     /// <summary>The first day of a month of the address (<c>2026-12</c>); null for anything else and for a year outside 2001 to 2099.</summary>
     internal static DateOnly? ParseMonth(string? text) => Days.Parse(text + "-01");
 
-    private static string Address(DateOnly day) => "/month?m=" + day.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+    private string Address(DateOnly day, bool? family = null) => "/month?m=" + day.ToString("yyyy-MM", CultureInfo.InvariantCulture) + ViewKit.FamilyQuery(family ?? _family, false);
 
     public override void Define(PageBody page)
     {
         page.TitleOf(ViewKit.MonthYear(_texts, _first));
         page.TopBarSlot(new MenuDrawer(_allows, "/month"));
         page.Action(new LinkButton(Address(_first.AddMonths(-1)), "month.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true })
-            .Action(new LinkButton("/month", "day.today", ButtonKind.Outline))
+            .Action(new LinkButton("/month" + ViewKit.FamilyQuery(_family, true), "day.today", ButtonKind.Outline))
             .Action(new LinkButton(Address(_first.AddMonths(1)), "month.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true });
 
+        ViewKit.AddFamily(page, Address(_first, !_family), _family, _noFamily);
         var byDay = new Dictionary<DateOnly, ScheduleDay>(_shown.Count);
         foreach (var d in _shown) byDay[d.Day] = d;
         var lead = (Days.Weekday(_first) - 1);
@@ -78,9 +81,9 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
                 chips.AddRange(all.Take(shown));
                 more = rest;
             }
-            cells.Add(new MonthCell(day, inMonth, day == _today, "/day?day=" + Days.Iso(day), chips, more));
+            cells.Add(new MonthCell(day, inMonth, day == _today, "/day?day=" + Days.Iso(day) + ViewKit.FamilyQuery(_family, false), chips, more));
         }
         page.Add(new MonthChips("month.label", cells));
-        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first), "/month?day=" + Days.Iso(_first))));
+        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first), "/month?day=" + Days.Iso(_first) + ViewKit.FamilyQuery(_family, false))));
     }
 }

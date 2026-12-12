@@ -48,6 +48,7 @@ public class EntrySheetPageTests
     [InlineData("/", "/")]
     [InlineData("/week?day=2026-12-14", "/week?day=2026-12-14")]
     [InlineData("/month", "/month")]
+    [InlineData("/week?day=2026-12-14&family=1", "/week?day=2026-12-14&family=1")]
     [InlineData("/day?day=2026-12-14", "/day?day=2026-12-14")]
     [InlineData("https://evil.example.com/", null)]
     [InlineData("//evil.example.com", null)]

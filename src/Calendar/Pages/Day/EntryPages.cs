@@ -36,8 +36,9 @@ public static class FromView
         if (q < 0) return path;
         var rest = raw[(q + 1)..];
         if (!rest.StartsWith("day=", StringComparison.Ordinal)) return null;
-        var text = rest[4..];
-        return Days.Parse(text) is { } d && text == Days.Iso(d) ? path + "?day=" + text : null;
+        var family = rest.EndsWith("&family=1", StringComparison.Ordinal);          // the choice "show the family" travels with the view
+        var text = family ? rest[4..^9] : rest[4..];
+        return Days.Parse(text) is { } d && text == Days.Iso(d) ? path + "?day=" + text + (family ? "&family=1" : "") : null;
     }
 
     /// <summary>The view of a request: <c>from</c> of the form, else of the address, else the page the person came from.</summary>

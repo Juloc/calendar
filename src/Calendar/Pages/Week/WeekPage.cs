@@ -72,7 +72,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     /// <summary>The address of a week of this page (the family choice travels with it); <paramref name="day"/> is any day of it.</summary>
     private string Week(DateOnly day, bool family) => "/week?day=" + Days.Iso(day) + (family ? "&family=1" : "");
 
-    private string From => "/week?day=" + Days.Iso(_day);
+    private string From => "/week?day=" + Days.Iso(_day) + ViewKit.FamilyQuery(_family, false);
 
     private const int PhoneDays = 3;
 
@@ -94,8 +94,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         var placed = new Dictionary<DateOnly, List<Placed>>(10);
         foreach (var d in week.Concat(phone)) if (!placed.ContainsKey(d)) placed[d] = Rail.Timed(_entries, d, _zone);
 
-        page.Add(new El(Tag.Div, new FamilyToggle(Week(_day, !_family), _family)).Class("cluster"));
-        if (_noFamily) page.Add(new Muted("week.family_none"));      // F29: pressing "show family" must say something when nothing comes
+        ViewKit.AddFamily(page, Week(_day, !_family), _family, _noFamily);
         foreach (var hint in _hints.Take(MaxHints))
         {
             var prefix = Days.Parse(hint.Day) is { } d ? DateWords.WeekdayShort(_texts, d) + " · " : "";

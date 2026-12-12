@@ -27,7 +27,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day;
-    private bool _family, _canAdd, _canPlan, _canPlanRead;
+    private bool _family, _noFamily, _canAdd, _canPlan, _canPlanRead;
     private string _here = "/day";
     private Func<string, bool> _allows = static _ => false;
     private IReadOnlyList<EntryDto> _entries = [];
@@ -60,6 +60,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         var view = await c.Run(readEntries, range);
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine, .. view.Value.Family];
+        _noFamily = _family && view.Value.Family.Count == 0;
         _todo = view.Value.Todo;
 
         // the overview, the hints and the notices are a help: when one fails the page shows the day without it
@@ -80,9 +81,11 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
 
     /// <summary>The address of a day of this page (the family choice travels with it).</summary>
     /// <summary>This view with its day: what an entry link carries as <c>from</c>, so the sheet brings the person back here.</summary>
-    private string From => "/day?day=" + Days.Iso(_day);
+    private string From => "/day?day=" + Days.Iso(_day) + ViewKit.FamilyQuery(_family, false);
 
-    private string Address(DateOnly day) => "/day?day=" + Days.Iso(day) + (_family ? "&family=1" : "");
+    private string Address(DateOnly day) => Address(day, _family);
+
+    private static string Address(DateOnly day, bool family) => "/day?day=" + Days.Iso(day) + ViewKit.FamilyQuery(family, false);
 
     public override void Define(PageBody page)
     {
@@ -91,6 +94,8 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         page.Action(new LinkButton(Address(_day.AddDays(-1)), "day.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true })
             .Action(new LinkButton(_family ? "/day?family=1" : "/day", "day.today", ButtonKind.Outline))
             .Action(new LinkButton(Address(_day.AddDays(1)), "day.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true });
+
+        ViewKit.AddFamily(page, Address(_day, !_family), _family, _noFamily);
 
         // the notices of edits that Google replaced stay on top: each has its button
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
