@@ -15,7 +15,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 1. Due tasks of To-Do as a small line on the day (the owner's choice): waits for To-Do's door `GET /api/v1/plannable`. Then "as a task to To-Do" on the entry sheet.
 2. The README pictures (`docs/screenshots/`) still show the old views: new ones with made-up data before the next release (C-12).
-3. Branch `build/ai-changes` (pushed, not merged): the AI's write tools tell the base's AI changes part (TOOL-06). Run the check on it and merge.
+3. (done) `build/ai-changes` is merged: the AI's write tools tell the base's AI changes part (TOOL-06).
 4. Small open points of the entry work:
    - A purge restore (`RestoreEntry`, `AiRecords`) does not keep place, note, colour, repeat and reminder.
    - Google colours outside the eight, and Google's default reminders, read as none.
