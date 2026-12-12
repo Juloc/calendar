@@ -606,3 +606,4 @@ entry.delete_this = Diesen löschen
 entry.delete_all = Alle löschen
 entry.reminder.title = {title}
 entry.reminder.body = {time}{place}
+err.entry.too_many_changes = An dieser Serie wurden schon zu viele Tage geändert.

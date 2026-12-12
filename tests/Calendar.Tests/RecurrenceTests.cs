@@ -124,7 +124,9 @@ public class RecurrenceTests
         Assert.Equal("FREQ=MONTHLY;BYDAY=2TU", Recurrence.Check("RRULE:FREQ=MONTHLY;BYDAY=2TU", fromGoogle: true));
         Assert.Equal("FREQ=MONTHLY;BYMONTHDAY=15", Recurrence.Check("RRULE:FREQ=MONTHLY;BYMONTHDAY=15;WKST=MO", fromGoogle: true));
         Assert.Null(Recurrence.Parse("FREQ=MONTHLY;BYDAY=2TU"));          // the sheet cannot show it: it keeps it as it is
-        Assert.Equal(new RecurRule("WEEKLY", 2, [DayOfWeek.Monday, DayOfWeek.Wednesday], null, null), Recurrence.Parse("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"));
+        var parsed = Recurrence.Parse("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE")!;
+        Assert.Equal(("WEEKLY", 2, null, null), (parsed.Freq, parsed.Interval, parsed.Until, parsed.Count));
+        Assert.Equal([DayOfWeek.Monday, DayOfWeek.Wednesday], parsed.Days);
         var o = Expand(Local(2026, 12, 8, 8), "FREQ=MONTHLY;BYDAY=2TU", Local(2026, 12, 1), Local(2027, 3, 1));
         Assert.Equal([D(2026, 12, 8), D(2027, 1, 12), D(2027, 2, 9)], o.Select(x => x.Date));
     }
@@ -164,7 +166,9 @@ public class RecurrenceTests
         Assert.StartsWith("EXDATE;TZID=Europe/Berlin:20261214", body["recurrence"]![1]!.GetValue<string>());
 
         var back = EventJson.Parse(JsonDocument.Parse("{\"id\":\"x\"," + body.ToJsonString()[1..]).RootElement, Zone);
-        Assert.Equal(extras, back.Extras);
+        var got = back.Extras!;
+        Assert.Equal((extras.Location, extras.Notes, extras.Color, extras.Recur, extras.RemindMinutes), (got.Location, got.Notes, got.Color, got.Recur, got.RemindMinutes));
+        Assert.Equal(extras.Exdates, got.Exdates);
         Assert.Equal((start, start.AddHours(1)), (back.Start, back.End));
     }
 
@@ -176,7 +180,7 @@ public class RecurrenceTests
         Assert.Empty(body["reminders"]!["overrides"]!.AsArray());
         Assert.Null(body["recurrence"]);
         var back = EventJson.Parse(JsonDocument.Parse("{\"id\":\"x\"," + body.ToJsonString()[1..]).RootElement, Zone).Extras!;
-        Assert.Equal(new EntryExtras(null, null, null, null, [], null), back);
+        Assert.Equal((null, null, null, null, 0, null), (back.Location, back.Notes, back.Color, back.Recur, back.Exdates.Length, back.RemindMinutes));
     }
 
     [Fact]

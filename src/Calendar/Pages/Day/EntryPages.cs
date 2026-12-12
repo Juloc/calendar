@@ -143,7 +143,7 @@ internal static class EntryForm
     }
 
     /// <summary>The sheet with what a quick line said put in: title, day, times, all day, repeat. What the line does not name stays as it is.</summary>
-    public static Sheet Apply(Sheet s, QuickResult q, TextSet set)
+    public static Sheet Apply(Sheet s, QuickResult q, TextSet set, DateOnly today)
     {
         var next = s with { Title = q.Title.Length > 0 ? q.Title : s.Title };
         if (q.Day is { } d) next = next with { Date = DateText.Format(set, d) };
@@ -151,7 +151,7 @@ internal static class EntryForm
         else if (q.Start is { } a && q.End is { } b) next = next with { AllDay = false, Start = a.ToString("HH:mm", CultureInfo.InvariantCulture), End = b.ToString("HH:mm", CultureInfo.InvariantCulture) };
         if (q.Recur is not null)
         {
-            var (repeat, every, unit, until) = Describe(set, q.Recur, q.Day ?? DateText.Parse(s.Date) ?? DateOnly.FromDateTime(DateTime.Today));
+            var (repeat, every, unit, until) = Describe(set, q.Recur, q.Day ?? DateText.Parse(s.Date) ?? today);
             next = next with { Repeat = repeat, Every = every, Unit = unit, Until = until };
         }
         return next;
@@ -231,13 +231,13 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Te
         if (form.Get("act") == "read")
         {
             // the line is read and the fields are filled; nothing is saved
-            _sheet = quick.Recognised ? EntryForm.Apply(sheet, quick, _texts) : sheet;
+            _sheet = quick.Recognised ? EntryForm.Apply(sheet, quick, _texts, today) : sheet;
             _recognised = quick.Recognised ? EntryForm.Recognised(_texts, quick) : null;
             _day = DateText.Parse(_sheet.Date) ?? today;
             return PageResult.Render();
         }
         // saved straight from the line: when the fields were not touched, the line is read now (so "Dentist Fri 3 pm" and Save is enough)
-        if (quick.Recognised && sheet with { Title = "", Scope = "" } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts);
+        if (quick.Recognised && sheet with { Title = "", Scope = "" } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
         if (input is null) return PageResult.From(error!);
         var result = await c.Run(add, input);

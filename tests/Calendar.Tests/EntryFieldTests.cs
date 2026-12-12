@@ -115,7 +115,7 @@ public class EntryFieldTests
         var list = await w.List(w.Anna, Day(0, 0), Day(8, 0));
         Assert.DoesNotContain(list, e => e.SeriesId == series.Id && e.OccurrenceDate == date);
         Assert.Contains(list, e => e.Id == one.Id);
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select cardinality(exdates) from entry where id = $1", Ct, series.Id));
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select cardinality(exdates)::bigint from entry where id = $1", Ct, series.Id));
         Assert.Equal(2, await w.Db.Data.ScalarAsync<long>("select count(*) from outbox where user_id = $1", Ct, w.Anna.Id));          // the series (EXDATE) and the new entry are queued for Google
         // a date that is no occurrence, and a repeat on the one entry, are refused
         Assert.False((await w.Anna.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, Iso(date.AddDays(1))), Input("x", Day(1, 9))))).Ok);
