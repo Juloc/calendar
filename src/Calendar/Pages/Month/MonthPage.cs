@@ -24,14 +24,12 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _first, _last;
     private bool _canAdd, _family, _noFamily;
-    private Func<string, bool> _allows = static _ => false;
     private List<ScheduleDay> _shown = [];
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
-        _allows = c.Allows;
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
@@ -53,7 +51,6 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
     public override void Define(PageBody page)
     {
         page.TitleOf(ViewKit.MonthYear(_texts, _first));
-        page.TopBarSlot(new MenuDrawer(_allows, "/month"));
         page.Action(new LinkButton(Address(_first.AddMonths(-1)), "month.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true })
             .Action(new LinkButton("/month" + ViewKit.FamilyQuery(_family, true), "day.today", ButtonKind.Outline))
             .Action(new LinkButton(Address(_first.AddMonths(1)), "month.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true });
@@ -84,6 +81,6 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
             cells.Add(new MonthCell(day, inMonth, day == _today, "/day?day=" + Days.Iso(day) + ViewKit.FamilyQuery(_family, false), chips, more));
         }
         page.Add(new MonthChips("month.label", cells));
-        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first), "/month?day=" + Days.Iso(_first) + ViewKit.FamilyQuery(_family, false))));
+        if (_canAdd) page.Add(new ActionBar(null, null, new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first), "/month?day=" + Days.Iso(_first) + ViewKit.FamilyQuery(_family, false)), "day.new", ButtonKind.Primary) { IconName = Ic.Plus }));
     }
 }

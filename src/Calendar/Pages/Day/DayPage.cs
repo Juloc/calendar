@@ -30,7 +30,6 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private DateOnly _today, _day;
     private bool _ai, _family, _noFamily, _canAdd, _canPlanRead;
     private string _here = "/day";
-    private Func<string, bool> _allows = static _ => false;
     private IReadOnlyList<EntryDto> _entries = [];
     private IReadOnlyList<TodoDue> _todo = [];
     private OverviewView? _overview;
@@ -42,7 +41,6 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
-        _allows = c.Allows;
         _canPlanRead = c.Allows("plans.read");
         _ai = c.Caller is { } me && await hubAi.AvailableAsync(me.UserId, c.Ct);          // one way to make an entry (C1): the words field only with the AI
         _here = c.Here;
@@ -91,7 +89,6 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     public override void Define(PageBody page)
     {
         page.TitleOf(DateWords.Long(_texts, _day));
-        page.TopBarSlot(new MenuDrawer(_allows, "/day"));
         page.Action(new LinkButton(Address(_day.AddDays(-1)), "day.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true })
             .Action(new LinkButton(_family ? "/day?family=1" : "/day", "day.today", ButtonKind.Outline))
             .Action(new LinkButton(Address(_day.AddDays(1)), "day.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true });
@@ -134,7 +131,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         page.Add(new FoldCard("day.more", [.. folded]));
 
         // "Plan now" stands once, on the Plan page (C2); here the fold shows the state of the plan and leads there. The "+" is the round button at the bottom right
-        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_day), From)));
+        if (_canAdd) page.Add(new ActionBar(null, null, new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), From), "day.new", ButtonKind.Primary) { IconName = Ic.Plus }));
     }
 
     /// <summary>

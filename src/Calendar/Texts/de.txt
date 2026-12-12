@@ -4,6 +4,7 @@ nav.week = Woche
 day.prev = Vorheriger Tag
 day.next = Nächster Tag
 day.add = Neuer Eintrag
+day.new = Neu
 day.nothing = An diesem Tag steht nichts im Kalender.
 day.nothing_title = Ein freier Tag
 day.all_day = Ganztägig
@@ -562,7 +563,6 @@ change.ai_sub = Was deine KI eingetragen, verschoben oder gelöscht hat, mit Rü
 # views (2026-12-11)
 nav.schedule = Terminübersicht
 nav.month = Monat
-nav.menu = Menü
 schedule.label = Tage mit Einträgen
 schedule.more = Mehr laden
 schedule.earlier = Frühere Tage

@@ -60,63 +60,6 @@ public sealed class MiniIconLink(string href, string labelKey, string icon, bool
     }
 }
 
-/// <summary>The places of the app's menu (SHELL-01): one list for the shell (Program.cs) and for the hamburger menu of <see cref="MenuDrawer"/>, so the two never differ.</summary>
-public static class AppPlaces
-{
-    public static readonly IReadOnlyList<Place> All =
-    [
-        new("/", "nav.schedule", "list", "entries.read"),
-        new("/day", "nav.day", "calendar", "entries.read", Also: ["/entries", "/words"]),      // the pages of one entry and of the quick words belong to the day
-        new("/week", "nav.week", "sidebar", "entries.read"),
-        new("/month", "nav.month", "grid", "entries.read"),
-        new("/plan", "nav.plan", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Plan" marked
-        new("/changes", "nav.changes", "activity", "plans.read"),
-        new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
-    ];
-}
-
-/// <summary>
-/// STOPGAP until base fixes: the shell has a pill of places at the bottom of a phone and a side menu on a wide screen, but no hamburger menu (the approved mockup of 2026-12-11 wants the menu at the left and no bottom bar). The app runs the shell
-/// as <c>AppFrame.TopBar</c> (no menu of places) and puts this button into the top bar's slot (<c>PageBody.TopBarSlot</c>): a button with <c>popovertarget</c> and a list of links in a popover, so it works without script (PAGE-01). A page of
-/// the places (schedule, day, week, month, plan, changes) gives it; the pages under them lead back through the brand and the way back of the bar.
-/// </summary>
-public sealed class MenuDrawer(Func<string, bool> allows, string current) : IComponent
-{
-    private const string Id = "app-menu";
-
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.Button); h.Class("btn"u8); h.Class("ghost"u8); h.Class("icon-only"u8); h.Class("app-menu-btn"u8); h.Set(Attr.Type, "button");
-        h.Set(Attr.PopoverTarget, Id); h.Set(Attr.AriaHasPopup, "menu"); h.AttrT(Attr.AriaLabel, "nav.menu"); h.AttrT(Attr.Title, "nav.menu");
-        Icon.Write(ref h, "menu");
-        h.Close(Tag.Button);
-        h.Open(Tag.Nav); h.Class("menu"u8); h.Class("app-drawer"u8); h.Set(Attr.Id, Id); h.Set(Attr.Popover, ""); h.AttrT(Attr.AriaLabel, "nav.menu");
-        foreach (var p in AppPlaces.All)
-        {
-            if (!allows(p.Permission)) continue;
-            h.Open(Tag.A); h.Class("menu-item"u8); h.Set(Attr.Href, p.Path); if (p.Path == current) h.Set(Attr.AriaCurrent, "page");
-            Icon.Write(ref h, p.Icon);
-            h.Open(Tag.Span); h.Class("grow"u8); h.T(p.TextKey); h.Close(Tag.Span);
-            h.Close(Tag.A);
-        }
-        h.Close(Tag.Nav);
-    }
-}
-
-/// <summary>
-/// STOPGAP until base fixes: the kit's "+" of a page is part of the bottom pill of places, which this app does not show (see <see cref="MenuDrawer"/>); <c>ActionBar</c> in the top bar frame floats at the bottom centre with "Plan now" beside it. This
-/// is one round "+" link at the bottom right (<c>.app-fab</c>, Assets/app.css), the approved mockup's button; its label is for a screen reader.
-/// </summary>
-public sealed class AddFab(string href) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.A); h.Class("app-fab"u8); h.Set(Attr.Href, href); h.AttrT(Attr.AriaLabel, "day.add"); h.AttrT(Attr.Title, "day.add");
-        Icon.Write(ref h, Ic.Plus);
-        h.Close(Tag.A);
-    }
-}
-
 /// <summary>
 /// STOPGAP until base fixes: the choice "show the family" needs one control, not a switch with a button beside it (a switch in a get form needs its button without script). This is one link that looks like the kit's chip and toggles the
 /// choice in the address; it works without script and says its state to a screen reader (<c>aria-pressed</c>).

@@ -85,6 +85,8 @@ public class PageTests
             var (status, html) = await GetAsync(anna, url);
             Assert.Equal(HttpStatusCode.OK, status);
             Assert.Contains("href=\"/entries/new?day=", html);
+            Assert.Contains("pill-add", html);                 // the base's round "+" of the pill (the primary link of the page's ActionBar) carries the address with from
+            Assert.DoesNotContain("app-fab", html);
             Assert.Contains("from=" + from, html);
             if (!url.StartsWith("/month")) Assert.Contains("/entries/" + mine.Value.Id.ToString("D") + "?from=" + from, html);
         }

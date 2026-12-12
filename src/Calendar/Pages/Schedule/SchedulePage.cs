@@ -29,14 +29,12 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
     private DateOnly _today, _from;
     private int _days = Step;
     private bool _canAdd, _family, _noFamily;
-    private Func<string, bool> _allows = static _ => false;
     private List<ScheduleDay> _shown = [];
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
-        _allows = c.Allows;
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
@@ -59,7 +57,6 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
     public override void Define(PageBody page)
     {
         page.TitleOf(DateWords.Plain(_texts, "nav.schedule"));
-        page.TopBarSlot(new MenuDrawer(_allows, "/"));
         if (_from != _today) page.Action(new LinkButton("/" + ViewKit.FamilyQuery(_family, true), "day.today", ButtonKind.Outline));
         ViewKit.AddFamily(page, Address(_from, _days, !_family), _family, _noFamily);
         if (_from > _today) page.Add(new Muted(new El(Tag.A, new T("schedule.earlier")).Set(Attr.Href, Address(_from.AddDays(-Step), Step))));
@@ -82,6 +79,6 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
         // more days: first the same start with more days, at the end of what one read holds the next days
         var more = _days < MaxDays ? Address(_from, _days + Step) : Address(_from.AddDays(_days), Step);
         page.Add(new El(Tag.P, new El(Tag.A, new T("schedule.more")).Set(Attr.Href, more).Class("btn").Class("outline")).Class("sch-more"));
-        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_from), From)));
+        if (_canAdd) page.Add(new ActionBar(null, null, new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_from), From), "day.new", ButtonKind.Primary) { IconName = Ic.Plus }));
     }
 }

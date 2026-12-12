@@ -4,6 +4,7 @@ nav.week = Week
 day.prev = Previous day
 day.next = Next day
 day.add = New entry
+day.new = New
 day.nothing = Nothing in the calendar on this day.
 day.nothing_title = A free day
 day.all_day = All day
@@ -562,7 +563,6 @@ change.ai_sub = What your AI added, moved or deleted, with undo and restore.
 # views (2026-12-11)
 nav.schedule = Schedule
 nav.month = Month
-nav.menu = Menu
 schedule.label = Days with entries
 schedule.more = Load more
 schedule.earlier = Earlier days

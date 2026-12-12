@@ -29,7 +29,6 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day, _monday;
     private bool _family, _canAdd, _noFamily;
-    private Func<string, bool> _allows = static _ => false;
     private string _here = "/week";
     private IReadOnlyList<EntryDto> _entries = [];
     private IReadOnlyList<TodoDue> _todo = [];
@@ -41,7 +40,6 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
-        _allows = c.Allows;
         _here = c.Here;
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
@@ -79,7 +77,6 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     public override void Define(PageBody page)
     {
         page.TitleOf(ViewKit.MonthYear(_texts, _day));
-        page.TopBarSlot(new MenuDrawer(_allows, "/week"));
         // a phone moves by its three days, a wide screen by a week: both pairs are links, the style shows one pair
         page.Action(Only("v-phone", new LinkButton(Week(_day.AddDays(-PhoneDays), _family), "day.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true }))
             .Action(Only("v-wide", new LinkButton(Week(_day.AddDays(-7), _family), "week.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true }))
@@ -109,7 +106,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed.Values.SelectMany(p => p));
         page.Add(Variant("v-wide", week, placed, from, to, DateWords.WeekRange(_texts, _monday), "week.grid"));
         page.Add(Variant("v-phone", phone, placed, from, to, DateWords.Short(_texts, phone[0]) + " – " + DateWords.Short(_texts, phone[^1]), "week.grid"));
-        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(week.Contains(_today) ? _today : _monday), From)));
+        if (_canAdd) page.Add(new ActionBar(null, null, new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(week.Contains(_today) ? _today : _monday), From), "day.new", ButtonKind.Primary) { IconName = Ic.Plus }));
     }
 
     private static IComponent Only(string cls, IComponent part) => new El(Tag.Span, part).Class(cls);
