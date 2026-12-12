@@ -15,7 +15,7 @@
 /* ---- navigation of the daily-use views (the owner's approved mockup of 2026-12-11) ---- */
 /* STOPGAP until base fixes: the hamburger menu and the "+" at the bottom right are parts of Components/Stopgaps.cs (MenuDrawer, AddFab). The menu button stands first in the top bar; its list is a popover from the left edge. */
 .shell.topbar > .shell-head > .top-slot { order: -1; flex: none; overflow: visible; }
-.app-drawer { position: fixed; inset: 0 auto 0 0; width: min(280px, 84vw); height: 100dvh; margin: 0; padding: var(--s3) var(--s2); border: 0; background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); overflow: auto; }
+.menu.app-drawer[popover] { position: fixed; inset: 0 auto 0 0; width: min(280px, 84vw); height: 100dvh; margin: 0; padding: var(--s3) var(--s2); border: 0; background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); overflow: auto; }
 .app-drawer:popover-open { display: flex; flex-direction: column; gap: 2px; }
 .app-drawer::backdrop { background: color-mix(in oklab, var(--text) 30%, transparent); }
 .app-drawer a { display: flex; align-items: center; gap: var(--s3); min-height: 40px; padding: 0 var(--s3); border-radius: var(--r-row); color: var(--text); font-size: var(--text-s); font-weight: 600; text-decoration: none; }
