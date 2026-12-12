@@ -90,6 +90,15 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task A_consent_through_the_base_stand_in_without_a_chosen_account_connects_as_the_first_made_up_account()
+    {
+        await using var w = await StartAsync(connect: false);
+        Assert.Equal("ok", await w.Anna.ConnectAsync("account-1"));                                          // what a developer's browser gets: the base's stand-in signs in "account-1"
+        Assert.Equal("connected", await w.State(w.Anna));
+        Assert.Equal("anna@example.com", await w.Db.Data.ScalarAsync<string>("select account_label from outside_accounts where user_id = $1", Ct, w.Anna.Id));
+    }
+
+    [Fact]
     public async Task Sync_now_and_refresh_calendars_work_for_the_connected_person_and_are_throttled()
     {
         await using var w = await StartAsync();
