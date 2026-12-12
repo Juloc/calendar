@@ -4,6 +4,13 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+## 1.0.0-dev.2 (dev tag, 2026-12-12)
+
+- New views after the owner's choice: a schedule of the coming days is the start page, a month with titled chips, a day with a line for now, a week of three days on a phone and seven on a wide screen. A menu at the left and one "+" at the bottom right replace the bar at the bottom.
+- Entries get repeat (every day, week, month, year or a custom interval, until a date), place, note, colour and a reminder (bell and phone push). A repeat is changed or deleted for one date or for all of them. Google carries all of it.
+- Quick entry without AI: "Dentist Fri 3 pm" in the title line fills the date and the times.
+- The family sees each date of a shared repeat, not only its first one.
+
 ## 1.0.0-dev.1 (dev tag, 2026-12-11)
 
 - Moved to the shared base 2.0 (dev.68): server pages, sign-in through the hub, the look of the app family; the AI's changes are recorded and can be undone where the base allows it.

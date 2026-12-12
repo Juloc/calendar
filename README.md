@@ -11,7 +11,8 @@ Calendar reads the calendars of your family and writes a realistic plan of the d
 - **The dates that are always there.** Rubbish collection, public and school holidays and birthdays come in by themselves, each in its own colour.
 - **Routines that find their place.** A walk every day, training three times a week, a break after a long stretch of meetings: Calendar puts them where they fit and tells you what did not fit.
 - **Tasks from every part of your life.** Collect tasks by area, and the next steps get time in your day instead of waiting on one long list.
-- **A look at your day.** Day and week show an overview with hints: two things at the same time, too little time between dates, what did not fit.
+- **Your days at a glance.** A schedule of what is coming, a month with the titles in it, a week and a day with a line for now, on the phone as well as on a wide screen. Day and week add hints: two things at the same time, too little time between dates, what did not fit.
+- **Entries the way you know them.** Repeat an entry every week or month, add a place, a note and a colour, and get a reminder on your phone. Type "Dentist Fri 3 pm" in one line and the fields fill themselves.
 - **Just say it.** Type a sentence like "dentist on Friday at 3" and Calendar proposes the entry; nothing happens until you confirm. (Optional, with the AI of the family's hub.)
 - **For two.** Each person signs in with their own account and connects their own Google calendar.
 
