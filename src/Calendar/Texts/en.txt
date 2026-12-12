@@ -621,6 +621,7 @@ err.entry.too_many_changes = Too many days of this series have been changed.
 
 # todo line (2026-12-12)
 todo.open = Open in To-Do
+todo.open_title = Open in To-Do: {title}
 
 # todo send (2026-12-12)
 entry.todo.send = No time? As a task to To-Do

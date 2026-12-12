@@ -5,7 +5,7 @@ namespace Calendar.Components;
 // STOPGAPS for gaps of the kit that the Day and Week pages meet. Each is marked, small, and goes when the base has the part (C-14, CODE-07; the base chief chat is told in the report of this work).
 
 /// <summary>One all-day thing for <see cref="AllDayChips"/>: the words (with the day in front on the week), its colour and, for an entry the person may open, where it leads.</summary>
-public readonly record struct AllDayItem(string Text, int Cat, string? Href = null, bool Todo = false);
+public readonly record struct AllDayItem(string Text, int Cat, string? Href = null, bool Todo = false, string? OpenTitle = null);
 
 /// <summary>
 /// STOPGAP until base fixes: <c>DayRail</c> and <c>WeekGrid</c> have no all-day row, so the all-day things of the shown days (fixed dates, birthdays, a day-long date) stand above the grid as chips with a dot in their colour, as the approved
@@ -21,9 +21,10 @@ public sealed class AllDayChips(IReadOnlyList<AllDayItem> items) : IComponent
         {
             var link = item.Href is not null;
             h.Open(link ? Tag.A : Tag.Span); h.Class("chip"u8); if (item.Todo) h.Class("todo"u8); if (link) h.Set(Attr.Href, item.Href!);
-            if (item.Todo && link) h.AttrT(Attr.Title, "todo.open");
+            if (item.Todo && link) h.AttrT(Attr.AriaLabel, "todo.open_title", ("title", item.OpenTitle ?? item.Text));
             if (!item.Todo) new TintDot(item.Cat).Write(ref h);
             h.Text(item.Text);
+            if (item.Todo && link) Icon.Write(ref h, Ic.External);          // it leaves the calendar (C7)
             h.Close(link ? Tag.A : Tag.Span);
         }
         h.Close(Tag.Div);
@@ -138,7 +139,7 @@ internal static class Cats
 }
 
 /// <summary>One coloured chip of the schedule and the month: its words, its colour (0 to 9) and, for an entry the person may open, where it leads.</summary>
-public readonly record struct ChipItem(string Text, int Cat, string? Href = null, bool Todo = false);
+public readonly record struct ChipItem(string Text, int Cat, string? Href = null, bool Todo = false, string? OpenTitle = null);
 
 /// <summary>One shown day of <see cref="ScheduleList"/>: the weekday, the date number, whether it is today, where its page is, the line of a new week above it (null: none) and its chips.</summary>
 public readonly record struct ScheduleRow(string Weekday, int Number, bool Today, string Href, string? WeekLine, IReadOnlyList<ChipItem> Chips);
@@ -172,8 +173,9 @@ public sealed class ScheduleList(string labelKey, IReadOnlyList<ScheduleRow> row
     {
         var link = chip.Href is not null;
         h.Open(link ? Tag.A : Tag.Span); h.Class(cls); h.Class(chip.Todo ? "todo" : Cats.Class(chip.Cat)); if (link) h.Set(Attr.Href, chip.Href!);
-        if (chip.Todo && link) h.AttrT(Attr.Title, "todo.open");
+        if (chip.Todo && link) h.AttrT(Attr.AriaLabel, "todo.open_title", ("title", chip.OpenTitle ?? chip.Text));
         h.Text(chip.Text);
+        if (chip.Todo && link) Icon.Write(ref h, Ic.External);          // it leaves the calendar (C7)
         h.Close(link ? Tag.A : Tag.Span);
     }
 }

@@ -17,7 +17,7 @@ internal static class ViewKit
 
     /// <summary>"☐ Title" (with " · 9:00" when To-Do has a time) for an item of To-Do: read only, in a neutral colour; the link leads to the item in To-Do (the month's cell is itself a link, so it passes none).</summary>
     public static ChipItem TodoChip(TodoDue due, bool withTime) =>
-        new("☐ " + due.Title + (withTime && due.Time is { } t ? " · " + ScheduleDays.Clock(t.Hour * 60 + t.Minute) : ""), 0, due.Href, Todo: true);
+        new("☐ " + due.Title + (withTime && due.Time is { } t ? " · " + ScheduleDays.Clock(t.Hour * 60 + t.Minute) : ""), 0, due.Href, Todo: true, OpenTitle: due.Title);
 
     /// <summary>The one choice "show the family", the same on every view: the toggle first on the page (its link flips the choice), and the note when nobody shares.</summary>
     public static void AddFamily(PageBody page, string toggleHref, bool on, bool nobody)

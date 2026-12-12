@@ -77,7 +77,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     internal static AllDayItem ToAllDay(TodoDue due, string prefix)
     {
         var chip = ViewKit.TodoChip(due, true);
-        return new AllDayItem(prefix + chip.Text, 0, chip.Href, Todo: true);
+        return new AllDayItem(prefix + chip.Text, 0, chip.Href, Todo: true, OpenTitle: due.Title);
     }
 
     /// <summary>The address of a day of this page (the family choice travels with it).</summary>
