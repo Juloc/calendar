@@ -36,8 +36,9 @@ public static class FromView
         if (q < 0) return path;
         var rest = raw[(q + 1)..];
         if (!rest.StartsWith("day=", StringComparison.Ordinal)) return null;
-        var text = rest[4..];
-        return Days.Parse(text) is { } d && text == Days.Iso(d) ? path + "?day=" + text : null;
+        var family = rest.EndsWith("&family=1", StringComparison.Ordinal);          // the choice "show the family" travels with the view
+        var text = family ? rest[4..^9] : rest[4..];
+        return Days.Parse(text) is { } d && text == Days.Iso(d) ? path + "?day=" + text + (family ? "&family=1" : "") : null;
     }
 
     /// <summary>The view of a request: <c>from</c> of the form, else of the address, else the page the person came from.</summary>
@@ -261,6 +262,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
+        if (c.Query("title") is { Length: > 0 } typed) _sheet = EntryForm.New(_texts, _day) with { Title = typed.Length > 200 ? typed[..200] : typed };          // what was typed in the words field, when there is no AI
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -317,13 +319,13 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
 /// What is only read (a calendar that is read, a fixed date, what the family shares) is shown and never changed (rule 3 of CLAUDE.md). An entry that repeats is opened on one date (<c>?on=</c>): the sheet changes this one or all.
 /// </summary>
 [Page("/entries/{id:guid}", "entries.read")]
-public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, MoveEntry move, MoveOccurrence moveOne, TextCatalog texts) : Page
+public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, ReadPlanSettings readSettings, MoveEntry move, MoveOccurrence moveOne, TextCatalog texts) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private EntryDto _entry = default!;
     private DateOnly _day;
-    private bool _canWrite;
+    private bool _canWrite, _failing;
     private string? _from;
 
     public override async ValueTask Load(PageContext c)
@@ -339,6 +341,7 @@ public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, Mov
         if (EntryForm.Occurrence(entry.Value, c.Query("on"), _zone) is not { } occurrence) { c.Fail(Error.NotFound()); return; }
         _entry = occurrence;
         _day = EntryForm.LocalDay(_entry.Start, _zone);
+        if (_entry.Pending && _entry.Mine) _failing = (await c.Run(readFailing, _entry.Id)) is { Ok: true, Value: true };          // F37: written to Google has failed again and again
     }
 
     private bool Editable => _canWrite && _entry.Mine && !_entry.Readonly;
@@ -391,7 +394,7 @@ public sealed class EntryPage(ReadEntry read, ReadPlanSettings readSettings, Mov
         else if (e.Origin == "family") before.Add(new Muted("entry.family"));
         else if (e.Readonly) before.Add(new Muted("entry.read_only"));
         if (e.Pinned && Editable) before.Add(new Muted("entry.pinned"));
-        if (e.Pending) before.Add(new Muted("entry.waiting"));
+        if (e.Pending) before.Add(_failing ? new Notice("warn", new T("entry.send_failed")) : new Muted("entry.waiting"));
 
         if (!Editable)
         {

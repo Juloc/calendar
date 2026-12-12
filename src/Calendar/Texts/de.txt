@@ -34,6 +34,7 @@ entry.read_only = Aus einem Kalender, der nur gelesen wird. Er wird hier gezeigt
 entry.family = Von der Familie geteilt, als belegt gezeigt.
 entry.busy.short = Belegt
 entry.waiting = Wartet auf Google
+entry.send_failed = Konnte nicht zu Google geschrieben werden
 entry.pinned = Von dir gesetzt: wird nie vom Planer verschoben
 entry.own = In deinem eigenen Kalender
 entry.close = Schließen
@@ -105,6 +106,8 @@ err.google.unreachable = Google ist gerade nicht erreichbar. Deine Änderungen w
 err.google.exchange_failed = Google hat die Anmeldung nicht akzeptiert.
 err.google.refused = Google hat die Anfrage abgelehnt.
 google.card_title = Google
+google.send_failed = {n} Einträge konnten nicht zu Google geschrieben werden.
+google.own_missing = Der eigene Kalender fehlt bei Google.
 google.connected = Verbunden
 google.account_line = Konto: {account}
 google.status_connected = verbunden
@@ -442,7 +445,7 @@ day.ov.routines = Routinen und Pausen
 day.ov.tasks = Aufgaben
 day.ov.unplaced = Hat nicht gepasst
 day.rail = Zeitplan des Tages
-day.plan_now = Jetzt planen
+day.open_plan = Plan öffnen
 day.undo = Zurücknehmen
 day.hint.planned = Der Plan: {made} neu, {moved} verschoben.
 day.hint.same = Der Plan ist schon aktuell.
@@ -621,6 +624,7 @@ err.entry.too_many_changes = An dieser Serie wurden schon zu viele Tage geänder
 
 # todo line (2026-12-12)
 todo.open = In To-Do öffnen
+todo.open_title = In To-Do öffnen: {title}
 
 # todo send (2026-12-12)
 entry.todo.send = Keine Uhrzeit? Als Aufgabe an To-Do

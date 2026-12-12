@@ -147,10 +147,10 @@ internal static class Rail
         return local.Hour * 60 + local.Minute;
     }
 
-    public static string Href(EntryDto e) => "/entries/" + e.Id.ToString("D") + (e.OccurrenceDate is { } on ? "?on=" + on.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : "");          // an occurrence of a repeat names its date
+    public static string Href(EntryDto e, string? from = null) => FromView.Add("/entries/" + e.Id.ToString("D") + (e.OccurrenceDate is { } on ? "?on=" + on.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : ""), from);          // an occurrence of a repeat names its date
 
     /// <summary>The block of the rail for a placed entry; one the person may open links to its page, what the family shares does not.</summary>
-    public static TimeBlock Block(TextSet set, Placed p) => new(Title(set, p.Entry), p.Start, p.Minutes, Cat(p.Entry), p.Entry.Mine ? Href(p.Entry) : null);
+    public static TimeBlock Block(TextSet set, Placed p, string? from = null) => new(Title(set, p.Entry), p.Start, p.Minutes, Cat(p.Entry), p.Entry.Mine ? Href(p.Entry, from) : null);
 
     /// <summary>The window of the rail in whole hours: the person's day, widened to hold every block.</summary>
     public static (int From, int To) Window(string dayStart, string dayEnd, IEnumerable<Placed> placed)

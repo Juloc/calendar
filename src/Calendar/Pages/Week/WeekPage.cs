@@ -72,6 +72,8 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     /// <summary>The address of a week of this page (the family choice travels with it); <paramref name="day"/> is any day of it.</summary>
     private string Week(DateOnly day, bool family) => "/week?day=" + Days.Iso(day) + (family ? "&family=1" : "");
 
+    private string From => "/week?day=" + Days.Iso(_day) + ViewKit.FamilyQuery(_family, false);
+
     private const int PhoneDays = 3;
 
     public override void Define(PageBody page)
@@ -92,8 +94,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         var placed = new Dictionary<DateOnly, List<Placed>>(10);
         foreach (var d in week.Concat(phone)) if (!placed.ContainsKey(d)) placed[d] = Rail.Timed(_entries, d, _zone);
 
-        page.Add(new El(Tag.Div, new FamilyToggle(Week(_day, !_family), _family)).Class("cluster"));
-        if (_noFamily) page.Add(new Muted("week.family_none"));      // F29: pressing "show family" must say something when nothing comes
+        ViewKit.AddFamily(page, Week(_day, !_family), _family, _noFamily);
         foreach (var hint in _hints.Take(MaxHints))
         {
             var prefix = Days.Parse(hint.Day) is { } d ? DateWords.WeekdayShort(_texts, d) + " · " : "";
@@ -108,7 +109,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed.Values.SelectMany(p => p));
         page.Add(Variant("v-wide", week, placed, from, to, DateWords.WeekRange(_texts, _monday), "week.grid"));
         page.Add(Variant("v-phone", phone, placed, from, to, DateWords.Short(_texts, phone[0]) + " – " + DateWords.Short(_texts, phone[^1]), "week.grid"));
-        if (_canAdd) page.Add(new AddFab("/entries/new?day=" + Days.Iso(week.Contains(_today) ? _today : _monday)));
+        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(week.Contains(_today) ? _today : _monday), From)));
     }
 
     private static IComponent Only(string cls, IComponent part) => new El(Tag.Span, part).Class(cls);
@@ -122,14 +123,14 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         {
             foreach (var due in _todo.Where(t => t.Day == d)) chips.Add(DayPage.ToAllDay(due, DateWords.WeekdayShort(_texts, d) + " · "));
             foreach (var e in Rail.AllDay(_entries, d, _zone))
-                chips.Add(new AllDayItem(DateWords.WeekdayShort(_texts, d) + " · " + Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
+                chips.Add(new AllDayItem(DateWords.WeekdayShort(_texts, d) + " · " + Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null));
         }
         var heads = new List<DayHead>(days.Count);
         var blocks = new List<(int Day, TimeBlock Block)>();
         for (var i = 0; i < days.Count; i++)
         {
             heads.Add(new DayHead(Days.Weekday(days[i]), days[i].Day, days[i] == _today));
-            foreach (var p in placed[days[i]]) blocks.Add((i, Rail.Block(_texts, p)));
+            foreach (var p in placed[days[i]]) blocks.Add((i, Rail.Block(_texts, p, From)));
         }
         return new El(Tag.Section,
             new El(Tag.H2, new Text(heading)).Class("ct"),

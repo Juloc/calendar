@@ -13,3 +13,5 @@ a.sch-chip:hover { background: color-mix(in oklab, var(--cat, var(--accent)) 32%
 /* To-Do's items on their day: neutral (no calendar colour), read only (the kit's tokens, COLOR-01) */
 .sch-chip.todo { --cat: var(--text-2); background: var(--surface-2); }
 a.sch-chip.todo:hover { background: color-mix(in oklab, var(--text-2) 14%, var(--surface)); }
+/* round 2: on a wide screen the title stands over the centred list, not at the far left */
+@media (min-width: 900px) { body:has(.sch) .page-head { width: 100%; max-width: 880px; margin-inline: auto; } }

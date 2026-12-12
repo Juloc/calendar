@@ -2,6 +2,7 @@ using System.Globalization;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Base.Web;
 using Calendar.Ai;
 using Calendar.Components;
 using Calendar.Entries;
@@ -17,7 +18,7 @@ namespace Calendar.Pages;
 /// </summary>
 // BUDGET (PERF-02): a get calls nothing; a post asks the settings and the AI once (the AI service reaches the hub through the base's client).
 [Page("/words", "entries.write")]
-public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, AddEntry add, MoveEntry move, TextCatalog texts, TimeProvider clock) : Page
+public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings readSettings, AddEntry add, MoveEntry move, TextCatalog texts, TimeProvider clock) : Page
 {
     private const string AskForm = "words-ask", ConfirmForm = "words-confirm";
 
@@ -35,7 +36,13 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, _zone);
+        if (!await Available(c)) c.Redirect(ByHand(c.Query("text")));
     }
+
+    private async Task<bool> Available(PageContext c) => c.Caller is { } me && await hubAi.AvailableAsync(me.UserId, c.Ct);
+
+    /// <summary>Without the AI there is one way to make an entry: the form, with what was typed as the title (C1).</summary>
+    internal string ByHand(string? typed) => FromView.Add("/entries/new?day=" + Days.Iso(_day) + (string.IsNullOrWhiteSpace(typed) ? "" : "&title=" + Uri.EscapeDataString(typed.Trim().Length > 200 ? typed.Trim()[..200] : typed.Trim())), "/day?day=" + Days.Iso(_day));
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
@@ -44,6 +51,7 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         if (!settings.Ok) return PageResult.Fail(settings.Error!);
         _zone = Days.Zone(settings.Value.Zone);
         _day = Days.Parse(form.Get("day")) ?? Days.Today(clock, _zone);
+        if (!await Available(c)) return PageResult.Redirect(ByHand(form.Get("text")));
         if (form.Get(FormState.FormField) == ConfirmForm) return await Confirm(c, form);
 
         _said = form.Get("text").Trim();
@@ -94,7 +102,7 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         else before.Add(new Muted("ai.words.intro"));
         page.AddDialog(new DialogCard("ai.words.title", close,
             [.. before, new Form("/words", new FormControl("text", "ai.parse.label", Form, ControlKind.Multiline, 500, _said).Required().Placeholder("ai.parse.example"), new HiddenField("day", Days.Iso(_day))) { Id = AskForm }],
-            [new LinkButton("/entries/new?day=" + Days.Iso(_day), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }],
+            [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), "/day?day=" + Days.Iso(_day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }],
             [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("ai.parse.go", ButtonKind.Primary) { FormId = AskForm, IconName = Ic.Bolt }]));
     }
 
@@ -131,7 +139,7 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         else if (p.Kind == "add_routine") body.Add(new Muted("ai.words.routine_note"));
         else if (p.Kind != "question") body.Add(new Notice("info", new T("ai.parse.hint")));
         if (form.Count > 0) body.Add(new Form("/words", [.. form]) { Id = ConfirmForm });
-        page.AddDialog(new DialogCard("ai.words.title", close, [.. body], [new LinkButton("/entries/new?day=" + Days.Iso(_day), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }], foot));
+        page.AddDialog(new DialogCard("ai.words.title", close, [.. body], [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), "/day?day=" + Days.Iso(_day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }], foot));
     }
 
     private string Span(DateTimeOffset from, DateTimeOffset to)

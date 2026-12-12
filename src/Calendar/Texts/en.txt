@@ -33,6 +33,7 @@ entry.delete_text = “{title}” is removed from your calendar here and at Goog
 entry.read_only = From a calendar that is only read. It is shown here and never changed.
 entry.family = Shared by the family, shown as busy.
 entry.busy.short = Busy
+entry.send_failed = Could not be written to Google
 entry.waiting = Waiting for Google
 entry.pinned = Placed by you: never moved by the planner
 entry.own = In your own calendar
@@ -105,6 +106,8 @@ err.google.unreachable = Google cannot be reached now. Your changes wait and are
 err.google.exchange_failed = Google did not accept the sign-in.
 err.google.refused = Google refused the request.
 google.card_title = Google
+google.send_failed = {n} entries could not be written to Google.
+google.own_missing = The own calendar is missing at Google.
 google.connected = Connected
 google.account_line = Account: {account}
 google.status_connected = connected
@@ -442,7 +445,7 @@ day.ov.routines = Routines and breaks
 day.ov.tasks = Tasks
 day.ov.unplaced = Did not fit
 day.rail = The day's schedule
-day.plan_now = Plan now
+day.open_plan = Open the plan
 day.undo = Undo
 day.hint.planned = The plan: {made} new, {moved} moved.
 day.hint.same = The plan is up to date already.
@@ -621,6 +624,7 @@ err.entry.too_many_changes = Too many days of this series have been changed.
 
 # todo line (2026-12-12)
 todo.open = Open in To-Do
+todo.open_title = Open in To-Do: {title}
 
 # todo send (2026-12-12)
 entry.todo.send = No time? As a task to To-Do

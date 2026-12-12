@@ -37,14 +37,15 @@ internal static class CalendarWords
 // BUDGET (PERF-02): four reads (the Google connection, the calendars, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
 // package 7); so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/settings", "plans.read")]
-[Budget(Calls = 4, Trips = 7)]
-public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, TextCatalog texts) : Page
+[Budget(Calls = 5, Trips = 8)]
+public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, ReadSendFailures readFailures, TextCatalog texts) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private OutsideAccountView _google = OutsideStore.NoView(GoogleProvider.Name);
     private string? _outcome;
     private IReadOnlyList<CalendarDto> _calendars = [];
     private int _links, _birthdays;
+    private SendFailures _failures = new(0, false);
     private bool _canWrite, _canFixed, _canOutside;
 
     public override async ValueTask Load(PageContext c)
@@ -61,6 +62,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _calendars = calendars.Value;
+        if ((await c.Run(readFailures, new None())) is { Ok: true } failures) _failures = failures.Value;          // F37: a write to Google that keeps failing is said here
         if (!_canFixed) return;
         if ((await c.Run(readSources, new None())) is { Ok: true } sources) _links = sources.Value.Count;
         if ((await c.Run(readBirthdays, new None())) is { Ok: true } birthdays) _birthdays = birthdays.Value.Count;
@@ -93,6 +95,12 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         {
             case "connected":
                 body.Add(new RowList(new ListRow(new Lead(Ic.Calendar), new T("google.connected"), new Say("google.account_line", ("account", _google.Label ?? "")), [new Badge("google.status_connected", "ok")])));
+                if (_failures.Count > 0)
+                {
+                    var lines = new List<IComponent> { new Say("google.send_failed", ("n", _failures.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))) };
+                    if (_failures.OwnCalendarMissing) lines.Add(new El(Tag.P, new T("google.own_missing")));
+                    body.Add(new Notice("warn", [.. lines]));
+                }
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/sync", "google.sync_now") { Mini = false, IconName = Ic.Refresh }, new PostButton("/settings/google/calendars", "google.refresh_calendars") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/disconnect", "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = "/settings/google/disconnect" }).Class("cluster"));
                 break;

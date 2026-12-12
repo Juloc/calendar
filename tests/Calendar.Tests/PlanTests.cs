@@ -286,6 +286,17 @@ public class PlanTests
     }
 
     [Fact]
+    public async Task The_morning_date_is_read_back_once_set()
+    {
+        await using var w = await PlanWorld.StartAsync(calendar: false);
+        var store = w.App.Services.GetRequiredService<PlanStore>();
+        Assert.Null(await store.LastMorningAsync(w.Anna.Id, Ct));
+        var day = new DateOnly(2026, 12, 12);
+        await store.SetMorningAsync(w.Anna.Id, day, Ct);
+        Assert.Equal(day, await store.LastMorningAsync(w.Anna.Id, Ct));
+    }
+
+    [Fact]
     public async Task A_run_does_not_undo_what_the_person_did_meanwhile()
     {
         await using var w = await PlanWorld.StartAsync(calendar: false);
