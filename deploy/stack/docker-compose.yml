@@ -1,4 +1,4 @@
-# Calendar: the production stack. The image comes from the GitHub workflow on version tags (dev tags too).
+# Calendar: the hand stack as it ran for 1.0.0-dev.1 (not live since 2026-12-11: the store installs store/install.json). Kept for a server without the store.
 # way back: image: ghcr.io/juloc/calendar:0.2.0 with docker-compose.yml.bak-0.2.0 (its volume calendar_data is kept untouched)
 # The 1.0 move starts on a new, empty database (BASE-MOVE question 3): the volumes are app and db, so the old volume "data" is not touched.
 # Port 8107 stays published, so the proxy's route to this host keeps working; the app also joins the proxy network.
