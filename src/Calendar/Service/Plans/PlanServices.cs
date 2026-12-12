@@ -156,7 +156,7 @@ public sealed class ReadPlanState : Service<None, PlanStateView>
                 var rid = u.GetProperty("routineId").GetGuid();
                 if (titles.TryGetValue(rid, out var title)) unplaced.Add(new(rid, title, u.GetProperty("day").GetString()!, u.GetProperty("reason").GetString()!, u.GetProperty("week").GetBoolean()));
             }
-        return new PlanStateView(unplaced, state.Items.Count > 0 ? state.Items[0].PlannedAt : null, state.Items.Count > 0 && state.Items[0].Dirty);
+        return new PlanStateView(unplaced, state.Items.Count > 0 ? state.Items[0].PlannedAt : null, state.Items.Count > 0 && state.Items[0].Pending);
     }
 }
 

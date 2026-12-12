@@ -2,6 +2,7 @@ using System.Net;
 using Base.Core;
 using Base.Data;
 using Base.Service;
+using Calendar.Plans;
 using Calendar.Services;
 
 namespace Calendar.Tests;
@@ -18,6 +19,17 @@ public class PlanPageTests
         req.Headers.Add("Cookie", p.Cookie);
         var res = await p.Http.SendAsync(req);
         return (res.StatusCode, await res.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public void The_notice_of_a_waiting_plan_shows_only_while_a_change_is_newer_than_the_last_plan()
+    {
+        var t = new DateTimeOffset(2026, 12, 12, 9, 0, 0, TimeSpan.Zero);
+        Assert.False(PlanPending.Is(null, t));                      // nothing marked
+        Assert.False(PlanPending.Is(t, t));                         // the change is part of the plan made at that moment
+        Assert.False(PlanPending.Is(t.AddMinutes(-1), t));          // the change came before the plan
+        Assert.True(PlanPending.Is(t.AddMinutes(1), t));            // changed after the plan: a new plan is due
+        Assert.True(PlanPending.Is(t, null));                       // never planned
     }
 
     [Fact]
