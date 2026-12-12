@@ -45,12 +45,12 @@ internal static class EntryForm
         if (isNew)
         {
             list.Add(new Button("entry.quick.read", ButtonKind.Quiet) { FormId = Id, Name = "act", Value = "read", IconName = Ic.Check });
-            list.Add(new El(Tag.P, new Say(recognised is null ? "entry.quick.hint2" : "entry.quick.recognised", ("what", recognised ?? ""))).Class("muted"));
+            if (recognised is not null) list.Add(new El(Tag.P, new Say("entry.quick.recognised", ("what", recognised))).Class("muted"));
         }
         list.AddRange(
         [
             // STOPGAP until base fixes: the date field follows the browser's language (see Pages/Shared/DateText.cs)
-            new FormControl("date", "entry.date", state, ControlKind.Text, 10, s.Date).Required().Placeholder("date.placeholder").Hint("date.hint").Hints("off", "numeric"),
+            new FormControl("date", "entry.date", state, ControlKind.Text, 10, s.Date).Required().Placeholder("date.placeholder").Hints("off", "numeric"),
             new El(Tag.Div,
                 new FormControl("start", "entry.start", state, ControlKind.Time, start: s.Start),
                 new FormControl("end", "entry.end", state, ControlKind.Time, start: s.End)).Class("cluster"),

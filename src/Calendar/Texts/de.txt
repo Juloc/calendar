@@ -474,7 +474,6 @@ date.month.10 = Oktober
 date.month.11 = November
 date.month.12 = Dezember
 date.placeholder = TT.MM.JJJJ
-date.hint = So: 07.12.2026
 date.format = {d}.{m}.{y}
 week.page_title = Woche · {d}
 week.label = Woche {n}
@@ -571,10 +570,9 @@ month.next = Nächster Monat
 day.more = Übersicht und Hinweise
 
 # entry (2026-12-11)
-entry.quick.hint = In einer Zeile schreiben, zum Beispiel: Zahnarzt Fr 15 Uhr
-entry.quick.hint2 = Mit „Zeile lesen“ füllst du die Felder aus der Zeile oben.
+entry.quick.hint = In einer Zeile schreiben, zum Beispiel: Zahnarzt Fr 15 Uhr. „Zeile lesen“ füllt die Felder.
 entry.quick.read = Zeile lesen
-entry.quick.recognised = erkannt: {what}
+entry.quick.recognised = Erkannt: {what}
 entry.repeat = Wiederholung
 entry.repeat.none = Wiederholt sich nicht
 entry.repeat.daily = Jeden Tag

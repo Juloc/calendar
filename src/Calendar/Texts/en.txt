@@ -474,7 +474,6 @@ date.month.10 = October
 date.month.11 = November
 date.month.12 = December
 date.placeholder = YYYY-MM-DD
-date.hint = Like this: 2026-12-07
 date.format = {y}-{m}-{d}
 week.page_title = Week · {d}
 week.label = Week {n}
@@ -571,10 +570,9 @@ month.next = Next month
 day.more = Overview and hints
 
 # entry (2026-12-11)
-entry.quick.hint = Write it in one line, for example: Dentist Fri 3 pm
-entry.quick.hint2 = Press “Read the line” to fill the fields from the line above.
+entry.quick.hint = Write it in one line, for example: Dentist Fri 3 pm. “Read the line” fills the fields.
 entry.quick.read = Read the line
-entry.quick.recognised = recognised: {what}
+entry.quick.recognised = Recognised: {what}
 entry.repeat = Repeat
 entry.repeat.none = Does not repeat
 entry.repeat.daily = Every day
