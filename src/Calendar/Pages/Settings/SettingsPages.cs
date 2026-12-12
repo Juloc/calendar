@@ -98,7 +98,11 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
                 if (_failures.Count > 0)
                 {
                     var lines = new List<IComponent> { new Say("google.send_failed", ("n", _failures.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))) };
-                    if (_failures.OwnCalendarMissing) lines.Add(new El(Tag.P, new T("google.own_missing")));
+                    if (_failures.OwnCalendarMissing)
+                    {
+                        lines.Add(new El(Tag.P, new T("google.own_missing")));
+                        if (_canWrite) lines.Add(new El(Tag.Div, new PostButton("/settings/google/own", "google.own_remake") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));
+                    }
                     body.Add(new Notice("warn", [.. lines]));
                 }
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/sync", "google.sync_now") { Mini = false, IconName = Ic.Refresh }, new PostButton("/settings/google/calendars", "google.refresh_calendars") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));

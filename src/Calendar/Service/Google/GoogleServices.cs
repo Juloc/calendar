@@ -87,3 +87,20 @@ public sealed class RefreshGoogleCalendars(GoogleService google, PlanSettingsSto
         return new None();
     }
 }
+
+/// <summary>F37: "Make the own calendar again" on the Google card: only for the person whose own writes keep failing with NotFound (her own rows, DATA-03). At most one call per ten seconds.</summary>
+[NoTool("The person's own button on the settings page.")]
+public sealed class RecreateOwnCalendar(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
+{
+    // Execute: a call to Google must not sit inside an open transaction
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    {
+        if (throttle.Check(c.UserId, "google-own", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
+        var done = await google.RecreateOwnCalendarAsync(c.UserId, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
+        if (!done.Ok) return done.Error!;
+        c.Wrote();
+        return new None();
+    }
+}

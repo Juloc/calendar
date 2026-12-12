@@ -188,6 +188,10 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         from outbox o where o.user_id = $1 and o.attempts >= {FailingAttempts}
         """;
 
+    /// <summary>F37: whether the person's writes keep failing because the own calendar is gone at Google (the newest failing row says NotFound). Only her rows (DATA-03).</summary>
+    public async Task<bool> OwnCalendarMissingAsync(Guid userId, CancellationToken ct = default) =>
+        (await db.QueryAsync(FailingSql, r => (Count: r.GetInt64(0), Error: r.IsDBNull(1) ? null : r.GetString(1)), ct, userId)) is [{ Count: > 0, Error: "NotFound" }];
+
     /// <summary>Whether this one entry of the person keeps failing to be written to Google.</summary>
     public static readonly string EntryFailingSql = $"select exists (select 1 from outbox o where o.user_id = $1 and o.entry_id = $2 and o.attempts >= {FailingAttempts})";
 

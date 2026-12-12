@@ -105,6 +105,28 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             on conflict (user_id, google_id) do update set is_own = true, chosen = true, hidden_at = null
             """, ct, Ids.New(), userId, googleId, summary);
 
+    /// <summary>
+    /// F37: the own calendar is gone at Google and a new one was made. The local own row (and so every entry that points to it) now stands for the new Google calendar; the events that were in the old one are gone, so every live entry of it is queued
+    /// to be written again from the start (insert) with its attempts reset, and a queued delete is dropped (there is nothing left to delete). Only this person's rows (DATA-03); false when she has no own row.
+    /// </summary>
+    public Task<bool> RepointOwnCalendarAsync(Guid userId, string newGoogleId, CancellationToken ct = default) =>
+        db.InTransactionAsync(async (conn, tx) =>
+        {
+            Guid? ownId = null;
+            await using (var cmd = conn.Cmd(tx, "select id from google_calendar where user_id = $1 and is_own for update", userId))
+                if (await cmd.ExecuteScalarAsync(ct) is Guid id) ownId = id;
+            if (ownId is null) return false;
+            await conn.ExecAsync(tx, "update google_calendar set google_id = $3, hidden_at = null, sync_token = null, sync_state = 'needs_full', synced_at = null, next_sync_at = now() where user_id = $1 and id = $2", ct, userId, ownId, newGoogleId);
+            await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and op = 'delete' and entry_id in (select id from entry where user_id = $1 and calendar_id = $2)", ct, userId, ownId);
+            await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and calendar_id = $2 and not readonly", ct, userId, ownId);
+            await conn.ExecAsync(tx, """
+                insert into outbox (entry_id, user_id, op)
+                select e.id, e.user_id, 'insert' from entry e where e.user_id = $1 and e.calendar_id = $2 and not e.readonly and e.deleted_at is null
+                on conflict (entry_id) do update set op = 'insert', attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+                """, ct, userId, ownId);
+            return true;
+        }, ct);
+
     public Task<int> SetCalendarFlagsAsync(Guid userId, Guid id, bool? chosen, string? aiVisibility, bool? shared, string? familyVisibility, CancellationToken ct = default) =>
         db.ExecAsync("""
             update google_calendar set

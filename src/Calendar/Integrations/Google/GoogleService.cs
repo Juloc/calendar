@@ -71,6 +71,32 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
     }
 
     /// <summary>
+    /// F37: the own calendar is gone at Google, so a new one is made there (the one place besides the connect that makes it) and the local own row and the waiting entries are pointed to it (the entries are written again). Only after the caller's
+    /// own rows say NotFound; a person whose writes fail for another reason, or who has none failing, gets a conflict and nothing changes.
+    /// </summary>
+    public async Task<Result> RecreateOwnCalendarAsync(Guid userId, string zone, CancellationToken ct)
+    {
+        if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
+        if (!await entries.OwnCalendarMissingAsync(userId, ct) || await store.OwnCalendarAsync(userId, ct) is null) return Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
+        try
+        {
+            var made = await access.RunAsync(userId, token => client.InsertCalendar(token, OwnCalendarName, Marker(userId), zone, ct), ct);
+            return await store.RepointOwnCalendarAsync(userId, made.Id, ct) ? Result.Success : Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
+        }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Making the own calendar again failed: {Failure}", e.Failure);
+            return e.Failure switch
+            {
+                GoogleFailure.NotConnected => Error.Conflict("google.not_connected", "Google is not connected."),
+                GoogleFailure.Forbidden => Error.Forbidden("google.refused", "Google refused the request."),
+                GoogleFailure.RateLimited => Error.TooMany(60),
+                _ => Error.Conflict("google.unreachable", "Google is not reachable."),
+            };
+        }
+    }
+
+    /// <summary>
     /// Before the base takes the connection back: optionally delete the own calendar at Google (best effort, it needs the token that is still there), then forget everything the app kept, in one transaction in any case. The own calendar that stays at Google
     /// is remembered by its id for a reconnect to the same account.
     /// </summary>

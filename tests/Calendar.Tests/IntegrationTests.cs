@@ -530,6 +530,44 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task F37_when_the_own_calendar_is_gone_at_Google_the_button_makes_it_again_and_the_waiting_entries_are_written()
+    {
+        await using var w = await StartAsync();
+        var oldOwn = w.Google.OwnCalendarId("anna@example.com")!;
+        await w.Make(w.Anna, "Waits for the new calendar (example)", Tomorrow(9));
+        w.Google.RemoveCalendarFromList("anna@example.com", oldOwn);                                          // gone at Google
+        await w.Db.Data.ExecAsync("update outbox set attempts = 3, last_error = 'NotFound'", Ct);           // what three failed tries leave
+        Assert.True((await w.Anna.Run(w.App.Svc<ReadSendFailures>(), new None())).Value.OwnCalendarMissing);
+        var done = await w.Anna.Run(w.App.Svc<RecreateOwnCalendar>(), new None());
+        Assert.True(done.Ok, done.Error?.Code);
+        var made = w.Google.OwnCalendarId("anna@example.com")!;
+        Assert.NotEqual(oldOwn, made);
+        Assert.Equal(made, await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where user_id = $1 and is_own", Ct, w.Anna.Id));
+        Assert.Equal(0, await w.Count("select count(*) from outbox where attempts > 0 or last_error is not null"));
+        await w.Round();
+        Assert.Contains(w.Google.EventsOf("anna@example.com", made), e => e.Title == "Waits for the new calendar (example)");   // written after the button
+        Assert.Equal(0, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));
+    }
+
+    [Fact]
+    public async Task F37_the_button_works_only_for_the_person_whose_own_writes_fail_with_NotFound()
+    {
+        await using var w = await StartAsync();
+        await w.Make(w.Anna, "Annas (example)", Tomorrow(9));
+        await w.Db.Data.ExecAsync("update outbox set attempts = 3, last_error = 'NotFound' where user_id = $1", Ct, w.Anna.Id);
+        var before = await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where user_id = $1 and is_own", Ct, w.Anna.Id);
+        var his = await w.Ben.Run(w.App.Svc<RecreateOwnCalendar>(), new None());                              // Ben has nothing failing: he cannot touch hers
+        Assert.False(his.Ok);
+        Assert.Equal("google.own_not_missing", his.Error!.Code);
+        Assert.Equal(before, await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where user_id = $1 and is_own", Ct, w.Anna.Id));
+        Assert.Equal(3, await w.Db.Data.ScalarAsync<int>("select attempts from outbox where user_id = $1", Ct, w.Anna.Id));
+        await w.Db.Data.ExecAsync("update outbox set last_error = 'Other' where user_id = $1", Ct, w.Anna.Id);   // failing, but not for a missing calendar
+        var other = await w.Anna.Run(w.App.Svc<RecreateOwnCalendar>(), new None());
+        Assert.False(other.Ok);
+        Assert.Equal(before, await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where user_id = $1 and is_own", Ct, w.Anna.Id));
+    }
+
+    [Fact]
     public async Task Events_of_a_calendar_Google_no_longer_lists_are_deleted_here()
     {
         await using var w = await StartAsync();

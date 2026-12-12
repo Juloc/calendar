@@ -81,3 +81,19 @@ public sealed class GoogleCalendarsPage(RefreshGoogleCalendars refresh) : Page
         return PageResult.Redirect("/settings", "google.refreshed");
     }
 }
+
+/// <summary>F37: "Make the own calendar again" on the Settings page; the own calendar is made at Google again and the waiting entries are written into it.</summary>
+[Page("/settings/google/own", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class GoogleOwnCalendarPage(RecreateOwnCalendar recreate) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(recreate, new None());
+        if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect("/settings", "google.hint.wait") : PageResult.From(result.Error);
+        return PageResult.Redirect("/settings", "google.own_made");
+    }
+}
