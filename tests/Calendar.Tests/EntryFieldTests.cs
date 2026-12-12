@@ -109,7 +109,7 @@ public class EntryFieldTests
         await using var w = await StartAsync();
         await w.Db.Data.ExecAsync("update google_calendar set shared_with_family = true, family_visibility = 'all' where user_id = $1", Ct, w.Anna.Id);
         var made = Ok(await w.Add(w.Anna, Input("Choir (example)", Day(-14, 18), recur: "FREQ=WEEKLY")));
-        var seen = (await w.Ben.Run(w.Svc<ReadEntries>(), new EntryRange(Day(0, 0).ToString("o"), Day(14, 0).ToString("o")))).Value.Family.Where(e => e.Id == made.Id).ToList();
+        var seen = (await w.Ben.Run(w.Svc<ReadEntries>(), new EntryRange(Day(0, 0).ToString("o"), Day(14, 0).ToString("o"), "family"))).Value.Family.Where(e => e.Id == made.Id).ToList();
         Assert.Equal(2, seen.Count);
         Assert.All(seen, e => { Assert.Null(e.Recur); Assert.Null(e.Exdates); Assert.False(e.Mine); });
     }

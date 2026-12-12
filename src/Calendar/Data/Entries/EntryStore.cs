@@ -111,8 +111,11 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     /// A shared calendar may hold a repeat (the own calendar is read as series), so the family gets its occurrences too; the rule itself stays here.
     public async Task<List<EntryDto>> ListFamilyAsync(Guid viewerId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
-        Occurrences(await db.QueryAsync(FamilySql, ReadFamily, ct, viewerId, from, to, limit), from, to, limit)
-            .Select(e => e with { Recur = null, Exdates = null }).ToList();
+        FamilyOccurrences(await db.QueryAsync(FamilySql, ReadFamily, ct, viewerId, from, to, limit), from, to, limit);
+
+    /// <summary>The family's rows as occurrences, without the rule and the dates taken out (the viewer gets times, not the series).</summary>
+    public static List<EntryDto> FamilyOccurrences(IEnumerable<EntryDto> rows, DateTimeOffset from, DateTimeOffset to, int limit) =>
+        Occurrences(rows, from, to, limit).Select(e => e with { Recur = null, Exdates = null }).ToList();
 
     // The changes by the person (create, edit, delete a hand entry) are in Logic/Entries/EntryWrites.cs: they run in the transaction of their service.
 

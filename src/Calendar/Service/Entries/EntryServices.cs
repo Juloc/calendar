@@ -38,7 +38,7 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         var mine = batch.Add(EntryStore.MineSql, EntryStore.ReadMine, c.UserId, from, to, EntryRules.MaxRows);
         var family = c.In.Scope == "family" ? batch.Add(EntryStore.FamilySql, EntryStore.ReadFamily, c.UserId, from, to, EntryRules.MaxRows) : null;
         await batch.RunAsync(c.Ct);
-        var others = family?.Items ?? [];
+        var others = family is null ? [] : EntryStore.FamilyOccurrences(family.Items, from, to, EntryRules.MaxRows);
         return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows);
     }
 }
