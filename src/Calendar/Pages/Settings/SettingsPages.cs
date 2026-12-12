@@ -88,7 +88,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         body.Add(new Muted("google.intro"));
         if (_outcome == "ready") body.Add(new Notice("ok", new El(Tag.B, new T("google.finish_title")), new Text(" "), new T("google.finish_text"), new El(Tag.Div, new PostButton("/settings/google/finish", "google.finish_go") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check }).Class("cluster")));
         else if (_outcome is "denied" or "failed" or "noclient") body.Add(new Notice("warn", new T(_outcome switch { "denied" => "google.denied", "noclient" => "google.not_set", _ => "google.failed" })));
-        if (_outcome == "noclient" && _canOutside) body.Add(new RowList(new ListRow(new Lead(Ic.External), new T("google.open_outside"), new T("google.open_outside_sub"), []) { Href = OutsideClientsPages.Address }));
+        if (_outcome == "noclient" && _canOutside) body.Add(new RowList(new ListRow(new Lead(Ic.External), new T("google.open_outside"), new T("google.open_outside_sub"), []) { Href = "/settings/outside" }));
         switch (_google.State)
         {
             case "connected":

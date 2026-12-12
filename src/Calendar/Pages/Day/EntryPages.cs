@@ -43,7 +43,7 @@ public static class FromView
     /// <summary>The view of a request: <c>from</c> of the form, else of the address, else the page the person came from.</summary>
     public static string? Of(PageContext c, FormData? form = null)
     {
-        if (Parse(form?.Get("from")) ?? Parse(c.Query("from")) is { } given) return given;
+        if ((Parse(form?.Get("from")) ?? Parse(c.Query("from"))) is { } given) return given;
         return Uri.TryCreate(c.Request.Headers.Referer.ToString(), UriKind.Absolute, out var u) && string.Equals(u.Authority, c.Request.Host.Value, StringComparison.OrdinalIgnoreCase) ? Parse(u.AbsolutePath + u.Query) : null;
     }
 
