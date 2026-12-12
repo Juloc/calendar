@@ -4,6 +4,10 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+## 1.0.0-dev.4 (dev tag, 2026-12-12)
+
+- The new-entry sheet has "No time? As a task to To-Do": the line goes to To-Do as a task due on the sheet's day instead of becoming an entry. Shown when Calendar is connected to To-Do and the person signs in through the centre.
+
 ## 1.0.0-dev.3 (dev tag, 2026-12-12)
 
 - To-Do's open tasks with a due day show as a small line on their day (schedule, day, week, month); a tap opens the task in To-Do. It needs Calendar connected to To-Do ("Connect to another app", right "plan") and the person signing in through the centre.
