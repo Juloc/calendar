@@ -26,6 +26,16 @@ internal static class ViewKit
         if (nobody) page.Add(new Muted("week.family_none"));          // F29: pressing "show family" must say something when nothing comes
     }
 
+    /// <summary>
+    /// The one way to add: on a phone the base's round "+" above the pill (an <see cref="ActionBar"/>), on a PC "+ New" in the page head (<c>PageBody.Action</c>, base dev.70). Both are written; the stylesheet shows the one that fits the width (R3-2).
+    /// </summary>
+    public static void AddNew(PageBody page, string href)
+    {
+        var add = new LinkButton(href, "day.new", ButtonKind.Primary) { IconName = Ic.Plus };
+        page.Action(new El(Tag.Span, add).Class("head-new"));
+        page.Add(new ActionBar(null, null, add));
+    }
+
     /// <summary>"?family=1" for the views' links when the choice is on.</summary>
     public static string FamilyQuery(bool family, bool first) => family ? (first ? "?family=1" : "&family=1") : "";
 

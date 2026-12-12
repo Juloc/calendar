@@ -81,6 +81,6 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
             cells.Add(new MonthCell(day, inMonth, day == _today, "/day?day=" + Days.Iso(day) + ViewKit.FamilyQuery(_family, false), chips, more));
         }
         page.Add(new MonthChips("month.label", cells));
-        if (_canAdd) page.Add(new ActionBar(null, null, new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first), "/month?day=" + Days.Iso(_first) + ViewKit.FamilyQuery(_family, false)), "day.new", ButtonKind.Primary) { IconName = Ic.Plus }));
+        if (_canAdd) ViewKit.AddNew(page, FromView.Add("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first), "/month?day=" + Days.Iso(_first) + ViewKit.FamilyQuery(_family, false)));
     }
 }

@@ -63,3 +63,7 @@
 .chip.todo { display: inline-flex; }
 .todo > .chip-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .todo > .icon, .todo > svg { flex: none; width: 1em; height: 1em; }
+
+/* R3-2: "+ New" in the page head on a PC; on a phone the round "+" of the pill (the other one is hidden, no script) */
+@media (max-width: 899px) { .head-new { display: none; } }
+@media (min-width: 900px) { body:has(.head-new) :is(.action-bar, .pill-act) { display: none; } }
