@@ -250,13 +250,12 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
         if (quick.Recognised && sheet with { Title = "", Scope = "" } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
         if (form.Get("act") == "todo")
         {
-            // no time: the line goes to To-Do as a task on the day of the sheet (a time only when the entry is not all day); nothing is made here
+            // no time: the line goes to To-Do as a task on the day of the sheet, never with a time, whatever the time fields hold; nothing is made here
             var day = DateText.Parse(sheet.Date);
             var due = new Validator();
             if (day is null) due.Fail("date", string.IsNullOrWhiteSpace(sheet.Date) ? Validator.Required : Validator.NotValid);
-            if (!sheet.AllDay && !TimeOnly.TryParse(sheet.Start, CultureInfo.InvariantCulture, out _)) due.Fail("start", string.IsNullOrWhiteSpace(sheet.Start) ? Validator.Required : Validator.NotValid);
             if (due.Error is { } wrong) return PageResult.From(wrong);
-            var sent = await c.Run(sendTask, new TaskSendInput(sheet.Title, Days.Iso(day!.Value), sheet.AllDay ? null : TimeOnly.Parse(sheet.Start, CultureInfo.InvariantCulture).ToString("HH:mm", CultureInfo.InvariantCulture), sheet.Notes, form.Get("ref")));
+            var sent = await c.Run(sendTask, new TaskSendInput(sheet.Title, Days.Iso(day!.Value), null, sheet.Notes, form.Get("ref")));
             if (!sent.Ok) return sent.Error!.Fields is { Count: > 0 } ? PageResult.From(sent.Error!) : PageResult.Again(sent.Error!);
             return PageResult.Redirect("/?day=" + Days.Iso(day.Value), "entry.todo.sent");
         }
