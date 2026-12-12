@@ -13,8 +13,9 @@ public static class EntryWrites
     {
         var id = Ids.New();
         await tx.ExecAsync("""
-            insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned) values ($1, $2, $3, 'hand', $4, $5, $6, $7, $8, $9, $10, true)
-            """, ct, id, userId, ownCalendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy);
+            insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, location, notes, color, recur, remind_minutes)
+            values ($1, $2, $3, 'hand', $4, $5, $6, $7, $8, $9, $10, true, $11, $12, $13, $14, $15)
+            """, ct, id, userId, ownCalendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
         await EnqueueAsync(tx, id, userId, "insert", ct);
         return (await FirstAsync(tx, userId, id, ct))!;
     }
@@ -23,9 +24,10 @@ public static class EntryWrites
     public static async ValueTask<EntryRow?> UpdateAsync(SqlTx tx, Guid userId, Guid id, CheckedEntry e, CancellationToken ct)
     {
         var n = await tx.ExecAsync("""
-            update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = true, updated_at = now()
+            update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = true, updated_at = now(),
+              location = $9, notes = $10, color = $11, recur = $12, remind_minutes = $13
             where user_id = $1 and id = $2 and not readonly and deleted_at is null
-            """, ct, userId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind);
+            """, ct, userId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
         if (n == 0) return null;
         var row = await FirstAsync(tx, userId, id, ct);
         if (row!.CalendarId is not null) await EnqueueAsync(tx, id, userId, "update", ct);
@@ -38,6 +40,18 @@ public static class EntryWrites
         var n = await tx.ExecAsync("update entry set deleted_at = $3, updated_at = $3, state = case when origin in ('routine', 'task') then 'cancelled' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is null", ct, userId, id, now);
         if (n == 0) return false;
         if ((await FirstAsync(tx, userId, id, ct))!.CalendarId is not null) await EnqueueAsync(tx, id, userId, "delete", ct);
+        return true;
+    }
+
+    /// <summary>Takes one local date out of a series and queues the write (an EXDATE at Google). False when the series already has the most dates (500) taken out.</summary>
+    public static async ValueTask<bool> AddExdateAsync(SqlTx tx, Guid userId, Guid id, DateOnly date, CancellationToken ct)
+    {
+        var n = await tx.ExecAsync("""
+            update entry set exdates = (select array_agg(distinct d order by d) from unnest(exdates || $3::date) d), pinned = true, updated_at = now()
+            where user_id = $1 and id = $2 and not readonly and deleted_at is null and recur is not null and cardinality(exdates) < 500
+            """, ct, userId, id, date);
+        if (n == 0) return false;
+        await EnqueueAsync(tx, id, userId, "update", ct);
         return true;
     }
 

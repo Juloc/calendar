@@ -12,6 +12,10 @@ Every session updates this page at the end of its work. Short on purpose; the fu
 - **Views (branch `build/views`, 2026-12-11, not merged):** the pages follow the owner's mockup of the daily use: places Schedule (`/`), Day (`/day`), Week (`/week`, three days on a phone), Month (`/month`), Plan, Changes, Settings; a hamburger menu and one "+" at the bottom right instead of the bottom bar. Stopgaps for the base chief: `MenuDrawer`, `AddFab`, `AppPlaces`, `FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week in `WeekPage.css`. Entry sheet, repeat and quick entry are the other branch's (`build/entry`).
 - Scope: [SCOPE.md](SCOPE.md); design: [ARCHITECTURE.md](ARCHITECTURE.md); deviations: [DECISIONS.md](DECISIONS.md); the move: [BASE-MOVE.md](BASE-MOVE.md), [HANDOVER.md](HANDOVER.md), [migration-1.0.md](migration-1.0.md).
 
+## Entry sheet (branch build/entry, 2026-12-11, not merged)
+
+An entry has place, note, colour, repeat and reminder (migrations 014 and 015); a repeat is a rule expanded into occurrences in every read; "this one" and "all" for change and delete; Google carries all of it (own calendar read as series); the sheet has a quick entry line without AI; a reminder worker sends bell and push once per occurrence. Links to an occurrence need `?on=date` (`DayKit.Href` should add it: the views builder's file). Not built: "as a task to To-Do".
+
 ## Next step
 
 1. Branch `build/ai-changes` (89b819e, pushed, not merged): the AI's write tools tell the base's AI changes part (TOOL-06; AddEntry and AddRoutine with undo, MoveEntry and SetBlockState recorded without undo, DeleteEntry to a restorable archive, `/changes` links to `/settings/ai-activity`). Run the full suite and the walkthrough on it, merge into dev with `--no-ff`, fast-forward `migrate-1.0`.

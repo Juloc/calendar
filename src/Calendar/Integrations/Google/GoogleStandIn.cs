@@ -98,6 +98,18 @@ public sealed class GoogleStandIn
         }
     }
 
+    /// <summary>The JSON the app wrote or Google holds for an event, with place, note, colour, repeat and reminder as they were stored (the stand-in keeps the whole body, as Google does); null when there is none.</summary>
+    public JsonObject? BodyOf(string email, string calendarId, string eventId)
+    {
+        lock (_gate) return _accounts[email].Calendars[calendarId].Events.FirstOrDefault(e => e.Id == eventId && e.Status != "cancelled")?.Body.DeepClone() as JsonObject;
+    }
+
+    /// <summary>Sets any field of an event (a person's edit in Google's app of place, note, colour, repeat or reminder); null removes it.</summary>
+    public void SetField(string email, string calendarId, string eventId, string field, JsonNode? value)
+    {
+        lock (_gate) { var cal = _accounts[email].Calendars[calendarId]; var ev = cal.Events.Single(e => e.Id == eventId); ev.Body[field] = value; Touch(cal, ev); }
+    }
+
     /// <summary>Makes an event one that the app cannot read (a start that is no date), as a real calendar may hold one; its id stays.</summary>
     public void BreakEvent(string email, string calendarId, string eventId)
     {

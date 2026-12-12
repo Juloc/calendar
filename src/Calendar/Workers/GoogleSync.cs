@@ -33,7 +33,8 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             if (read.Skipped.Count > 0 || read.SkippedWithoutId) log.LogWarning("Events that could not be read were skipped: {Count}", read.Skipped.Count + (read.SkippedWithoutId ? 1 : 0));
 
             var changed = false;
-            foreach (var ev in events) changed |= await ApplyAsync(cal, settings.Zone, ev, now, ct);
+            // a series before the occurrences of it that were changed or cancelled (those take their date out of the series, which must be there first)
+            foreach (var ev in events.OrderBy(e => e.RecurringEventId is null ? 0 : 1)) changed |= await ApplyAsync(cal, settings.Zone, ev, now, ct);
             // in a full read, what Google no longer lists is gone there. An event that was listed but could not be read is still there (it is kept as it was);
             // one without an id makes the whole list uncertain, so nothing is removed this time
             if (full && !read.SkippedWithoutId)
@@ -85,7 +86,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             // a stranger's shared calendar with endless events must not load everything into memory: at most MaxPages pages per read, the rest on the error back-off
             if (++pages > GoogleClient.MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_events");
             var pageToken = page;
-            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, ct), ct);
+            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct), ct);
             all.AddRange(p.Events);
             if (p.Skipped is not null) skipped.AddRange(p.Skipped);
             withoutId |= p.SkippedWithoutId;
@@ -98,8 +99,11 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
     /// <returns>true when something here changed (an echo of our own write or a no-op is not a change).</returns>
     private async Task<bool> ApplyAsync(CalendarRow cal, string zoneId, GoogleEvent ev, DateTimeOffset now, CancellationToken ct)
     {
-        // outside the window nothing is stored or looked up (only a cancellation may touch what is there)
-        if (!ev.Cancelled && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value)) return false;
+        // an occurrence of a series (read as series, own calendar) that was cancelled or changed at Google: its date is taken out of the series here; a changed one is also stored as an entry of its own, below
+        if (cal.IsOwn && ev.RecurringEventId is not null && ev.OriginalDate is { } original && await entries.FindByGoogleAsync(cal.UserId, cal.Id, ev.RecurringEventId, ct) is { Recur: not null } series)
+            await entries.AddExdateFromGoogleAsync(cal.UserId, series.Id, original, ct);
+        // outside the window nothing is stored or looked up (only a cancellation may touch what is there); a series is in while it has not ended
+        if (!ev.Cancelled && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value, ev.Extras?.Recur)) return false;
         var local = await entries.FindByGoogleAsync(cal.UserId, cal.Id, ev.Id, ct);
         if (local is null && cal.IsOwn && Guid.TryParse(ev.CalEntry, out var mine) && await entries.FindAsync(cal.UserId, mine, ct) is { GoogleEventId: null, CalendarId: { } c } lost && c == cal.Id)
         {
@@ -109,15 +113,16 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
 
         var state = local is null ? null : new LocalState(local.Id, local.Title, local.StartsAt, local.EndsAt, local.AllDay, local.Busy, local.GoogleEtag, local.Pending, local.DeletedAt is not null);
         var d = SyncRules.Decide(cal.IsOwn, state, ev);
-        if (d.Action == SyncAction.Create && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value)) return false;
+        if (d.Action == SyncAction.Create && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value, ev.Extras?.Recur)) return false;
+        var extras = cal.IsOwn ? ev.Extras : null;          // place, note, colour, repeat and reminder are of the own calendar; of the others only title and time are kept
         if (d.DropPending) await entries.DropPendingAsync(cal.UserId, local!.Id, ct);
         switch (d.Action)
         {
             case SyncAction.Create:
-                await entries.InsertFromGoogleAsync(cal.UserId, cal.Id, cal.IsOwn, zoneId, ev.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, ct);
+                await entries.InsertFromGoogleAsync(cal.UserId, cal.Id, cal.IsOwn, zoneId, ev.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, extras, ct);
                 return true;
             case SyncAction.Update:
-                await entries.UpdateFromGoogleAsync(local!.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, d.Pin, ct);
+                await entries.UpdateFromGoogleAsync(local!.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, d.Pin, extras, ct);
                 if (d.Lost is { } l) await entries.AddNoticeAsync(cal.UserId, local.Id, l.Kind, new { l.Title, l.Start, l.End, l.AllDay, googleTitle = ev.Title }, ct);
                 return true;
             case SyncAction.SoftDelete:

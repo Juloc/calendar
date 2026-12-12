@@ -45,7 +45,10 @@ public sealed class GoogleException(GoogleFailure failure, string code) : Except
 }
 
 public sealed record GoogleCalendarInfo(string Id, string Summary, string AccessRole, bool Primary, string? Description = null);
-public sealed record GoogleEvent(string Id, string Status, string? Title, DateTimeOffset? Start, DateTimeOffset? End, bool AllDay, bool Busy, string? Etag, DateTimeOffset? Updated, string? CalEntry)
+/// <param name="Extras">Place, note, colour, repeat and reminder (only the own calendar is read as series, see <see cref="GoogleClient.ListEventsAsync"/>).</param>
+/// <param name="RecurringEventId">Set on one occurrence of a series that was changed or cancelled at Google (read as series): the id of the series, with <paramref name="OriginalDate"/>, the local date the occurrence had.</param>
+public sealed record GoogleEvent(string Id, string Status, string? Title, DateTimeOffset? Start, DateTimeOffset? End, bool AllDay, bool Busy, string? Etag, DateTimeOffset? Updated, string? CalEntry,
+    Calendar.Entries.EntryExtras? Extras = null, string? RecurringEventId = null, DateOnly? OriginalDate = null)
 {
     public bool Cancelled => Status == "cancelled";
 }
@@ -66,7 +69,7 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
     // ---------- reads ----------
 
     public const int PageSize = 250, MaxPages = 20, MaxBodyBytes = 8 << 20;
-    private const string EventFields = "items(id,status,summary,start,end,transparency,etag,updated,extendedProperties/private/calEntry),nextPageToken,nextSyncToken";
+    private const string EventFields = "items(id,status,summary,start,end,transparency,etag,updated,extendedProperties/private/calEntry,location,description,recurrence,colorId,reminders,recurringEventId,originalStartTime),nextPageToken,nextSyncToken";
 
     public async Task<List<GoogleCalendarInfo>> ListCalendarsAsync(string token, CancellationToken ct)
     {
@@ -87,11 +90,14 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
         return list;
     }
 
-    /// <summary>One page of events. With a sync token the parameters must match the first call (Google refuses others), so there are none besides it.</summary>
-    public async Task<EventPage> ListEventsAsync(string token, string calendarId, string? syncToken, string? pageToken, TimeZoneInfo zone, CancellationToken ct)
+    /// <summary>
+    /// One page of events. With a sync token the parameters must match the first call (Google refuses others), so there are none besides it. The own calendar is read as series (<c>singleEvents=false</c>: the repeat, its dates taken out
+    /// and the changed occurrences come as Google keeps them); the calendars that are only read as single instances, as before.
+    /// </summary>
+    public async Task<EventPage> ListEventsAsync(string token, string calendarId, string? syncToken, string? pageToken, TimeZoneInfo zone, bool asSeries, CancellationToken ct)
     {
         // no timeMin/timeMax: Google does not allow them together with a sync token (events.list reference); the window is applied by the caller
-        var q = "singleEvents=true&maxResults=" + PageSize + "&fields=" + Uri.EscapeDataString(EventFields) + (syncToken is null ? "" : "&syncToken=" + Uri.EscapeDataString(syncToken)) + (pageToken is null ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken));
+        var q = "singleEvents=" + (asSeries ? "false" : "true") + "&maxResults=" + PageSize + "&fields=" + Uri.EscapeDataString(EventFields) + (syncToken is null ? "" : "&syncToken=" + Uri.EscapeDataString(syncToken)) + (pageToken is null ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken));
         var body = await GetAsync(token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events?{q}", ct);
         // an event that cannot be read (a date that overflows, a missing id) is skipped, never allowed to stop the calendar; its id is kept so a full read still counts it as there
         var events = new List<GoogleEvent>();
@@ -254,16 +260,63 @@ public static class EventJson
         var id = e.GetProperty("id").GetString()!;
         if (id.Length is 0 or > 1024) throw new FormatException("event id");
         var status = e.TryGetProperty("status", out var st) ? st.GetString() ?? "confirmed" : "confirmed";
-        if (status == "cancelled") return new(id, status, null, null, null, false, true, null, null, null);
+        if (status == "cancelled")
+        {
+            var (rid, orig) = Original(e, zone);
+            return new(id, status, null, null, null, false, true, null, null, null, null, rid, orig);
+        }
         var (start, allDay) = Time(e.GetProperty("start"), zone);
         var (end, _) = Time(e.GetProperty("end"), zone);
         if (end <= start) end = allDay ? start.AddDays(1) : start.AddMinutes(1);
         string? cal = null;
         if (e.TryGetProperty("extendedProperties", out var ep) && ep.TryGetProperty("private", out var pr) && pr.TryGetProperty(EntryKey, out var ce)) cal = ce.GetString();
+        var (recurringId, originalDate) = Original(e, zone);
         return new(id, status, Clean(e.TryGetProperty("summary", out var s) ? s.GetString() : ""), start, end, allDay,
             !(e.TryGetProperty("transparency", out var tr) && tr.GetString() == "transparent"), e.TryGetProperty("etag", out var et) ? et.GetString() : null,
-            e.TryGetProperty("updated", out var up) && DateTimeOffset.TryParse(up.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var u) ? u.ToUniversalTime() : null, cal);
+            e.TryGetProperty("updated", out var up) && DateTimeOffset.TryParse(up.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var u) ? u.ToUniversalTime() : null, cal,
+            Extras(e, zone), recurringId, originalDate);
     }
+
+    /// <summary>For one occurrence of a series: the id of the series and the local date the occurrence had; otherwise (null, null).</summary>
+    private static (string?, DateOnly?) Original(JsonElement e, TimeZoneInfo zone)
+    {
+        if (!e.TryGetProperty("recurringEventId", out var r) || r.ValueKind != JsonValueKind.String || r.GetString() is not { Length: > 0 and <= 1024 } rid) return (null, null);
+        DateOnly? date = null;
+        if (e.TryGetProperty("originalStartTime", out var o) && o.ValueKind == JsonValueKind.Object)
+        {
+            try { var (t, _) = Time(o, zone); date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, zone).DateTime); }
+            catch (Exception ex) when (ex is FormatException or KeyNotFoundException or InvalidOperationException) { }
+        }
+        return (rid, date);
+    }
+
+    /// <summary>Place, note, colour, repeat and reminder of an event, bounded like the person's own input (text from outside is cleaned).</summary>
+    public static Calendar.Entries.EntryExtras Extras(JsonElement e, TimeZoneInfo zone)
+    {
+        string? Text(string name, int max) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && TextClean.Clean(v.GetString(), max) is { Length: > 0 } t ? t : null;
+        string? color = null;
+        if (e.TryGetProperty("colorId", out var ci) && ci.ValueKind == JsonValueKind.String && ColorNames.TryGetValue(ci.GetString() ?? "", out var cn)) color = cn;
+        string? rule = null; DateOnly[] ex = [];
+        if (e.TryGetProperty("recurrence", out var rec) && rec.ValueKind == JsonValueKind.Array)
+            (rule, ex) = Calendar.Entries.Recurrence.FromGoogleLines(rec.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!), zone.Id);
+        int? remind = null;
+        if (e.TryGetProperty("reminders", out var rm) && rm.ValueKind == JsonValueKind.Object && !(rm.TryGetProperty("useDefault", out var ud) && ud.ValueKind == JsonValueKind.True)
+            && rm.TryGetProperty("overrides", out var ov) && ov.ValueKind == JsonValueKind.Array)
+            foreach (var o in ov.EnumerateArray())
+                if (o.ValueKind == JsonValueKind.Object && o.TryGetProperty("minutes", out var mi) && mi.ValueKind == JsonValueKind.Number && mi.TryGetInt32(out var m) && m is >= 0 and <= Calendar.Entries.EntryRules.MaxRemindMinutes) { remind = m; break; }
+        // a note keeps its line breaks: each line is cleaned on its own
+        string? notes = null;
+        if (e.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { } raw)
+        {
+            var joined = string.Join('\n', raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Take(200).Select(l => TextClean.Clean(l, Calendar.Entries.EntryRules.MaxNotes))).Trim('\n', ' ');
+            notes = joined.Length == 0 ? null : joined.Length > Calendar.Entries.EntryRules.MaxNotes ? joined[..Calendar.Entries.EntryRules.MaxNotes] : joined;
+        }
+        return new(Text("location", Calendar.Entries.EntryRules.MaxLocation), notes, color, rule, ex, remind);
+    }
+
+    // the names of the colours of the app and the ids Google knows them by (events.colors)
+    private static readonly Dictionary<string, string> ColorIds = new() { ["tomato"] = "11", ["tangerine"] = "6", ["banana"] = "5", ["basil"] = "10", ["peacock"] = "7", ["blueberry"] = "9", ["grape"] = "3", ["graphite"] = "8" };
+    private static readonly Dictionary<string, string> ColorNames = ColorIds.ToDictionary(x => x.Value, x => x.Key);
 
     private static (DateTimeOffset, bool) Time(JsonElement t, TimeZoneInfo zone)
     {
@@ -279,17 +332,27 @@ public static class EventJson
     }
 
     /// <summary>The body written to the own calendar: title, time, free/busy and two private marks. No note, no area, nothing else (ARCHITECTURE.md 2.2).</summary>
-    public static JsonObject Body(Guid entryId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, TimeZoneInfo zone, string zoneId)
+    public static JsonObject Body(Guid entryId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, TimeZoneInfo zone, string zoneId, Calendar.Entries.EntryExtras? extras = null)
     {
         JsonObject Moment(DateTimeOffset t)
         {
             if (!allDay) return new() { ["dateTime"] = t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), ["timeZone"] = zoneId };
             return new() { ["date"] = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, zone).DateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
         }
-        return new()
+        var body = new JsonObject
         {
             ["summary"] = title, ["start"] = Moment(start), ["end"] = Moment(end), ["transparency"] = busy ? "opaque" : "transparent",
             ["extendedProperties"] = new JsonObject { ["private"] = new JsonObject { [AppMark] = "1", [EntryKey] = entryId.ToString() } },
         };
+        if (extras is null) return body;
+        // a PUT replaces the event: what is empty is written empty, so a place taken away here is taken away at Google too
+        body["location"] = extras.Location ?? "";
+        body["description"] = extras.Notes ?? "";
+        body["colorId"] = extras.Color is { } c && ColorIds.TryGetValue(c, out var id) ? id : null;
+        body["reminders"] = extras.RemindMinutes is { } m
+            ? new JsonObject { ["useDefault"] = false, ["overrides"] = new JsonArray(new JsonObject { ["method"] = "popup", ["minutes"] = m }) }
+            : new JsonObject { ["useDefault"] = false, ["overrides"] = new JsonArray() };
+        body["recurrence"] = extras.Recur is { } r ? new JsonArray(Calendar.Entries.Recurrence.GoogleLines(r, extras.Exdates, start, allDay, zoneId).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()) : null;
+        return body;
     }
 }

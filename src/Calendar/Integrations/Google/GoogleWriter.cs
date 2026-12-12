@@ -56,7 +56,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         catch (GoogleException e) { return (WriteResult.Retry, e.Failure.ToString()); }
     }
 
-    private static System.Text.Json.Nodes.JsonObject Body(EntryRow e, TimeZoneInfo zone) => EventJson.Body(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, zone, e.Zone);
+    private static System.Text.Json.Nodes.JsonObject Body(EntryRow e, TimeZoneInfo zone) => EventJson.Body(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, zone, e.Zone, new EntryExtras(e.Location, e.Notes, e.Color, e.Recur, e.Exdates ?? [], e.RemindMinutes));
 
     public static TimeZoneInfo Zone(string id) => TimeZoneInfo.TryFindSystemTimeZoneById(id, out var z) ? z : TimeZoneInfo.Utc;
 
