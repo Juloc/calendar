@@ -5,7 +5,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 ## Where it stands
 
 - **Daily use (2026-12-12), version 1.0.0-dev.2:** the owner's choices after Google Calendar (DECISIONS "Daily use", mockup `docs/mockups/2026-12-11-daily-use.html`).
-  - Views: Schedule (`/`, start page), Day (`/day`, now line), Week (`/week`, three days on a phone, seven wide), Month (`/month`, titled chips), Plan, Changes, Settings. A hamburger menu at the left and one "+" at the bottom right replace the bottom bar.
+  - Views: Schedule (`/`, start page), Day (`/day`, now line), Week (`/week`, three days on a phone, seven wide), Month (`/month`, titled chips), Plan, Changes, Settings. The base's pill (phone) and side menu (wide); the round "+" is the page's ActionBar.
   - Entries: place, note, colour, repeat (rule plus occurrences, "this one" or "all"), a reminder (bell and phone push, once per occurrence), and a quick entry line without AI ("Dentist Fri 3 pm"). Google carries all of it; the own calendar is read as series.
   - Checked: the full check is green (build, file rules, budgets, all tests, walkthrough). The signed-in pages were looked at by hand at 375 and 1440, light and dark: schedule, day with now line, week, month, menu, entry sheet, "this one only", quick entry.
 - **Live:** nothing runs on the server now. The owner chose the store (2026-12-11): the hand stack and its volumes were taken down, the docker app keeps a copy of the 0.2.0 volume. **The owner installs Calendar from the store** (version 1.0.0-dev.2 is published), makes the first account or signs in through the hub, then connects Google ([FIRST-RUN.md](FIRST-RUN.md)). The store still lists Calendar as installed until the docker app can forget an old stack.
@@ -32,7 +32,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 ## Waiting on others
 
 - To-Do's plannable door live, and the administrator's connect with `plan` (see Next step 1).
-- The base: the stopgaps in `Components/Stopgaps.cs`, `app.css` and `WeekPage.css` (`MenuDrawer`, `AddFab`, `AppPlaces`, `FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week, `Cats.Class`, `DateText`), the missing calendar glyph; told to the JulOS chief for the base chief.
+- The base: the stopgaps in `Components/Stopgaps.cs`, `app.css` and `WeekPage.css` (`FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week, `Cats.Class`, `DateText`), the missing calendar glyph; told to the JulOS chief for the base chief.
 - The store catalog entry: the docker-app chat adds Calendar after its "exists" guard is live.
 
 ## Known deviations and not verified

@@ -2,11 +2,11 @@
 
 The owner said yes to base's family pattern sheet on 12 Dec 2026 (base `docs/PATTERNS.md`). Base builds the parts in rounds and tags each: 1 phone shell, 2 dialogs, Undo and confirm, 3 desk. Calendar switches part by part, each after base's tag, never before.
 
-## Now (base 2.0.0-dev.69)
+## Now (base 2.0.0-dev.69) - done (night 12 Dec, on dev.70)
 
 - Sync the base copy to 2.0.0-dev.69 (calm phone bar, page title on a phone). Check every view at 375, 768 and 1440 after the sync.
 
-## After base round 1 (phone shell)
+## After base round 1 (phone shell) - done except the person menu (night 12 Dec, on dev.70; the person button on a PC is the base's own)
 
 - The pill on a phone: Terminübersicht, Tag, Woche, Monat, and "Mehr" (Plan, Änderungen, Einstellungen). The round "+" above it. On a PC "+ Neu" in the page head.
 - Remove the stopgaps `MenuDrawer` and `AddFab` (Components/Stopgaps.cs, app.css) and tell the base chief they are gone.

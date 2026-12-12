@@ -4,6 +4,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The Calendar uses the base's phone shell (base 2.0.0-dev.70): the pill with Schedule, Day, Week, Month and "More" (Plan, Changes), the round "+" above it, the calm top bar with the title and the menu; on a wide screen the side menu and "+ New". The own hamburger menu and round button are gone.
+- When the own calendar is gone at Google, the Google card has the button "Make the own calendar again": the waiting entries are then written into the new calendar.
 - The morning plan runs again (the date of the last morning run was read wrongly and stopped it for good).
 - Every entry link and "+" of a view brings you back to that view; a delete opened from the day lands on the day.
 - "Show family" is the same switch on Day, Week, Month and Schedule and stays on when you move between them.
