@@ -195,7 +195,7 @@ public class IntegrationTests
         foreach (var f in files.Where(f => !f.EndsWith("GoogleClient.cs") && !f.EndsWith("GoogleStandIn.cs")))
         {
             var text = File.ReadAllText(f);
-            Assert.DoesNotContain("HttpMethod.Post", text);      // only GoogleClient sends anything but a read
+            if (!f.EndsWith("TodoClient.cs")) Assert.DoesNotContain("HttpMethod.Post", text);      // only GoogleClient sends anything but a read (TodoClient's one POST goes to To-Do's door, not to Google)
             Assert.DoesNotContain("HttpMethod.Put", text);
             Assert.DoesNotContain("HttpMethod.Delete", text);
             Assert.DoesNotContain("HttpMethod.Patch", text);

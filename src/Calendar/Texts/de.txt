@@ -623,3 +623,14 @@ err.entry.too_many_changes = An dieser Serie wurden schon zu viele Tage geänder
 
 # todo line (2026-12-12)
 todo.open = In To-Do öffnen
+
+# todo send (2026-12-12)
+entry.todo.send = Keine Uhrzeit? Als Aufgabe an To-Do
+entry.todo.sent = An To-Do gesendet
+err.todo.no_hub = Nur wer sich über den Hub anmeldet, kann Aufgaben an To-Do senden.
+err.todo.not_connected = Kalender ist nicht mit To-Do verbunden.
+err.todo.off = To-Do nimmt für dich keine Aufgaben vom Kalender an. Schalte in To-Do „Meine Aufgaben im Kalender planen“ ein.
+err.todo.invalid = To-Do hat diese Aufgabe nicht angenommen. Prüfe Titel und Notiz.
+err.todo.taken = Diese Aufgabe wurde schon gesendet. Öffne das Blatt neu.
+err.todo.refused = To-Do hat die Verbindung abgelehnt. Bitte den Administrator, neu zu verbinden.
+err.todo.unreachable = To-Do ist gerade nicht erreichbar. Versuche es später noch einmal.

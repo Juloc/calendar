@@ -13,7 +13,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Next step
 
-1. Due tasks of To-Do as a small line on the day: built on `build/todo-line` (2026-12-12, `TodoSyncWorker`, migration 016, ARCHITECTURE 7.1); needs the administrator's connect with the scope `plan` and To-Do's door live. Then progress back and "as a task to To-Do" on the entry sheet.
+1. Due tasks of To-Do as a small line on the day: built on `build/todo-line` (2026-12-12, `TodoSyncWorker`, migration 016, ARCHITECTURE 7.1); needs the administrator's connect with the scope `plan` and To-Do's door live. "As a task to To-Do" on the new-entry sheet is built on `build/todo-send` (`SendAsTask`, `TodoClient.SendTaskAsync`, shared `TodoLink`; needs To-Do's `POST /api/v1/items` live and the person's switch on). Still open: progress back.
 2. The README pictures (`docs/screenshots/`) still show the old views: new ones with made-up data before the next release (C-12).
 3. (done) `build/ai-changes` is merged: the AI's write tools tell the base's AI changes part (TOOL-06).
 4. Small open points of the entry work:

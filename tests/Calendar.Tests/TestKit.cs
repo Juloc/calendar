@@ -347,13 +347,15 @@ internal sealed class FakeGateway : IAsyncDisposable
 internal sealed class StubTodo : HttpMessageHandler
 {
     public List<(string Url, string? Authorization)> Seen { get; } = [];
+    public List<(string Method, string Body)> Sent { get; } = [];                                            // method and body of every call
     public Func<string, (HttpStatusCode Status, string Body)> Respond { get; set; } = _ => (HttpStatusCode.ServiceUnavailable, "");
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         string url = request.RequestUri!.ToString();
-        lock (Seen) Seen.Add((url, request.Headers.Authorization?.ToString()));
+        var text = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+        lock (Seen) { Seen.Add((url, request.Headers.Authorization?.ToString())); Sent.Add((request.Method.Method, text)); }
         var (status, body) = Respond(url);
-        return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") });
+        return new HttpResponseMessage(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
     }
 }

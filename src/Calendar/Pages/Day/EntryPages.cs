@@ -33,7 +33,7 @@ internal static class EntryForm
     /// <summary>A new entry: the day asked for, 09:00 to 10:00, not repeating.</summary>
     public static Sheet New(TextSet set, DateOnly day) => new("", DateText.Format(set, day), "09:00", "10:00", false, true, "event", "none", "2", "week", "", "", "", "", "", "this");
 
-    public static IComponent[] Fields(FormState state, TextSet set, Sheet s, bool kindChoice, bool keepRepeat, bool series, bool isNew, string? recognised, string? extraRemind = null)
+    public static IComponent[] Fields(FormState state, TextSet set, Sheet s, bool kindChoice, bool keepRepeat, bool series, bool isNew, string? recognised, string? extraRemind = null, string? sendRef = null)
     {
         var repeats = keepRepeat ? [.. Repeats, new Choice("keep", "entry.repeat.keep")] : Repeats;
         var reminds = new List<Choice> { new("", "entry.remind.none"), new("0", "entry.remind.0"), new("10", "entry.remind.10"), new("30", "entry.remind.30"), new("60", "entry.remind.60"), new("1440", "entry.remind.1440") };
@@ -66,6 +66,7 @@ internal static class EntryForm
             new FormControl("notes", "entry.notes", state, ControlKind.Multiline, EntryRules.MaxNotes, s.Notes),
             new FormSwitch("busy", "entry.busy", state, s.Busy),
             .. kindChoice ? [new FormSelect("kind", "entry.kind", state, Kinds, s.Kind)] : Array.Empty<IComponent>(),
+            .. sendRef is null ? Array.Empty<IComponent>() : [new HiddenField("ref", sendRef), new Button("entry.todo.send", ButtonKind.Quiet) { FormId = Id, Name = "act", Value = "todo", IconName = Ic.Check }],
         ]);
         return [.. list];
     }
@@ -204,16 +205,23 @@ internal static class EntryForm
 
 /// <summary>"New entry" as a dialog page: the title line (it can be read as a quick entry), time, repeat, place, reminder, colour, note. It is written into the own calendar (a person without Google gets the error "Connect Google first" at the top of the form).</summary>
 [Page("/entries/new", "entries.write")]
-public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, TextCatalog texts, TimeProvider clock) : Page
+public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, SendAsTask sendTask, CanSendTask canSend, TextCatalog texts, TimeProvider clock) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private DateOnly _day;
     private Sheet? _sheet;                  // set by "Read the line": the form shows the values the line gave
     private string? _recognised;
+    private string? _sendRef;               // the sheet's own id for "As a task to To-Do" (null: the button is not offered); a repeat of the same press answers the same item
+
+    private async ValueTask OfferTaskAsync(PageContext c, string? keep = null)
+    {
+        if (c.Allows("entries.write") && (await c.Run(canSend, new None())) is { Ok: true, Value: true }) _sendRef = keep is { Length: > 0 } && Guid.TryParseExact(keep, "D", out _) ? keep : Guid.NewGuid().ToString("D");
+    }
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
+        await OfferTaskAsync(c);
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
@@ -229,6 +237,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Te
         var sheet = Sheet.FromForm(form);
         var quick = QuickEntry.Parse(sheet.Title, DateText.Parse(sheet.Date) ?? today);
         var fresh = EntryForm.New(_texts, DateText.Parse(sheet.Date) ?? today);
+        await OfferTaskAsync(c, form.Get("ref"));
         if (form.Get("act") == "read")
         {
             // the line is read and the fields are filled; nothing is saved
@@ -239,6 +248,18 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Te
         }
         // saved straight from the line: when the fields were not touched, the line is read now (so "Dentist Fri 3 pm" and Save is enough)
         if (quick.Recognised && sheet with { Title = "", Scope = "" } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
+        if (form.Get("act") == "todo")
+        {
+            // no time: the line goes to To-Do as a task on the day of the sheet (a time only when the entry is not all day); nothing is made here
+            var day = DateText.Parse(sheet.Date);
+            var due = new Validator();
+            if (day is null) due.Fail("date", string.IsNullOrWhiteSpace(sheet.Date) ? Validator.Required : Validator.NotValid);
+            if (!sheet.AllDay && !TimeOnly.TryParse(sheet.Start, CultureInfo.InvariantCulture, out _)) due.Fail("start", string.IsNullOrWhiteSpace(sheet.Start) ? Validator.Required : Validator.NotValid);
+            if (due.Error is { } wrong) return PageResult.From(wrong);
+            var sent = await c.Run(sendTask, new TaskSendInput(sheet.Title, Days.Iso(day!.Value), sheet.AllDay ? null : TimeOnly.Parse(sheet.Start, CultureInfo.InvariantCulture).ToString("HH:mm", CultureInfo.InvariantCulture), sheet.Notes, form.Get("ref")));
+            if (!sent.Ok) return sent.Error!.Fields is { Count: > 0 } ? PageResult.From(sent.Error!) : PageResult.Again(sent.Error!);
+            return PageResult.Redirect("/?day=" + Days.Iso(day.Value), "entry.todo.sent");
+        }
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
         if (input is null) return PageResult.From(error!);
         var result = await c.Run(add, input);
@@ -251,7 +272,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Te
         var close = "/?day=" + Days.Iso(_day);
         var sheet = _sheet ?? EntryForm.New(_texts, _day);
         page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, "entry.add",
-            EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: false, series: false, isNew: true, _recognised), [], []));
+            EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: false, series: false, isNew: true, _recognised, sendRef: _sendRef), [], []));
     }
 }
 
