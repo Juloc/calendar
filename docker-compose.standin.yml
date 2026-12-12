@@ -1,6 +1,6 @@
 # Local run against the stand-in for Google (made-up accounts, no network):
 #   docker compose -f docker-compose.yml -f docker-compose.standin.yml up -d --build
-# The page is then at http://127.0.0.1:18028 (another port than the main file, so it can run next to other apps).
+# The page is then at http://127.0.0.1:18028 (another port than the main file, so it can run next to other apps); port 8080 on this machine must be free: the stand-in's consent address uses it.
 # Never use this file on a real server. The stand-in answers instead of Google; see docs/DECISIONS.md.
 services:
   app:
@@ -9,6 +9,7 @@ services:
       ASPNETCORE_ENVIRONMENT: "Development"      # the stand-in switches on only in Development
     ports: !override
       - "127.0.0.1:18028:8080"
+      - "127.0.0.1:8080:8080"      # the base's stand-in sends the browser to localhost:8080 for the consent
 
   # A stand-in for the hub's AI gateway (made-up answers, no model, no network). In the app, Settings, Connections: address http://hub.localhost:8080, any key of 8
   # characters. It answers POST /api/ai/v1/chat: a sentence with "?" gets a question back, one starting "move"/"verschieb" moves the first entry (e1) to
