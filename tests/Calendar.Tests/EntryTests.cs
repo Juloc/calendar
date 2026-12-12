@@ -102,7 +102,7 @@ public class EntryTests
 
         Assert.Equal([("title", "required")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("", S(start), S(start.AddHours(1))))));
         Assert.Equal([("title", "too_long")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput(new string('x', 201), S(start), S(start.AddHours(1))))));
-        Assert.Equal([("end", "out_of_range")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start)))));                      // ends when it starts
+        Assert.Equal([("end", "end_before_start")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start)))));                      // ends when it starts
         Assert.Equal([("end", "out_of_range")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start.AddDays(15))))));          // longer than 14 days
         Assert.True((await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start.AddDays(14))))).Ok);                                         // exactly 14 days is allowed
         Assert.Equal([("start", "invalid")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", "1999-12-31T10:00:00Z", S(start)))));          // before the year 2000
@@ -171,6 +171,21 @@ public class EntryTests
         Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), block)).Ok);
         Assert.Equal("cancelled", await w.Db.Data.ScalarAsync<string>("select state from entry where id = $1", Ct, block));   // the planner does not lay it again that day
         Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<DeleteEntry>(), block)).Error!.Kind);         // gone is gone
+    }
+
+    [Fact]
+    public async Task Undo_of_a_delete_works_only_for_the_owner_and_only_for_a_deleted_entry()
+    {
+        await using var w = await StartAsync();
+        var made = Ok(await w.Add(w.Anna, "Annas dentist (example)", Tomorrow(10)));
+        Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(made.Id, null))).Error!.Kind);   // not deleted: nothing to take back
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), made.Id)).Ok);
+
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(made.Id, null))).Error!.Kind);       // another person: nothing changes
+        Assert.Equal(1L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1 and deleted_at is not null", Ct, made.Id));
+
+        Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(made.Id, null))).Ok);
+        Assert.Equal(1L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1 and deleted_at is null", Ct, made.Id));
     }
 
     // ---------- done and skipped ----------

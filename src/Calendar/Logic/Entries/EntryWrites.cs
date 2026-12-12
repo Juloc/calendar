@@ -55,6 +55,31 @@ public static class EntryWrites
         return true;
     }
 
+    /// <summary>Takes a deleted entry back (the toast's Undo): not deleted any more, a block the planner made is planned again, and Google hears of it (a delete not sent yet is dropped, one sent makes the event new). False when it is not the person's, not deleted, or read only.</summary>
+    public static async ValueTask<bool> RestoreAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    {
+        var n = await tx.ExecAsync("update entry set deleted_at = null, updated_at = now(), state = case when origin in ('routine', 'task') and state = 'cancelled' then 'planned' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is not null", ct, userId, id);
+        if (n == 0) return false;
+        if ((await FirstAsync(tx, userId, id, ct))!.CalendarId is null) return true;
+        var pending = (await tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), ct, userId, id)).FirstOrDefault();
+        if (pending == "delete") await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, id);          // not sent yet: the event is still there, unchanged
+        else
+        {
+            await tx.ExecAsync("update entry set google_event_id = null, google_etag = null where user_id = $1 and id = $2", ct, userId, id);          // sent already: the event is gone, a new one is made
+            await EnqueueAsync(tx, id, userId, "insert", ct);
+        }
+        return true;
+    }
+
+    /// <summary>Puts a date back into a series ("delete this one only" taken back) and queues the write. False when it is not the person's series, is deleted, read only, or the date was not taken out.</summary>
+    public static async ValueTask<bool> RemoveExdateAsync(SqlTx tx, Guid userId, Guid id, DateOnly date, CancellationToken ct)
+    {
+        var n = await tx.ExecAsync("update entry set exdates = array_remove(exdates, $3::date), updated_at = now() where user_id = $1 and id = $2 and not readonly and deleted_at is null and recur is not null and $3::date = any(exdates)", ct, userId, id, date);
+        if (n == 0) return false;
+        await EnqueueAsync(tx, id, userId, "update", ct);
+        return true;
+    }
+
     public static async ValueTask<EntryRow?> FirstAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct) =>
         (await tx.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = $2", EntryStore.Read, ct, userId, id)).FirstOrDefault();
 

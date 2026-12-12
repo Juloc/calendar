@@ -197,4 +197,20 @@ public class EntryFieldTests
         var worker = w.App.Services.GetRequiredService<ReminderWorker>();
         Assert.Equal(0, await worker.RunOnceAsync(Ct));
     }
+
+    [Fact]
+    public async Task Undo_of_delete_this_one_puts_the_date_back_only_for_the_owner()
+    {
+        await using var w = await StartAsync();
+        var series = Ok(await w.Add(w.Anna, Input("Choir (example)", Day(-7, 18), recur: "FREQ=WEEKLY")));
+        var date = Iso((await w.List(w.Anna, Day(0, 0), Day(8, 0))).First(e => e.SeriesId == series.Id).OccurrenceDate!.Value);
+        Assert.True((await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(series.Id, date))).Ok);
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select cardinality(exdates)::bigint from entry where id = $1", Ct, series.Id));
+
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(series.Id, date))).Error!.Kind);          // another person: nothing changes
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select cardinality(exdates)::bigint from entry where id = $1", Ct, series.Id));
+        Assert.Equal(ErrorKind.Invalid, (await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(series.Id, "not-a-date"))).Error!.Kind);
+        Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(series.Id, date))).Ok);
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select cardinality(exdates)::bigint from entry where id = $1", Ct, series.Id));
+    }
 }

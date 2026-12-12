@@ -54,7 +54,7 @@ public sealed class BlockStatePage(SetBlockState set) : Page
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var result = await c.Run(set, new BlockStateInput(c.RouteGuid("id") ?? Guid.Empty, form.Get("state")));
-        return result.Ok ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? "/", "entry.saved") : PageResult.From(result.Error!);
+        return result.Ok ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? "/", "block.said." + form.Get("state")) : PageResult.From(result.Error!);          // the state was checked by the service: done, skipped or planned
     }
 }
 

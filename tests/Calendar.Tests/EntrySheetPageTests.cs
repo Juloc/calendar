@@ -43,4 +43,21 @@ public class EntrySheetPageTests
         Assert.True(status is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, "save answered " + status);
         Assert.Equal(1L, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and title = 'Sheet (example)' and recur is null", Ct, anna.Id));
     }
+
+    [Theory]
+    [InlineData("/", "/")]
+    [InlineData("/week?day=2026-12-14", "/week?day=2026-12-14")]
+    [InlineData("/month", "/month")]
+    [InlineData("/day?day=2026-12-14", "/day?day=2026-12-14")]
+    [InlineData("https://evil.example.com/", null)]
+    [InlineData("//evil.example.com", null)]
+    [InlineData("/\\evil.example.com", null)]
+    [InlineData("/settings", null)]
+    [InlineData("/entries/new", null)]
+    [InlineData("/week?day=2026-13-40", null)]
+    [InlineData("/week?day=2026-12-14&x=1", null)]
+    [InlineData("/week?next=https://evil.example.com", null)]
+    [InlineData("", null)]
+    public void The_view_to_go_back_to_is_one_of_four_paths_with_a_valid_day_and_nothing_else(string raw, string? expected) =>
+        Assert.Equal(expected, Calendar.Pages.FromView.Parse(raw));
 }

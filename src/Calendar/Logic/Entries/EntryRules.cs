@@ -17,6 +17,9 @@ public sealed record CheckedEntry(string Title, DateTimeOffset Start, DateTimeOf
 /// <summary>The rules of an entry that are more than one statement or no statement at all: the moments, the bounds, the kinds (ARCHITECTURE.md 10). Pure: no database.</summary>
 public static class EntryRules
 {
+    /// <summary>The code of an end that is not after the start (the text is <c>form.error.end_before_start</c>).</summary>
+    public const string EndBeforeStart = "end_before_start";
+
     public const int MaxRangeDays = 42, MaxRows = 1000, MaxEntryDays = 14;
     public const int MaxLocation = 200, MaxNotes = 2000, MaxRemindMinutes = 10080;
     public static readonly string[] Kinds = ["event", "appointment", "other"];
@@ -47,7 +50,8 @@ public static class EntryRules
         var title = v.Text("title", b.Title, 200);
         var start = Instant(v, "start", b.Start);
         var end = Instant(v, "end", b.End);
-        if (v.Ok && (end <= start || end - start > TimeSpan.FromDays(MaxEntryDays))) v.Fail("end", Validator.OutOfRange);
+        if (v.Ok && end <= start) v.Fail("end", EndBeforeStart);
+        else if (v.Ok && end - start > TimeSpan.FromDays(MaxEntryDays)) v.Fail("end", Validator.OutOfRange);
         var kind = b.Kind is null ? "event" : v.OneOf("kind", b.Kind, Kinds);
         var location = v.OptionalText("location", b.Location, MaxLocation);
         var notes = v.OptionalText("notes", b.Notes, MaxNotes, multiline: true);
