@@ -41,7 +41,6 @@ public sealed class ReminderWorker(ReminderStore store, Notifier notifier, TextC
             }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError("A reminder failed: {Type}", e.GetType().Name); }
         }
-        if (now.Minute == 0 && now.Second < 30) await store.PurgeOldAsync(ct);
         return sent;
     }
 

@@ -249,8 +249,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task<List<EntryRow>> LiveOfCalendarAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
         db.QueryAsync($"select {Cols} from entry e where e.user_id = $1 and e.calendar_id = $2 and e.google_event_id is not null and e.deleted_at is null", Read, ct, userId, calendarId);
 
-    public Task PurgeOldAsync(CancellationToken ct = default) =>
-        db.ExecAsync("delete from entry where deleted_at < now() - interval '30 days' and not exists (select 1 from outbox o where o.entry_id = entry.id)", ct);
+    // the purge of deleted entries after 30 days is base's (Bin, AddBinPurge("entry") in Program.cs); its outbox row goes with the entry (on delete cascade)
 
     // ---------- notices of edits Google replaced ----------
 

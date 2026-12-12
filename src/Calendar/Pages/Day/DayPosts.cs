@@ -23,7 +23,7 @@ public sealed class PlanNowPage(PlanNow plan) : Page
         if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect(next, "day.hint.wait") : PageResult.From(result.Error);
         var run = result.Value;
         if (run.RunId is not { } id) return PageResult.Redirect(next, "day.hint.same");
-        return PageResult.Redirect(next, "day.hint.planned", [("made", run.Created), ("moved", run.Moved)], new HintAction("/plan/runs/" + id.ToString("D") + "/undo", "day.undo", Post: true));
+        return PageResult.Redirect(next, "day.hint.planned", [("made", run.Created), ("moved", run.Moved)], new HintAction("/plan/runs/" + id.ToString("D") + "/undo", "common.undo", Post: true));
     }
 }
 
@@ -53,8 +53,14 @@ public sealed class BlockStatePage(SetBlockState set) : Page
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
-        var result = await c.Run(set, new BlockStateInput(c.RouteGuid("id") ?? Guid.Empty, form.Get("state")));
-        return result.Ok ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? "/", "block.said." + form.Get("state")) : PageResult.From(result.Error!);          // the state was checked by the service: done, skipped or planned
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        var state = form.Get("state") is { Length: > 0 } given ? given : c.Query("state") ?? "";          // the toast's Undo is a post with the state in the address
+        var result = await c.Run(set, new BlockStateInput(id, state));
+        if (!result.Ok) return PageResult.From(result.Error!);
+        var next = RequestChecks.LocalOrNull(form.Get("next")) ?? RequestChecks.LocalOrNull(c.Query("next")) ?? "/";
+        // Done and Skip stand at once with Undo (pattern sheet P4): Undo plans the block again; "Open again" is the way back itself, it has no Undo
+        HintAction? undo = state is "done" or "skipped" ? new("/entries/" + id.ToString("D") + "/state?state=planned&next=" + Uri.EscapeDataString(next), "common.undo", Post: true) : null;
+        return PageResult.Redirect(next, "block.said." + state, null, undo);          // the state was checked by the service: done, skipped or planned
     }
 }
 

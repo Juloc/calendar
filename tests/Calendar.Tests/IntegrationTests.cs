@@ -352,6 +352,46 @@ public class IntegrationTests
     }
 
     [Fact]
+    public async Task Delete_goes_to_the_bin_removes_the_event_at_Google_and_Undo_writes_it_back()
+    {
+        await using var w = await StartAsync();
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+        var id = (await w.Make(w.Anna, "Bin test (example)", Tomorrow(9))).Id;
+        await w.Round();
+        Assert.Contains(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Bin test (example)");
+
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), id)).Ok);                                            // at once, the row stays in the bin
+        Assert.Equal(1L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1 and deleted_at is not null", Ct, id));
+        await w.Round();
+        Assert.DoesNotContain(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Bin test (example)");   // the delete reached Google through the outbox
+
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(id, null))).Error!.Kind);   // a second person cannot undo it
+        Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(id, null))).Ok);
+        Assert.Equal(1L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1 and deleted_at is null", Ct, id));
+        await w.Round();
+        Assert.Contains(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Bin test (example)");         // Undo wrote it back
+    }
+
+    [Fact]
+    public async Task The_bin_purge_removes_only_what_is_older_than_30_days()
+    {
+        await using var w = await StartAsync();
+        var old = (await w.Make(w.Anna, "Old (example)", Tomorrow(9))).Id;
+        var fresh = (await w.Make(w.Anna, "Fresh (example)", Tomorrow(10))).Id;
+        var others = (await w.Make(w.Ben, "Bens live (example)", Tomorrow(11))).Id;
+        foreach (var id in new[] { old, fresh }) Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), id)).Ok);
+        await w.Db.Data.ExecAsync("update entry set deleted_at = now() - interval '31 days' where id = $1", Ct, old);
+        await w.Db.Data.ExecAsync("update entry set deleted_at = now() - interval '29 days' where id = $1", Ct, fresh);
+
+        var worker = w.App.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<Base.Web.BinPurgeWorker>().Single();
+        Assert.Equal(1, await worker.RunOnceAsync(Ct));
+        Assert.Equal(0L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1", Ct, old));
+        Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(old, null))).Error!.Kind);   // too old: gone
+        Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(fresh, null))).Ok);                              // 29 days: still there
+        Assert.Equal(1L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1 and user_id = $2 and deleted_at is null", Ct, others, w.Ben.Id));   // a live entry of another person is not touched
+    }
+
+    [Fact]
     public async Task An_entry_deleted_while_its_insert_is_on_its_way_is_deleted_at_Google_too()
     {
         await using var w = await StartAsync();

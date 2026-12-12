@@ -238,6 +238,66 @@ internal static class EntryForm
             [new LinkButton(closeHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button(saveKey, ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }]);
 }
 
+/// <summary>
+/// The small dialog of a new entry (pattern sheet P2, UI-22): title, day, from/to and all day, nothing else. "More options" leads to the full page <see cref="EntryNewPage"/> (repeat, place, reminder, colour, note, kind) with the same view
+/// (<c>from</c>) and the day. It reads the title as a quick line the same way the full page does. A dialog with script, a page without.
+/// </summary>
+[Page("/entries/quick", "entries.write")]
+public sealed class EntryQuickPage(ReadPlanSettings readSettings, AddEntry add, TextCatalog texts, TimeProvider clock) : Page
+{
+    private TextSet _texts = TextSet.Empty;
+    private DateOnly _day;
+    private string? _from;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
+        _from = FromView.Of(c);
+        var settings = await c.Run(readSettings, new None());
+        if (!settings.Ok) { c.Fail(settings.Error!); return; }
+        _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
+        var settings = await c.Run(readSettings, new None());
+        if (!settings.Ok) return PageResult.Fail(settings.Error!);
+        var zone = Days.Zone(settings.Value.Zone);
+        var today = Days.Today(clock, zone);
+        _from = FromView.Of(c, form);
+        var typed = Sheet.FromForm(form);
+        var quick = QuickEntry.Parse(typed.Title, DateText.Parse(typed.Date) ?? today);
+        var fresh = EntryForm.New(_texts, DateText.Parse(typed.Date) ?? today);
+        var sheet = fresh with { Title = typed.Title, Date = typed.Date, Start = typed.Start, End = typed.End, AllDay = typed.AllDay };
+        // the line is read now when the fields were not touched ("Dentist Fri 3 pm" and Save is enough)
+        if (quick.Recognised && sheet with { Title = "" } == fresh with { Title = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
+        var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
+        if (input is null) return PageResult.From(error!);
+        var result = await c.Run(add, input);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        return PageResult.Redirect(_from ?? "/", "entry.added");
+    }
+
+    public override void Define(PageBody page)
+    {
+        var close = _from ?? "/?day=" + Days.Iso(_day);
+        var s = EntryForm.New(_texts, _day);
+        var full = FromView.Add("/entries/new?day=" + Days.Iso(_day), _from);
+        IComponent[] fields =
+        [
+            new FormControl("title", "entry.title", Form, maxLength: 200, start: s.Title).Required().Hints("off"),
+            new FormControl("date", "entry.date", Form, ControlKind.Text, 10, s.Date).Required().Placeholder("date.placeholder").Hints("off", "numeric"),   // STOPGAP until base fixes: see Pages/Shared/DateText.cs
+            new FieldPair(new FormControl("start", "entry.start", Form, ControlKind.Time, start: s.Start), new FormControl("end", "entry.end", Form, ControlKind.Time, start: s.End)),
+            new FormSwitch("allDay", "entry.all_day", Form, s.AllDay),
+            .. FromView.Hidden(_from),
+        ];
+        page.Title("entry.new").AddDialog(new DialogCard("entry.new", close, [new Form("/entries/quick?day=" + Days.Iso(_day), fields) { Id = EntryForm.Id }],
+            [new LinkButton(full, "entry.more_options", ButtonKind.Quiet)],
+            [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("entry.add", ButtonKind.Primary) { FormId = EntryForm.Id, IconName = Ic.Check }], 's'));
+    }
+}
+
 /// <summary>"New entry" as a dialog page: the title line (it can be read as a quick entry), time, repeat, place, reminder, colour, note. It is written into the own calendar (a person without Google gets the error "Connect Google first" at the top of the form).</summary>
 [Page("/entries/new", "entries.write")]
 public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, SendAsTask sendTask, CanSendTask canSend, TextCatalog texts, TimeProvider clock) : Page
@@ -410,8 +470,13 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             e.RemindMinutes?.ToString(CultureInfo.InvariantCulture) ?? "", e.Color ?? "", e.Notes ?? "", "this");
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, e.RemindMinutes?.ToString(CultureInfo.InvariantCulture)), .. FromView.Hidden(_from)],
-            [new El(Tag.Div, [.. before]).Class("sheet-info")], [new LinkButton(FromView.Add(here + "/delete" + query, _from), "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true }]));
+            [new El(Tag.Div, [.. before]).Class("sheet-info")], [DeleteButton(here, query, _from)]));
     }
+
+    /// <summary>A single entry is deleted at once (a post, the toast has Undo, the bin keeps it 30 days: P4); one that repeats opens the small choice "only this / all" as a dialog.</summary>
+    private IComponent DeleteButton(string here, string query, string? from) => IsSeries
+        ? new LinkButton(FromView.Add(here + "/delete" + query, from), "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Dialog = true }
+        : new PostButton(here + "/delete", "common.delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
 
     private static IComponent[] StateButtons(EntryDto e, string next) => e.State == "planned"
         ? [new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.done") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check, Name = "state", Value = "done", Fields = [("next", next)] },
@@ -419,7 +484,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         : [new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.reopen") { Kind = ButtonKind.Outline, Mini = false, IconName = Ic.Refresh, Name = "state", Value = "planned", Fields = [("next", next)] }];
 }
 
-/// <summary>The question before an entry is deleted (it is removed from the calendar here and at Google). For one that repeats: this one or all. "Cancel" leads back to the entry.</summary>
+/// <summary>Deleting an entry (here and, through the outbox, at Google): a post deletes a single entry at once (toast with Undo). For one that repeats this page is the small choice "this one or all"; "Cancel" leads back to the entry.</summary>
 [Page("/entries/{id:guid}/delete", "entries.write")]
 public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSettings, DeleteEntry delete, DeleteOccurrence deleteOne) : Page
 {
@@ -438,6 +503,7 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
         if (EntryForm.Occurrence(entry.Value, c.Query("on"), zone) is not { } occurrence) { c.Fail(Error.NotFound()); return; }
         _entry = occurrence;
         _day = EntryForm.LocalDay(_entry.Start, zone);
+        if (_entry.SeriesId is null) c.Redirect(FromView.Add("/entries/" + _entry.Id.ToString("D"), _from));          // a single entry is deleted at once by a post; no question page
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -455,18 +521,12 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
         if (!result.Ok) return PageResult.From(result.Error!);
         var back = FromView.Of(c, form);
         var undo = FromView.Add("/entries/" + entry.Value.Id.ToString("D") + "/undo" + (date is null ? "" : "?on=" + date), back);
-        return PageResult.Redirect(back ?? "/", "entry.deleted", null, new HintAction(undo, "day.undo", Post: true));
+        return PageResult.Redirect(back ?? "/", "entry.deleted", null, new HintAction(undo, "common.undo", Post: true));
     }
 
     public override void Define(PageBody page)
     {
         var here = "/entries/" + _entry.Id.ToString("D");
-        if (_entry.SeriesId is null)
-        {
-            page.Title("entry.delete_title").AddDialog(new Confirm("entry.delete_title", "entry.delete_text", "title", _entry.Title ?? "", "common.delete", here + "/delete", FromView.Add(here, _from))
-                { IconName = Ic.Trash, Fields = _from is null ? [] : [("from", _from)] });
-            return;
-        }
         var query = EntryForm.OnQuery(_entry);
         var back = FromView.Add(here + query, _from);
         page.Title("entry.delete_title").AddDialog(new DialogCard("entry.delete_title", back,
