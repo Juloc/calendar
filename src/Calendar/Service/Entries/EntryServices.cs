@@ -12,10 +12,18 @@ namespace Calendar.Services;
 // The Google writer is not called here: a change queues a row in the outbox in the same transaction, and the sync worker (nudged after the commit, see Program.cs) sends it, as in 0.x.
 
 /// <summary>The range of the day or week asked for (the moments as text, 2000 to 2100, at most 42 days) and whether the other people's shared busy times come along (<c>family</c>).</summary>
-public sealed record EntryRange(string From, string To, string? Scope = null);
+public sealed record EntryRange(string From, string To, string? Scope = null)
+{
+    /// <summary>The pages ask for To-Do's due items of these days along with the entries (one more statement in the same trip). Never part of the AI tool's input.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Calendar.TodoLine.TodoSpan? Todo { get; init; }
+}
 
 /// <summary>What a day or week shows: the person's own entries, the busy times the family shares with them, and whether a list was cut at its limit.</summary>
-public sealed record EntriesView(IReadOnlyList<EntryDto> Mine, IReadOnlyList<EntryDto> Family, bool Truncated);
+public sealed record EntriesView(IReadOnlyList<EntryDto> Mine, IReadOnlyList<EntryDto> Family, bool Truncated)
+{
+    /// <summary>The person's own open items of To-Do with a due day in the range asked for (<see cref="EntryRange.Todo"/>); read only, never part of what the AI reads.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Calendar.TodoLine.TodoDue> Todo { get; init; } = [];
+}
 
 /// <summary>
 /// The person's entries of a range, and with <c>scope = "family"</c> what the others share (busy, a title only where the owner opened it: one query, the title chosen in the database). Marks the person's Google connection as in use, so the sync
@@ -37,9 +45,13 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         var batch = c.Sql.Batch();
         var mine = batch.Add(EntryStore.MineSql, EntryStore.ReadMine, c.UserId, from, to, EntryRules.MaxRows);
         var family = c.In.Scope == "family" ? batch.Add(EntryStore.FamilySql, EntryStore.ReadFamily, c.UserId, from, to, EntryRules.MaxRows) : null;
+        // To-Do's due items of the person (DATA-03: by their id), in the same trip
+        var due = c.In.Todo is { } span ? batch.Add(Calendar.TodoLine.TodoStore.DueSql, Calendar.TodoLine.TodoStore.ReadDue, c.UserId, span.From, span.To) : null;
+        var origin = due is null ? null : batch.Add(Calendar.TodoLine.TodoStore.OriginSql, r => r.GetString(0));
         await batch.RunAsync(c.Ct);
         var others = family is null ? [] : EntryStore.FamilyOccurrences(family.Items, from, to, EntryRules.MaxRows);
-        return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows);
+        IReadOnlyList<Calendar.TodoLine.TodoDue> todo = due is null || origin!.Items.Count == 0 ? [] : [.. due.Items.Select(d => new Calendar.TodoLine.TodoDue(d.Id, d.Title, d.Day, d.Time, Calendar.TodoLine.TodoRules.Href(origin.Items[0], d.Id)))];
+        return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows) { Todo = todo };
     }
 }
 

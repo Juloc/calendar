@@ -6,6 +6,7 @@ using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
+using Calendar.TodoLine;
 
 namespace Calendar.Pages;
 
@@ -30,6 +31,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private string _here = "/day";
     private Func<string, bool> _allows = static _ => false;
     private IReadOnlyList<EntryDto> _entries = [];
+    private IReadOnlyList<TodoDue> _todo = [];
     private OverviewView? _overview;
     private IReadOnlyList<HintDto> _hints = [];
     private readonly List<(Guid Id, string Kind, string Title)> _notices = [];
@@ -54,10 +56,11 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
 
         // the whole week in one read: the day's entries and the strip's dots come from it
         var monday = Days.Monday(_day);
-        var range = new EntryRange(Days.Start(monday, _zone).ToString("o"), Days.Start(monday.AddDays(7), _zone).ToString("o"), _family ? "family" : null);
+        var range = new EntryRange(Days.Start(monday, _zone).ToString("o"), Days.Start(monday.AddDays(7), _zone).ToString("o"), _family ? "family" : null) { Todo = new TodoSpan(_day, _day.AddDays(1)) };
         var view = await c.Run(readEntries, range);
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine, .. view.Value.Family];
+        _todo = view.Value.Todo;
 
         // the overview, the hints and the notices are a help: when one fails the page shows the day without it
         var iso = Days.Iso(_day);
@@ -66,6 +69,13 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         if ((await c.Run(readNotices, new None())) is { Ok: true } notices)
             foreach (var n in notices.Value)
                 if (_texts.Has("notice." + n.Kind)) _notices.Add((n.Id, n.Kind, n.Lost.ValueKind == System.Text.Json.JsonValueKind.Object && n.Lost.TryGetProperty("title", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString()! : ""));
+    }
+
+    /// <summary>An item of To-Do in the all-day row: "☐ Title", neutral, read only, leading to the item in To-Do.</summary>
+    internal static AllDayItem ToAllDay(TodoDue due, string prefix)
+    {
+        var chip = ViewKit.TodoChip(due, true);
+        return new AllDayItem(prefix + chip.Text, 0, chip.Href, Todo: true);
     }
 
     /// <summary>The address of a day of this page (the family choice travels with it).</summary>
@@ -90,6 +100,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
 
         // STOPGAP until base fixes: no all-day row in DayRail (see Components/Stopgaps.cs)
         var chips = new List<AllDayItem>();
+        foreach (var due in _todo.Where(t => t.Day == _day)) chips.Add(ToAllDay(due, ""));         // To-Do's items with this due day, first
         foreach (var e in allDay) chips.Add(new AllDayItem(Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
         page.Add(new AllDayChips(chips));
 

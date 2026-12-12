@@ -7,12 +7,13 @@ using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
+using Calendar.TodoLine;
 
 namespace Calendar.Pages;
 
 /// <summary>
 /// The schedule, the app's start page (the approved mockup of 2026-12-11, after the agenda of Google Calendar): the days from today onward, each day a row with its weekday and date number and its entries as coloured chips ("Title · 9:00", the all-day
-/// ones first), a light line for each new week, days without entries left out. "Load more" is a plain link (<c>?from=</c>, <c>?n=</c>), so it works without script (PAGE-01). It reads through the same service as the day and the week, so what
+/// ones first; To-Do's open items with this due day stand before them as neutral "☐ Title" chips that lead to the item in To-Do), a light line for each new week, days without entries left out. "Load more" is a plain link (<c>?from=</c>, <c>?n=</c>), so it works without script (PAGE-01). It reads through the same service as the day and the week, so what
 /// those show is here too. The person is the caller (DATA-03).
 /// </summary>
 // BUDGET (PERF-02): two reads (the person's day window, the entries of the days shown); the entries read marks the Google connection as in use through the store's connection, so the page declares what it asks for (the same reason as the Day page).
@@ -44,9 +45,9 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
         _from = Days.Parse(c.Query("from")) ?? Days.Parse(c.Query("day")) ?? _today;
         if (int.TryParse(c.Query("n"), NumberStyles.None, CultureInfo.InvariantCulture, out var n)) _days = Math.Clamp(n / Step * Step, Step, MaxDays);
 
-        var view = await c.Run(readEntries, new EntryRange(Days.Start(_from, _zone).ToString("o"), Days.Start(_from.AddDays(_days), _zone).ToString("o")));
+        var view = await c.Run(readEntries, new EntryRange(Days.Start(_from, _zone).ToString("o"), Days.Start(_from.AddDays(_days), _zone).ToString("o")) { Todo = new TodoSpan(_from, _from.AddDays(_days)) });
         if (!view.Ok) { c.Fail(view.Error!); return; }
-        _shown = ScheduleDays.Group(view.Value.Mine, _from, _days, _zone);
+        _shown = ScheduleDays.Group(view.Value.Mine, _from, _days, _zone, view.Value.Todo);
     }
 
     private static string Address(DateOnly from, int days) => "/?from=" + Days.Iso(from) + (days > Step ? "&n=" + days.ToString(CultureInfo.InvariantCulture) : "");
@@ -65,7 +66,8 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
             var monday = Days.Monday(d.Day);
             string? line = previousMonday is { } p && p != monday ? DateWords.Short(_texts, monday) + " – " + DateWords.Short(_texts, monday.AddDays(6)) : null;
             previousMonday = monday;
-            var chips = new List<ChipItem>(d.Items.Count);
+            var chips = new List<ChipItem>(d.Items.Count + (d.Todo?.Count ?? 0));
+            foreach (var due in d.Todo ?? []) chips.Add(ViewKit.TodoChip(due, true));         // To-Do's items stand first on their day
             foreach (var item in d.Items) chips.Add(ViewKit.Chip(_texts, item, true));
             rows.Add(new ScheduleRow(DateWords.Plain(_texts, "fmt.weekday." + Days.Weekday(d.Day)), d.Day.Day, d.Day == _today, "/day?day=" + Days.Iso(d.Day), line, chips));
         }

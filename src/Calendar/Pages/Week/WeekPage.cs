@@ -7,6 +7,7 @@ using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
+using Calendar.TodoLine;
 
 namespace Calendar.Pages;
 
@@ -31,6 +32,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     private Func<string, bool> _allows = static _ => false;
     private string _here = "/week";
     private IReadOnlyList<EntryDto> _entries = [];
+    private IReadOnlyList<TodoDue> _todo = [];
     private IReadOnlyList<HintDto> _hints = [];
     private readonly List<(Guid Id, string Kind, string Title)> _notices = [];
     private int? _now;
@@ -53,10 +55,11 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
 
         // the week of the shown day, and the three days of a phone from it (they may reach into the next week)
         var last = _monday.AddDays(7) > _day.AddDays(3) ? _monday.AddDays(7) : _day.AddDays(3);
-        var range = new EntryRange(Days.Start(_monday, _zone).ToString("o"), Days.Start(last, _zone).ToString("o"), _family ? "family" : null);
+        var range = new EntryRange(Days.Start(_monday, _zone).ToString("o"), Days.Start(last, _zone).ToString("o"), _family ? "family" : null) { Todo = new TodoSpan(_monday, last) };
         var view = await c.Run(readEntries, range);
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine, .. view.Value.Family];
+        _todo = view.Value.Todo;
 
         // the hints and the notices are a help: when one fails the page shows the week without it
         if ((await c.Run(readHints, new HintRange(Days.Iso(_monday), Days.Iso(_monday.AddDays(6))))) is { Ok: true } hints) _hints = hints.Value.Warnings;
@@ -114,8 +117,11 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         // STOPGAP until base fixes: no all-day row in WeekGrid (see Components/Stopgaps.cs): the all-day things stand above the grid, each with its day in front
         var chips = new List<AllDayItem>();
         foreach (var d in days)
+        {
+            foreach (var due in _todo.Where(t => t.Day == d)) chips.Add(DayPage.ToAllDay(due, DateWords.WeekdayShort(_texts, d) + " · "));
             foreach (var e in Rail.AllDay(_entries, d, _zone))
                 chips.Add(new AllDayItem(DateWords.WeekdayShort(_texts, d) + " · " + Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
+        }
         var heads = new List<DayHead>(days.Count);
         var blocks = new List<(int Day, TimeBlock Block)>();
         for (var i = 0; i < days.Count; i++)
