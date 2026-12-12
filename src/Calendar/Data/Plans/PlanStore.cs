@@ -151,8 +151,9 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     public Task<List<Guid>> DueUsersAsync(CancellationToken ct = default) =>
         db.QueryAsync("select s.user_id from plan_state s join users u on u.id = s.user_id where s.dirty_at is not null and s.dirty_at <= $1 and u.state = 'active' order by s.dirty_at limit 10", r => r.GetGuid(0), ct, clock.GetUtcNow() - Debounce);
 
-    public Task<DateOnly?> LastMorningAsync(Guid userId, CancellationToken ct = default) =>
-        db.ScalarAsync<DateTime?>("select last_morning_on from plan_state where user_id = $1", ct, userId).ContinueWith(t => t.Result is { } d ? DateOnly.FromDateTime(d) : (DateOnly?)null);
+    /// <summary>The column is a <c>date</c>: Npgsql gives a DateOnly (reading it as DateTime threw every round).</summary>
+    public async Task<DateOnly?> LastMorningAsync(Guid userId, CancellationToken ct = default) =>
+        await db.ScalarAsync<DateOnly?>("select last_morning_on from plan_state where user_id = $1", ct, userId);
 
     public Task SetMorningAsync(Guid userId, DateOnly day, CancellationToken ct = default) =>
         db.ExecAsync("insert into plan_state (user_id, last_morning_on) values ($1, $2) on conflict (user_id) do update set last_morning_on = $2", ct, userId, day);
