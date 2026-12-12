@@ -1,6 +1,7 @@
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Base.Web;
 using Calendar.Components;
 using Calendar.Entries;
 using Calendar.Planner;
@@ -19,7 +20,7 @@ namespace Calendar.Pages;
 // the Google connection as in use through the store's connection; so the page declares what it asks for, with the numbers the budget test holds. Moves into one read service when the planner's logic runs on the request's connection (docs/migration-1.0.md).
 [Page("/day", "entries.read")]
 [Budget(Calls = 5, Trips = 18)]      // 18 once the plan has things that did not fit: the overview and the hints then read the routines and the plan's state (a fixed four trips, not one per row)
-public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadOverview readOverview, ReadHints readHints, ReadNotices readNotices, TextCatalog texts, TimeProvider clock) : Page
+public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadOverview readOverview, ReadHints readHints, ReadNotices readNotices, HubAi hubAi, TextCatalog texts, TimeProvider clock) : Page
 {
     private const int MaxNotices = 5, MaxHints = 4;
 
@@ -27,7 +28,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day;
-    private bool _family, _noFamily, _canAdd, _canPlan, _canPlanRead;
+    private bool _ai, _family, _noFamily, _canAdd, _canPlan, _canPlanRead;
     private string _here = "/day";
     private Func<string, bool> _allows = static _ => false;
     private IReadOnlyList<EntryDto> _entries = [];
@@ -44,6 +45,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         _allows = c.Allows;
         _canPlan = c.Allows("plans.write");
         _canPlanRead = c.Allows("plans.read");
+        _ai = c.Caller is { } me && await hubAi.AvailableAsync(me.UserId, c.Ct);          // one way to make an entry (C1): the words field only with the AI
         _here = c.Here;
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
@@ -120,7 +122,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
 
         // the overview, the hints and the words field are folded below the timeline
         var folded = new List<IComponent>();
-        if (_canAdd) folded.Add(WordsField());
+        if (_canAdd && _ai) folded.Add(WordsField());
         folded.Add(Hero(timed));
         if (Overview() is { } overview) folded.Add(overview);
         foreach (var hint in _hints.Take(MaxHints))

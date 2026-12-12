@@ -193,17 +193,21 @@ public partial class SettingsPageTests
     }
 
     [Fact]
-    public async Task Without_the_hubs_AI_the_Words_sheet_says_why_and_leads_to_the_form_for_an_entry_by_hand()
+    public async Task Without_the_hubs_AI_the_Words_page_leads_to_the_form_for_an_entry_with_the_typed_text_as_title()
     {
         await using var db = await TestDb.CreateAsync();
         using var app = new TestApp(db);
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
         await CalendarAsync(db, anna, "Plan (example)", own: true);
 
-        var (status, html) = await PostAsync(anna, "/day", "/words", ("text", "Dentist at three (example)"));
-        Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Contains("Dentist at three (example)", html);
-        Assert.Contains("/entries/new?day=", html);                               // the way to an entry by hand stays
+        Assert.DoesNotContain("action=\"/words\"", (await GetAsync(anna, "/day")).Html);        // no words field without the AI
+        var req = new HttpRequestMessage(HttpMethod.Get, "/words?day=2026-12-14&text=Dentist%20at%20three%20(example)");
+        req.Headers.Add("Cookie", anna.Cookie);
+        var res = await anna.Http.SendAsync(req);
+        Assert.Equal(HttpStatusCode.SeeOther, res.StatusCode);                    // one way to make an entry: the form
+        var to = res.Headers.Location!.OriginalString;
+        Assert.StartsWith("/entries/new?day=2026-12-14&title=Dentist%20at%20three%20%28example%29", to);
+        Assert.Contains("Dentist at three (example)", System.Net.WebUtility.HtmlDecode((await GetAsync(anna, to)).Html));      // the typed text is the title
         Assert.Empty(app.Gateway.Received);                                       // nothing was asked
         Assert.Equal(0L, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1", Ct, anna.Id));
     }

@@ -2,6 +2,7 @@ using System.Globalization;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Base.Web;
 using Calendar.Ai;
 using Calendar.Components;
 using Calendar.Entries;
@@ -17,7 +18,7 @@ namespace Calendar.Pages;
 /// </summary>
 // BUDGET (PERF-02): a get calls nothing; a post asks the settings and the AI once (the AI service reaches the hub through the base's client).
 [Page("/words", "entries.write")]
-public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, AddEntry add, MoveEntry move, TextCatalog texts, TimeProvider clock) : Page
+public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings readSettings, AddEntry add, MoveEntry move, TextCatalog texts, TimeProvider clock) : Page
 {
     private const string AskForm = "words-ask", ConfirmForm = "words-confirm";
 
@@ -35,7 +36,13 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, _zone);
+        if (!await Available(c)) c.Redirect(ByHand(c.Query("text")));
     }
+
+    private async Task<bool> Available(PageContext c) => c.Caller is { } me && await hubAi.AvailableAsync(me.UserId, c.Ct);
+
+    /// <summary>Without the AI there is one way to make an entry: the form, with what was typed as the title (C1).</summary>
+    internal string ByHand(string? typed) => FromView.Add("/entries/new?day=" + Days.Iso(_day) + (string.IsNullOrWhiteSpace(typed) ? "" : "&title=" + Uri.EscapeDataString(typed.Trim().Length > 200 ? typed.Trim()[..200] : typed.Trim())), "/day?day=" + Days.Iso(_day));
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
@@ -44,6 +51,7 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         if (!settings.Ok) return PageResult.Fail(settings.Error!);
         _zone = Days.Zone(settings.Value.Zone);
         _day = Days.Parse(form.Get("day")) ?? Days.Today(clock, _zone);
+        if (!await Available(c)) return PageResult.Redirect(ByHand(form.Get("text")));
         if (form.Get(FormState.FormField) == ConfirmForm) return await Confirm(c, form);
 
         _said = form.Get("text").Trim();

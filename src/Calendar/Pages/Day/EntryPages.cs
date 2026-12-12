@@ -262,6 +262,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
+        if (c.Query("title") is { Length: > 0 } typed) _sheet = EntryForm.New(_texts, _day) with { Title = typed.Length > 200 ? typed[..200] : typed };          // what was typed in the words field, when there is no AI
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
