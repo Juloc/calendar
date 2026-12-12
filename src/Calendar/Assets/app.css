@@ -28,3 +28,21 @@ body:has(.app-fab) .shell.topbar .shell-main { padding-bottom: calc(72px + env(s
 /* a part written twice, one for a phone and one for a wide screen (no script): the other one is hidden */
 @media (min-width: 600px) { html .v-phone { display: none; } }
 @media (max-width: 599px) { html .v-wide { display: none; } }
+
+/* ---- Day, "overview and hints" (F05-F08) ---- */
+/* the chevron of a folded card turns down when open (the base's own rule did not win here) */
+.fold-card[open] > summary.fold-toggle > svg.fold-chevron, .fold-card[open] > summary.fold-toggle > .fold-chevron { transform: rotate(0deg); }
+.fold-card:not([open]) > summary.fold-toggle > .fold-chevron { transform: rotate(-90deg); }
+/* the words field: the bolt button stands beside the field, inside the card, not laid over its edge */
+.words-row { display: flex; align-items: flex-start; gap: var(--s2); }
+.words-row > :first-child { flex: 1 1 auto; min-width: 0; }
+.words-row > .btn { flex: none; position: static; }
+/* the plan-state line wraps instead of being cut */
+.hero2 .hs { flex-wrap: wrap; }
+.hero2 .hs > .rm { flex: 1 1 10rem; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; }
+/* the day overview: label above, a left-aligned list below */
+.fold-card .block.vals .kv { grid-template-columns: 1fr; gap: 2px; }
+.fold-card .block.vals .kv .k { white-space: normal; }
+.fold-card .block.vals .kv .v { text-align: left; }
+.ov-list > div { padding: 1px 0; }
+.ov-more { color: var(--text-2); font-size: var(--text-s); }

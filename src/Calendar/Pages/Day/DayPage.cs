@@ -135,7 +135,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     private IComponent WordsField() =>
         new Form("/words", new El(Tag.Div,
             new FormControl("text", "ai.parse.label", Form, maxLength: 500).LabelHidden("ai.parse.label").Hints("off"),
-            new Button("ai.parse.go", ButtonKind.Primary) { IconName = Ic.Bolt, IconOnly = true }).Class("input-group"), new HiddenField("day", Days.Iso(_day)));
+            new Button("ai.parse.go", ButtonKind.Primary) { IconName = Ic.Bolt, IconOnly = true }).Class("words-row"), new HiddenField("day", Days.Iso(_day)));
 
     /// <summary>The big card: whether the day is planned, how much time is planned of the day's limit, and the numbers of dates, routines and tasks.</summary>
     private IComponent Hero(List<Placed> timed)
