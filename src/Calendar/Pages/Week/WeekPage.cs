@@ -28,7 +28,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
     private PlanSettings _settings = PlanSettingsStore.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private DateOnly _today, _day, _monday;
-    private bool _family, _canAdd;
+    private bool _family, _canAdd, _noFamily;
     private Func<string, bool> _allows = static _ => false;
     private string _here = "/week";
     private IReadOnlyList<EntryDto> _entries = [];
@@ -59,6 +59,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         var view = await c.Run(readEntries, range);
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine, .. view.Value.Family];
+        _noFamily = _family && view.Value.Family.Count == 0;
         _todo = view.Value.Todo;
 
         // the hints and the notices are a help: when one fails the page shows the week without it
@@ -92,6 +93,7 @@ public sealed class WeekPage(ReadPlanSettings readSettings, ReadEntries readEntr
         foreach (var d in week.Concat(phone)) if (!placed.ContainsKey(d)) placed[d] = Rail.Timed(_entries, d, _zone);
 
         page.Add(new El(Tag.Div, new FamilyToggle(Week(_day, !_family), _family)).Class("cluster"));
+        if (_noFamily) page.Add(new Muted("week.family_none"));      // F29: pressing "show family" must say something when nothing comes
         foreach (var hint in _hints.Take(MaxHints))
         {
             var prefix = Days.Parse(hint.Day) is { } d ? DateWords.WeekdayShort(_texts, d) + " · " : "";
