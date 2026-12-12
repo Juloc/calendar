@@ -304,7 +304,14 @@ public static class EventJson
             && rm.TryGetProperty("overrides", out var ov) && ov.ValueKind == JsonValueKind.Array)
             foreach (var o in ov.EnumerateArray())
                 if (o.ValueKind == JsonValueKind.Object && o.TryGetProperty("minutes", out var mi) && mi.ValueKind == JsonValueKind.Number && mi.TryGetInt32(out var m) && m is >= 0 and <= Calendar.Entries.EntryRules.MaxRemindMinutes) { remind = m; break; }
-        return new(Text("location", Calendar.Entries.EntryRules.MaxLocation), Text("description", Calendar.Entries.EntryRules.MaxNotes), color, rule, ex, remind);
+        // a note keeps its line breaks: each line is cleaned on its own
+        string? notes = null;
+        if (e.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { } raw)
+        {
+            var joined = string.Join('\n', raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Take(200).Select(l => TextClean.Clean(l, Calendar.Entries.EntryRules.MaxNotes))).Trim('\n', ' ');
+            notes = joined.Length == 0 ? null : joined.Length > Calendar.Entries.EntryRules.MaxNotes ? joined[..Calendar.Entries.EntryRules.MaxNotes] : joined;
+        }
+        return new(Text("location", Calendar.Entries.EntryRules.MaxLocation), notes, color, rule, ex, remind);
     }
 
     // the names of the colours of the app and the ids Google knows them by (events.colors)
