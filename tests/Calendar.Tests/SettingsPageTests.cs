@@ -73,6 +73,21 @@ public partial class SettingsPageTests
     }
 
     [Fact]
+    public async Task The_settings_page_lists_the_areas_and_leads_to_the_plan_for_time_and_day()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        var (status, html) = await GetAsync(anna, "/settings");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("area-list", html);                                  // F34: the list of the areas and sign-out for a phone
+        Assert.Contains("href=\"/plan\"", html);                            // F20: "Time and day" lives on the Plan page
+        Assert.DoesNotContain("name=\"dayStart\"", html);
+        (_, html) = await GetAsync(anna, "/plan");
+        Assert.Contains("name=\"dayStart\"", html);
+    }
+
+    [Fact]
     public async Task A_person_sees_only_their_own_calendars_links_and_birthdays_and_cannot_open_or_change_another_persons()
     {
         await using var db = await TestDb.CreateAsync();

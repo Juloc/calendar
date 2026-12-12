@@ -60,22 +60,19 @@ public sealed class ChangesPage(ReadPlanRuns read, TextCatalog texts) : Page
         page.Add(new Card("change.ai", new RowList([new ListRow(null, new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
         if (_runs.Count == 0) { page.Add(new EmptyState(Ic.List, "change.empty_title", "change.empty_text")); return; }
 
-        // the toast of the newest run that is still standing and made something: the undo is one tap (a post, the same as the toast of the Day)
+        var rows = new List<IComponent>(_runs.Count + 1);
+        // the undo of the newest run that is still standing and made something: the first row of the list (F27), one tap (a post, the same as the toast of the Day)
         if (_canWrite)
             foreach (var run in _runs)
             {
                 if (run.UndoneAt is not null) continue;
                 var (made, moved, removed) = RunWords.Counts(run);
                 if (made + moved + removed > 0)
-                    page.Add(new Toast(new Text(DateWords.Say(_texts, "change.last", ("by", RunWords.By(_texts, run)), ("c", RunWords.N(made)), ("m", RunWords.N(moved)))),
-                        new HintAction("/plan/runs/" + run.Id.ToString("D") + "/undo?next=/changes", "change.undo", Post: true)));
+                    rows.Add(new ListRow(new Lead(Ic.Refresh), new Text(DateWords.Say(_texts, "change.last", ("by", RunWords.By(_texts, run)), ("c", RunWords.N(made)), ("m", RunWords.N(moved)))), null,
+                        [new PostButton("/plan/runs/" + run.Id.ToString("D") + "/undo", "change.undo") { Kind = ButtonKind.Outline, Mini = true, Fields = [("next", "/changes")] }]));
                 break;
             }
 
-        var rows = new List<IComponent>(_runs.Count);
-        foreach (var run in _runs)
-            rows.Add(new ListRow(null, new El(Tag.Span, new Text(RunWords.By(_texts, run)), new Text(" · "), new Ago(run.CreatedAt)), new Text(RunWords.Counted(_texts, run)),
-                run.UndoneAt is not null ? [new Badge("change.undone", "accent"), new Icon(Ic.Right, "chev")] : [new Icon(Ic.Right, "chev")]) { Href = "/plan/runs/" + run.Id.ToString("D") });
         page.Add(new Card("change.runs", new RowList(rows)));
     }
 }

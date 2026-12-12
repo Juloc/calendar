@@ -45,17 +45,15 @@ public sealed class PlannedLine(int planned, int limit) : IComponent
     }
 }
 
-/// <summary>The things of a line of the overview, joined by commas, with "+3 more" when some were left out. The things are words of the data and are encoded.</summary>
+/// <summary>The things of a line of the overview, one per line (left-aligned), with "+3 more" as a line of its own when some were left out. The things are words of the data and are encoded.</summary>
 public sealed class ItemList(IReadOnlyList<string> items, int more) : IComponent
 {
     public void Write(ref Html h)
     {
-        for (var i = 0; i < items.Count; i++)
-        {
-            if (i > 0) h.Text(", ");
-            h.Text(items[i]);
-        }
-        if (more > 0) { h.Text(" "); h.T("overview.more", ("n", more)); }
+        h.Open(Tag.Div); h.Class("ov-list"u8);
+        foreach (var item in items) { h.Open(Tag.Div); h.Text(item); h.Close(Tag.Div); }
+        if (more > 0) { h.Open(Tag.Div); h.Class("ov-more"u8); h.T("overview.more", ("n", more)); h.Close(Tag.Div); }
+        h.Close(Tag.Div);
     }
 }
 

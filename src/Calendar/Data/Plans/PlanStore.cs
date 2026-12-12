@@ -10,7 +10,17 @@ namespace Calendar.Plans;
 public sealed record ExistingRow(Guid EntryId, string Key, Guid RoutineId, DateTimeOffset Start, DateTimeOffset End, string State, bool Pinned, Guid? CalendarId, string Title);
 public sealed record ChangeRow(long Id, Guid EntryId, string Action, JsonElement? Before, JsonElement? After, string Reason, bool Undone);
 public sealed record RunRow(Guid Id, string By, JsonElement Summary, DateTimeOffset CreatedAt, DateTimeOffset? UndoneAt);
-public sealed record StateRow(JsonElement Unplaced, DateTimeOffset? PlannedAt, bool Dirty);
+public sealed record StateRow(JsonElement Unplaced, DateTimeOffset? PlannedAt, DateTimeOffset? DirtyAt)
+{
+    /// <summary>A re-plan is really pending: something changed after the last plan was made (a change that came before it is part of it). The notice on the Plan page asks this, not only whether the mark is set.</summary>
+    public bool Pending => PlanPending.Is(DirtyAt, PlannedAt);
+}
+
+/// <summary>The pure rule of the notice "something changed, a new plan follows".</summary>
+public static class PlanPending
+{
+    public static bool Is(DateTimeOffset? dirtyAt, DateTimeOffset? plannedAt) => dirtyAt is { } d && (plannedAt is not { } p || d > p);
+}
 
 /// <summary>What the planning needs from the database and what it leaves there: the blocks that exist, the dates in the way, the runs and their changes. Every statement names the owner (DATA-03).</summary>
 public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
@@ -122,12 +132,12 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     // ---------- the state and the runs ----------
 
     public const string MarkDirtySql = "insert into plan_state (user_id, dirty_at) values ($1, now()) on conflict (user_id) do update set dirty_at = now()";
-    public const string StateSql = "select unplaced::text, planned_at, dirty_at is not null from plan_state where user_id = $1";
+    public const string StateSql = "select unplaced::text, planned_at, dirty_at from plan_state where user_id = $1";
     public const string RunsSql = "select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 order by created_at desc, id desc limit $2";
     public const string RunSql = "select id, by, summary::text, created_at, undone_at from plan_run where user_id = $1 and id = $2";
     public const string ChangesSql = "select id, entry_id, action, before_json::text, after_json::text, reason, undone from plan_change where user_id = $1 and run_id = $2 order by id";
 
-    public static StateRow ReadState(NpgsqlDataReader r) => new(JsonDocument.Parse(r.GetString(0)).RootElement.Clone(), r.IsDBNull(1) ? null : r.Time(1), r.GetBoolean(2));
+    public static StateRow ReadState(NpgsqlDataReader r) => new(JsonDocument.Parse(r.GetString(0)).RootElement.Clone(), r.IsDBNull(1) ? null : r.Time(1), r.IsDBNull(2) ? null : r.Time(2));
     public static RunRow ReadRun(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), JsonDocument.Parse(r.GetString(2)).RootElement.Clone(), r.Time(3), r.IsDBNull(4) ? null : r.Time(4));
     public static ChangeRow ReadChange(NpgsqlDataReader r) => new(r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.IsDBNull(3) ? null : JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.IsDBNull(4) ? null : JsonDocument.Parse(r.GetString(4)).RootElement.Clone(), r.GetString(5), r.GetBoolean(6));
 

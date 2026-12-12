@@ -8,6 +8,11 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - "Keine Uhrzeit? Als Aufgabe an To-Do" sends the day only, never a time.
 - After a delete, add or save you land in the view you came from (schedule, day, week or month). A delete shows "Undo" in its toast.
 - "Done" and "Skip" on a block of a routine say so in the toast; "Delete all" of a series is marked as dangerous; an end before the start says "The end must be after the start."
+- Settings: on a phone and a tablet the settings page lists the areas and sign-out; "Google is not set up yet" leads an administrator to the outside accounts; "Time and day" stands once, on the Plan page, with a row that leads there.
+- The Plan page's notice "something changed, a new plan follows" shows only while a change is newer than the last plan.
+- Day: the arrow of "Overview and hints" turns, the words field's button sits inside the card, the plan line wraps, the overview is a list.
+- Schedule: a centred list of a readable width on a wide screen. Month: the grid fills the screen; a phone shows more of each title. Week and day: a short entry keeps its title and drops the time first; "Show family" says so when nothing comes.
+- Entry colours are stronger in dark mode and "tomato" is a clear red. On Changes the undo of the last run is a row of the list.
 
 ## 1.0.0-dev.4 (dev tag, 2026-12-12)
 
