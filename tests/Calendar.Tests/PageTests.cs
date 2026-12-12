@@ -66,4 +66,28 @@ public class PageTests
         Assert.Equal(HttpStatusCode.OK, (await GetAsync(anna, "/entries/" + mine.Value.Id)).Status);
         Assert.Equal("Annas dentist (example)", await db.Data.ScalarAsync<string>("select title from entry where id = $1", Ct, mine.Value.Id));
     }
+
+    [Fact]
+    public async Task The_entry_links_and_the_plus_of_every_view_carry_the_view_as_from()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        await OwnCalendarAsync(db, anna);
+        var day = DateTimeOffset.UtcNow.Date.AddDays(1);
+        var at = new DateTimeOffset(day.AddHours(10), TimeSpan.Zero);
+        var mine = await anna.Run(app.Svc<AddEntry>(), new EntryInput("From view (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        Assert.True(mine.Ok, mine.Error?.Code);
+        var iso = day.ToString("yyyy-MM-dd");
+        foreach (var (url, from) in new[] { ("/day?day=" + iso, "%2Fday%3Fday%3D" + iso), ("/week?day=" + iso, "%2Fweek%3Fday%3D" + iso), ("/?from=" + iso, "%2F%3Fday%3D" + iso), ("/month?m=" + iso[..7], "%2Fmonth%3Fday%3D" + iso[..7] + "-01") })
+        {
+            var (status, html) = await GetAsync(anna, url);
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.Contains("href=\"/entries/new?day=", html);
+            Assert.Contains("from=" + from, html);
+            if (!url.StartsWith("/month")) Assert.Contains("/entries/" + mine.Value.Id.ToString("D") + "?from=" + from, html);
+        }
+        var (_, sheet) = await GetAsync(anna, "/entries/" + mine.Value.Id.ToString("D") + "?from=%2Fday%3Fday%3D" + iso);
+        Assert.Contains("/delete?from=%2Fday%3Fday%3D" + iso, sheet);
+    }
 }

@@ -94,7 +94,7 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         else before.Add(new Muted("ai.words.intro"));
         page.AddDialog(new DialogCard("ai.words.title", close,
             [.. before, new Form("/words", new FormControl("text", "ai.parse.label", Form, ControlKind.Multiline, 500, _said).Required().Placeholder("ai.parse.example"), new HiddenField("day", Days.Iso(_day))) { Id = AskForm }],
-            [new LinkButton("/entries/new?day=" + Days.Iso(_day), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }],
+            [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), "/day?day=" + Days.Iso(_day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }],
             [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("ai.parse.go", ButtonKind.Primary) { FormId = AskForm, IconName = Ic.Bolt }]));
     }
 
@@ -131,7 +131,7 @@ public sealed class WordsPage(ParseWords parse, ReadPlanSettings readSettings, A
         else if (p.Kind == "add_routine") body.Add(new Muted("ai.words.routine_note"));
         else if (p.Kind != "question") body.Add(new Notice("info", new T("ai.parse.hint")));
         if (form.Count > 0) body.Add(new Form("/words", [.. form]) { Id = ConfirmForm });
-        page.AddDialog(new DialogCard("ai.words.title", close, [.. body], [new LinkButton("/entries/new?day=" + Days.Iso(_day), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }], foot));
+        page.AddDialog(new DialogCard("ai.words.title", close, [.. body], [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), "/day?day=" + Days.Iso(_day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }], foot));
     }
 
     private string Span(DateTimeOffset from, DateTimeOffset to)

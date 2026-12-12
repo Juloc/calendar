@@ -50,6 +50,8 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
         _shown = ScheduleDays.Group(view.Value.Mine, _from, _days, _zone, view.Value.Todo);
     }
 
+    private string From => "/?day=" + Days.Iso(_from);
+
     private static string Address(DateOnly from, int days) => "/?from=" + Days.Iso(from) + (days > Step ? "&n=" + days.ToString(CultureInfo.InvariantCulture) : "");
 
     public override void Define(PageBody page)
@@ -68,7 +70,7 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
             previousMonday = monday;
             var chips = new List<ChipItem>(d.Items.Count + (d.Todo?.Count ?? 0));
             foreach (var due in d.Todo ?? []) chips.Add(ViewKit.TodoChip(due, true));         // To-Do's items stand first on their day
-            foreach (var item in d.Items) chips.Add(ViewKit.Chip(_texts, item, true));
+            foreach (var item in d.Items) chips.Add(ViewKit.Chip(_texts, item, true, From));
             rows.Add(new ScheduleRow(DateWords.Plain(_texts, "fmt.weekday." + Days.Weekday(d.Day)), d.Day.Day, d.Day == _today, "/day?day=" + Days.Iso(d.Day), line, chips));
         }
         if (rows.Count == 0) page.Add(new Muted("schedule.empty"));
@@ -77,6 +79,6 @@ public sealed class SchedulePage(ReadPlanSettings readSettings, ReadEntries read
         // more days: first the same start with more days, at the end of what one read holds the next days
         var more = _days < MaxDays ? Address(_from, _days + Step) : Address(_from.AddDays(_days), Step);
         page.Add(new El(Tag.P, new El(Tag.A, new T("schedule.more")).Set(Attr.Href, more).Class("btn").Class("outline")).Class("sch-more"));
-        if (_canAdd) page.Add(new AddFab("/entries/new?day=" + Days.Iso(_from)));
+        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_from), From)));
     }
 }

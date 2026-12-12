@@ -36,7 +36,7 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
         _today = Days.Today(clock, _zone);
-        (_first, _last) = ViewKit.MonthOf(ParseMonth(c.Query("m")) ?? _today);
+        (_first, _last) = ViewKit.MonthOf(ParseMonth(c.Query("m")) ?? Days.Parse(c.Query("day")) ?? _today);
 
         var view = await c.Run(readEntries, new EntryRange(Days.Start(_first, _zone).ToString("o"), Days.Start(_last.AddDays(1), _zone).ToString("o")) { Todo = new TodoSpan(_first, _last.AddDays(1)) });
         if (!view.Ok) { c.Fail(view.Error!); return; }
@@ -81,6 +81,6 @@ public sealed class MonthPage(ReadPlanSettings readSettings, ReadEntries readEnt
             cells.Add(new MonthCell(day, inMonth, day == _today, "/day?day=" + Days.Iso(day), chips, more));
         }
         page.Add(new MonthChips("month.label", cells));
-        if (_canAdd) page.Add(new AddFab("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first)));
+        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_today >= _first && _today <= _last ? _today : _first), "/month?day=" + Days.Iso(_first))));
     }
 }

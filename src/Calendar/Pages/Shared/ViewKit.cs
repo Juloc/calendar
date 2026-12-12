@@ -9,10 +9,10 @@ namespace Calendar.Pages;
 internal static class ViewKit
 {
     /// <summary>"Title · 9:00" for a timed entry, the title alone for an all-day one; the colour is the entry's, it leads to its page when the person may open it.</summary>
-    public static ChipItem Chip(TextSet set, ScheduleItem item, bool withTime)
+    public static ChipItem Chip(TextSet set, ScheduleItem item, bool withTime, string? from = null)
     {
         var title = Rail.Title(set, item.Entry);
-        return new ChipItem(withTime && !item.AllDay ? title + " · " + ScheduleDays.Clock(item.Start) : title, Rail.Cat(item.Entry), item.Entry.Mine ? Rail.Href(item.Entry) : null);
+        return new ChipItem(withTime && !item.AllDay ? title + " · " + ScheduleDays.Clock(item.Start) : title, Rail.Cat(item.Entry), item.Entry.Mine ? Rail.Href(item.Entry, from) : null);
     }
 
     /// <summary>"☐ Title" (with " · 9:00" when To-Do has a time) for an item of To-Do: read only, in a neutral colour; the link leads to the item in To-Do (the month's cell is itself a link, so it passes none).</summary>

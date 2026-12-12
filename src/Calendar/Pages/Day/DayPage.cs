@@ -79,6 +79,9 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
     }
 
     /// <summary>The address of a day of this page (the family choice travels with it).</summary>
+    /// <summary>This view with its day: what an entry link carries as <c>from</c>, so the sheet brings the person back here.</summary>
+    private string From => "/day?day=" + Days.Iso(_day);
+
     private string Address(DateOnly day) => "/day?day=" + Days.Iso(day) + (_family ? "&family=1" : "");
 
     public override void Define(PageBody page)
@@ -101,13 +104,13 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
         // STOPGAP until base fixes: no all-day row in DayRail (see Components/Stopgaps.cs)
         var chips = new List<AllDayItem>();
         foreach (var due in _todo.Where(t => t.Day == _day)) chips.Add(ToAllDay(due, ""));         // To-Do's items with this due day, first
-        foreach (var e in allDay) chips.Add(new AllDayItem(Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e) : null));
+        foreach (var e in allDay) chips.Add(new AllDayItem(Rail.Title(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null));
         page.Add(new AllDayChips(chips));
 
         // the timeline is always there (an empty day is an empty timeline, with the line of now on today)
         var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, timed);
         var blocks = new List<TimeBlock>(timed.Count);
-        foreach (var p in timed) blocks.Add(Rail.Block(_texts, p));
+        foreach (var p in timed) blocks.Add(Rail.Block(_texts, p, From));
         page.Add(new El(Tag.Section, new DayRail("day.rail", blocks) { FromHour = from, ToHour = to, Now = _now }).Class("card").Class("pad").Class("stack").Class("day-rail"));
 
         // the overview, the hints and the words field are folded below the timeline
@@ -125,7 +128,7 @@ public sealed class DayPage(ReadPlanSettings readSettings, ReadEntries readEntri
 
         // "Plan now" stands in the folded part's neighbour: a small link-button row; the "+" is the round button at the bottom right
         if (_canPlan) page.Add(new El(Tag.Div, new PostButton("/plan/now", "day.plan_now") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("next", _here)] }).Class("cluster"));
-        if (_canAdd) page.Add(new AddFab("/entries/new?day=" + Days.Iso(_day)));
+        if (_canAdd) page.Add(new AddFab(FromView.Add("/entries/new?day=" + Days.Iso(_day), From)));
     }
 
     /// <summary>
