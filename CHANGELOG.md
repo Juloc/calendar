@@ -2,6 +2,15 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
+## Unreleased
+
+- Base 2.0.0-dev.74. Dates read the same everywhere ("30 Nov 2026, 13:05" in stamps, a short date in lists); toasts say what happened ("Eintrag hinzugefügt.").
+- The round "+" on the phone opens the new-entry dialog as a dialog; on a wide screen there is one "+ New" only.
+- Settings, "Time and day": Save and Cancel appear in the bar once you change a field (on a phone in the pill).
+- New-entry dialog: "More options" is back next to Cancel and Add, in one row also at 375 px (an icon on a phone).
+- The "More" tab of the pill looks current while you are on Plan or Changes.
+- Room under the content, so the pill and the round "+" no longer cover the last row.
+
 ## 1.0.0 (2026-12-13)
 
 - Base 2.0.0-dev.71. "+ New" is base's page action in the head on a wide screen (the round "+" above the pill on a phone); it opens a small dialog with title, day, from/to and all day, and "More options" leads to the full form.

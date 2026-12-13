@@ -13,6 +13,8 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 - **On base 2.0.0-dev.71 (night 12 Dec, build/base-71):** "+ New" is base's `InHeadWide`, a new entry opens a small dialog (`/entries/quick`), a single entry is deleted at once with Undo and the 30-day bin (`AddBinPurge("entry")`), Done and Skip have Undo, "Time and day" is on the Settings page. Not looked at in a browser yet (no browser in this build): 375 and 1440, light and dark.
 
+- **On base 2.0.0-dev.74 (13 Dec, build/base-74, version 1.0.1):** both dev.72 workarounds are gone (Settings "Time and day" uses the page bar with `ShowOnChangeOf`; "Weitere Optionen" sits in the dialog foot). Stopgaps kept because base dev.74 still lacks the exact part: AllDayChips, AnchoredCard (Card has no id), MiniIconLink (LinkButton has no Mini), MonthChips (MonthGrid cuts chips on a phone), ScheduleList, DateText (date field is the browser's), FamilyToggle (base `Chips` is a swipe row without `aria-pressed`).
+
 ## Next step
 
 1. Due tasks of To-Do as a small line on the day: built on `build/todo-line` (2026-12-12, `TodoSyncWorker`, migration 016, ARCHITECTURE 7.1); needs the administrator's connect with the scope `plan` and To-Do's door live. "As a task to To-Do" on the new-entry sheet is built on `build/todo-send` (`SendAsTask`, `TodoClient.SendTaskAsync`, shared `TodoLink`; needs To-Do's `POST /api/v1/items` live and the person's switch on). Still open: progress back.

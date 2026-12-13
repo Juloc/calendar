@@ -82,7 +82,7 @@ public partial class SettingsPageTests
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("area-list", html);                                  // F34: the list of the areas and sign-out for a phone
         Assert.Contains("name=\"dayStart\"", html);                        // UI-12 (base dev.71): "Time and day" is back in the settings
-        Assert.DoesNotContain("<b-changed", html);                // Save is inside the card, no page bar that appears on change (base shell, dev.71)
+        Assert.Contains("<b-changed data-select-form=\"plan-settings\"", html);   // UI-12: Save and Cancel are the page's bar, shown once a field changed (base dev.74)
         (_, html) = await GetAsync(anna, "/plan");
         Assert.DoesNotContain("name=\"dayStart\"", html);                  // and no longer on the Plan page
     }
