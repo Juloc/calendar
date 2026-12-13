@@ -46,7 +46,7 @@ public static class QuickEntry
 
     private static QuickResult Run(string text, DateOnly today)
     {
-        DateOnly? day = null; TimeOnly? start = null, end = null; var allDay = false; string? recur = null; int? minutes = null;
+        DateOnly? day = null; TimeOnly? start = null, end = null; var allDay = false; var dayPart = false; string? recur = null; int? minutes = null;
 
         // 1. all day
         text = Take(text, @"\b(?:ganzt(?:ä|ae)gig|ganzen\s+tag|all[\s-]?day)\b", _ => allDay = true);
@@ -77,14 +77,16 @@ public static class QuickEntry
             var y = m.Groups["y"].Success ? (m.Groups["y"].Value.Length == 2 ? 2000 + Int(m, "y") : Int(m, "y")) : 0;
             day = Make(y, Int(m, "m"), Int(m, "d"), today, yearGiven: y != 0);
         }, accept: m => Int(m, "m") is >= 1 and <= 12 && Int(m, "d") is >= 1 and <= 31
-            && !Regex.IsMatch(text[(m.Index + m.Length)..], @"^\s?(?:h|hr|hrs|hours?|std|stunden?|min|uhr)\b", O, Limit));          // "1.5 hours" and "14.30 Uhr" are no dates
+            && !Regex.IsMatch(text[(m.Index + m.Length)..], @"^\s?(?:h|hr|hrs|hours?|std|stunden?|min|uhr)\b", O, Limit)          // "1.5 hours" and "14.30 Uhr" are no dates
+            && !Regex.IsMatch(text[..m.Index], @"(?:\b(?:um|at|ab|von|from)|@)\s*$", O, Limit));                                  // "um 10.05" is a time
         text = Take(text, $@"(?:\b(?:am|on|den|the)\s+)?(?<![\d.:])(?<d>\d{{1,2}})(?:st|nd|rd|th)?\.?\s*(?:of\s+)?(?<mo>{MonthAlt})\b\.?(?:,?\s+(?<y>\d{{4}}))?", m => day ??= Make(m.Groups["y"].Success ? Int(m, "y") : 0, MonthOf(m.Groups["mo"].Value), Int(m, "d"), today, m.Groups["y"].Success));
         text = Take(text, $@"(?:\b(?:am|on)\s+)?\b(?<mo>{MonthAlt})\b\.?\s+(?<d>\d{{1,2}})(?:st|nd|rd|th)?\b(?![:.]\d)(?!\s?(?:am|pm|uhr)\b)(?:,?\s+(?<y>\d{{4}}))?", m => day ??= Make(m.Groups["y"].Success ? Int(m, "y") : 0, MonthOf(m.Groups["mo"].Value), Int(m, "d"), today, m.Groups["y"].Success));
         text = Take(text, @"\b(?:in)\s+(?<n>\d{1,3})\s+(?<u>tagen?|days?|wochen?|weeks?)\b", m => day ??= today.AddDays(Int(m, "n") * (m.Groups["u"].Value.StartsWith("w", StringComparison.OrdinalIgnoreCase) ? 7 : 1)));
 
         // 4. a day by name: today, tomorrow, the day after, a weekday ("Fr", "next friday", "am Freitag")
         text = Take(text, @"\b(?:(?:the\s+)?day\s+after\s+tomorrow|(?:ü|ue)bermorgen)\b", _ => day ??= today.AddDays(2));
-        text = Take(text, @"\b(?<w>tomorrow|tmrw|morgen)\b(?!\s*(?:früh|frueh|morning))", _ => day ??= today.AddDays(1));
+        text = Take(text, @"\b(?:heute|today)\s+(?:morgen|früh|frueh|morning)\b", _ => { day ??= today; dayPart = true; });          // "heute Morgen" is today, in the morning
+        text = Take(text, @"\b(?:tomorrow|tmrw|morgen)(?:\s+(?:früh|frueh|vormittag|morning)\b)?", m => { day ??= today.AddDays(1); if (m.Value.Contains(' ')) dayPart = true; });
         text = Take(text, @"\b(?:heute|today)\b", _ => day ??= today);
         text = Take(text, $@"(?:\b(?<pre>am|on|next|n(?:ä|ae)chste[nrm]?|kommende[nrm]?)\s+)?\b(?<d>{WeekdayAlt})\b(?<dot>\.?)", m =>
         {
@@ -97,14 +99,20 @@ public static class QuickEntry
         if (repeatDay is { } rd && day is null) day = NextWeekday(today, rd, false);
 
         // 5. a time or a range: "15 Uhr", "15:30", "3pm", "14:30-15:15", "14-15 Uhr", "10 bis 11:30", "from 9 to 10"
-        const string T = @"(?<![\d:.])(\d{1,2})(?::(\d{2}))?(?:\s?(pm|uhr)|(am))?(?![\d:])";          // "3pm", "15 Uhr", "3am" (a loose "am" is German "at the")
+        const string T = @"(?<![\d:.])(\d{1,2})(?:(?::|(?<=(?:\b(?:um|at|ab|von|from)|@)\s*\d{1,2})\.)(\d{2}))?(?:\s?(pm|uhr)|(am))?(?![\d:])";          // "3pm", "15 Uhr", "3am" (a loose "am" is German "at the")
         var range = new Regex(@"(?:\b(?:um|at|ab|from|von)\s+)?" + T + @"\s*(?:-|–|—|bis|to|until|till)\s*" + T, O, Limit);
         if (range.Match(text) is { Success: true } rm)
         {
-            var s1 = rm.Groups[3].Value + rm.Groups[4].Value; var s2 = rm.Groups[7].Value + rm.Groups[8].Value;
+            var s1 = (rm.Groups[3].Value + rm.Groups[4].Value).ToLowerInvariant(); var s2 = (rm.Groups[7].Value + rm.Groups[8].Value).ToLowerInvariant();
             var explicit1 = rm.Groups[2].Success || s1.Length > 0; var explicit2 = rm.Groups[6].Success || s2.Length > 0;
             var a = Clock(rm.Groups[1].Value, rm.Groups[2].Value, s1.Length > 0 ? s1 : s2);
             var b = Clock(rm.Groups[5].Value, rm.Groups[6].Value, s2.Length > 0 ? s2 : s1);
+            // a bare side takes the other's am/pm only when that keeps start before end ("10-2pm" is 10:00-14:00, "7-9pm" is 19:00-21:00)
+            if (a is { } ta && b is { } tb && ta >= tb)
+            {
+                if (s1.Length == 0 && s2 is "am" or "pm" && Clock(rm.Groups[1].Value, rm.Groups[2].Value, s2 == "pm" ? "am" : "pm") is { } a2 && a2 < tb) a = a2;
+                else if (s2.Length == 0 && s1 is "am" or "pm" && Clock(rm.Groups[5].Value, rm.Groups[6].Value, s1 == "pm" ? "am" : "pm") is { } b2 && b2 > ta) b = b2;
+            }
             if (a is not null && b is not null && (explicit1 || explicit2)) { start = a; end = b; text = Cut(text, rm); }
         }
         if (start is null)
@@ -113,7 +121,8 @@ public static class QuickEntry
             foreach (Match sm in single.Matches(text))
             {
                 var suffix = sm.Groups[3].Value + sm.Groups[4].Value;
-                if (!(sm.Groups[2].Success || suffix.Length > 0 || sm.Groups["pre"].Success)) continue;
+                var bare = dayPart && Regex.IsMatch(text[(sm.Index + sm.Length)..], @"^\s?(?!(?:h|hr|hrs|hours?|std|stunden?|min|uhr)\b)", O, Limit);          // "morgen früh 8": a bare hour after a part of the day
+                if (!(sm.Groups[2].Success || suffix.Length > 0 || sm.Groups["pre"].Success || bare)) continue;
                 if (Clock(sm.Groups[1].Value, sm.Groups[2].Value, suffix) is { } t) { start = t; text = Cut(text, sm); break; }
             }
         }
