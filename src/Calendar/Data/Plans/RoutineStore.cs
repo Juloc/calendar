@@ -51,33 +51,9 @@ public sealed class RoutineStore(NpgsqlDataSource db)
         db.QueryAsync($"select {Cols} from routine where user_id = $1 and (not $2 or active) order by priority, lower(title), id", Read, ct, userId, activeOnly);
 
     public Task<RoutineRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) => db.FirstAsync($"select {Cols} from routine where user_id = $1 and id = $2", Read, ct, userId, id);
-
-    public async Task<long> CountAsync(Guid userId, CancellationToken ct = default) => await db.ScalarAsync<long>("select count(*) from routine where user_id = $1", ct, userId);
-
-    /// <returns>null when the person has the most routines allowed already. Counting and inserting are one step (parallel requests cannot pass the limit).</returns>
-    public Task<Guid?> AddAsync(Guid userId, RoutineInput i, CancellationToken ct = default) =>
-        db.InTransactionAsync<Guid?>(async (conn, tx) =>
-        {
-            await using (var lockCmd = conn.Cmd(tx, "select pg_advisory_xact_lock(hashtextextended($1::text, 8))", userId.ToString())) await lockCmd.ExecuteNonQueryAsync(ct);
-            await using (var count = conn.Cmd(tx, "select count(*) from routine where user_id = $1", userId))
-                if ((long)(await count.ExecuteScalarAsync(ct))! >= MaxRoutines) return null;
-            var id = Ids.New();
-            await conn.ExecAsync(tx, InsertSql, ct, [id, userId, .. Values(i)]);
-            return id;
-        }, ct);
-
-    public Task<int> UpdateAsync(Guid userId, Guid id, RoutineInput i, CancellationToken ct = default) => db.ExecAsync(UpdateSql, ct, [userId, id, .. Values(i)]);
-
     public async Task<bool> DeleteAsync(Guid userId, Guid id, CancellationToken ct = default) =>
         await db.ExecAsync("delete from routine where user_id = $1 and id = $2", ct, userId, id) == 1;
 
     public Task<List<Guid>> UsersWithActiveRoutinesAsync(CancellationToken ct = default) =>
         db.QueryAsync("select distinct r.user_id from routine r join users u on u.id = r.user_id where r.active and u.state = 'active'", r => r.GetGuid(0), ct);
-
-    /// <summary>How the routine did lately: blocks that have started in the last seven and twenty-eight days, how many were done and how many skipped (skipped is counted, not dropped).</summary>
-    public async Task<Dictionary<Guid, RoutineStats>> StatsAsync(Guid userId, DateTimeOffset now, CancellationToken ct = default)
-    {
-        var rows = await db.QueryAsync(StatsSql, ReadStats, ct, userId, now.AddDays(-7), now.AddDays(-28), now);
-        return rows.ToDictionary(r => r.Item1, r => r.Item2);
-    }
 }

@@ -11,7 +11,7 @@ namespace Calendar.Tasks;
 public sealed record AppKeyInput(string? App, string? AreaId);
 
 /// <summary>A key as the person sees it: never the secret, never its hash.</summary>
-public sealed record AppKeyView(Guid Id, string App, bool Enabled, Guid? AreaId, DateTimeOffset? LastUsedAt, DateTimeOffset CreatedAt, int CallsToday);
+public sealed record AppKeyView(Guid Id, string App, Guid? AreaId, DateTimeOffset? LastUsedAt, DateTimeOffset CreatedAt, int CallsToday);
 
 /// <summary>A new key: <c>Key</c> is shown now and never again.</summary>
 public sealed record NewAppKey(Guid Id, string App, string Key);
@@ -26,7 +26,7 @@ public sealed class ReadAppKeys : Service<None, IReadOnlyList<AppKeyView>>
     public override ServiceInfo Info => new(Op.Read, "keys.read");
 
     protected override async ValueTask<Result<IReadOnlyList<AppKeyView>>> Run(Call<None> c) =>
-        (await c.Sql.QueryAsync(AppKeys.ListSql, AppKeys.Read, c.Ct, c.UserId)).Select(k => new AppKeyView(k.Id, k.App, k.Enabled, k.AreaId, k.LastUsedAt, k.CreatedAt, k.Calls)).ToList();
+        (await c.Sql.QueryAsync(AppKeys.ListSql, AppKeys.Read, c.Ct, c.UserId)).Select(k => new AppKeyView(k.Id, k.App, k.AreaId, k.LastUsedAt, k.CreatedAt, k.Calls)).ToList();
 }
 
 /// <summary>

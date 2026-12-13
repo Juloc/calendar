@@ -8,7 +8,7 @@ using Calendar.Plans;
 namespace Calendar.Tasks;
 
 // What the person does with the tasks read from Google Tasks (work package 4 of docs/migration-1.0.md): look at them, skip one, accept one or all they have seen, have them sorted. Only the person's accept makes a task, and an area the AI
-// proposed is made only when the person accepts that one task. The read-in itself (start the second consent, read the lists) needs the person's Google token and waits for work package 7 (base 1.5): Integrations/Tasks/TaskImportService.cs.
+// proposed is made only when the person accepts that one task. The read-in itself (start the second consent, read the lists) needs the person's Google token and waits for work package 7 (base 1.5); the old code for it is gone (docs/DECISIONS.md, the Google Tasks read-in).
 
 /// <summary>
 /// How the read-in stands: whether Google is connected, whether the permission to read Google Tasks was given, and the number of rows of each state. stopgap: the connection is read through <see cref="GoogleStore"/> on its own connection
