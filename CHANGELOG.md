@@ -2,7 +2,7 @@
 
 Versions follow SemVer. The version stands in `Directory.Build.props`.
 
-## Unreleased
+## 1.0.0 (2026-12-13)
 
 - Base 2.0.0-dev.71. "+ New" is base's page action in the head on a wide screen (the round "+" above the pill on a phone); it opens a small dialog with title, day, from/to and all day, and "More options" leads to the full form.
 - Deleting an entry is at once: a toast with Undo, and the entry stays 30 days in the bin (also at Google it is removed, and Undo writes it back). Only an entry that repeats asks "this one or all" in a small dialog. Done and Skip of a block are at once with Undo.
