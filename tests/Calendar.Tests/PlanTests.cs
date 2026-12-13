@@ -6,6 +6,7 @@ using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
+using Calendar.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
