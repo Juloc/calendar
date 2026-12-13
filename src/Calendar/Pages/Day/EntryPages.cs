@@ -294,7 +294,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, AddEntry add, 
             .. FromView.Hidden(_from),
         ];
         page.Title("entry.new").AddDialog(new DialogCard("entry.new", close, [new Form("/entries/quick?day=" + Days.Iso(_day), fields) { Id = EntryForm.Id }],
-            [new LinkButton(full, "entry.more_options", ButtonKind.Quiet) { IconName = Ic.Sliders }],
+            [new LinkButton(full, "entry.more_options", ButtonKind.Quiet) { IconName = Ic.Sliders, Dialog = true }],          // STOPGAP until base fixes: base 2.0.0 DialogHost closes the dialog on ANY link in the sheet foot; as a dialog link the full form loads into the same dialog
             [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("entry.add", ButtonKind.Primary) { FormId = EntryForm.Id, IconName = Ic.Check }], 's'));
     }
 }
