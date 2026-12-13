@@ -2,6 +2,15 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
+## Hand-over 13 Dec 18:00 (work moves to the dev VM)
+
+Branches on GitHub, none merged into `dev` beyond what `dev` already holds:
+- `build/base-201-3`: base v2.0.1-dev.3 synced, the "More options" stopgap removed. Not checked (its check was withdrawn from the queue).
+- `build/bundle-1213` (**WIP, never compiled, never tested**): `build/base-201-3` plus the seven builder branches of the review of 13 Dec (`build/google-sync`, `build/quick-entry`, `build/sheet-end-date`, `build/ai-context`, `build/fixed-feeds`, `build/planner-fixes`, `build/keys-changes`, migration 018), the chief's follow-ups and `docs/reviews/2026-12-13-*.md`. Its own `docs/STATE.md` has the details.
+- Next step: run `base/tools/check.sh` once on `build/bundle-1213`, fix what is red (likely: the timing tests F2/F3 in the Google tests, the viewer test in PlanPageTests), look at the entry sheet's new end-date field (phone and wide, light and dark; a picture to the coordinator), run real clicks, then merge into `dev`. After that the entry-storage slice ("Still open" in `docs/reviews/2026-12-13-FIXES.md` on the bundle).
+- Only on the old PC, not on GitHub: the click tool (a copy of base's walkthrough with own click steps, in a scratch folder; rebuild it from `base/tools/walkthrough.cs` if needed), the walkthrough pictures, and the local branch `private-history` (kept local on purpose, never pushed). No keys or access were set up for calendar.
+- Open owner questions: fixed dates F6 (two update services only tests use: delete them or build edit pages); the date field in the app's language waits on base's mockup.
+
 ## Where it stands
 
 - **Released 1.0.0 (2026-12-13, in the store, the owner installs).** Daily use (2026-12-12): the owner's choices after Google Calendar (DECISIONS "Daily use", mockup `docs/mockups/2026-12-11-daily-use.html`).
