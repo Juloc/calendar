@@ -23,7 +23,8 @@ internal static class RunWords
     public static string Counted(TextSet set, RunRow run)
     {
         var (c, m, r) = Counts(run);
-        return DateWords.Say(set, "change.counts", ("c", N(c)), ("m", N(m)), ("r", N(r)));
+        var counted = DateWords.Say(set, "change.counts", ("c", N(c)), ("m", N(m)), ("r", N(r)));
+        return Count(run, "renamed") is > 0 and var n ? counted + DateWords.Say(set, "change.counts_renamed", ("n", N(n))) : counted;          // a run that only renamed blocks says so
     }
 
     public static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
