@@ -78,7 +78,7 @@ public sealed class FormState
     public const string FormField = "_form";
 
     /// <summary>The id of the form that was posted; empty when the page's forms have no ids or nothing was posted.</summary>
-    internal string PostedId => _entered is { } e ? e.Get(FormField) : "";
+    public string PostedId => _entered is { } e ? e.Get(FormField) : "";
 
     /// <summary>
     /// The value to show in a field: what was entered, else the starting value. When the posted form said which form it was (a <see cref="Form"/> with an <see cref="Form.Id"/>), a name that form did not send is the starting value,
@@ -131,6 +131,7 @@ public sealed class PageResult
     internal string? Hint { get; }
     internal (string Name, int Value)[] HintValues { get; private init; } = [];
     internal HintAction? HintAction { get; private init; }
+    internal HintItem? HintItem { get; private init; }
     internal Error? Error { get; }
 
     /// <summary>The value of the session cookie to set with a redirect (a sign-in); never rendered and never logged.</summary>
@@ -223,12 +224,14 @@ public sealed class PageResult
     /// <summary>
     /// 303 to a page of this server with a hint that has whole numbers in its text (<c>"{changed} changed, {kept} kept"</c>: <paramref name="values"/>) and/or one link of the own server (<paramref name="action"/>: "Done. Undo"; a path of this server,
     /// else a mistake of the code that throws). Only whole numbers travel, never words or data, so nothing personal enters an address or the cookie (<see cref="HintCookie"/>); the next page reads them back and checks them again.
+    /// <paramref name="item"/> names the one thing the hint is about (decision 571): only its kind and id travel; the next page asks the app's <see cref="IHintNames"/> for its title (only if the person may read it) and puts it where the text has <c>{name}</c>;
+    /// without a name the text <c>hintKey + ".plain"</c> is shown instead.
     /// </summary>
-    public static PageResult Redirect(string to, string hintKey, (string Name, int Value)[]? values = null, HintAction? action = null)
+    public static PageResult Redirect(string to, string hintKey, (string Name, int Value)[]? values = null, HintAction? action = null, HintItem? item = null)
     {
         if (!RequestChecks.IsLocalPath(to)) throw new ArgumentException("A redirect goes to a path of this server.", nameof(to));
-        HintCookie.Encode(hintKey, values ?? [], action);          // refuses a wrong name, number or link now, in the code that made it
-        return new(Kind.Redirect, to, hintKey) { HintValues = values ?? [], HintAction = action };
+        HintCookie.Encode(hintKey, values ?? [], action, item);          // refuses a wrong name, number, link or item now, in the code that made it
+        return new(Kind.Redirect, to, hintKey) { HintValues = values ?? [], HintAction = action, HintItem = item };
     }
 
     /// <summary>

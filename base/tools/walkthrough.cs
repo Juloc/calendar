@@ -195,7 +195,8 @@ var skippedBehaviours = new List<string>();
     }
     foreach (var t in timings)
     {
-        if (t.Status != t.Expect) faults.Add((t.Page, $"{t.Page}: asked ten times it answered {t.Status}, not {t.Expect}"));
+        if (t.Note is { } failed) faults.Add((t.Page, $"{t.Page}: {failed}"));
+        else if (t.Status != t.Expect) faults.Add((t.Page, $"{t.Page}: asked ten times it answered {t.Status}, not {t.Expect}"));
         if (t.Median is { } ms && ms > t.Limit) faults.Add((t.Page, $"{t.Page}: the server needs {ms:0.0} ms (median of {MeasuredRuns} warm requests), over {t.Limit:0} ms (PERF-01)"));
         if (t.Budget is { } b)
         {
@@ -246,11 +247,15 @@ var skippedBehaviours = new List<string>();
         return r?["result"]?["value"]?.ToString() ?? "";
     }
 
-    // opens an address from an empty page (a place behind # would otherwise not load anew) and waits until the page has come to rest
+    // opens an address and waits until the page has come to rest; an address with a place behind # is opened from an empty page, or it would
+    // not load anew (any other address loads anew, even the one already open: decision 536 took the empty page away from every other view)
     async Task<int> Open(string url)
     {
-        await cdp.Send("Page.navigate", new JsonObject { ["url"] = "about:blank" });
-        await Task.Delay(100);
+        if (url.Contains('#'))
+        {
+            await cdp.Send("Page.navigate", new JsonObject { ["url"] = "about:blank" });
+            await Task.Delay(100);
+        }
         inflight.Clear();
         loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var began = Stopwatch.GetTimestamp();
@@ -260,11 +265,13 @@ var skippedBehaviours = new List<string>();
     }
 
     // waits for the load event of the navigation that was just started, then until nothing is fetched any more
-    async Task<int> Rest(long began)
+    async Task<int> Rest(long began, int quietMs = 200)
     {
         await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        // at rest: nothing is being fetched and nothing was for half a second (10 seconds at most); a page without script has nothing that comes later
-        var quiet = TimeSpan.FromMilliseconds(scriptOn ? 500 : 150);
+        // at rest: nothing is being fetched and nothing was for 200 ms (10 seconds at most); a page without script has nothing that comes later.
+        // Deferred parts are waited for below by their state, so the quiet time only has to cover what a script fetches right after the load
+        // (it was 500 ms, decision 536: about half the time of the whole walkthrough went to fixed waits while the machine was idle)
+        var quiet = TimeSpan.FromMilliseconds(scriptOn ? quietMs : 100);
         while (Stopwatch.GetElapsedTime(began) < TimeSpan.FromSeconds(10) && !(inflight.IsEmpty && Stopwatch.GetElapsedTime(Interlocked.Read(ref lastActivity)) > quiet))
             await Task.Delay(50);
         // a page with deferred parts is at rest only when they have arrived or have failed (the module sets data-state): their arrival is part of what is measured and shown
@@ -274,8 +281,18 @@ var skippedBehaviours = new List<string>();
             while (Stopwatch.GetElapsedTime(waited) < TimeSpan.FromSeconds(12) && await Eval("document.querySelectorAll('b-deferred:not([data-state=\"done\"]):not([data-state=\"failed\"])').length") != "0") await Task.Delay(50);
         }
         var ms = (int)Stopwatch.GetElapsedTime(began, Interlocked.Read(ref lastActivity)).TotalMilliseconds;
-        await Task.Delay(250);        // the last answer is drawn
+        await Drawn();
         return ms;
+    }
+
+    // the last change is drawn: two frames have passed (a layout shift is reported by then), at most 300 ms (it was a fixed 250 ms, decision 536).
+    // With the page's script off the browser runs no timer and no frame callback, not even for the tool's own expression: a short fixed wait there
+    async Task Drawn()
+    {
+        if (!scriptOn) { await Task.Delay(100); return; }
+        var frames = Eval("new Promise((done) => { setTimeout(done, 300); requestAnimationFrame(() => requestAnimationFrame(() => done())); })");
+        try { await frames.WaitAsync(TimeSpan.FromMilliseconds(500)); }
+        catch (Exception e) when (e is TimeoutException or InvalidOperationException) { _ = frames.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted); }
     }
 
     // runs something in the page that starts a navigation (a click on a submit button) and waits for the answer to come to rest
@@ -286,7 +303,8 @@ var skippedBehaviours = new List<string>();
         var began = Stopwatch.GetTimestamp();
         Touch();
         await Eval(expression);
-        await Rest(began);
+        // after a click the page's script may take a while before it fetches anything (a dialog, a form sent by script): the longer quiet time stays here
+        await Rest(began, 500);
     }
 
     async Task Visit(string page, string path, (string Name, int Width, int Height, bool Dark, int Scale) view, bool script = true, int expect = 200)
@@ -408,12 +426,13 @@ var skippedBehaviours = new List<string>();
             if ((pictures.Count == 0 || fullPage) && takePicture)
             {
                 await cdp.Send("Emulation.setDeviceMetricsOverride", new JsonObject { ["width"] = view.Width, ["height"] = Math.Clamp((int)m["height"]!, view.Height, pictures.Count > 0 ? 8000 : 6000), ["deviceScaleFactor"] = pictures.Count > 0 ? view.Scale : 1, ["mobile"] = false });
-                await Task.Delay(150);
+                await Drawn();
             }
             if (pictures.Count > 0 && page.EndsWith("menu")) { await Eval("document.getElementById('person-menu')?.showPopover()"); await Task.Delay(400); }
             if (takePicture)
             {
-                var shot = await cdp.Send("Page.captureScreenshot", new JsonObject { ["format"] = "png" });
+                // optimizeForSpeed: a quicker PNG coder, a somewhat larger file (a check's pictures are looked at once; README pictures keep the small file)
+                var shot = await cdp.Send("Page.captureScreenshot", new JsonObject { ["format"] = "png", ["optimizeForSpeed"] = pictures.Count == 0 });
                 File.WriteAllBytes(picture, Convert.FromBase64String((string)shot!["data"]!));
             }
         }
@@ -546,8 +565,10 @@ var skippedBehaviours = new List<string>();
         {
             // WALK_ONLY=<text>: only the pages whose name holds it are walked (to look at one page again and again)
             if (Environment.GetEnvironmentVariable("WALK_ONLY") is { Length: > 0 } only && !page.Contains(only, StringComparison.Ordinal)) return;
+            // without script only the light views: what is checked there (text, a title, a way to send each form, the width) is the same in dark,
+            // and its pictures were light anyway (decision 536)
             foreach (var script in scripts)
-                foreach (var view in views) await Visit(page, path, view, script, expect);
+                foreach (var view in views.Where(v => script || !v.Dark)) await Visit(page, path, view, script, expect);
             await cdp.Send("Emulation.setScriptExecutionDisabled", new JsonObject { ["value"] = false });
             scriptOn = true;
             if (measure)
@@ -596,7 +617,7 @@ var skippedBehaviours = new List<string>();
         }
         foreach (var type in new[] { "mouseMoved", "mousePressed", "mouseReleased" })
             await cdp.Send("Input.dispatchMouseEvent", new JsonObject { ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = type == "mouseMoved" ? "none" : button, ["clickCount"] = type == "mouseMoved" ? 0 : 1, ["modifiers"] = modifiers });
-        if (navigates) await Rest(began); else await Task.Delay(150);
+        if (navigates) await Rest(began, 500); else await Task.Delay(150);
     }
 
     async Task Press(string key)
@@ -1316,7 +1337,9 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
     // requests, the counts of the last answer and the budgets the page declared. An answer without the headers (the error card of an unknown address) is not measured.
     async Task Measure(string page, string path, int expect, bool part = false)
     {
-        var raw = await Eval($$"""
+        string raw;
+        // a fetch the browser cannot make ("Failed to fetch": the app dropped the connection, or the tab is on another origin) is a fault of this page, named, and the walk goes on (decision 572)
+        try { raw = await Eval($$"""
             (async () => {
               const out = [];
               for (let i = 0; i < {{WarmRuns + MeasuredRuns}}; i++) {
@@ -1326,7 +1349,13 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
               }
               return JSON.stringify(out);
             })()
-            """);
+            """); }
+        catch (InvalidOperationException e)
+        {
+            var where = await Eval("location.href").ContinueWith(t => t.IsCompletedSuccessfully ? t.Result : "?");
+            timings.Add(new Timing(page, null, 0, 0, 0, 0, null, 0, expect) { Note = $"{path} could not be fetched from {where}: {e.Message}" });
+            return;
+        }
         var runs = JsonNode.Parse(raw)!.AsArray();
         var last = runs[^1]!.AsArray();
         var status = (int)last[0]!;
@@ -1429,7 +1458,10 @@ sealed class View(string page, string name, int width)
 }
 
 /// <summary>What the server said of a page in its answer headers: the median of its server time over the warm requests, and the counts of the last one, with the budgets the page declared.</summary>
-sealed record Timing(string Page, double? Median, int Calls, int Trips, int Statements, int Bytes, (int Calls, int Trips, int Kb)? Budget, int Status, int Expect, double Limit = 30);
+sealed record Timing(string Page, double? Median, int Calls, int Trips, int Statements, int Bytes, (int Calls, int Trips, int Kb)? Budget, int Status, int Expect, double Limit = 30)
+{
+    public string? Note { get; init; }
+}
 
 /// <summary>The DevTools protocol over one WebSocket: a call gets its answer by its id, everything else is an event.</summary>
 sealed class Cdp : IDisposable

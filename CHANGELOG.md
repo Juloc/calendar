@@ -7,7 +7,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - New-entry dialog: "More options" opens the full form in the same dialog (before, the dialog just closed).
 - Events read from Google show every Google colour (lavender, sage and flamingo as the nearest of ours) and the calendar's default reminder; saving an entry without changing them leaves them as they were in Google.
 - Putting back an entry the AI deleted brings back its place, note, colour, repeat, dates taken out and reminder (the 30-day bin's Undo already did).
-- Base 2.0.0. Dates read the same everywhere ("30 Nov 2026, 13:05" in stamps, a short date in lists); toasts say what happened ("Eintrag hinzugefügt.").
+- Base 2.0.1-dev.3. Dates read the same everywhere ("30 Nov 2026, 13:05" in stamps, a short date in lists); toasts say what happened ("Eintrag hinzugefügt.").
 - The round "+" on the phone opens the new-entry dialog as a dialog; on a wide screen there is one "+ New" only.
 - Settings, "Time and day": Save and Cancel appear in the bar once you change a field (on a phone in the pill).
 - New-entry dialog: "More options" is back next to Cancel and Add, in one row also at 375 px (an icon on a phone).

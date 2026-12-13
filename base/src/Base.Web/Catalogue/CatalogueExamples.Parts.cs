@@ -62,7 +62,7 @@ internal static partial class CatalogueExamples
             Keep = [("sort", "new")],
             Filters = [new ToolbarFilter("/base/catalog", "catalog.p7a.toolbar.status", Ic.Sliders, Count: 2)],
             Chips = [new ToolbarChip("Paid", "/base/catalog"), new ToolbarChip("", "/base/catalog", "catalog.p7a.toolbar.from", [("date", "1 Nov 2026")])],
-            Menu = new Menu("catalog.p7a.toolbar.more", MenuItem.Link("catalog.p7a.menu.sort_new", "/base/catalog", current: true), MenuItem.Link("catalog.p7a.menu.sort_old", "/base/catalog")),
+            Menu = new Menu("catalog.p7a.toolbar.more", MenuItem.Link("catalog.p7a.menu.sort_new", Here, current: true), MenuItem.Link("catalog.p7a.menu.sort_old", Here)),
         };
         // end
     }
@@ -133,7 +133,7 @@ internal static partial class CatalogueExamples
             MenuItem.Link("catalog.p7a.menu.rename", "/base/catalog", Ic.Edit),
             MenuItem.Link("catalog.p7a.menu.share", "/base/catalog", Ic.Copy),
             MenuItem.Separator(),
-            MenuItem.Post("catalog.p7a.menu.delete", "/base/catalog", Ic.Trash, danger: true)) { AlignStart = true };
+            MenuItem.Post("catalog.p7a.menu.delete", Here, Ic.Trash, danger: true)) { AlignStart = true };
         // end
     }
 
@@ -141,7 +141,7 @@ internal static partial class CatalogueExamples
     private static IComponent SplitButtonExample()
     {
         // show
-        return new Form("/base/catalog", new SplitButton(
+        return new Form(Here, new SplitButton(
             new SplitChoice("catalog.p7a.split.save_apply", Name: "do", Value: "apply", IconName: Ic.Check),
             new SplitChoice("catalog.p7a.split.save", Name: "do", Value: "save", IconName: Ic.Check),
             new SplitChoice("catalog.p7a.split.discard", Href: "/base/catalog", IconName: Ic.Trash, Danger: true))) { Layout = "" };
@@ -153,9 +153,9 @@ internal static partial class CatalogueExamples
     {
         // show
         return new El(Tag.Div,
-            new PostButton("/base/catalog", "catalog.postbutton.resume") { IconName = Ic.Refresh, Kind = ButtonKind.Tonal, Fields = [("id", "42"), ("next", "/base/catalog")] },
-            new PostButton("/base/catalog", "catalog.postbutton.take_back") { Name = "do", Value = "take-back" },
-            new PostButton("/base/catalog", "catalog.postbutton.forget") { Kind = ButtonKind.QuietDanger, IconName = Ic.Trash, ConfirmHref = "/base/catalog" }).Class("cluster");
+            new PostButton(Here, "catalog.postbutton.resume") { IconName = Ic.Refresh, Kind = ButtonKind.Tonal, Fields = [("id", "42"), ("next", "/base/catalog")] },
+            new PostButton(Here, "catalog.postbutton.take_back") { Name = "do", Value = "take-back" },
+            new PostButton(Here, "catalog.postbutton.forget") { Kind = ButtonKind.QuietDanger, IconName = Ic.Trash, ConfirmHref = "/base/catalog" }).Class("cluster");
         // end
     }
 
@@ -164,9 +164,9 @@ internal static partial class CatalogueExamples
     {
         // show
         return new El(Tag.Div,
-            new TickButton("/base/catalog", done: false, "catalog.p7a.tick.label"),
-            new TickButton("/base/catalog", done: false, "catalog.p7a.tick.named") { LabelValues = [("title", "Clean the bathroom")] },
-            new TickButton("/base/catalog", done: true, "catalog.p7a.tick.undo") { DoneAction = "/base/catalog", LabelValues = [("title", "Clean the bathroom")] },
+            new TickButton(Here, done: false, "catalog.p7a.tick.label"),
+            new TickButton(Here, done: false, "catalog.p7a.tick.named") { LabelValues = [("title", "Clean the bathroom")] },
+            new TickButton(Here, done: true, "catalog.p7a.tick.undo") { DoneAction = Here, LabelValues = [("title", "Clean the bathroom")] },
             new TickRowsDemo()).Class("cluster");
         // end
     }
@@ -189,7 +189,7 @@ internal static partial class CatalogueExamples
     {
         // show
         var failed = FormState.Failed(new Dictionary<string, string> { ["_form"] = "days", ["days"] = "" }, new Dictionary<string, string> { ["days"] = "required" }, focus: false);
-        return new Form("/base/catalog", new CheckList("days", "catalog.p7a.checks.label", failed, [new("mon", "catalog.p7a.checks.mon", true), new("tue", "catalog.p7a.checks.tue"), new("wed", "catalog.p7a.checks.wed")]),
+        return new Form(Here, new CheckList("days", "catalog.p7a.checks.label", failed, [new("mon", "catalog.p7a.checks.mon", true), new("tue", "catalog.p7a.checks.tue"), new("wed", "catalog.p7a.checks.wed")]),
             new Button("catalog.hint.try", ButtonKind.Tonal)) { Id = "days" };
         // end
     }
@@ -213,8 +213,8 @@ internal static partial class CatalogueExamples
         // show
         var failed = FormState.Failed(new Dictionary<string, string> { ["_form"] = "second", ["amount"] = "500" }, new Dictionary<string, string> { ["amount"] = "out_of_range" }, focus: false);
         return new El(Tag.Div,
-            new Form("/base/catalog", new FormControl("title", "catalog.field.title", failed, start: "Kept as it was"), new Button("common.save")) { Id = "first" },
-            new Form("/base/catalog", new FormControl("amount", "catalog.field.amount", failed, ControlKind.Number).Range("0", "100"), new Button("common.save")) { Id = "second" }).Class("stack");
+            new Form(Here, new FormControl("title", "catalog.field.title", failed, start: "Kept as it was"), new Button("common.save")) { Id = "first" },
+            new Form(Here, new FormControl("amount", "catalog.field.amount", failed, ControlKind.Number).Range("0", "100"), new Button("common.save")) { Id = "second" }).Class("stack");
         // end
     }
 
@@ -279,6 +279,6 @@ internal sealed class TickRowsDemo : IComponent
     public void Write(ref Html h)
     {
         foreach (var title in (string[])["Write the report", "Call back"])
-            TickButton.Write(ref h, "/base/catalog", done: false, "catalog.p7a.tick.named", labelValues: [("title", title)]);
+            TickButton.Write(ref h, Catalogue.Here(), done: false, "catalog.p7a.tick.named", labelValues: [("title", title)]);
     }
 }

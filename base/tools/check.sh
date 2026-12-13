@@ -69,7 +69,9 @@ tests() {
     export BASE_TEST_DB="Host=127.0.0.1;Port=$port;Database=base;Username=base;Password=test-throwaway"
   fi
   local p code=0
-  for p in $projects; do nice -n 10 dotnet test --project "$p" || code=1; done
+  # `--project` is the form of Microsoft.Testing.Platform (global.json "test": {"runner": ...}, xunit.v3); an app still on the older runner (xunit 2) takes the project as a plain argument (decision 573)
+  local mtp=""; grep -qs 'Microsoft.Testing.Platform' "$root/global.json" && mtp="--project"
+  for p in $projects; do nice -n 10 dotnet test $mtp "$p" || code=1; done
   return $code
 }
 

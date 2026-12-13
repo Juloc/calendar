@@ -154,7 +154,6 @@ internal static class FileDoors
         if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } cap) cap.MaxRequestBodySize = limits.MaxFile + Slack;
         request.Body = new LimitedBody(request.Body, limits.MaxFile + Slack);
 
-        string? tempPath = null;
         var placed = Guid.Empty;
         try
         {
@@ -184,40 +183,13 @@ internal static class FileDoors
                 }
                 if (name != "file") continue;
 
-                // the file: written to a temporary file, counted, hashed and judged by its first bytes while it streams (FILE-01, FILE-02)
+                // the file: written to a temporary file, counted, hashed and judged by its first bytes while it streams (FILE-01, FILE-02); the same intake as a save of the server (FileSaver)
                 var shownName = FileNames.Clean(HeaderUtilities.RemoveQuotes(disposition.FileNameStar).Value ?? HeaderUtilities.RemoveQuotes(disposition.FileName).Value);
-                var declared = FileKinds.CleanDeclared(section.ContentType);
-                string? failed = null;
-                long total = 0;
-                var head = new byte[FileKinds.HeadBytes];
-                var headLength = 0;
-                var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                var buffer = ArrayPool<byte>.Shared.Rent(80 * 1024);
-                try
-                {
-                    await using var temp = disk.NewTemp(out tempPath);
-                    int read;
-                    while ((read = await section.Body.ReadAsync(buffer.AsMemory(), ct)) > 0)
-                    {
-                        total += read;
-                        if (total > limits.MaxFile) { failed = "files.too_large"; break; }
-                        if (limits.Used + total > limits.Quota) { failed = "files.quota"; break; }       // the early check: the one that holds is in SaveFile, under the lock of the person
-                        if (headLength < head.Length) { var take = Math.Min(read, head.Length - headLength); Array.Copy(buffer, 0, head, headLength, take); headLength += take; }
-                        sha.AppendData(buffer, 0, read);
-                        await temp.WriteAsync(buffer.AsMemory(0, read), ct);
-                    }
-                    if (failed is null) await temp.FlushAsync(ct);
-                }
-                finally { ArrayPool<byte>.Shared.Return(buffer); }
-
-                if (failed is null && total == 0) failed = "files.empty";
-                if (failed is not null) return Back(ctx, back, HintFor(failed));       // the temporary file goes in the finally below
-
-                var id = Guid.NewGuid();
-                disk.Place(tempPath!, id);
+                var taken = await FileIntake.TakeAsync(section.Body, disk, shownName, FileKinds.CleanDeclared(section.ContentType), ownerKey, limits, ct);
+                if (taken.Failed is not null) return Back(ctx, back, HintFor(taken.Failed));
+                var draft = taken.Draft!;
+                var id = draft.Id;
                 placed = id;
-                tempPath = null;
-                var draft = new FileDraft(id, ownerKey, shownName, FileKinds.Served(FileKinds.Sniff(head.AsSpan(0, headLength))), declared, total, sha.GetHashAndReset());
                 var saved = await scope.Run(save, draft, ct);
                 if (!saved.Ok)
                 {
@@ -226,11 +198,7 @@ internal static class FileDoors
                     return Back(ctx, back, HintFor(saved.Error!.Code));
                 }
                 placed = Guid.Empty;       // stored: from here on the sweep and the purge own the bytes
-                foreach (var observer in observers)
-                {
-                    try { await observer.SavedAsync(saved.Value, disk.PathOf(id), ct); }
-                    catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "A file observer failed for a stored file; the file stays."); }
-                }
+                await FileIntake.NotifyAsync(observers, saved.Value, disk.PathOf(id), log, ct);
                 return Back(ctx, back, "files.saved");
             }
             return Back(ctx, back, HintFor(tokenSeen ? "files.none" : "files.failed"));
@@ -243,7 +211,6 @@ internal static class FileDoors
         }
         finally
         {
-            if (tempPath is not null) FileDisk.DeleteTemp(tempPath);
             if (placed != Guid.Empty) disk.Delete(placed);
         }
     }

@@ -19,7 +19,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Ready for release?
 
-- **No.** 1.0.1 is built on `dev` (base 2.0.0, real clicks, full check green), but no release while any stopgap is in the app (owner, 13 Dec). Waiting on base: v2.0.1-dev.3 (dialog foot link, decisions 568/569), dev.4/dev.5 (all-day row, ScheduleList, MonthGrid chips on a phone, three-day phone week, Card id, LinkButton Mini, toggle chip, rail block height, calendar glyph), and the date field in the app's language (needs the owner's mockup yes via base). Then: sync, remove every STOPGAP, full check, real clicks, one bundled release round through the coordinator.
+- **No.** 1.0.1 is built on `dev` (base 2.0.0, real clicks, full check green), but no release while any stopgap is in the app (owner, 13 Dec). On base 2.0.1-dev.3 now (dialog foot link fixed, the More-options stopgap is gone). Waiting on base: dev.4/dev.5 (all-day row, ScheduleList, MonthGrid chips on a phone, three-day phone week, Card id, LinkButton Mini, toggle chip, rail block height, and), and the date field in the app's language (needs the owner's mockup yes via base). Then: sync, remove every STOPGAP, full check, real clicks, one bundled release round through the coordinator.
 
 ## Next step
 
@@ -40,7 +40,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 ## Waiting on others
 
 - To-Do's plannable door live, and the administrator's connect with `plan` (see Next step 1).
-- The base: the stopgaps in `Components/Stopgaps.cs`, `app.css` and `WeekPage.css` (`FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week, `Cats.Class`, `DateText`), the missing calendar glyph; told to the JulOS chief for the base chief.
+- The base: the stopgaps in `Components/Stopgaps.cs`, `app.css` and `WeekPage.css` (`FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week, `Cats.Class`, `DateText`); told to the JulOS chief for the base chief.
 - The store catalog entry: the docker-app chat adds Calendar after its "exists" guard is live.
 
 ## Known deviations and not verified
