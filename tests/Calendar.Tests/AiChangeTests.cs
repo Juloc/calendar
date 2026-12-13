@@ -23,7 +23,7 @@ public class AiChangeTests
 
     /// <summary>The columns an entry is made of, as text, to compare a restored entry with the original.</summary>
     private static async Task<string> Snapshot(PlanWorld w, Guid id) => (await w.Db.Data.ScalarAsync<string?>(
-        "select concat_ws('|', calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, state, coalesce(deleted_at::text, 'alive')) from entry where id = $1", Ct, id))!;
+        "select concat_ws('|', calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, state, location, notes, color, recur, exdates::text, remind_minutes, coalesce(deleted_at::text, 'alive')) from entry where id = $1", Ct, id))!;
 
     [Fact]
     public async Task An_add_is_told_with_its_after_and_the_undo_takes_the_entry_back_for_its_person_only()
@@ -99,6 +99,47 @@ public class AiChangeTests
         Assert.Equal(original, await Snapshot(w, made.Id));                                                                // title, times, calendar, origin: equal
         Assert.Single((await w.Entries(w.Anna)).Mine);
         Assert.Equal("exists", (await w.Anna.Run(w.Svc<RestoreEntry>(), archived)).Error!.Code!.Split('.')[^1]);          // once
+    }
+
+    [Fact]
+    public async Task A_restore_keeps_place_note_colour_repeat_dates_taken_out_and_reminder_also_after_the_purge()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var start = Tomorrow(10);
+        var made = Ok((await w.Anna.RunRecorded(w.Svc<AddEntry>(), new EntryInput("Choir (example)", start.ToString("o"), start.AddHours(1).ToString("o"), Busy: true,
+            Location: "Hall (example)", Notes: "bring the sheets", Color: "tomato", Recur: "FREQ=WEEKLY", RemindMinutes: 30))).Result);
+        await w.Db.Data.ExecAsync("update entry set exdates = '{2031-03-04,2031-03-11}' where id = $1", Ct, made.Id);
+        var original = await Snapshot(w, made.Id);
+        Assert.Contains("Hall (example)|bring the sheets|tomato|FREQ=WEEKLY|{2031-03-04,2031-03-11}|30", original);
+
+        var (_, journal) = await w.Anna.RunRecorded(w.Svc<DeleteEntry>(), made.Id);
+        var archived = journal.Archives[0];
+        Assert.Equal("Hall (example)", (string?)JsonNode.Parse(archived.Json)!["location"]);
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<RestoreEntry>(), archived)).Error!.Kind);                // the owner check stays
+        Assert.True((await w.Anna.Run(w.Svc<RestoreEntry>(), archived)).Ok);                                               // the entry is still in the bin: made alive again
+        Assert.Equal(original, await Snapshot(w, made.Id));
+
+        var (_, again) = await w.Anna.RunRecorded(w.Svc<DeleteEntry>(), made.Id);
+        await w.Db.Data.ExecAsync("delete from outbox", Ct);
+        await w.Db.Data.ExecAsync("delete from entry where id = $1", Ct, made.Id);                                         // purged after 30 days
+        Assert.True((await w.Anna.Run(w.Svc<RestoreEntry>(), again.Archives[0])).Ok);                                      // made again with the same id
+        Assert.Equal(original, await Snapshot(w, made.Id));
+    }
+
+    [Fact]
+    public async Task An_archive_from_before_the_extras_were_kept_still_restores()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var made = Ok((await Add(w, "Old (example)", Tomorrow(10))).Result);
+        var (_, journal) = await w.Anna.RunRecorded(w.Svc<DeleteEntry>(), made.Id);
+        var json = JsonNode.Parse(journal.Archives[0].Json)!.AsObject();
+        foreach (var key in new[] { "location", "notes", "color", "recur", "exdates", "remindMinutes" }) json.Remove(key);          // the old format
+        var old = journal.Archives[0] with { Json = json.ToJsonString() };
+        await w.Db.Data.ExecAsync("delete from outbox", Ct);
+        await w.Db.Data.ExecAsync("delete from entry where id = $1", Ct, made.Id);
+        Assert.True((await w.Anna.Run(w.Svc<RestoreEntry>(), old)).Ok);
+        Assert.Equal(("Old (example)", null, null, null, null, "{}", null), (await w.Db.Data.QueryAsync("select title, location, notes, color, recur, exdates::text, remind_minutes from entry where id = $1",
+            r => (r.GetString(0), r.TextOrNull(1), r.TextOrNull(2), r.TextOrNull(3), r.TextOrNull(4), r.GetString(5), r.IsDBNull(6) ? (short?)null : r.GetInt16(6)), Ct, made.Id)).Single());
     }
 
     [Fact]

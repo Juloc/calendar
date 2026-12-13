@@ -287,7 +287,7 @@ public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<
 }
 
 /// <summary>
-/// Puts back an entry the AI deleted (TOOL-06), for the person who asks: the archived row brings the entry back as it was (title, times, calendar, origin, kind, state). An entry is only marked deleted for 30 days, so it is made alive again;
+/// Puts back an entry the AI deleted (TOOL-06), for the person who asks: the archived row brings the entry back as it was (title, times, calendar, origin, kind, state, place, note, colour, repeat, dates taken out, reminder; an archive from before these were kept restores without them). An entry is only marked deleted for 30 days, so it is made alive again;
 /// when it was purged meanwhile it is made again with the same id. At Google: a delete that was not sent yet is withdrawn, one that was sent is answered by a new event. An entry that is alive is <c>entry.exists</c>, a calendar that is not the person's own or is gone is not found
 /// An entry of a calendar that is only read is never touched.
 /// </summary>
@@ -305,18 +305,22 @@ public sealed class RestoreEntry(PlanStore plans) : Service<AiArchived, None>
         var calendar = Guid.TryParse((string?)row["calendarId"], out var cal) ? cal : (Guid?)null;
         var title = (string)row["title"]!; var start = DateTimeOffset.Parse((string)row["start"]!); var end = DateTimeOffset.Parse((string)row["end"]!);
         var kind = (string)row["kind"]!; var state = (string)row["state"]!; var allDay = (bool)row["allDay"]!; var busy = (bool)row["busy"]!; var pinned = (bool)row["pinned"]!;
+        // the extras of an archive made before they were kept are missing: null, no dates taken out (an old archive restores as it always did)
+        var location = (string?)row["location"]; var notes = (string?)row["notes"]; var color = (string?)row["color"]; var recur = (string?)row["recur"];
+        var remind = row["remindMinutes"] is { } rm ? (short?)(int)rm : null;
+        var exdates = row["exdates"] is JsonArray ex ? ex.Select(d => DateOnly.ParseExact((string)d!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Order().ToArray() : [];
         if (existing is null)
         {
             if (calendar is not null && (await c.Tx.QueryAsync("select id from google_calendar where id = $1 and user_id = $2 and is_own", r => r.GetGuid(0), c.Ct, calendar, c.UserId)).Count == 0)
                 return Error.NotFound();          // a calendar that is not the person's own (or gone): nothing to put it back into, and a stranger learns nothing
-            await c.Tx.ExecAsync("insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, state) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)", c.Ct,
-                id, c.UserId, calendar, (string)row["origin"]!, kind, title, start, end, allDay, (string)row["zone"]!, busy, pinned, state);
+            await c.Tx.ExecAsync("insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, state, location, notes, color, recur, exdates, remind_minutes) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)", c.Ct,
+                id, c.UserId, calendar, (string)row["origin"]!, kind, title, start, end, allDay, (string)row["zone"]!, busy, pinned, state, location, notes, color, recur, exdates, remind);
             if (calendar is not null) await EntryWrites.EnqueueAsync(c.Tx, id, c.UserId, "insert", c.Ct);
         }
         else
         {
-            await c.Tx.ExecAsync("update entry set deleted_at = null, state = $3, title = $4, starts_at = $5, ends_at = $6, all_day = $7, busy = $8, kind = $9, pinned = $10, updated_at = now() where user_id = $1 and id = $2", c.Ct,
-                c.UserId, id, state, title, start, end, allDay, busy, kind, pinned);
+            await c.Tx.ExecAsync("update entry set deleted_at = null, state = $3, title = $4, starts_at = $5, ends_at = $6, all_day = $7, busy = $8, kind = $9, pinned = $10, location = $11, notes = $12, color = $13, recur = $14, exdates = $15, remind_minutes = $16, updated_at = now() where user_id = $1 and id = $2", c.Ct,
+                c.UserId, id, state, title, start, end, allDay, busy, kind, pinned, location, notes, color, recur, exdates, remind);
             if (existing.CalendarId is not null)
             {
                 var pending = (await c.Tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), c.Ct, c.UserId, id)).FirstOrDefault();
