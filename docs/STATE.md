@@ -22,7 +22,6 @@ Every session updates this page at the end of its work. Short on purpose (about 
 3. (done) `build/ai-changes` is merged: the AI's write tools tell the base's AI changes part (TOOL-06).
 4. Small open points of the entry work:
    - A purge restore (`RestoreEntry`, `AiRecords`) does not keep place, note, colour, repeat and reminder.
-   - Google colours outside the eight, and Google's default reminders, read as none.
    - Dates taken out are a union with Google's version of the series.
    - The custom repeat fields ("every 2 weeks") show even when the repeat is a plain one (no script).
    - "recognised: …" after "Read the line" starts in lower case.

@@ -710,4 +710,40 @@ public class IntegrationTests
             foreach (var forbidden in new[] { "googleId", "syncToken", "userId", "googleEventId", "googleEtag", "refresh", "token" })
                 Assert.DoesNotContain(forbidden, raw, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task A_google_colour_the_app_has_no_name_for_and_the_default_reminder_survive_a_save_that_changed_only_the_title()
+    {
+        await using var w = await StartAsync();
+        var made = await w.Make(w.Anna, "Colour (example)", Tomorrow(12));
+        await w.Round();
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+        var gid = w.Google.EventsOf("anna@example.com", own).Single(e => e.Title == "Colour (example)").Id;
+
+        // the person gives it lavender and "default reminder" in Google's app; the calendar's default is 10 minutes
+        w.Google.SetDefaultReminder("anna@example.com", own, 10);
+        w.Google.SetField("anna@example.com", own, gid, "colorId", "1");
+        w.Google.SetField("anna@example.com", own, gid, "reminders", new System.Text.Json.Nodes.JsonObject { ["useDefault"] = true });
+        await w.RefreshCalendars(w.Anna);
+        await w.Sync(w.Anna);
+        var shown = (await w.Mine(w.Anna)).Single(e => e.Id == made.Id);
+        Assert.Equal(("grape", 10), (shown.Color, shown.RemindMinutes));                                       // shown as the nearest colour and the default
+
+        // a save that changes the title only (the form sends back what it showed)
+        var saved = await w.Anna.Run(w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Colour v2 (example)", Tomorrow(12).ToString("o"), Tomorrow(13).ToString("o"), Color: shown.Color, RemindMinutes: shown.RemindMinutes));
+        Assert.True(saved.Ok, saved.Error?.Code);
+        await w.Round();
+        var body = w.Google.BodyOf("anna@example.com", own, gid)!;
+        Assert.Equal("Colour v2 (example)", body["summary"]!.GetValue<string>());
+        Assert.Equal("1", body["colorId"]!.GetValue<string>());
+        Assert.True(body["reminders"]!["useDefault"]!.GetValue<bool>());
+
+        // a changed colour is written as the app knows it, a changed reminder as an override
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Colour v2 (example)", Tomorrow(12).ToString("o"), Tomorrow(13).ToString("o"), Color: "tomato", RemindMinutes: 30))).Ok);
+        await w.Round();
+        body = w.Google.BodyOf("anna@example.com", own, gid)!;
+        Assert.Equal("11", body["colorId"]!.GetValue<string>());
+        Assert.False(body["reminders"]!["useDefault"]!.GetValue<bool>());
+        Assert.Equal(30, body["reminders"]!["overrides"]![0]!["minutes"]!.GetValue<int>());
+    }
 }

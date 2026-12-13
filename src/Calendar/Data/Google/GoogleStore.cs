@@ -11,7 +11,7 @@ namespace Calendar.Google;
 public sealed record ConnectionRow(Guid UserId, string AccountLabel, string Scopes, string Status, string? StatusReason, DateTimeOffset? CalendarsSyncedAt, DateTimeOffset? ActiveUntil);
 
 public sealed record CalendarRow(Guid Id, Guid UserId, string GoogleId, string Summary, string AccessRole, bool IsOwn, bool Chosen, string AiVisibility,
-    bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState);
+    bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState, int? DefaultRemind = null);
 
 /// <summary>
 /// Everything the Google part keeps in the database besides the connection itself (the base's outside accounts keep the connection): the person's calendars, when the list was read, whether the app is open and the own
@@ -22,7 +22,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>The provider's name in the base's outside accounts.</summary>
     public const string Provider = "google";
 
-    private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state";
+    private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_remind_minutes";
 
     // ---------- the connection of a person ----------
 
@@ -69,7 +69,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     // ---------- calendars ----------
 
     private static CalendarRow ReadCal(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetBoolean(6), r.GetString(7),
-        r.GetBoolean(8), r.GetString(9), r.TextOrNull(10), r.IsDBNull(11) ? null : r.Time(11), r.Time(12), r.GetInt32(13), r.GetString(14));
+        r.GetBoolean(8), r.GetString(9), r.TextOrNull(10), r.IsDBNull(11) ? null : r.Time(11), r.Time(12), r.GetInt32(13), r.GetString(14), r.IsDBNull(15) ? null : r.GetInt16(15));
 
     public Task<List<CalendarRow>> ListCalendarsAsync(Guid userId, CancellationToken ct = default) =>
         db.QueryAsync($"select {CalColumns} from google_calendar where user_id = $1 and hidden_at is null order by is_own desc, lower(summary)", ReadCal, ct, userId);
@@ -90,9 +90,9 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
         {
             foreach (var c in listed)
                 await conn.ExecAsync(tx, """
-                    insert into google_calendar (id, user_id, google_id, summary, access_role) values ($1, $2, $3, $4, $5)
-                    on conflict (user_id, google_id) do update set summary = $4, access_role = $5, hidden_at = null
-                    """, ct, Ids.New(), userId, c.Id, c.Summary, c.AccessRole);
+                    insert into google_calendar (id, user_id, google_id, summary, access_role, default_remind_minutes) values ($1, $2, $3, $4, $5, $6)
+                    on conflict (user_id, google_id) do update set summary = $4, access_role = $5, default_remind_minutes = $6, hidden_at = null
+                    """, ct, Ids.New(), userId, c.Id, c.Summary, c.AccessRole, (short?)c.DefaultRemind);
             var ids = listed.Select(c => c.Id).ToArray();
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and calendar_id in (select id from google_calendar where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own)", ct, userId, ids);
             await conn.ExecAsync(tx, "update google_calendar set hidden_at = $3, sync_token = null, sync_state = 'needs_full' where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own", ct, userId, ids, clock.GetUtcNow());

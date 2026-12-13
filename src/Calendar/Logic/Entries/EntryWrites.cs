@@ -25,7 +25,9 @@ public static class EntryWrites
     {
         var n = await tx.ExecAsync("""
             update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = true, updated_at = now(),
-              location = $9, notes = $10, color = $11, recur = $12, remind_minutes = $13
+              location = $9, notes = $10, color = $11, recur = $12, remind_minutes = $13,
+              google_color = case when $11 is not distinct from color then google_color end,
+              remind_default = remind_default and $13 is not distinct from remind_minutes
             where user_id = $1 and id = $2 and not readonly and deleted_at is null
             """, ct, userId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
         if (n == 0) return null;
