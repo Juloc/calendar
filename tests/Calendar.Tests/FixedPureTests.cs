@@ -120,7 +120,7 @@ public class FixedPureTests
     public void A_daily_rule_limited_to_weekdays_has_no_weekend_dates()
     {
         var o = Run(Cal(Ev("SUMMARY:Work\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR\r\n")), At(2026, 12, 1), At(2026, 12, 15));
-        Assert.Equal(10, o.Count);
+        Assert.Equal(11, o.Count);          // 1 to 15 December inclusive in Berlin (the window ends at 00:00 UTC, one hour into the 15th): 11 weekdays
         Assert.DoesNotContain(o, x => TimeZoneInfo.ConvertTime(x.Start, Berlin).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday);
     }
 
