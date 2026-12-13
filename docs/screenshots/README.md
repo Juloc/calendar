@@ -4,13 +4,13 @@ The pictures in the main README. They show the real program on a throwaway stack
 
 | File | Shows |
 |---|---|
-| `day-wide-light.png` | Day (1440 wide, light): the overview of the day, the hint about what did not fit, and the timeline with dates, routine blocks (walk, training, reading) and a task block. The hero of the README |
-| `week-wide-light.png` | Week: seven days with dates, blocks and a birthday, and the hints of the week |
-| `plan-wide-dark.png` | Plan, tab Routines (dark): what did not fit and the routines with how often and when they fit |
-| `tasks-wide-light.png` | Plan, tab Tasks: the inbox with areas and due dates |
-| `settings-wide-light.png` | Settings: the Google connection (the stand-in) and the calendars that are read |
-| `day-phone-dark.png` | Day on a phone (390x844, dark): the overview, the hint and the start of the timeline |
-| `block-phone-light.png` | Day on a phone (light): a walk tapped, with done and skip |
+| `day-wide-light.png` | Day (1440 wide, light): the timeline with dates. The hero of the README |
+| `week-wide-light.png` | Week (1440, light) |
+| `settings-wide-light.png` | Settings (1440, light): one page, Google not connected |
+| `day-phone-dark.png` | Day on a phone (375, dark) with the bar of places |
+| `month-phone-light.png` | Month on a phone (375, light) |
+
+Since 13 Dec 2026 they are taken from base's walkthrough (`base/tools/check.sh`, its pictures folder), with the made-up rows of `scripts/walkthrough-seed.sql` and the account `walker`. `dev/screenshots.sh` still follows the old pages and needs an update before it is used again.
 
 The pictured days are always the week after the run (the next Monday and the six days after it), so the whole week lies ahead of the planner whenever the pictures are made; the dates in the pictures change with each run.
 

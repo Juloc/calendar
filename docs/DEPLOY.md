@@ -17,3 +17,14 @@ The owner's stack repository takes `deploy/stack/docker-compose.yml`; the image 
 4. **First account.** `docker compose logs app` shows a setup code once; opening the address and entering it makes the administrator.
 5. **Backups.** The volumes `app` and `db`. Without the key file in `app` the stored Google tokens cannot be read (both people would connect again).
 6. **Update.** Raise the tag in the stack file, sync, deploy. Migrations run at the start.
+
+## Update and the way back
+
+Tested on a copy on 13 Dec: data made with 1.0.0-dev.4 (a weekly entry with place, colour and reminder, a single one, a deleted one) opened unchanged in the new version, and the session stayed signed in. Calendar's own migrations did not change since 1.0.0-dev.4; the base adds its new tables at the start.
+
+**Before the update:** back up both volumes (`data` holds the key file, `db` the database), or at least `pg_dump -Fc` of the database plus a copy of `data`. Keep the previous image tag.
+
+**The way back**, two tested ways:
+
+1. Start the previous image tag on the same volumes. The old version starts on the database of the new one (in the test it started and answered its health check).
+2. If that is not enough: stop the app, restore the dump into an empty database (`drop schema public cascade; create schema public;`, then `pg_restore --no-owner`), put back the copy of `data`, start the previous tag.
