@@ -42,6 +42,10 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
             where user_id = $1 and origin in ('routine', 'task') and routine_id is null and task_id is null and plan_key is not null and deleted_at is null and starts_at >= $2
             """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), Guid.Empty, r.Time(2), r.Time(3), r.GetString(4), r.GetBoolean(5), r.IsDBNull(6) ? null : r.GetGuid(6), r.GetString(7)), ct, userId, from);
 
+    /// <summary>The people the morning run is for: active, with an active routine or an open task.</summary>
+    public Task<List<Guid>> MorningUsersAsync(CancellationToken ct = default) =>
+        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active) or exists (select 1 from task t where t.user_id = u.id and t.state = 'open'))", r => r.GetGuid(0), ct);
+
     /// <summary>Runs and their changes older than ninety days go (the blocks stay).</summary>
     public Task PurgeOldRunsAsync(CancellationToken ct = default) => db.ExecAsync("delete from plan_run where created_at < now() - interval '90 days'", ct);
 
@@ -66,18 +70,20 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     public sealed record Created(Guid EntryId, string Key, Guid RoutineId, string Title, string Kind, DateTimeOffset Start, DateTimeOffset End, string Reason, string Origin = "routine");
     public sealed record Moved(ExistingRow Old, DateTimeOffset Start, DateTimeOffset End, string Reason);
     public sealed record Removed(ExistingRow Old, string Reason);
+    public sealed record Renamed(ExistingRow Old, string Title);
 
     /// <summary>Writes a run: the entries, the queue of writes to Google, the run and every change, and what did not fit, in one transaction (DATA-01).</summary>
     public Task<Guid?> ApplyAsync(Guid userId, string by, string zone, Guid? ownCalendar, IReadOnlyList<Created> created, IReadOnlyList<Moved> moved, IReadOnlyList<Removed> removed,
-        JsonElement? unplaced, DateTimeOffset startedAt, CancellationToken ct = default) =>
+        JsonElement? unplaced, DateTimeOffset startedAt, CancellationToken ct = default, IReadOnlyList<Renamed>? renamed = null) =>
         db.InTransactionAsync<Guid?>(async (conn, tx) =>
         {
             Guid? runId = null; var applied = 0;
             await LockAsync(conn, tx, userId, ct);          // one run or change of this person at a time: a run cannot undo what the person does in between
-            if (created.Count + moved.Count + removed.Count > 0)
+            renamed ??= [];
+            if (created.Count + moved.Count + removed.Count + renamed.Count > 0)
             {
                 runId = Ids.New();
-                var summary = JsonSerializer.Serialize(new { created = created.Count, moved = moved.Count, removed = removed.Count }, JsonSerializerOptions.Web);
+                var summary = JsonSerializer.Serialize(new { created = created.Count, moved = moved.Count, removed = removed.Count, renamed = renamed.Count }, JsonSerializerOptions.Web);
                 await conn.ExecAsync(tx, "insert into plan_run (id, user_id, by, summary) values ($1, $2, $3, $4::jsonb)", ct, runId, userId, by, summary);
                 foreach (var c in created)
                 {
@@ -106,6 +112,14 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                     applied++;
                     if (m.Old.CalendarId is not null) await EntryStore.EnqueueAsync(conn, tx, m.Old.EntryId, userId, "update", ct);
                     await Change(conn, tx, runId.Value, userId, m.Old.EntryId, "move", Json(m.Old.Title, m.Old.Start, m.Old.End, "planned"), Json(m.Old.Title, m.Start, m.End, "planned"), m.Reason, ct);
+                }
+                foreach (var n in renamed)
+                {
+                    // a changed title of the routine or task reaches its block: only if the block still has the title the planner saw and is not decided by the person
+                    if (await conn.ExecAsync(tx, "update entry set title = $3, plan_run_id = $4, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and title = $5", ct, userId, n.Old.EntryId, n.Title, runId, n.Old.Title) == 0) continue;
+                    applied++;
+                    if (n.Old.CalendarId is not null) await EntryStore.EnqueueAsync(conn, tx, n.Old.EntryId, userId, "update", ct);
+                    await Change(conn, tx, runId.Value, userId, n.Old.EntryId, "rename", Json(n.Old.Title, n.Old.Start, n.Old.End, "planned"), Json(n.Title, n.Old.Start, n.Old.End, "planned"), "renamed", ct);
                 }
                 foreach (var r in removed)
                 {
@@ -198,6 +212,11 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                     case "move":
                         done = await conn.ExecAsync(tx, "update entry set starts_at = $5, ends_at = $6, pinned = true, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and starts_at = $3 and ends_at = $4", ct,
                             userId, c.Entry, c.After!.Value.GetProperty("start").GetDateTimeOffset().ToUniversalTime(), c.After.Value.GetProperty("end").GetDateTimeOffset().ToUniversalTime(), c.Before!.Value.GetProperty("start").GetDateTimeOffset().ToUniversalTime(), c.Before.Value.GetProperty("end").GetDateTimeOffset().ToUniversalTime()) == 1;
+                        if (done && await HasCalendarAsync(conn, tx, userId, c.Entry, ct)) await EntryStore.EnqueueAsync(conn, tx, c.Entry, userId, "update", ct);
+                        break;
+                    case "rename":
+                        done = await conn.ExecAsync(tx, "update entry set title = $3, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and title = $4", ct,
+                            userId, c.Entry, c.Before!.Value.GetProperty("title").GetString(), c.After!.Value.GetProperty("title").GetString()) == 1;
                         if (done && await HasCalendarAsync(conn, tx, userId, c.Entry, ct)) await EntryStore.EnqueueAsync(conn, tx, c.Entry, userId, "update", ct);
                         break;
                     case "remove":

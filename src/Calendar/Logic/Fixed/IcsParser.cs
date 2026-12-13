@@ -2,8 +2,8 @@ using System.Globalization;
 
 namespace Calendar.Fixed;
 
-/// <summary>One event of a feed, not yet expanded. Times are wall-clock times in <see cref="Zone"/> (so a daily event stays at the same local time over a change of summer time).</summary>
-public sealed record IcsEvent(string Uid, string Title, DateTime Start, TimeZoneInfo Zone, bool AllDay, TimeSpan Duration, IReadOnlyDictionary<string, string>? Rule, HashSet<DateTime> ExDates, DateTime? RecurrenceId, bool Cancelled);
+/// <summary>One event of a feed, not yet expanded. Times are wall-clock times in <see cref="Zone"/> (so a daily event stays at the same local time over a change of summer time). <see cref="ExDates"/> are wall-clock times in <see cref="Zone"/> too (converted when read); <see cref="RecurrenceId"/> is a wall-clock time in <see cref="RecurrenceZone"/> (the zone it was written in; <see cref="Zone"/> when null).</summary>
+public sealed record IcsEvent(string Uid, string Title, DateTime Start, TimeZoneInfo Zone, bool AllDay, TimeSpan Duration, IReadOnlyDictionary<string, string>? Rule, HashSet<DateTime> ExDates, DateTime? RecurrenceId, bool Cancelled, TimeZoneInfo? RecurrenceZone = null);
 
 /// <summary>The feed needs more work than a calendar feed should (see <see cref="ParseBudget"/>).</summary>
 public sealed class IcsTooComplexException() : Exception("too_complex");
@@ -93,8 +93,9 @@ public static class IcsParser
         if (string.Equals(Value("STATUS"), "CANCELLED", StringComparison.OrdinalIgnoreCase))
         {
             // a cancelled instance of a series names the instance it removes
-            DateTime? gone = props.FirstOrDefault(p => p.Name == "RECURRENCE-ID") is { Name: not null } rid ? ParseTime(rid.Value, rid.Params, personZone).Local : null;
-            return new(uid, "", default, personZone, false, TimeSpan.Zero, null, [], gone, true);
+            DateTime? gone = null; TimeZoneInfo? goneZone = null;
+            if (props.FirstOrDefault(p => p.Name == "RECURRENCE-ID") is { Name: not null } rid) { var (l, z, _) = ParseTime(rid.Value, rid.Params, personZone); gone = l; goneZone = z; }
+            return new(uid, "", default, personZone, false, TimeSpan.Zero, null, [], gone, true, goneZone);
         }
         var startProp = props.FirstOrDefault(p => p.Name == "DTSTART");
         if (startProp.Name is null) return null;
@@ -112,16 +113,48 @@ public static class IcsParser
         if (Value("RRULE") is { Length: <= 500 } r)
         {
             rule = r.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('=', 2)).Where(x => x.Length == 2).GroupBy(x => x[0].ToUpperInvariant()).ToDictionary(x => x.Key, x => x.First()[1].ToUpperInvariant());
-            // a rule this reader does not know is refused, not half-read (the event is skipped): other frequencies than day to year, and BYSETPOS
-            if (rule.ContainsKey("BYSETPOS") || !rule.TryGetValue("FREQ", out var f) || f is not ("DAILY" or "WEEKLY" or "MONTHLY" or "YEARLY")) return null;
+            // a rule this reader does not know is refused, not half-read (the event is skipped): other frequencies than day to year, parts it does not apply, and values it cannot read
+            if (!rule.TryGetValue("FREQ", out var f) || f is not ("DAILY" or "WEEKLY" or "MONTHLY" or "YEARLY") || !RuleUnderstood(rule, f)) return null;
         }
         else if (Value("RRULE") is not null) return null;
         var ex = new HashSet<DateTime>();
         foreach (var p in props.Where(p => p.Name == "EXDATE").Take(50))
-            foreach (var v in p.Value.Split(',').Take(500)) { try { ex.Add(ParseTime(v, p.Params, personZone).Local); } catch (FormatException) { } }
-        DateTime? recId = null;
-        if (props.FirstOrDefault(p => p.Name == "RECURRENCE-ID") is { Name: not null } rp) recId = ParseTime(rp.Value, rp.Params, personZone).Local;
-        return new(uid, title, start, zone, allDay, duration, rule, ex, recId, false);
+            foreach (var v in p.Value.Split(',').Take(500))
+            {
+                try
+                {
+                    var (l, z, d) = ParseTime(v, p.Params, personZone);
+                    ex.Add(d ? l : InZone(l, z, zone));                      // the same instant, written as the start's wall time (a UTC EXDATE for a start with a TZID)
+                }
+                catch (Exception e) when (e is FormatException or ArgumentOutOfRangeException) { }
+            }
+        DateTime? recId = null; TimeZoneInfo? recZone = null;
+        if (props.FirstOrDefault(p => p.Name == "RECURRENCE-ID") is { Name: not null } rp) { var (l, z, _) = ParseTime(rp.Value, rp.Params, personZone); recId = l; recZone = z; }
+        return new(uid, title, start, zone, allDay, duration, rule, ex, recId, false, recZone);
+    }
+
+    /// <summary>The wall-clock time in <paramref name="to"/> of a wall-clock time in <paramref name="from"/> (the same instant).</summary>
+    private static DateTime InZone(DateTime local, TimeZoneInfo from, TimeZoneInfo to) => from == to ? local : TimeZoneInfo.ConvertTime(ToInstant(local, from), to).DateTime;
+
+    private static readonly string[] NotSupported = ["BYSETPOS", "BYYEARDAY", "BYWEEKNO", "BYHOUR", "BYMINUTE", "BYSECOND"];
+
+    /// <summary>False when the rule has a part this reader does not apply, a part the frequency does not allow (RFC 5545 3.3.10), or a list it cannot read in full: such a rule would show wrong dates.</summary>
+    private static bool RuleUnderstood(Dictionary<string, string> rule, string freq)
+    {
+        if (NotSupported.Any(rule.ContainsKey)) return false;
+        if (rule.TryGetValue("BYDAY", out var bd))
+        {
+            var days = ByDay(bd);
+            if (days.Count == 0 || days.Count != bd.Split(',').Length) return false;
+            if (freq is "DAILY" or "WEEKLY" && days.Any(d => d.Ordinal != 0)) return false;           // an ordinal means the nth weekday of a month or year
+        }
+        if (rule.TryGetValue("BYMONTHDAY", out var bm))
+        {
+            if (freq == "WEEKLY") return false;                                                          // not allowed with WEEKLY
+            if (bm.Split(',').Any(x => !int.TryParse(x, out var d) || d is < -31 or > 31 or 0)) return false;
+        }
+        if (rule.TryGetValue("BYMONTH", out var bmo) && bmo.Split(',').Any(x => !int.TryParse(x, out var d) || d is < 1 or > 12)) return false;
+        return true;
     }
 
     /// <returns>The local wall-clock time, the zone it is in, and whether it is a date without a time.</returns>
@@ -159,13 +192,14 @@ public static class IcsParser
 
     public static List<Occurrence> Expand(IReadOnlyList<IcsEvent> events, DateTimeOffset from, DateTimeOffset to, ParseBudget budget)
     {
-        var overridden = events.Where(e => e.RecurrenceId is not null && !e.Cancelled).GroupBy(e => e.Uid).ToDictionary(g => g.Key, g => g.Select(e => e.RecurrenceId!.Value).ToHashSet());
-        var cancelled = events.Where(e => e.RecurrenceId is not null && e.Cancelled).GroupBy(e => e.Uid).ToDictionary(g => g.Key, g => g.Select(e => e.RecurrenceId!.Value).ToHashSet());
+        // the instances an override or a cancellation names, as instants (the series may be written in another zone than the instance)
+        var overridden = events.Where(e => e.RecurrenceId is not null && !e.Cancelled).GroupBy(e => e.Uid).ToDictionary(g => g.Key, g => g.Select(Named).OfType<DateTimeOffset>().ToHashSet());
+        var cancelled = events.Where(e => e.RecurrenceId is not null && e.Cancelled).GroupBy(e => e.Uid).ToDictionary(g => g.Key, g => g.Select(Named).OfType<DateTimeOffset>().ToHashSet());
         var result = new List<Occurrence>();
         foreach (var ev in events.Where(e => !e.Cancelled))
         {
             budget.Spend();
-            var skip = new HashSet<DateTime>(ev.ExDates);
+            var skip = ev.ExDates.Select(d => Instant(d, ev.Zone)).OfType<DateTimeOffset>().ToHashSet();
             if (ev.RecurrenceId is null)
             {
                 if (overridden.TryGetValue(ev.Uid, out var o)) skip.UnionWith(o);
@@ -177,8 +211,8 @@ public static class IcsParser
                 foreach (var start in Starts(ev, from, to, budget))
                 {
                     budget.Spend();
-                    if (skip.Contains(start)) continue;
                     var a = ToInstant(start, ev.Zone);
+                    if (skip.Contains(a)) continue;
                     var b = ev.AllDay ? ToInstant(start.Date.AddDays(Math.Max(1, (int)Math.Round(ev.Duration.TotalDays))), ev.Zone) : a + ev.Duration;
                     if (b <= from || a >= to) continue;
                     result.Add(new(ev.Uid, ev.Title, a, b, ev.AllDay));
@@ -189,6 +223,10 @@ public static class IcsParser
         }
         return result;
     }
+
+    private static DateTimeOffset? Named(IcsEvent e) => Instant(e.RecurrenceId!.Value, e.RecurrenceZone ?? e.Zone);
+
+    private static DateTimeOffset? Instant(DateTime local, TimeZoneInfo zone) { try { return ToInstant(local, zone); } catch (ArgumentOutOfRangeException) { return null; } }
 
     private static DateTimeOffset ToInstant(DateTime local, TimeZoneInfo zone)
     {
@@ -273,14 +311,18 @@ public static class IcsParser
         {
             switch (freq)
             {
-                case "DAILY": return [first.AddDays(k * interval)];
+                case "DAILY":
+                {
+                    var d = first.AddDays(k * interval);
+                    return Limited(d, days, monthDays, months) ? [d] : [];
+                }
                 case "WEEKLY":
                 {
                     var monday = first.AddDays(-(((int)first.DayOfWeek + 6) % 7)).AddDays(k * interval * 7);
                     var set = days.Count > 0 ? days.Select(d => d.Dow).Distinct().OrderBy(d => ((int)d + 6) % 7).ToList() : [first.DayOfWeek];
-                    return set.Select(d => monday.AddDays(((int)d + 6) % 7)).ToList();
+                    return set.Select(d => monday.AddDays(((int)d + 6) % 7)).Where(d => months.Count == 0 || months.Contains(d.Month)).ToList();
                 }
-                case "MONTHLY": { var m = first.AddMonths((int)(k * interval)); return MonthCandidates(m.Year, m.Month, first.Day, days, monthDays).ToList(); }
+                case "MONTHLY": { var m = first.AddMonths((int)(k * interval)); return months.Count > 0 && !months.Contains(m.Month) ? [] : MonthCandidates(m.Year, m.Month, first.Day, days, monthDays).ToList(); }
                 case "YEARLY":
                 {
                     var y = first.Year + (int)(k * interval);
@@ -291,6 +333,15 @@ public static class IcsParser
             }
         }
         catch (ArgumentOutOfRangeException) { return null; }
+    }
+
+    /// <summary>Whether a day passes the limiting parts of a DAILY rule (BYMONTH, BYMONTHDAY, BYDAY; RFC 5545 3.3.10).</summary>
+    private static bool Limited(DateTime d, List<(int Ordinal, DayOfWeek Dow)> days, List<int> monthDays, List<int> months)
+    {
+        if (months.Count > 0 && !months.Contains(d.Month)) return false;
+        if (days.Count > 0 && !days.Any(x => x.Dow == d.DayOfWeek)) return false;
+        var dim = DateTime.DaysInMonth(d.Year, d.Month);
+        return monthDays.Count == 0 || monthDays.Any(x => (x > 0 ? x : dim + x + 1) == d.Day);
     }
 
     private static DateTime? TryUntil(string v, TimeZoneInfo zone)
@@ -321,22 +372,21 @@ public static class IcsParser
     {
         if (year is < 1 or > 9998) yield break;
         var dim = DateTime.DaysInMonth(year, month);
-        var found = new SortedSet<DateTime>();
-        if (days.Count > 0)
+        var byDay = new SortedSet<DateTime>();
+        foreach (var (ord, dow) in days)
         {
-            foreach (var (ord, dow) in days)
-            {
-                var all = Enumerable.Range(1, dim).Select(d => new DateTime(year, month, d)).Where(d => d.DayOfWeek == dow).ToList();
-                if (ord == 0) foreach (var d in all) found.Add(d);
-                else if (ord > 0 && ord <= all.Count) found.Add(all[ord - 1]);
-                else if (ord < 0 && -ord <= all.Count) found.Add(all[^(-ord)]);
-            }
+            var all = Enumerable.Range(1, dim).Select(d => new DateTime(year, month, d)).Where(d => d.DayOfWeek == dow).ToList();
+            if (ord == 0) foreach (var d in all) byDay.Add(d);
+            else if (ord > 0 && ord <= all.Count) byDay.Add(all[ord - 1]);
+            else if (ord < 0 && -ord <= all.Count) byDay.Add(all[^(-ord)]);
         }
-        else if (monthDays.Count > 0)
-        {
-            foreach (var d in monthDays) { var day = d > 0 ? d : dim + d + 1; if (day >= 1 && day <= dim) found.Add(new DateTime(year, month, day)); }
-        }
-        else if (defaultDay <= dim) found.Add(new DateTime(year, month, defaultDay));
+        var byMonthDay = new SortedSet<DateTime>();
+        foreach (var d in monthDays) { var day = d > 0 ? d : dim + d + 1; if (day >= 1 && day <= dim) byMonthDay.Add(new DateTime(year, month, day)); }
+        IEnumerable<DateTime> found;
+        if (days.Count > 0 && monthDays.Count > 0) found = byDay.Intersect(byMonthDay).OrderBy(d => d);        // both given: the days that fit both
+        else if (days.Count > 0) found = byDay;
+        else if (monthDays.Count > 0) found = byMonthDay;
+        else found = defaultDay <= dim ? [new DateTime(year, month, defaultDay)] : [];
         foreach (var d in found) yield return d;
     }
 

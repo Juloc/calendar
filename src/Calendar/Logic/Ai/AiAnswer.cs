@@ -75,7 +75,8 @@ public static class AiJson
 }
 
 /// <summary>What a label of the context stands for. The id stays on the server; the AI only ever sees the label.</summary>
-public enum LabelKind { Own, Read, Family }
+/// <remarks><c>Series</c>: an occurrence of one of the person's repeating entries; named in the context, never resolved (moving a series from the AI is out of scope).</remarks>
+public enum LabelKind { Own, Read, Family, Series }
 
 public sealed record LabelRef(LabelKind Kind, Guid Id, string Origin, bool Pinned, string State = "planned");
 

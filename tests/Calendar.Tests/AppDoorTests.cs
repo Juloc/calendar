@@ -60,6 +60,19 @@ public class AppDoorTests
     }
 
     [Fact]
+    public async Task The_key_of_a_person_who_is_no_longer_active_is_refused_like_a_wrong_key()
+    {
+        await using var w = await PlanWorld.StartAsync(calendar: false);
+        var key = await KeyFor(w, w.Anna);
+        Assert.Equal(HttpStatusCode.OK, (await V1(w, HttpMethod.Put, "/tasks/e1", key, Task_())).Status);
+        await w.Db.Data.ExecAsync("update users set state = 'blocked' where id = $1", Ct, w.Anna.Id);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await V1(w, HttpMethod.Get, "/tasks/e1", key, remote: "198.51.100.77")).Status);          // the same answer as for a wrong key
+        Assert.Equal(HttpStatusCode.Unauthorized, (await V1(w, HttpMethod.Put, "/tasks/e1", key, Task_(), remote: "198.51.100.78")).Status);
+        await w.Db.Data.ExecAsync("update users set state = 'active' where id = $1", Ct, w.Anna.Id);
+        Assert.Equal(HttpStatusCode.OK, (await V1(w, HttpMethod.Get, "/tasks/e1", key)).Status);                                         // active again: the key works again
+    }
+
+    [Fact]
     public async Task The_key_is_shown_once_and_only_its_hash_is_kept()
     {
         await using var w = await PlanWorld.StartAsync(calendar: false);

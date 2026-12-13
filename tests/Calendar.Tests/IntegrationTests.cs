@@ -746,4 +746,161 @@ public class IntegrationTests
         Assert.False(body["reminders"]!["useDefault"]!.GetValue<bool>());
         Assert.Equal(30, body["reminders"]!["overrides"]![0]!["minutes"]!.GetValue<int>());
     }
+
+    // ---------- one write, one round, PATCH, a calendar that is gone, the bounded read (the Google review's F1 to F7) ----------
+
+    private static int Count(IEnumerable<string> requests, string method, string pathPart) => requests.Count(r => r.StartsWith(method + " ") && r.Contains(pathPart));
+
+    [Fact]
+    public async Task F1_an_insert_whose_answer_was_lost_is_made_again_without_a_second_event()
+    {
+        await using var w = await StartAsync();
+        var made = await w.Make(w.Anna, "Lost answer (example)", Tomorrow(9));
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+        var entries = w.App.Services.GetRequiredService<EntryStore>();
+        var writer = w.App.Services.GetRequiredService<GoogleWriter>();
+
+        w.Google.LoseNextWriteAnswer();                                                                        // the event is made at Google, the answer does not arrive
+        var sent = (await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single();
+        Assert.Equal((WriteResult.Retry, "Unavailable"), await writer.SendAsync(sent, Ct));
+        Assert.Single(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Lost answer (example)");
+        Assert.Equal(1, await w.Count("select count(*) from outbox where entry_id = $1", made.Id));
+
+        await w.Round();                                                                                      // the retry: the same id, so 409, the event is found and kept
+        Assert.Single(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Lost answer (example)");
+        Assert.Equal(GoogleClient.EventId(made.Id), w.Google.EventsOf("anna@example.com", own).Single(e => e.Title == "Lost answer (example)").Id);
+        Assert.Equal(0, await w.Count("select count(*) from outbox where entry_id = $1", made.Id));
+        Assert.Equal(GoogleClient.EventId(made.Id), await w.Db.Data.ScalarAsync<string>("select google_event_id from entry where id = $1", Ct, made.Id));
+        await w.Sync(w.Anna);                                                                                 // the read finds no second entry for it
+        Assert.Single(await w.Mine(w.Anna), e => e.Title == "Lost answer (example)");
+    }
+
+    [Fact]
+    public async Task F2_two_rounds_of_one_person_at_once_send_each_row_once()
+    {
+        await using var w = await StartAsync();
+        await w.Make(w.Anna, "Once (example)", Tomorrow(9));
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+        w.Google.WriteLatency = TimeSpan.FromMilliseconds(400);                                               // the first send is still on its way when the second round looks at the outbox
+        var before = w.Google.Requests.Count;
+        var worker = w.App.Worker;
+        var results = await Task.WhenAll(worker.SyncPersonAsync(w.Anna.Id, Ct), worker.SyncPersonAsync(w.Anna.Id, Ct, wait: true));
+        w.Google.WriteLatency = TimeSpan.Zero;
+        Assert.Equal(1, Count(w.Google.Requests.Skip(before), "POST", "/events"));
+        Assert.Single(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Once (example)");
+        Assert.Equal(0, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));
+        Assert.Contains(true, results);
+        Assert.True(await worker.SyncPersonAsync(w.Anna.Id, Ct));                                             // the turn is free again
+    }
+
+    [Fact]
+    public async Task F3_two_refreshes_of_the_calendar_list_at_once_make_one_own_calendar()
+    {
+        await using var w = await StartAsync();
+        var google = w.App.Services.GetRequiredService<GoogleService>();
+        var gone = w.Google.OwnCalendarId("anna@example.com")!;
+        w.Google.RemoveCalendarFromList("anna@example.com", gone);
+        await w.Db.Data.ExecAsync("delete from google_calendar where user_id = $1 and is_own", Ct, w.Anna.Id);   // as before the own calendar was made (a connect just finished)
+        w.Google.WriteLatency = TimeSpan.FromMilliseconds(400);
+        var both = await Task.WhenAll(google.RefreshCalendarsAsync(w.Anna.Id, "UTC", Ct), google.RefreshCalendarsAsync(w.Anna.Id, "UTC", Ct));
+        w.Google.WriteLatency = TimeSpan.Zero;
+        Assert.All(both, r => Assert.True(r.Ok, r.Error?.Code));
+        Assert.Single(w.Google.ByAppCalendars("anna@example.com"));
+        Assert.Equal(1, await w.Count("select count(*) from google_calendar where user_id = $1 and is_own", w.Anna.Id));
+    }
+
+    [Fact]
+    public async Task F4_an_edit_here_changes_only_what_the_app_owns_and_keeps_what_Google_holds_on_the_event()
+    {
+        await using var w = await StartAsync();
+        var made = await w.Make(w.Anna, "Patched (example)", Tomorrow(12));
+        await w.Round();
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+        var gid = w.Google.EventsOf("anna@example.com", own).Single(e => e.Title == "Patched (example)").Id;
+
+        // a guest, a property of another app and a video call are added in Google's app
+        w.Google.SetField("anna@example.com", own, gid, "attendees", new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["email"] = "guest@example.com" }));
+        w.Google.SetField("anna@example.com", own, gid, "hangoutLink", "https://meet.example.com/abc");
+        var kept = w.Google.BodyOf("anna@example.com", own, gid)!;
+        kept["extendedProperties"]!["private"]!["other"] = "keep me";
+        kept["extendedProperties"]!["shared"] = new System.Text.Json.Nodes.JsonObject { ["k"] = "v" };
+        w.Google.SetField("anna@example.com", own, gid, "extendedProperties", kept["extendedProperties"]!.DeepClone());
+        await w.Sync(w.Anna);
+
+        Assert.True((await w.Move(w.Anna, made.Id, "Patched v2 (example)", Tomorrow(14))).Ok);
+        var before = w.Google.Requests.Count;
+        await w.Round();
+        var body = w.Google.BodyOf("anna@example.com", own, gid)!;
+        Assert.Equal("Patched v2 (example)", body["summary"]!.GetValue<string>());
+        Assert.Equal("guest@example.com", body["attendees"]![0]!["email"]!.GetValue<string>());
+        Assert.Equal("https://meet.example.com/abc", body["hangoutLink"]!.GetValue<string>());
+        Assert.Equal("keep me", body["extendedProperties"]!["private"]!["other"]!.GetValue<string>());
+        Assert.Equal("v", body["extendedProperties"]!["shared"]!["k"]!.GetValue<string>());
+        Assert.Equal(made.Id.ToString(), body["extendedProperties"]!["private"]!["calEntry"]!.GetValue<string>());       // the app's own mark stays
+        Assert.Equal(1, Count(w.Google.Requests.Skip(before), "PATCH", "/events/" + gid));
+        Assert.Equal(0, Count(w.Google.Requests.Skip(before), "PUT", "/events/"));
+        Assert.Equal(Tomorrow(14), w.Google.EventsOf("anna@example.com", own).Single(e => e.Id == gid).Start);
+    }
+
+    [Fact]
+    public async Task F6_when_the_own_calendar_is_gone_writes_back_off_and_the_reads_wait_is_not_cut_short()
+    {
+        await using var w = await StartAsync();
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+        foreach (var t in new[] { "One (example)", "Two (example)", "Three (example)" }) await w.Make(w.Anna, t, Tomorrow(9));
+        w.Google.RemoveCalendarFromList("anna@example.com", own);                                             // gone at Google
+        await w.Db.Data.ExecAsync("update google_calendar set next_sync_at = now() + interval '1 hour' where user_id = $1", Ct, w.Anna.Id);
+        var before = w.Google.Requests.Count;
+        var mine = "/calendars/" + own.Split('@')[0];
+
+        await w.Round();
+        await w.Db.Data.ExecAsync("update outbox set next_try_at = now()", Ct);
+        await w.Round();
+        var seen = w.Google.Requests.Skip(before).ToList();
+        Assert.Equal(2, Count(seen, "POST", mine));                                                            // one write per round, not one per waiting row
+        Assert.Equal(0, Count(seen, "GET", mine));                                                             // the calendar was not read ahead of its time
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<int>("select count(*)::int from outbox where attempts = 2 and last_error = 'NotFound'", Ct));
+        Assert.Equal(3, await w.Count("select count(*) from outbox where user_id = $1", w.Anna.Id));
+        Assert.True(await w.Db.Data.ScalarAsync<bool>("select next_sync_at > now() + interval '30 minutes' from google_calendar where user_id = $1 and is_own", Ct, w.Anna.Id));
+    }
+
+    [Fact]
+    public async Task F6_an_update_with_the_own_calendar_gone_also_backs_off_but_one_missing_event_is_still_a_conflict()
+    {
+        await using var w = await StartAsync();
+        var own = w.Google.OwnCalendarId("anna@example.com")!;
+        var gone = await w.Make(w.Anna, "Event gone (example)", Tomorrow(9));
+        await w.Round();
+        w.Google.DeleteEventAtGoogle("anna@example.com", own, w.Google.EventsOf("anna@example.com", own).Single(e => e.Title == "Event gone (example)").Id);
+        Assert.True((await w.Move(w.Anna, gone.Id, "Event gone v2 (example)", Tomorrow(10))).Ok);
+        var entries = w.App.Services.GetRequiredService<EntryStore>();
+        var writer = w.App.Services.GetRequiredService<GoogleWriter>();
+        Assert.Equal((WriteResult.Conflict, "NotFound"), await writer.SendAsync((await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single(), Ct));      // the calendar is there: one event is missing, the read decides
+
+        var other = await w.Make(w.Anna, "Calendar gone (example)", Tomorrow(11));
+        await w.Round();                                                                                      // (reads the deletion, then sends the new one)
+        Assert.Single(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Calendar gone (example)");
+        Assert.True((await w.Move(w.Anna, other.Id, "Calendar gone v2 (example)", Tomorrow(12))).Ok);
+        w.Google.RemoveCalendarFromList("anna@example.com", own);
+        Assert.Equal((WriteResult.OwnGone, "NotFound"), await writer.SendAsync((await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single(e => e.EntryId == other.Id), Ct));
+    }
+
+    [Fact]
+    public async Task F7_a_full_read_asks_for_events_from_the_start_of_the_window_and_an_incremental_read_does_not()
+    {
+        await using var w = await StartAsync();
+        w.Google.EventListQueries.Clear();
+        await w.Sync(w.Anna);
+        var full = w.Google.EventListQueries.ToList();
+        Assert.NotEmpty(full);
+        Assert.All(full, q => Assert.Contains("timeMin=", q));
+        Assert.All(full, q => Assert.DoesNotContain("syncToken=", q));
+        var min = DateTimeOffset.Parse(full[0].Split("timeMin=")[1].Split('&')[0], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange((DateTimeOffset.UtcNow.AddDays(-7) - min).Duration(), TimeSpan.Zero, TimeSpan.FromMinutes(5));
+
+        w.Google.EventListQueries.Clear();
+        await w.Sync(w.Anna);                                                                                 // now with the sync tokens: Google refuses timeMin with them
+        Assert.NotEmpty(w.Google.EventListQueries);
+        Assert.All(w.Google.EventListQueries, q => { Assert.Contains("syncToken=", q); Assert.DoesNotContain("timeMin=", q); });
+    }
 }

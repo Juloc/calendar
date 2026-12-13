@@ -85,6 +85,18 @@ public readonly record struct ServiceInfo
     /// </summary>
     public Type? Restore { get; init; }
 
+    /// <summary>
+    /// The answer of this service is only for the moment (mail, the AI: a body, a page, a long text), not for the AI to keep (TOOL-01). The tool door marks the tool's description and its result with <c>"transient": true</c> (in <c>_meta</c>), so a client keeps
+    /// only the tool's name, the state and a short line of it in the conversation, and reads the rest again when it is needed. It changes nothing about what the tool may do or what is written to the history.
+    /// </summary>
+    public bool Transient { get; init; }
+
+    /// <summary>
+    /// A write that cannot be undone by its nature (decision 556: Mail's send). It is recorded and shown like any tool write, but the page "what my AI did" offers no Undo for it and an undo of its line is refused (<c>tool_no_undo</c>); the tool door marks it in the list
+    /// (<c>_meta.noUndo</c>). Allowed only together with <c>Danger = Danger.Dangerous</c> (the start stops otherwise), so it is never freed and needs the hub's statement for exact values (TOOL-03, TOOL-06).
+    /// </summary>
+    public bool NoUndo { get; init; }
+
     /// <summary>The service shows or handles a secret (a key, a password of a connection). It is never a tool (TOOL-04), whatever mark it carries.</summary>
     public bool Secret { get; init; }
 

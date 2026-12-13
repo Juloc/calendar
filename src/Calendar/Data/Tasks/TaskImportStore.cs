@@ -1,6 +1,5 @@
 using Base.Core;
 using Base.Data;
-using Calendar.Google;
 using Npgsql;
 
 namespace Calendar.Tasks;
@@ -27,18 +26,6 @@ public sealed class TaskImportStore(NpgsqlDataSource db)
     private static DateOnly? D(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : DateOnly.FromDateTime(r.GetDateTime(i));
     public static ImportRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), D(r, 4), r.GetBoolean(5), r.GetString(6), r.IsDBNull(7) ? null : r.GetGuid(7),
         r.TextOrNull(8), r.IsDBNull(9) ? null : r.GetInt32(9), D(r, 10), r.IsDBNull(11) ? null : r.GetInt32(11), r.TextOrNull(12), r.TextOrNull(13));
-
-    /// <returns>how many rows are new (a second read-in shows only what is new).</returns>
-    public async Task<int> AddAsync(Guid userId, string listId, string listTitle, IEnumerable<GoogleClient.GoogleTask> tasks, CancellationToken ct)
-    {
-        var added = 0;
-        foreach (var t in tasks)
-            added += await db.ExecAsync("""
-                insert into task_import (id, user_id, google_list, google_task, list_title, title, note, due_on, completed) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                on conflict (user_id, google_list, google_task) do nothing
-                """, ct, Ids.New(), userId, listId, t.Id, listTitle, t.Title, t.Notes, t.Due, t.Completed);
-        return added;
-    }
 
     /// <summary>What is still to be decided: new rows and rows with a proposal the person has not accepted or refused (a new proposal replaces the old one).</summary>
     public Task<List<ImportRow>> PendingAsync(Guid userId, int limit, CancellationToken ct) => db.QueryAsync(PendingSql, Read, ct, userId, limit);

@@ -199,6 +199,14 @@ internal static class ToolDoor
         return (gate, new ToolRun(gate.Code, null, null, null, gate.Message, preview));
     }
 
+    /// <summary>The answer of a call the person's switch refuses (<c>tools_off</c>, <see cref="ErrorKind.Forbidden"/>, decision 557): the text names the app and where to turn it on, in the person's language (German, else English).</summary>
+    private static ToolRun ToolsOff(IServiceProvider sp, Caller caller)
+    {
+        var set = sp.GetRequiredService<Base.Ui.TextCatalog>().For(caller.Language == "de" ? "de" : "en");
+        var message = System.Net.WebUtility.HtmlDecode(System.Text.Encoding.UTF8.GetString(set.Get("err.tools_off"))).Replace("{app}", sp.GetRequiredService<BaseAppOptions>().Name, StringComparison.Ordinal);
+        return new ToolRun("tools_off", null, Base.Core.Error.Forbidden("tools_off", message), null, message);
+    }
+
     /// <summary>The code of the error a write returns when its statement was used before (the door answers it as a refused statement, <c>replay</c>).</summary>
     private const string ReplayCode = "statement.replay";
 
@@ -416,11 +424,16 @@ internal static class ToolDoor
         GateOutcome gate = default;
         ToolRun? refused = null;
         var allowed = sp.GetRequiredService<Permissions>().Has(caller.Role, tool.Permission);
+        // the person's switch "The AI may use my tools" (decision 557): off, a call that came through a token or the hub is refused before anything runs; the list stays, a browser page is never asked
+        ToolRun? off = null;
+        if (allowed && (caller.Via is Via.Token or Via.Hub) && !AiToolsSwitch.IsOn(caller.AiTools, sp.GetRequiredService<BaseAppOptions>().AiToolsOffByDefault)) off = ToolsOff(sp, caller);
         // the arguments are one thing before anything else is done with them, in every mode (decision 352): no name twice (also in another case, at any depth), no name the tool does not take
         var badArguments = allowed ? ToolArgs.Refusal(arguments, tool.ArgumentNames) : null;
-        if (allowed && badArguments is null) (gate, refused) = await GateAsync(sp, scope, caller, tool, statement, arguments, ct);
+        if (allowed && off is null && badArguments is null) (gate, refused) = await GateAsync(sp, scope, caller, tool, statement, arguments, ct);
         if (!allowed)
             run = new ToolRun("forbidden", null, null, null, "The person this access token belongs to is not allowed to use this tool.");
+        else if (off is { } switchedOff)
+            run = switchedOff;
         else if (badArguments is not null)
             run = new ToolRun("invalid_arguments", null, null, null, badArguments);
         else if (refused is { } no)
@@ -483,8 +496,18 @@ internal static class ToolDoor
             if (note is not null) { w.WriteStartObject(); w.WriteString("type", "text"); w.WriteString("text", note); w.WriteEndObject(); }
             w.WriteEndArray();
             w.WriteBoolean("isError", !run.Ok);
+            WriteMeta(w, tool.Transient);
             w.WriteEndObject();
         });
+    }
+
+    /// <summary>The <c>_meta</c> of a result: <c>"transient": true</c> for a tool whose answer is only for the moment (<see cref="ServiceInfo.Transient"/>), so a client keeps only the name, the state and a short line; nothing for any other tool.</summary>
+    internal static void WriteMeta(Utf8JsonWriter w, bool transient)
+    {
+        if (!transient) return;
+        w.WriteStartObject("_meta");
+        w.WriteBoolean("transient", true);
+        w.WriteEndObject();
     }
 
     /// <summary>What the call asked of the database, in the header the pages use (the walkthrough and the tests read it; the door is counted like a service endpoint).</summary>

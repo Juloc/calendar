@@ -35,11 +35,11 @@ public sealed class AddFixedSource(FixedStore store, FixedService service, FeedH
         var (_, title, url) = FixedRules.Source(c.In, http.AllowLocal);
         if (await store.CountAsync(c.UserId, c.Ct) >= FixedStore.MaxSources) return Error.Conflict("fixed.too_many", "That is enough links.");
         if (throttle.Check(c.UserId, "fixed-add", TimeSpan.FromSeconds(FixedRules.AddSeconds)) is > 0 and var wait) return Error.TooMany(wait);
-        string text;
-        try { text = await service.CheckAsync(url, c.UserId, c.Ct); }               // try it before it is kept: a link that does not work is told at once
+        List<Occurrence> items;
+        try { items = await service.CheckAsync(url, c.UserId, c.Ct); }               // try it before it is kept: a link that does not work is told at once
         catch (FeedException e) { return Error.Invalid("fixed." + e.Code, "The link did not give a calendar."); }
         var id = await store.AddAsync(c.UserId, title, url, c.Ct);
-        await service.RefreshAsync((await store.FindAsync(c.UserId, id, c.Ct))!, c.Ct, text);          // the text just fetched is used, not fetched again
+        await service.RefreshAsync((await store.FindAsync(c.UserId, id, c.Ct))!, c.Ct, items);          // the feed just read is used, not fetched and read again
         c.Wrote();
         return SourceView.From((await store.FindAsync(c.UserId, id, c.Ct))!);
     }
@@ -57,15 +57,15 @@ public sealed class UpdateFixedSource(FixedStore store, FixedService service, Fe
     {
         var (_, title, url) = FixedRules.SourceChange(c.In, http.AllowLocal);
         if (await store.FindAsync(c.UserId, c.In.Id, c.Ct) is null) return Error.NotFound();
-        string? text = null;
+        List<Occurrence>? items = null;
         if (url is not null)           // a new link is treated like a new one: throttled, tried before it is kept
         {
             if (throttle.Check(c.UserId, "fixed-add", TimeSpan.FromSeconds(FixedRules.AddSeconds)) is > 0 and var wait) return Error.TooMany(wait);
-            try { text = await service.CheckAsync(url, c.UserId, c.Ct); }
+            try { items = await service.CheckAsync(url, c.UserId, c.Ct); }
             catch (FeedException e) { return Error.Invalid("fixed." + e.Code, "The link did not give a calendar."); }
         }
         if (await store.UpdateAsync(c.UserId, c.In.Id, title, url, c.Ct) == 0) return Error.NotFound();
-        if (text is not null) await service.RefreshAsync((await store.FindAsync(c.UserId, c.In.Id, c.Ct))!, c.Ct, text);
+        if (items is not null) await service.RefreshAsync((await store.FindAsync(c.UserId, c.In.Id, c.Ct))!, c.Ct, items);
         c.Wrote();
         return SourceView.From((await store.FindAsync(c.UserId, c.In.Id, c.Ct))!);
     }

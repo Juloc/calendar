@@ -78,6 +78,8 @@ public static class DayPlanner
                 if (!days.TryGetValue(day, out var ds) || !Allowed(r, day)) continue;
                 if (blocks.Count(b => b.RoutineId == r.Id && LocalDate(b.Start, zone) == day) + Count(r.Id, day) >= r.Times) continue;
                 if (r.PerPeriod == "week" && WeekCount(r, day, blocks, input, previous, zone) >= r.Times) continue;
+                // a block that no longer has the routine's length, or (fixed routine) its start, is not kept: it is laid again
+                if (prev.End - prev.Start != TimeSpan.FromMinutes(r.Minutes) || (!r.Flexible && prev.Start != Window(r, day, ds).From)) continue;
                 if (Fits(r, ds, prev.Start, prev.End, input.Rules.MaxPlannedMinutes)) { Put(ds, r, prev.Start, prev.End); blocks.Add(new(prev.Key, r.Id, prev.Start, prev.End, "kept", null)); }
             }
         }
@@ -247,7 +249,7 @@ public static class DayPlanner
         {
             // what the person placed or what is under way counts as laid
             var remaining = task.MinutesLeft - (int)input.Existing.Where(e => e.RoutineId == task.Id && e.State == "planned" && !previous.ContainsKey(e.Key)).Sum(e => (e.End - e.Start).TotalMinutes);
-            bool DayOk(DateOnly d, bool strict) => d >= (task.NotBefore ?? today) && (task.DueOn is not { } due || d <= (strict ? due.AddDays(-1) : due));
+            bool DayOk(DateOnly d, bool strict) => d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
             int Limit(DateOnly d) => task.DueOn is null ? (int)(input.Rules.MaxPlannedMinutes * NoDueShare) : input.Rules.MaxPlannedMinutes;
 
             // keep the blocks made before where they still fit
@@ -268,7 +270,7 @@ public static class DayPlanner
         foreach (var task in ordered)
         {
             var remaining = left[task.Id];
-            bool DayOk(DateOnly d, bool strict) => d >= (task.NotBefore ?? today) && (task.DueOn is not { } due || d <= (strict ? due.AddDays(-1) : due));
+            bool DayOk(DateOnly d, bool strict) => d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
             int Limit(DateOnly d) => task.DueOn is null ? (int)(input.Rules.MaxPlannedMinutes * NoDueShare) : input.Rules.MaxPlannedMinutes;
             string? failure = null;
             while (remaining > 0)
@@ -299,8 +301,8 @@ public static class DayPlanner
                 }
                 if (!placed)
                 {
-                    var reason = task.DueOn is not null && failure is not "daily_limit" ? "due_before_room" : (failure ?? "no_free_window");     // "this does not fit before Friday"
-                    unplaced.Add(new(task.Id, task.DueOn ?? days.Keys.Min(), reason, false));
+                    var reason = task.DueOn is { } dd && dd < today ? "overdue" : task.DueOn is not null && failure is not "daily_limit" ? "due_before_room" : (failure ?? "no_free_window");     // "this does not fit before Friday"
+                    unplaced.Add(new(task.Id, task.DueOn is { } du && du >= today ? du : days.Keys.Min(), reason, false));
                     break;
                 }
                 remaining -= chunk;

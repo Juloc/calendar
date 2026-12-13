@@ -117,6 +117,10 @@ How to use: find the number here, then read only that rule: `grep -n 'AUTH-03 ' 
 - FILE-05 (SHOULD) *Keeping, deleting, showing.* A deleted file is soft-deleted (gone at once for every reader and every...
 - FILE-06 (MUST) *Thumbnails of pictures (decision 410).* After a png, jpeg, gif or webp file is stored, an observer...
 
+## OCR: reading text from pictures and PDFs
+
+- OCR-01 (MUST) *An optional module, Base.Ocr (decision 564, the owner's yes of 13 December 2026).* Base.Ocr reads the...
+
 ## FORM: forms
 
 - FORM-01 (MUST) Every control has a label (FormControl), drawn above it; a placeholder is never the label.

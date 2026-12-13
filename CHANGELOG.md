@@ -4,12 +4,28 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- New-entry dialog: "More options" opens the full form (before, the dialog just closed).
+- The plan follows routine edits: a shortened routine or a fixed routine with a new start is laid again, and a new title of a routine or task renames its planned blocks (Changes shows it and can take it back).
+- The morning plan also runs for people who only have tasks.
+- An overdue task is planned as soon as possible from today; if it does not fit, the plan says "overdue".
+- A fixed routine that is set more than once a day is refused with a note on the field.
+- Deleting an app key with its data is one change in the list, not one per task.
+- Google writes are safe to repeat and to run side by side: an entry is sent with its own event id (a lost answer no longer makes a second event), one round per person at a time, and an edit changes only what the app owns, so guests and other data you added in Google stay.
+- A gone own calendar is retried with a growing wait instead of every 30 seconds, and the first read of a large calendar starts at the window's start, so it no longer fails on its history.
+- Quick entry reads "heute Morgen 7", "morgen früh 8", "um 10.05" (a time, not 10 May) and "10-2pm" (10:00-14:00) correctly.
+- The AI's day context now includes repeating entries, counts only busy time as busy, finds every free gap of the day, and says when a list was cut.
+- Fixed dates from a link: repeat rules are read in full (weekdays, month and day limits) or the event is left out; dates taken out or changed in another time form match; a link is read once when added; reading To-Do has a time limit.
+- The full entry sheet has an end date: entries over several days and entries past midnight keep their end when saved (before, saving cut them to one day).
+- The Changes page lists the runs of the planner again (who started each, what it made, moved and removed; a taken-back run says so), each opening the run; the undo of the newest run stays the first row.
+- The key of another app stops working when its person is blocked or no longer active; a key is switched off by deleting it (the unused "enabled" flag is gone). The counter of a key's use names its owner in the statement.
+- Dead code removed: unused store methods and the unused read-in of Google Tasks.
 - New-entry dialog: "More options" opens the full form in the same dialog (before, the dialog just closed).
 - Events read from Google show every Google colour (lavender, sage and flamingo as the nearest of ours) and the calendar's default reminder; saving an entry without changing them leaves them as they were in Google.
 - Putting back an entry the AI deleted brings back its place, note, colour, repeat, dates taken out and reminder (the 30-day bin's Undo already did).
-- Base 2.0.0. Dates read the same everywhere ("30 Nov 2026, 13:05" in stamps, a short date in lists); toasts say what happened ("Eintrag hinzugefügt.").
+- Base 2.0.1-dev.3. Dates read the same everywhere ("30 Nov 2026, 13:05" in stamps, a short date in lists); toasts say what happened ("Eintrag hinzugefügt.").
 - The round "+" on the phone opens the new-entry dialog as a dialog; on a wide screen there is one "+ New" only.
 - Settings, "Time and day": Save and Cancel appear in the bar once you change a field (on a phone in the pill).
+- The full entry sheet has an end date: entries over several days and entries past midnight keep their end when saved (before, saving cut them to one day).
 - New-entry dialog: "More options" is back next to Cancel and Add, in one row also at 375 px (an icon on a phone).
 - The "More" tab of the pill looks current while you are on Plan or Changes.
 - Room under the content, so the pill and the round "+" no longer cover the last row.

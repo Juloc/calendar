@@ -116,7 +116,8 @@ body:has(.action-bar, .selection-bar) .shell-main { padding-bottom: calc(var(--p
 /* the pill of a phone (Lavender crisp): ONE fixed box, never wider than the screen, above the gesture bar. In it: the places, swiped sideways (no snapping: a swipe stays free; a script scrolls it once at load, Dock.js),
  * and at its end the "+" and "⋯" of the page (.pill-act). It replaces the flat bottom bar and the floating bar of actions of 1.0. The page leaves room for it by --pill-h. On a wide screen the box is only a frame (below). */
 /* while a text field has focus the pill steps aside (0.4.7): with interactive-widget=resizes-content it would otherwise sit on the keyboard */
-body:has(:is(textarea, [contenteditable]:not([contenteditable="false"]), input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file], [type=image])):focus) .pill { display: none; }
+/* only below 900 px, where the keyboard is (decision 569): on a PC the pill holds the Save of a ShowOnChangeOf bar, which must stay while a field is being typed in */
+@media (max-width: 899px) { body:has(:is(textarea, [contenteditable]:not([contenteditable="false"]), input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file], [type=image])):focus) .pill { display: none; } }
 .shell-tabs { flex: 1 1 auto; min-width: 0; height: 100%; }
 /* the soft edges of the row: static masks (nothing runs on scroll); the row has room at both ends (the padding of .tabs-scroll > a), so the first and the last place are clear of them */
 .tabs-scroll {
@@ -155,9 +156,9 @@ body:has(:is(textarea, [contenteditable]:not([contenteditable="false"]), input:n
 
 
 /* a dot or a count on a place of the menu (navBadge()): an accent dot for something new, red for a count or "!" that needs a look */
-.nav-badge { display: grid; place-items: center; flex: none; font: 700 10px/1 var(--font); }
+.nav-badge { display: grid; place-items: center; flex: none; font: 700 10px/1 var(--font); white-space: nowrap; }
 .nav-badge.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
-.nav-badge.count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: calc(9px * var(--r-k)); background: var(--danger); color: var(--on-danger); }
+.nav-badge.count { width: max-content; min-width: 18px; height: 18px; padding: 0 5px; border-radius: calc(9px * var(--r-k)); background: var(--danger); color: var(--on-danger); }
 .tab .nav-badge { position: absolute; top: 3px; left: calc(50% + 6px); }
 .tab .nav-badge.count { top: 0; }
 .nav-item .nav-badge { margin-left: auto; }
@@ -460,7 +461,7 @@ a.tile:hover, button.tile:hover { border-color: var(--accent); }
 .tile-sub { margin-top: 2px; font-size: var(--text-s); color: var(--text-2); }
 
 /* ---------- table: rows on wide screens; with the class "cards" each row becomes a small card on a phone (MOBILE-02) ---------- */
-.table-wrap { position: relative; overflow-x: auto; }
+.table-wrap { position: relative; overflow-x: auto; overflow-y: hidden; }     /* hidden, not auto: the rise of the rows (translateY) must not make a vertical scroll box while it runs (2.0.1) */
 .table { width: 100%; border-collapse: collapse; font-size: var(--text-m); }
 .table th { text-align: left; font: 600 var(--text-label)/1.4 var(--font); letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-2); padding: var(--s2) var(--s3); white-space: nowrap; }
 .table td { padding: 11px var(--s3); border-top: 1px solid var(--hair); vertical-align: middle; }
@@ -2377,9 +2378,9 @@ b-table { display: block; }
 /* ---------- the person menu (a popover: it opens, closes and takes the Escape key without script) ----------
  * base.css positions .menu by script, beside its button. A popover sits in the top layer with the browser's own box, so its place is set here: under the person
  * button of the head on a phone, above the person button at the foot of the side list on a wide screen (where the head is hidden). */
-.menu[popover] { inset: auto; margin: 0; overflow: visible; color: var(--text); top: calc(var(--head-h) + env(safe-area-inset-top)); right: var(--s2); }
-.menu[popover] form { display: block; }
-@media (min-width: 900px) { .menu[popover] { top: auto; right: auto; left: var(--s3); bottom: calc(var(--s4) + var(--touch) + var(--s2)); } }
+:where(.menu[popover]) { inset: auto; margin: 0; overflow: visible; color: var(--text); top: calc(var(--head-h) + env(safe-area-inset-top)); right: var(--s2); }
+:where(.menu[popover]) form { display: block; }
+@media (min-width: 900px) { :where(.menu[popover]) { top: auto; right: auto; left: var(--s3); bottom: calc(var(--s4) + var(--touch) + var(--s2)); } }
 
 /* A browser that does not know the popover attribute cannot open the menu, and a page does not carry a script for it (PAGE-01, CODE-06: script improves, it never completes). There the menu is not
  * a popover but the last block of the page, always open, and the two buttons that would open it are not drawn. */
@@ -2750,6 +2751,8 @@ a.row:hover > .chev { transform: translateX(3px); }
 .mini > label > span, .capsule-item, .tabbar-item { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; min-height: 0; padding: 0 10px; border-radius: var(--r-btn); background: none; color: var(--text-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; text-decoration: none; user-select: none; transition: color 0.15s; }
 .mini > label > span .icon { width: 16px; height: 16px; }
 .mini > label > input:checked + span { color: var(--accent-ink); font-weight: 600; }
+.mini > label > span, .mini > button { white-space: nowrap; overflow-wrap: normal; word-break: keep-all; }     /* a word is never broken inside; a long set scrolls or shrinks its padding instead (2.0.1) */
+@media (max-width: 420px) { .mini > label > span, .mini > button { padding: 0 6px; gap: 4px; } }
 .mini .thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 2); border-radius: var(--r-btn); background: var(--surface); box-shadow: 0 1px 2px oklch(from var(--shc) l c h / 0.1), 0 6px 14px -8px oklch(from var(--shc) l c h / 0.55); transition: transform 0.3s var(--spring); }
 .mini:has(> label:nth-of-type(3)) .thumb { width: calc((100% - 6px) / 3); }
 .mini:has(> label:nth-of-type(4)) .thumb { width: calc((100% - 6px) / 4); }
@@ -3736,6 +3739,7 @@ button.d-mb:hover, button.d-mb:focus-visible { background: color-mix(in oklab, v
 .d-rel { position: relative; display: inline-flex; }
 .d-cnt { position: absolute; top: -5px; right: -6px; min-width: 15px; height: 15px; padding: 0 4px; display: grid; place-items: center; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); font: 650 10px/1 var(--font); box-shadow: 0 0 0 2px var(--surface); }
 .d-clock { font-variant-numeric: tabular-nums; cursor: default; white-space: nowrap; padding: 0 10px; }
+.d-clock:not(:defined):not([data-zone]) { color: transparent; }      /* the zone of this device is not known to the server yet (first visit): the server's text is in UTC, so it stays unseen until the script sets the clock (decision 552) */
 .d-person { padding: 0; width: 36px; }
 .d-person .avatar { width: 26px; height: 26px; font-size: 12px; }
 
@@ -3752,6 +3756,11 @@ button.d-mb:hover, button.d-mb:focus-visible { background: color-mix(in oklab, v
 .d-icons .tl > span:last-child { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: normal; color: var(--text); text-shadow: 0 0 2px var(--surface), 0 0 6px var(--surface), 0 1px 12px var(--surface); font-weight: 500; }     /* names on the wallpaper, readable in light and dark */
 .d-icons .tl:hover { background: color-mix(in oklab, var(--text) 8%, transparent); }
 .d-icons .tl:focus-visible, .d-icons .tl.sel { background: color-mix(in oklab, var(--accent) 22%, transparent); }
+.d-icons .tl.pick, .d-icons .tl.drop-on { background: color-mix(in oklab, var(--accent) 32%, transparent); }
+/* the one menu of all wall icons (decision 554): no size and no place of its own, the list opens at the pointer (DeskIcons.js); without script it stays hidden */
+.d-icon-menu { position: absolute; top: 0; left: 0; width: 0; height: 0; }
+.d-icon-menu:not(:defined) { display: none; }
+.d-icon-menu [hidden] { display: none; }
 .d-big { display: flex; flex-direction: column; gap: 4px; }
 .d-big > b { font: 300 44px/1 var(--font-head); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .d-big > span { color: var(--text-2); font-size: var(--text-s); }
@@ -4493,8 +4502,9 @@ button.person { cursor: pointer; color: inherit; font: inherit; }
 
 /* ---- decision 489 (Docker C12): a row's "⋯" menu stands under its own button on every width; on a phone it is a sheet from the bottom, never at the list's top left ---- */
 @media (max-width: 599px) {
-  .t-explorer .t-more .menu-wrap[open] > .menu { position: fixed; inset: auto 0 0 0 !important; width: auto; max-width: none; margin: 0; z-index: 60; translate: none !important; padding: var(--s3) var(--s3) calc(var(--s4) + env(safe-area-inset-bottom)); border-radius: var(--r-xl) var(--r-xl) 0 0; animation: sheet-in var(--dur-m) var(--ease-out); }
-  .t-explorer:has(.t-more .menu-wrap[open]) { position: relative; z-index: 70; }     /* above the pill: the table is a stacking context of its own */
+  :is(.t-explorer .t-more, .row-more) .menu-wrap[open] > .menu { position: fixed; inset: auto 0 0 0 !important; width: auto; max-width: none; margin: 0; z-index: 60; translate: none !important; padding: var(--s3) var(--s3) calc(var(--s4) + env(safe-area-inset-bottom)); border-radius: var(--r-xl) var(--r-xl) 0 0; animation: sheet-in var(--dur-m) var(--ease-out); }
+  .t-explorer:has(.t-more .menu-wrap[open]) { position: relative; z-index: 70; }
+  .row-more .menu-wrap[open]::after { content: ""; position: fixed; inset: 0; z-index: 59; background: var(--scrim); }     /* above the pill: the table is a stacking context of its own */
   .t-explorer .t-more .menu-wrap[open]::after { content: ""; position: fixed; inset: 0; z-index: 59; background: var(--scrim); }
 }
 
@@ -4596,7 +4606,7 @@ input[type="color"] { min-height: 40px; }
 }
 /* 7. the row-menu sheet at 375 names its row (Table.js writes the title as its first line) */
 .menu-row-name { display: none; }
-@media (max-width: 599px) { .t-explorer .t-more .menu-wrap[open] > .menu > .menu-row-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; padding: var(--s1) var(--s3) var(--s2); color: var(--text); font-weight: 650; font-size: var(--text-m); text-transform: none; letter-spacing: 0; } }
+@media (max-width: 599px) { :is(.t-explorer .t-more, .row-more) .menu-wrap[open] > .menu > .menu-row-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; padding: var(--s1) var(--s3) var(--s2); color: var(--text); font-weight: 650; font-size: var(--text-m); text-transform: none; letter-spacing: 0; } }
 
 /* 8. Caddy 7: a page that keeps its title on a phone (PageBody.KeepTitle): the title and the sub stay in the page, the bar's own title steps aside */
 @media (max-width: 899px) {
@@ -4625,3 +4635,6 @@ input[type="color"] { min-height: 40px; }
   .sheet-foot:has(> .sheet-foot-start) > .sheet-foot-end > :last-child:nth-child(odd) { grid-column: auto; }
 }
 .swipe > b-swipe { display: none; }     /* the marker of Swipe.js: no box, so no gap or last-child rule sees it */
+
+/* the connect form's block of what the centre gives is not for "Another app": hidden while that kind is chosen, so none of its ticks shows ticked there (2.0.1) */
+form:has(input[name="kind"][value="app"]:checked) .only-hub { display: none; }

@@ -120,4 +120,39 @@ public class QuickEntryTests
         Assert.True(r.Title.Length <= QuickEntry.MaxLine);
         _ = P(string.Concat(Enumerable.Repeat("1.1.1.1.1.1. 12:12-12:12-", 12)));          // no hang
     }
+
+    [Fact]
+    public void Heute_Morgen_is_today_in_the_morning()
+    {
+        Assert.Equal(new QuickResult("Joggen", D(2026, 12, 9), T(7), T(8), false, null), P("Joggen heute Morgen 7"));
+    }
+
+    [Fact]
+    public void Morgen_frueh_is_tomorrow_and_the_words_are_cut()
+    {
+        Assert.Equal(new QuickResult("Arzt", D(2026, 12, 10), T(8), T(9), false, null), P("Arzt morgen früh 8"));
+    }
+
+    [Fact]
+    public void Um_10_05_is_a_time_not_a_date()
+    {
+        var r = P("Call um 10.05");
+        Assert.Equal(("Call", T(10, 5), (DateOnly?)null), (r.Title, r.Start, r.Day));
+    }
+
+    [Fact]
+    public void A_d_m_without_um_is_still_a_date()
+    {
+        var r = P("Meeting 9.10.");
+        Assert.Equal(("Meeting", (DateOnly?)D(2027, 10, 9), true), (r.Title, r.Day, r.AllDay));
+    }
+
+    [Fact]
+    public void A_range_with_one_pm_keeps_start_before_end()
+    {
+        var a = P("Workshop 10-2pm");
+        Assert.Equal(("Workshop", T(10), T(14)), (a.Title, a.Start, a.End));
+        var b = P("Dinner 7-9pm");
+        Assert.Equal(("Dinner", T(19), T(21)), (b.Title, b.Start, b.End));
+    }
 }

@@ -26,9 +26,13 @@ Branches on GitHub, none merged into `dev` beyond what `dev` already holds:
 
 - **Clicked for real (13 Dec, headless Chromium over CDP, a copy of base's walkthrough with own steps, at 375, 820 and 1440, light and dark):** the "+" opens the dialog everywhere; delete with Undo works; the "More" menu lists Plan, Changes, People; nothing is covered at the page end; Save in Settings stores the value. Found: "More options" closed the dialog (base fault, stopgap `Dialog = true`; base fixed it on dev, decision 568: drop the stopgap after the next sync); the pill with Save hides while a field has focus, also on a PC (base decision 569, fixed on dev). Adding an entry without Google is refused with a clear message (by design: entries live in the own Google calendar). Not clicked: adding with Google connected (needs the stand-in connect).
 
+## Paused 13 Dec 17:10 (coordinator: stop until midnight)
+
+Branch `build/bundle-1213` (worktree `../calendar-wt-bundle`) holds base v2.0.1-dev.3 (More options stopgap removed) plus seven builder branches from the review of 13 Dec (Google sync, quick entry, end date on the sheet, AI context, fixed feeds, planner, keys and Changes page; migration 018) and the chief's follow-ups. **Never compiled, never tested**: the bundled full check was withdrawn from devq before it started. Next: run `base/tools/check.sh` once on the bundle, fix what is red (watch the timing tests F2/F3 in Google and the viewer test in PlanPageTests), then the click run, then merge into dev. After that the entry-storage slice (docs/reviews/2026-12-13-FIXES.md, "Still open"). Builder worktrees `../calendar-wt-*` can be removed once the bundle is in dev.
+
 ## Ready for release?
 
-- **No.** 1.0.1 is built on `dev` (base 2.0.0, real clicks, full check green), but no release while any stopgap is in the app (owner, 13 Dec). Waiting on base: v2.0.1-dev.3 (dialog foot link, decisions 568/569), dev.4/dev.5 (all-day row, ScheduleList, MonthGrid chips on a phone, three-day phone week, Card id, LinkButton Mini, toggle chip, rail block height, calendar glyph), and the date field in the app's language (needs the owner's mockup yes via base). Then: sync, remove every STOPGAP, full check, real clicks, one bundled release round through the coordinator.
+- **No.** 1.0.1 is built on `dev` (base 2.0.0, real clicks, full check green), but no release while any stopgap is in the app (owner, 13 Dec). On base 2.0.1-dev.3 now (dialog foot link fixed, the More-options stopgap is gone). Waiting on base: dev.4/dev.5 (all-day row, ScheduleList, MonthGrid chips on a phone, three-day phone week, Card id, LinkButton Mini, toggle chip, rail block height, and), and the date field in the app's language (needs the owner's mockup yes via base). Then: sync, remove every STOPGAP, full check, real clicks, one bundled release round through the coordinator.
 
 ## Next step
 
@@ -49,7 +53,7 @@ Branches on GitHub, none merged into `dev` beyond what `dev` already holds:
 ## Waiting on others
 
 - To-Do's plannable door live, and the administrator's connect with `plan` (see Next step 1).
-- The base: the stopgaps in `Components/Stopgaps.cs`, `app.css` and `WeekPage.css` (`FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week, `Cats.Class`, `DateText`), the missing calendar glyph; told to the JulOS chief for the base chief.
+- The base: the stopgaps in `Components/Stopgaps.cs`, `app.css` and `WeekPage.css` (`FamilyToggle`, `ScheduleList`, `MonthChips`, the phone week, `Cats.Class`, `DateText`); told to the JulOS chief for the base chief.
 - The store catalog entry: the docker-app chat adds Calendar after its "exists" guard is live.
 
 ## Known deviations and not verified

@@ -8,7 +8,7 @@ namespace Calendar.Plans;
 /// Plans again when something came in (a date, a changed routine or setting: after a quiet minute, so ten changes make one run) and once every morning.
 /// It works without Google. State is in the tables, not in memory.
 /// </summary>
-public sealed class PlanWorker(PlanStore plans, RoutineStore routines, PlanSettingsStore settings, PlanService service, OverviewService overview, OverviewStore overviews, TimeProvider clock, ILogger<PlanWorker> log) : BackgroundService
+public sealed class PlanWorker(PlanStore plans, PlanSettingsStore settings, PlanService service, OverviewService overview, OverviewStore overviews, TimeProvider clock, ILogger<PlanWorker> log) : BackgroundService
 {
     public const int MorningHour = 5;
 
@@ -33,7 +33,7 @@ public sealed class PlanWorker(PlanStore plans, RoutineStore routines, PlanSetti
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError("A plan failed: {Type}", e.GetType().Name); await plans.MarkDirtyAsync(user, ct); }
         }
         var now = clock.GetUtcNow();
-        foreach (var user in await routines.UsersWithActiveRoutinesAsync(ct))
+        foreach (var user in await plans.MorningUsersAsync(ct))
         {
             try
             {

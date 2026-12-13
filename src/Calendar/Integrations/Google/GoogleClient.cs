@@ -36,7 +36,9 @@ public static class GoogleScopes
 }
 
 /// <summary>NotConnected: there is no token to use (the person is not connected, or must connect again); it is not an answer of Google.</summary>
-public enum GoogleFailure { Auth, InvalidGrant, Forbidden, RateLimited, NotFound, Gone, PreconditionFailed, Unavailable, Other, NotConnected }
+public enum GoogleFailure { Auth, InvalidGrant, Forbidden, RateLimited, NotFound, Gone, PreconditionFailed, Unavailable, Other, NotConnected,
+    /// <summary>409: an event with this id exists already (the insert was made before and its answer was lost).</summary>
+    Duplicate }
 
 /// <summary>A failed call, reduced to a fixed class. The text of Google's answer is never kept (it may carry names).</summary>
 public sealed class GoogleException(GoogleFailure failure, string code) : Exception(code)
@@ -94,10 +96,12 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
     /// One page of events. With a sync token the parameters must match the first call (Google refuses others), so there are none besides it. The own calendar is read as series (<c>singleEvents=false</c>: the repeat, its dates taken out
     /// and the changed occurrences come as Google keeps them); the calendars that are only read as single instances, as before.
     /// </summary>
-    public async Task<EventPage> ListEventsAsync(string token, string calendarId, string? syncToken, string? pageToken, TimeZoneInfo zone, bool asSeries, CancellationToken ct, int? defaultRemind = null)
+    public async Task<EventPage> ListEventsAsync(string token, string calendarId, string? syncToken, string? pageToken, TimeZoneInfo zone, bool asSeries, CancellationToken ct, int? defaultRemind = null, DateTimeOffset? timeMin = null)
     {
-        // no timeMin/timeMax: Google does not allow them together with a sync token (events.list reference); the window is applied by the caller
-        var q = "singleEvents=" + (asSeries ? "false" : "true") + "&maxResults=" + PageSize + "&fields=" + Uri.EscapeDataString(EventFields) + (syncToken is null ? "" : "&syncToken=" + Uri.EscapeDataString(syncToken)) + (pageToken is null ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken));
+        // Google does not allow timeMin/timeMax together with a sync token (events.list reference), so only a full read (no token) is bounded: it starts at the window's start and the calendar's whole history is not paged through
+        // (F7); a first request with timeMin still returns a nextSyncToken. The caller applies the window's end.
+        var q = "singleEvents=" + (asSeries ? "false" : "true") + "&maxResults=" + PageSize + "&fields=" + Uri.EscapeDataString(EventFields) + (syncToken is null ? "" : "&syncToken=" + Uri.EscapeDataString(syncToken))
+            + (syncToken is null && timeMin is { } since ? "&timeMin=" + Uri.EscapeDataString(since.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)) : "") + (pageToken is null ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken));
         var body = await GetAsync(token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events?{q}", ct);
         // an event that cannot be read (a date that overflows, a missing id) is skipped, never allowed to stop the calendar; its id is kept so a full read still counts it as there
         var events = new List<GoogleEvent>();
@@ -162,11 +166,31 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
 
     // ---------- writes (see the class remark) ----------
 
-    internal async Task<GoogleEvent> InsertEvent(string token, string calendarId, JsonObject body, TimeZoneInfo zone, CancellationToken ct) =>
-        EventJson.Parse(await WriteAsync(HttpMethod.Post, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events", body, null, ct), zone);
+    /// <summary>The id is the client's (<see cref="EventId"/>): the same insert sent twice makes one event, the second answer is 409 (<see cref="GoogleFailure.Duplicate"/>).</summary>
+    internal async Task<GoogleEvent> InsertEvent(string token, string calendarId, string eventId, JsonObject body, TimeZoneInfo zone, CancellationToken ct)
+    {
+        var withId = (JsonObject)body.DeepClone();
+        withId["id"] = eventId;
+        return EventJson.Parse(await WriteAsync(HttpMethod.Post, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events", withId, null, ct), zone);
+    }
 
+    /// <summary>PATCH, not PUT: only the fields in the body change; what Google keeps on the event besides (guests, other private properties, the video call) stays (F4).</summary>
     internal async Task<GoogleEvent> UpdateEvent(string token, string calendarId, string eventId, JsonObject body, string? etag, TimeZoneInfo zone, CancellationToken ct) =>
-        EventJson.Parse(await WriteAsync(HttpMethod.Put, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}", body, etag, ct), zone);
+        EventJson.Parse(await WriteAsync(HttpMethod.Patch, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}", body, etag, ct), zone);
+
+    /// <summary>One event as Google holds it (a read; a deleted event comes back with status "cancelled").</summary>
+    public async Task<GoogleEvent> GetEventAsync(string token, string calendarId, string eventId, TimeZoneInfo zone, CancellationToken ct) =>
+        EventJson.Parse(await GetAsync(token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}", ct), zone);
+
+    /// <summary>Whether the calendar is still in the person's list (a read: calendarList.get). False only for a 404.</summary>
+    public async Task<bool> CalendarExistsAsync(string token, string calendarId, CancellationToken ct)
+    {
+        try { await GetAsync(token, $"/users/me/calendarList/{Uri.EscapeDataString(calendarId)}?fields=id", ct); return true; }
+        catch (GoogleException e) when (e.Failure == GoogleFailure.NotFound) { return false; }
+    }
+
+    /// <summary>The id an entry's event gets at Google: the entry's id as 32 lowercase hex characters (valid base32hex, as events.insert demands). The same entry always has the same event id.</summary>
+    public static string EventId(Guid entryId) => entryId.ToString("N");
 
     internal Task DeleteEvent(string token, string calendarId, string eventId, CancellationToken ct) =>
         WriteAsync(HttpMethod.Delete, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}", null, null, ct);
@@ -229,6 +253,7 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
             403 => GoogleFailure.Forbidden,
             429 => GoogleFailure.RateLimited,
             404 => GoogleFailure.NotFound,
+            409 => GoogleFailure.Duplicate,
             410 => GoogleFailure.Gone,
             412 => GoogleFailure.PreconditionFailed,
             >= 500 => GoogleFailure.Unavailable,
@@ -348,13 +373,23 @@ public static class EventJson
         return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
     }
 
-    /// <summary>The body written to the own calendar: title, time, free/busy and two private marks. No note, no area, nothing else (ARCHITECTURE.md 2.2).</summary>
-    public static JsonObject Body(Guid entryId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, TimeZoneInfo zone, string zoneId, Calendar.Entries.EntryExtras? extras = null)
+    /// <summary>
+    /// The body written to the own calendar: the fields the app owns (title, time, free/busy, the place, note, colour, reminder and repeat of <paramref name="extras"/>) and two private marks. An insert sends it whole;
+    /// a PATCH (<paramref name="patch"/>) sends the same fields and nothing else, so what Google keeps on the event stays. In a PATCH a time of the other kind (a date for a time and the reverse) is removed explicitly, as the merge would keep it.
+    /// </summary>
+    public static JsonObject Body(Guid entryId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, TimeZoneInfo zone, string zoneId, Calendar.Entries.EntryExtras? extras = null, bool patch = false)
     {
         JsonObject Moment(DateTimeOffset t)
         {
-            if (!allDay) return new() { ["dateTime"] = t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), ["timeZone"] = zoneId };
-            return new() { ["date"] = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, zone).DateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
+            if (!allDay)
+            {
+                var timed = new JsonObject { ["dateTime"] = t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), ["timeZone"] = zoneId };
+                if (patch) timed["date"] = null;
+                return timed;
+            }
+            var day = new JsonObject { ["date"] = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, zone).DateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
+            if (patch) { day["dateTime"] = null; day["timeZone"] = null; }
+            return day;
         }
         var body = new JsonObject
         {
@@ -362,7 +397,7 @@ public static class EventJson
             ["extendedProperties"] = new JsonObject { ["private"] = new JsonObject { [AppMark] = "1", [EntryKey] = entryId.ToString() } },
         };
         if (extras is null) return body;
-        // a PUT replaces the event: what is empty is written empty, so a place taken away here is taken away at Google too
+        // what is empty is written empty (and null removes the field in a PATCH), so a place taken away here is taken away at Google too
         body["location"] = extras.Location ?? "";
         body["description"] = extras.Notes ?? "";
         // a colour Google has and the app shows as another stays as it was while the person did not change it (GoogleColor is cleared by a change)

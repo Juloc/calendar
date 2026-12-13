@@ -13,9 +13,9 @@ namespace Calendar.Pages;
 // in every statement (DATA-03), so another person's id is "not found". The sheet is the one of screen 4 of the mockup of 2026-12-11: title (also the quick entry), time, repeat, place, reminder, colour, note; all of it works without script.
 
 /// <summary>What the sheet holds, as text the way the fields have it (so a wrong value comes back as it was typed).</summary>
-internal sealed record Sheet(string Title, string Date, string Start, string End, bool AllDay, bool Busy, string Kind, string Repeat, string Every, string Unit, string Until, string Place, string Remind, string Color, string Notes, string Scope)
+internal sealed record Sheet(string Title, string Date, string EndDate, string Start, string End, bool AllDay, bool Busy, string Kind, string Repeat, string Every, string Unit, string Until, string Place, string Remind, string Color, string Notes, string Scope)
 {
-    public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("start"), f.Get("end"), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
+    public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("endDate"), f.Get("start"), f.Get("end"), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
         f.Get("place"), f.Get("remind"), f.Get("color"), f.Get("notes"), f.Get("scope"));
 }
 
@@ -66,7 +66,7 @@ internal static class EntryForm
     private static readonly Choice[] Scopes = [new("this", "entry.scope.this"), new("all", "entry.scope.all")];
 
     /// <summary>A new entry: the day asked for, 09:00 to 10:00, not repeating.</summary>
-    public static Sheet New(TextSet set, DateOnly day) => new("", DateText.Format(set, day), "09:00", "10:00", false, true, "event", "none", "2", "week", "", "", "", "", "", "this");
+    public static Sheet New(TextSet set, DateOnly day) => new("", DateText.Format(set, day), "", "09:00", "10:00", false, true, "event", "none", "2", "week", "", "", "", "", "", "this");
 
     public static IComponent[] Fields(FormState state, TextSet set, Sheet s, bool kindChoice, bool keepRepeat, bool series, bool isNew, string? recognised, string? extraRemind = null, string? sendRef = null)
     {
@@ -86,6 +86,7 @@ internal static class EntryForm
         [
             // STOPGAP until base fixes: the date field follows the browser's language (see Pages/Shared/DateText.cs)
             new FormControl("date", "entry.date", state, ControlKind.Text, 10, s.Date).Required().Placeholder("date.placeholder").Hints("off", "numeric"),
+            new FormControl("endDate", "entry.end_date", state, ControlKind.Text, 10, s.EndDate).Placeholder("date.placeholder").Hints("off", "numeric"),          // empty = the day of the date; the same field as the date (the stopgap above)
             new FieldPair(
                 new FormControl("start", "entry.start", state, ControlKind.Time, start: s.Start),
                 new FormControl("end", "entry.end", state, ControlKind.Time, start: s.End)),
@@ -115,15 +116,18 @@ internal static class EntryForm
         var v = new Validator();
         var date = DateText.Parse(s.Date);
         if (date is null) v.Fail("date", string.IsNullOrWhiteSpace(s.Date) ? Validator.Required : Validator.NotValid);
+        var last = string.IsNullOrWhiteSpace(s.EndDate) ? date : DateText.Parse(s.EndDate);          // the last day; empty is the day of the date
+        if (last is null) v.Fail("endDate", Validator.NotValid);
+        else if (date is { } first && last < first) v.Fail("endDate", EntryRules.EndBeforeStart);
         DateTimeOffset start = default, end = default;
-        if (date is { } d)
+        if (date is { } d && last is { } e)
         {
-            if (s.AllDay) { start = Days.Start(d, zone); end = Days.Start(d.AddDays(1), zone); }
+            if (s.AllDay) { start = Days.Start(d, zone); end = Days.Start(e.AddDays(1), zone); }
             else
             {
                 var a = Time(v, "start", s.Start);
                 var b = Time(v, "end", s.End);
-                if (a is { } x && b is { } y) { start = DayPlanner.ToInstant(d, x, zone); end = DayPlanner.ToInstant(d, y, zone); }
+                if (a is { } x && b is { } y) { start = DayPlanner.ToInstant(d, x, zone); end = DayPlanner.ToInstant(e, y, zone); }
             }
         }
         int? remind = null;
@@ -269,7 +273,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, AddEntry add, 
         var typed = Sheet.FromForm(form);
         var quick = QuickEntry.Parse(typed.Title, DateText.Parse(typed.Date) ?? today);
         var fresh = EntryForm.New(_texts, DateText.Parse(typed.Date) ?? today);
-        var sheet = fresh with { Title = typed.Title, Date = typed.Date, Start = typed.Start, End = typed.End, AllDay = typed.AllDay };
+        var sheet = fresh with { Title = typed.Title, Date = typed.Date, EndDate = typed.EndDate, Start = typed.Start, End = typed.End, AllDay = typed.AllDay };
         // the line is read now when the fields were not touched ("Dentist Fri 3 pm" and Save is enough)
         if (quick.Recognised && sheet with { Title = "" } == fresh with { Title = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
@@ -294,7 +298,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, AddEntry add, 
             .. FromView.Hidden(_from),
         ];
         page.Title("entry.new").AddDialog(new DialogCard("entry.new", close, [new Form("/entries/quick?day=" + Days.Iso(_day), fields) { Id = EntryForm.Id }],
-            [new LinkButton(full, "entry.more_options", ButtonKind.Quiet) { IconName = Ic.Sliders, Dialog = true }],          // STOPGAP until base fixes: base 2.0.0 DialogHost closes the dialog on ANY link in the sheet foot; as a dialog link the full form loads into the same dialog
+            [new LinkButton(full, "entry.more_options", ButtonKind.Quiet) { IconName = Ic.Sliders }],
             [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("entry.add", ButtonKind.Primary) { FormId = EntryForm.Id, IconName = Ic.Check }], 's'));
     }
 }
@@ -425,7 +429,9 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         {
             // all of the series: the date field moves the whole series by as many days as it moved this occurrence
             var shift = shown.DayNumber - series.OccurrenceDate!.Value.DayNumber;
-            sheet = sheet with { Date = DateText.Format(_texts, EntryForm.LocalDay(current.Value.Start, zone).AddDays(shift)) };
+            var span = DateText.Parse(sheet.EndDate) is { } shownEnd ? shownEnd.DayNumber - shown.DayNumber : 0;          // the end date moves with it: the entry keeps its length in days
+            var moved = EntryForm.LocalDay(current.Value.Start, zone).AddDays(shift);
+            sheet = sheet with { Date = DateText.Format(_texts, moved), EndDate = string.IsNullOrWhiteSpace(sheet.EndDate) ? "" : DateText.Format(_texts, moved.AddDays(span)) };
         }
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: !Rail.IsBlock(current.Value), oneOnly);
         if (input is null) return PageResult.From(error!);
@@ -467,7 +473,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         }
         var isBlock = Rail.IsBlock(e);
         var (repeat, every, unit, until) = EntryForm.Describe(_texts, e.Recur, _day);
-        var sheet = new Sheet(e.Title ?? "", DateText.Format(_texts, _day), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
+        // the entry's own first and last day: a single entry over several days opened from its second day keeps its start; an occurrence of a series is the shown day
+        var sheet = new Sheet(e.Title ?? "", DateText.Format(_texts, IsSeries ? _day : EntryForm.LocalDay(e.Start, _zone)), DateText.Format(_texts, IsSeries ? _day.AddDays(EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber) : EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone)), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
             e.RemindMinutes?.ToString(CultureInfo.InvariantCulture) ?? "", e.Color ?? "", e.Notes ?? "", "this");
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, e.RemindMinutes?.ToString(CultureInfo.InvariantCulture)), .. FromView.Hidden(_from)],

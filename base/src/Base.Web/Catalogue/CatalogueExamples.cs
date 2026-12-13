@@ -11,6 +11,9 @@ namespace Base.Web.Catalogue;
 /// </summary>
 internal static partial class CatalogueExamples
 {
+    /// <summary>Where a demo's action goes back to: the page, at the part it stands in (decision 545; the code shown under an example says "/base/catalog").</summary>
+    private static string Here => Catalogue.Here();
+
     private static FormState Wrong(string field, string code, string entered = "") =>
         FormState.Failed(new Dictionary<string, string> { [field] = entered }, new Dictionary<string, string> { [field] = code }, focus: false);
 
@@ -135,7 +138,7 @@ internal static partial class CatalogueExamples
     {
         // show
         var state = FormState.Empty;
-        return new Form("/base/catalog",
+        return new Form(Here,
             new FormControl("title", "catalog.field.title", state, maxLength: 100).Placeholder("catalog.field.title_ph").Required(),
             new FormControl("amount", "catalog.field.amount", state, ControlKind.Number).Range("0", "100").Hint("catalog.field.hint"),
             new FormControl("date", "catalog.field.date", state, ControlKind.Date),
@@ -150,7 +153,7 @@ internal static partial class CatalogueExamples
     private static IComponent LineFormExample()
     {
         // show
-        return new Form("/base/catalog",
+        return new Form(Here,
             new FormControl("title", "catalog.field.title", FormState.Empty, maxLength: 100).LabelHidden("catalog.field.title_ph"),
             new InfoTip("catalog-line-tip", "catalog.line.tip"),
             new HiddenField("next", "/base/catalog"),
@@ -166,7 +169,7 @@ internal static partial class CatalogueExamples
             new Dictionary<string, string> { ["title"] = "", ["amount"] = "500" },
             new Dictionary<string, string> { ["title"] = "required", ["amount"] = "out_of_range" },
             focus: false);          // a real page leaves this out: its first wrong field takes the focus. Here it would scroll the whole catalogue to this example
-        return new Form("/base/catalog",
+        return new Form(Here,
             new FormControl("title", "catalog.field.title", state, maxLength: 100).Required(),
             new FormControl("amount", "catalog.field.amount", state, ControlKind.Number).Range("0", "100").Hint("catalog.field.hint"),
             new Button("common.save"));
@@ -178,7 +181,7 @@ internal static partial class CatalogueExamples
     {
         // show
         var state = FormState.Empty;
-        return new Form("/base/catalog",
+        return new Form(Here,
             new FormSelect("list", "catalog.field.list", state,
                 [new("home", "catalog.field.home"), new("work", "catalog.field.work"), new("later", "catalog.field.later")], start: "work").Hint("catalog.field.hint"),
             new FormCheck("remind", "catalog.field.check", state, start: true),
@@ -195,7 +198,7 @@ internal static partial class CatalogueExamples
     private static IComponent ColourExample()
     {
         // show
-        return new Form("/base/catalog", new ColorChoice("catalog.colour.label", "catalog.colour.hint", FormState.Empty, current: "#00897b"), new Button("common.save"));
+        return new Form(Here, new ColorChoice("catalog.colour.label", "catalog.colour.hint", FormState.Empty, current: "#00897b"), new Button("common.save"));
         // end
     }
 
@@ -230,7 +233,7 @@ internal static partial class CatalogueExamples
             Actions = static (ref Html h, Row r) =>
             {
                 if (r.Done) RowAction.Link(ref h, "/items/", r.Id, "/edit", "common.edit", Ic.Edit, RowKind.Quiet);
-                else RowAction.Post(ref h, "/items/", r.Id, "/done", "catalog.table.tick", Ic.Check, RowKind.Main, "done", "1", "/base/catalog");
+                else RowAction.Post(ref h, "/items/", r.Id, "/done", "catalog.table.tick", Ic.Check, RowKind.Main, "done", "1", Here);
             },
         };
         // end
@@ -257,7 +260,7 @@ internal static partial class CatalogueExamples
             Actions = static (ref Html h, RuleRow r) =>
             {
                 RowAction.Link(ref h, "/rules/", r.Name, "/edit", "common.edit", Ic.Edit, RowKind.Quiet);
-                if (r.Switchable) RowAction.Post(ref h, "/rules/", r.Name, "/run", "catalog.table.tick", Ic.Check, RowKind.Main, "run", "1", "/base/catalog");
+                if (r.Switchable) RowAction.Post(ref h, "/rules/", r.Name, "/run", "catalog.table.tick", Ic.Check, RowKind.Main, "run", "1", Here);
             },
             Active = TableActive<RuleRow>.ByKey("catalog.table.switch", static r => r.On, static r => r.Name, "/rules/", "/active", "/base/catalog") with { Has = static r => r.Switchable },
         };
@@ -285,7 +288,7 @@ internal static partial class CatalogueExamples
         return new Table<Block>(Blocks, columns, "catalog.empty.title")
         {
             LabelKey = "catalog.table.label",
-            Actions = static (ref Html h, Block b) => RowAction.Post(ref h, "/blocks/", b.Address.Replace(':', '-').Replace('.', '-'), "/release", "catalog.table.release", Ic.Check, RowKind.Main, "release", "1", "/base/catalog"),
+            Actions = static (ref Html h, Block b) => RowAction.Post(ref h, "/blocks/", b.Address.Replace(':', '-').Replace('.', '-'), "/release", "catalog.table.release", Ic.Check, RowKind.Main, "release", "1", Here),
         };
         // end
     }
@@ -471,8 +474,8 @@ internal static partial class CatalogueExamples
     {
         // show
         return new El(Tag.Div,
-            new Form("/base/catalog", new Button("catalog.hint.try", ButtonKind.Tonal)),
-            new Form("/base/catalog?hint=counts", new Button("catalog.hint.try_counts", ButtonKind.Tonal))).Class("cluster");
+            new Form(Here, new Button("catalog.hint.try", ButtonKind.Tonal)),
+            new Form(Catalogue.Here("hint=counts"), new Button("catalog.hint.try_counts", ButtonKind.Tonal))).Class("cluster");
         // a page answers a post with PageResult.Redirect("/base/catalog", "catalog.hint");
         // or with whole numbers for the text and one link of this server:
         // PageResult.Redirect("/list", "list.moved", [("changed", 12), ("kept", 3)], new HintAction("/list/undo", "list.undo"));
@@ -504,7 +507,7 @@ internal static partial class CatalogueExamples
         // show
         const string id = "demo-dialog-form";
         return new DialogCard("catalog.dialog.title", "/base/catalog",
-            [new Form("/base/catalog", new FormControl("title", "catalog.field.title", FormState.Empty, start: "Buy milk")) { Id = id }],
+            [new Form(Here, new FormControl("title", "catalog.field.title", FormState.Empty, start: "Buy milk")) { Id = id }],
             [new LinkButton("/base/catalog", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash }],
             [new LinkButton("/base/catalog", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("catalog.dialog.save_more", ButtonKind.Tonal) { FormId = id, FormAction = "/base/catalog?more=1", IconName = Ic.Plus }, new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }],
             size: 's');
@@ -573,7 +576,7 @@ internal static partial class CatalogueExamples
     {
         // show
         Choice[] months = [.. Enumerable.Range(1, 12).Select(n => new Choice(n.ToString(System.Globalization.CultureInfo.InvariantCulture), "catalog.month." + n))];
-        return new Form("/base/catalog",
+        return new Form(Here,
             new FormSelect("month", "catalog.dd.month", FormState.Empty, months, start: "6") { Search = true }.Hint("catalog.dd.hint"),
             new FormSelect("view", "catalog.dd.view", FormState.Empty, [new("list", "catalog.field.list_view"), new("grid", "catalog.field.grid_view")], start: "list") { Dropdown = true },
             new Button("common.save"));
@@ -601,7 +604,7 @@ internal static partial class CatalogueExamples
         return new Table<Row>(Rows, columns, "catalog.empty.title")
         {
             LabelKey = "catalog.table.label",
-            Selection = new TableSelection<Row>("/base/catalog", "id", static (ref Html h, Row r) => h.SetValue(Attr.Value, r.Id), new BulkAction("common.delete", "delete", Ic.Trash, ButtonKind.QuietDanger)),
+            Selection = new TableSelection<Row>(Here, "id", static (ref Html h, Row r) => h.SetValue(Attr.Value, r.Id), new BulkAction("common.delete", "delete", Ic.Trash, ButtonKind.QuietDanger)),
         };
         // end
     }

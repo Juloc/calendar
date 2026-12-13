@@ -85,7 +85,6 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<Calendar.Tasks.AppDoor>();                  // who stands behind the key of a request to /api/v1 (set by the check of the door)
 builder.Services.AddSingleton<Calendar.Tasks.TaskImportStore>();
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();
-builder.Services.AddSingleton<Calendar.Tasks.TaskImportService>();        // the read-in of Google Tasks: no service calls it until package 7
 builder.Services.AddSingleton<GoogleStore>();
 builder.Services.AddSingleton<Throttle>();
 builder.Services.AddSingleton<GoogleAccess>();

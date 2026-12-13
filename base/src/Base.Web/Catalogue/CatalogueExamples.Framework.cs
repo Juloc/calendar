@@ -166,7 +166,7 @@ internal static partial class CatalogueExamples
     private static IComponent AutoStartExample()
     {
         // show
-        return new AutoStart(new Form("/base/catalog", [new Button("catalog.btn.primary", ButtonKind.Primary)])) { Paused = true };
+        return new AutoStart(new Form(Here, [new Button("catalog.btn.primary", ButtonKind.Primary)])) { Paused = true };
         // end
     }
 
@@ -219,7 +219,7 @@ internal static partial class CatalogueExamples
         var notice = new Notice("warn", new T("catalog.p7d.dialog.notice"),
             new El(Tag.Div, new Button("catalog.p7d.dialog.take", ButtonKind.Tonal) { FormId = id }, new Button("catalog.p7d.dialog.keep", ButtonKind.Tonal) { FormId = id }).Class("cluster"));
         return new DialogCard("catalog.p7d.dialog.title", "/base/catalog",
-            [new Form("/base/catalog", notice, new FormControl("a", "catalog.p7d.dialog.name", FormState.Empty, start: "files.example")) { Id = id }],
+            [new Form(Here, notice, new FormControl("a", "catalog.p7d.dialog.name", FormState.Empty, start: "files.example")) { Id = id }],
             [new Button("catalog.p7d.dialog.pause", ButtonKind.Quiet) { FormId = id, IconName = Ic.Clock }, new LinkButton("/base/catalog", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash }],
             [new LinkButton("/base/catalog", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save") { FormId = id, IconName = Ic.Check }],
             'l');
@@ -381,7 +381,7 @@ internal static partial class CatalogueExamples
         var menu = new Menu("desk.app_menu",
             MenuItem.Link("desk.open", app.Href, Ic.External),
             MenuItem.Separator(),
-            MenuItem.Post("desk.pin", "/base/catalog", Ic.Grid, false, ("kind", "pin"), ("value", "todo"), ("on", "1")));
+            MenuItem.Post("desk.pin", Here, Ic.Grid, false, ("kind", "pin"), ("value", "todo"), ("on", "1")));
         return new ContextMenu("app", menu, new AppTile(app)) { Class = "d-tile" };
         // end
     }

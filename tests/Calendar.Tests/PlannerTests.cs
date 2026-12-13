@@ -414,4 +414,30 @@ public class PlannerTests
         Assert.Equal(5, DayPlanner.SpreadOrder(days, 2).Count);                                     // the rest follow as fall-backs
         Assert.Empty(DayPlanner.SpreadOrder([], 2));
     }
+
+    [Fact]
+    public void A_shortened_routine_and_a_fixed_routine_with_another_start_do_not_keep_the_old_block()
+    {
+        var first = DayPlanner.Plan(Input([Routine(minutes: 60)], days: 1)).Blocks.Single();
+        var shorter = DayPlanner.Plan(Input([Routine(minutes: 30)], days: 1, existing: [Exist(first)]));
+        var b = Assert.Single(shorter.Blocks);
+        Assert.Equal(first.Key, b.Key);                                                         // the same block, laid again at the new length
+        Assert.Equal(TimeSpan.FromMinutes(30), b.End - b.Start);
+        Assert.NotEqual("kept", b.Reason);
+
+        var fixedAt12 = DayPlanner.Plan(Input([Routine(flexible: false)], days: 1)).Blocks.Single();
+        var moved = DayPlanner.Plan(Input([Routine(flexible: false, from: 14, to: 18)], days: 1, existing: [Exist(fixedAt12)])).Blocks.Single();
+        Assert.Equal("14:00", Hm(moved.Start));                                                 // a fixed routine is exactly at its start
+    }
+
+    [Fact]
+    public void A_fixed_routine_more_than_once_a_day_is_refused_with_a_field_error()
+    {
+        var twice = new Calendar.Plans.RoutineRequest("Walk", "routine", 30, "day", 2, 127, "12:00", "18:00", false);
+        var (v, input) = Calendar.Plans.RoutineRules.Check(twice);
+        Assert.Null(input);
+        Assert.Contains("times", System.Text.Json.JsonSerializer.Serialize(v.Error));
+        Assert.NotNull(Calendar.Plans.RoutineRules.Check(twice with { Flexible = true }).Input);        // flexible: fine
+        Assert.NotNull(Calendar.Plans.RoutineRules.Check(twice with { Times = 1 }).Input);             // fixed once a day: fine
+    }
 }

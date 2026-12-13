@@ -23,7 +23,8 @@ internal static class RunWords
     public static string Counted(TextSet set, RunRow run)
     {
         var (c, m, r) = Counts(run);
-        return DateWords.Say(set, "change.counts", ("c", N(c)), ("m", N(m)), ("r", N(r)));
+        var counted = DateWords.Say(set, "change.counts", ("c", N(c)), ("m", N(m)), ("r", N(r)));
+        return Count(run, "renamed") is > 0 and var n ? counted + DateWords.Say(set, "change.counts_renamed", ("n", N(n))) : counted;          // a run that only renamed blocks says so
     }
 
     public static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
@@ -31,7 +32,7 @@ internal static class RunWords
 
 /// <summary>
 /// The Changes page (the approved mock <c>live/calendar/changes.html</c>): the last thirty runs of the planner, newest first, who started each and what it made, moved and removed; a run that was taken back says so. The newest run that is still
-/// standing has the toast with its undo (one tap). A row opens the run (<see cref="RunPage"/>). The person is the caller and the service names the owner in every statement (DATA-03).
+/// standing has its undo as the first row (one tap). A row opens the run (<see cref="RunPage"/>). The person is the caller and the service names the owner in every statement (DATA-03).
 /// </summary>
 [Page("/changes", "plans.read")]
 public sealed class ChangesPage(ReadPlanRuns read, TextCatalog texts) : Page
@@ -70,6 +71,9 @@ public sealed class ChangesPage(ReadPlanRuns read, TextCatalog texts) : Page
                 break;
             }
 
+        foreach (var run in _runs)
+            rows.Add(new ListRow(null, new El(Tag.Span, new Text(RunWords.By(_texts, run)), new Text(" · "), new Ago(run.CreatedAt)), new Text(RunWords.Counted(_texts, run)),
+                run.UndoneAt is not null ? [new Badge("change.undone", "accent"), new Icon(Ic.Right, "chev")] : [new Icon(Ic.Right, "chev")]) { Href = "/plan/runs/" + run.Id.ToString("D") });
         page.Add(new Card("change.runs", new RowList(rows)));
     }
 }
