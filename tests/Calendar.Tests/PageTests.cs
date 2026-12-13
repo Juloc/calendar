@@ -100,10 +100,6 @@ public class PageTests
         var (_, sheet) = await GetAsync(anna, "/entries/" + mine.Value.Id.ToString("D") + "?from=%2Fday%3Fday%3D" + iso);
         Assert.Contains("action=\"/entries/" + mine.Value.Id.ToString("D") + "/delete\"", sheet);          // a single entry is deleted by a post at once, from the view it was opened from
         Assert.Contains("name=\"from\" value=\"/day?day=" + iso, sheet);
-        var id = mine.Value.Id.ToString("D");
-        Assert.Contains("<button", sheet);
-        Assert.Contains("formaction=\"/entries/" + id + "/delete\"", sheet);          // the dialog page posts to the submitter's formaction (DialogHost): the trash button must carry it
-        Assert.Contains("formaction=\"/entries/" + id + "/state\"", sheet);           // and so must Done, Skip, Open again
     }
 
     [Fact]

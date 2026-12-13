@@ -2,7 +2,6 @@ using System.Globalization;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
-using Calendar.Components;
 using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
@@ -478,12 +477,12 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
     /// <summary>A single entry is deleted at once (a post, the toast has Undo, the bin keeps it 30 days: P4); one that repeats opens the small choice "only this / all" as a dialog.</summary>
     private IComponent DeleteButton(string here, string query, string? from) => IsSeries
         ? new LinkButton(FromView.Add(here + "/delete" + query, from), "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Dialog = true }
-        : new ActionButton(here + "/delete", "common.delete") { Kind = ButtonKind.QuietDanger, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
+        : new PostButton(here + "/delete", "common.delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
 
     private static IComponent[] StateButtons(EntryDto e, string next) => e.State == "planned"
-        ? [new ActionButton("/entries/" + e.Id.ToString("D") + "/state", "block.done") { Kind = ButtonKind.Primary, IconName = Ic.Check, Name = "state", Value = "done", Fields = [("next", next)] },
-           new ActionButton("/entries/" + e.Id.ToString("D") + "/state", "block.skip") { Kind = ButtonKind.Outline, Name = "state", Value = "skipped", Fields = [("next", next)] }]
-        : [new ActionButton("/entries/" + e.Id.ToString("D") + "/state", "block.reopen") { Kind = ButtonKind.Outline, IconName = Ic.Refresh, Name = "state", Value = "planned", Fields = [("next", next)] }];
+        ? [new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.done") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check, Name = "state", Value = "done", Fields = [("next", next)] },
+           new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.skip") { Kind = ButtonKind.Outline, Mini = false, Name = "state", Value = "skipped", Fields = [("next", next)] }]
+        : [new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.reopen") { Kind = ButtonKind.Outline, Mini = false, IconName = Ic.Refresh, Name = "state", Value = "planned", Fields = [("next", next)] }];
 }
 
 /// <summary>Deleting an entry (here and, through the outbox, at Google): a post deletes a single entry at once (toast with Undo). For one that repeats this page is the small choice "this one or all"; "Cancel" leads back to the entry.</summary>
