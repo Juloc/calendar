@@ -17,6 +17,10 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 - **Clicked for real (13 Dec, headless Chromium over CDP, a copy of base's walkthrough with own steps, at 375, 820 and 1440, light and dark):** the "+" opens the dialog everywhere; delete with Undo works; the "More" menu lists Plan, Changes, People; nothing is covered at the page end; Save in Settings stores the value. Found: "More options" closed the dialog (base fault, stopgap `Dialog = true`; base fixed it on dev, decision 568: drop the stopgap after the next sync); the pill with Save hides while a field has focus, also on a PC (base decision 569, fixed on dev). Adding an entry without Google is refused with a clear message (by design: entries live in the own Google calendar). Not clicked: adding with Google connected (needs the stand-in connect).
 
+## Ready for release?
+
+- **No.** 1.0.1 is built on `dev` (base 2.0.0, real clicks, full check green), but no release while any stopgap is in the app (owner, 13 Dec). Waiting on base: v2.0.1-dev.3 (dialog foot link, decisions 568/569), dev.4/dev.5 (all-day row, ScheduleList, MonthGrid chips on a phone, three-day phone week, Card id, LinkButton Mini, toggle chip, rail block height, calendar glyph), and the date field in the app's language (needs the owner's mockup yes via base). Then: sync, remove every STOPGAP, full check, real clicks, one bundled release round through the coordinator.
+
 ## Next step
 
 1. Due tasks of To-Do as a small line on the day: built on `build/todo-line` (2026-12-12, `TodoSyncWorker`, migration 016, ARCHITECTURE 7.1); needs the administrator's connect with the scope `plan` and To-Do's door live. "As a task to To-Do" on the new-entry sheet is built on `build/todo-send` (`SendAsTask`, `TodoClient.SendTaskAsync`, shared `TodoLink`; needs To-Do's `POST /api/v1/items` live and the person's switch on). Still open: progress back.
