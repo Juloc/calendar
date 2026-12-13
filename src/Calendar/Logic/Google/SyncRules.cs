@@ -53,8 +53,11 @@ public static class SyncRules
         return TimeSpan.FromSeconds(seconds);
     }
 
+    /// <summary>Where the window starts: what ended before it is not stored, and a full read of a calendar asks Google for events from here on (F7).</summary>
+    public static DateTimeOffset WindowStart(DateTimeOffset now) => now.AddDays(-7);
+
     /// <summary>Events further away than this are not stored (the sync token cannot be combined with a time window, so the window is applied here).</summary>
-    public static bool InWindow(DateTimeOffset now, DateTimeOffset start, DateTimeOffset end) => end > now.AddDays(-7) && start < now.AddDays(120);
+    public static bool InWindow(DateTimeOffset now, DateTimeOffset start, DateTimeOffset end) => end > WindowStart(now) && start < now.AddDays(120);
 
     /// <summary>The same for an event that may repeat: a series is kept from its first day until its end (UNTIL), however long ago it began (the views expand it inside their window).</summary>
     public static bool InWindow(DateTimeOffset now, DateTimeOffset start, DateTimeOffset end, string? recur)
@@ -62,6 +65,6 @@ public static class SyncRules
         if (recur is null) return InWindow(now, start, end);
         if (start >= now.AddDays(120)) return false;
         var until = recur.Split(';').FirstOrDefault(p => p.StartsWith("UNTIL=", StringComparison.Ordinal));
-        return until is null || !DateOnly.TryParseExact(until[6..], "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var u) || u.ToDateTime(TimeOnly.MaxValue) > now.AddDays(-7).UtcDateTime;
+        return until is null || !DateOnly.TryParseExact(until[6..], "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var u) || u.ToDateTime(TimeOnly.MaxValue) > WindowStart(now).UtcDateTime;
     }
 }

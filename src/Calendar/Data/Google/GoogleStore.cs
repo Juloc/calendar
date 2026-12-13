@@ -14,6 +14,23 @@ public sealed record CalendarRow(Guid Id, Guid UserId, string GoogleId, string S
     bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState, int? DefaultRemind = null);
 
 /// <summary>
+/// A person's Google lock (a session-level advisory lock on a connection of its own, kept until it is disposed). It lives with the connection, so it also holds across instances and is let go when the process dies.
+/// </summary>
+public sealed class PersonLock : IAsyncDisposable
+{
+    private readonly NpgsqlConnection _conn;
+    private readonly string _key;
+    internal PersonLock(NpgsqlConnection conn, string key) { _conn = conn; _key = key; }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await _conn.ExecAsync(null, GoogleStore.UnlockSql, CancellationToken.None, _key); }
+        catch (Exception e) when (e is NpgsqlException or InvalidOperationException) { /* a broken connection lost the lock with it */ }
+        await _conn.DisposeAsync();
+    }
+}
+
+/// <summary>
 /// Everything the Google part keeps in the database besides the connection itself (the base's outside accounts keep the connection): the person's calendars, when the list was read, whether the app is open and the own
 /// calendar kept at a disconnect. Every statement names the owner (DATA-03). The stores open connections of their own (the sync runs without a request).
 /// </summary>
@@ -23,6 +40,34 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     public const string Provider = "google";
 
     private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_remind_minutes";
+
+    // ---------- the person's lock ----------
+
+    // The key space of the app's advisory locks: hashtextextended(text, seed). Seeds in use: 7 (the plan), 8 (routines), 9 (the app door), 11 (fixed dates); this lock is seed 21 with its own text, a session lock (the others are per transaction).
+    private const string TryLockSql = "select pg_try_advisory_lock(hashtextextended('google:' || $1::text, 21))";
+    internal const string UnlockSql = "select pg_advisory_unlock(hashtextextended('google:' || $1::text, 21))";
+
+    /// <summary>
+    /// Takes the person's lock: at once when it is free, else it is tried again every 50 ms for up to <paramref name="wait"/> (zero: once). Null when somebody else still holds it. The holder keeps one pooled connection until it disposes the lock.
+    /// </summary>
+    public async Task<PersonLock?> LockPersonAsync(Guid userId, TimeSpan wait, CancellationToken ct = default)
+    {
+        var conn = await db.OpenConnectionAsync(ct);
+        try
+        {
+            var key = userId.ToString();
+            for (var tries = 0; ; tries++)
+            {
+                await using (var cmd = conn.Cmd(null, TryLockSql, key))
+                    if (await cmd.ExecuteScalarAsync(ct) is true) return new PersonLock(conn, key);
+                if (tries * 50 >= wait.TotalMilliseconds) break;
+                await Task.Delay(50, ct);
+            }
+        }
+        catch { await conn.DisposeAsync(); throw; }
+        await conn.DisposeAsync();
+        return null;
+    }
 
     // ---------- the connection of a person ----------
 

@@ -23,11 +23,11 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             var full = cal.SyncToken is null || cal.SyncState == "needs_full";
             string? syncToken = full ? null : cal.SyncToken;
             Read read;
-            try { read = await ReadAllAsync(cal, syncToken, zone, ct); }
+            try { read = await ReadAllAsync(cal, syncToken, zone, now, ct); }
             catch (GoogleException e) when (e.Failure == GoogleFailure.Gone && !full)
             {
                 full = true;
-                read = await ReadAllAsync(cal, null, zone, ct);
+                read = await ReadAllAsync(cal, null, zone, now, ct);
             }
             var (events, nextToken) = (read.Events, read.NextToken);
             if (read.Skipped.Count > 0 || read.SkippedWithoutId) log.LogWarning("Events that could not be read were skipped: {Count}", read.Skipped.Count + (read.SkippedWithoutId ? 1 : 0));
@@ -41,7 +41,8 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             {
                 var seen = events.Select(e => e.Id).Concat(read.Skipped).ToHashSet();
                 foreach (var gone in await entries.LiveOfCalendarAsync(cal.UserId, cal.Id, ct))
-                    if (!seen.Contains(gone.GoogleEventId!))
+                    // the full read starts at the window's start (F7): a single event that ended before it is not listed, which is not "gone at Google"
+                    if (!seen.Contains(gone.GoogleEventId!) && (gone.Recur is not null || gone.EndsAt > SyncRules.WindowStart(now)))
                         changed |= await ApplyAsync(cal, settings.Zone, new GoogleEvent(gone.GoogleEventId!, "cancelled", null, null, null, false, true, null, null, null), now, ct);
             }
             if (full && cal.IsOwn) await entries.EnqueueUnsentAsync(cal.UserId, cal.Id, ct);          // what the calendar does not hold yet is sent now (after the events it already had were found again)
@@ -74,7 +75,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
 
     private sealed record Read(List<GoogleEvent> Events, string? NextToken, List<string> Skipped, bool SkippedWithoutId);
 
-    private async Task<Read> ReadAllAsync(CalendarRow cal, string? syncToken, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<Read> ReadAllAsync(CalendarRow cal, string? syncToken, TimeZoneInfo zone, DateTimeOffset now, CancellationToken ct)
     {
         var all = new List<GoogleEvent>();
         var skipped = new List<string>();
@@ -83,10 +84,10 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         var pages = 0;
         do
         {
-            // a stranger's shared calendar with endless events must not load everything into memory: at most MaxPages pages per read, the rest on the error back-off
+            // a full read starts at the window's start (F7), so the calendar's whole history is not paged through; MaxPages is only a guard: a stranger's shared calendar with endless events must not load everything into memory
             if (++pages > GoogleClient.MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_events");
             var pageToken = page;
-            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultRemind), ct);
+            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultRemind, SyncRules.WindowStart(now)), ct);
             all.AddRange(p.Events);
             if (p.Skipped is not null) skipped.AddRange(p.Skipped);
             withoutId |= p.SkippedWithoutId;

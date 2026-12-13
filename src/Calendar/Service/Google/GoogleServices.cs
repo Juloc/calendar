@@ -65,7 +65,7 @@ public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Th
         if (await store.GetConnectionAsync(c.UserId, c.Ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
         if (throttle.Check(c.UserId, "google-sync", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
         await store.SyncNowAsync(c.UserId, c.Ct);
-        try { await worker.SyncPersonAsync(c.UserId, c.Ct); }
+        try { if (!await worker.SyncPersonAsync(c.UserId, c.Ct, wait: true)) return Error.TooMany(10); }          // another round of hers runs: waited for it (half a minute), then told to try again
         catch (Exception e) when (e is not OperationCanceledException) { return Error.Conflict("google.unreachable", "Google is not reachable."); }
         c.Wrote();
         return new None();
