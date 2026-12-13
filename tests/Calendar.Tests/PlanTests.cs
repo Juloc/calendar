@@ -387,4 +387,81 @@ public class PlanTests
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteRoutine>().Info.Danger);
         Assert.All(services.Where(s => s is not DeleteRoutine && s.Info.Op != Op.Read), s => Assert.NotEqual(Danger.Dangerous, s.Info.Danger));
     }
+
+    // ---------- planner fixes ----------
+
+    [Fact]
+    public async Task A_new_title_reaches_the_block_is_queued_and_undo_puts_the_old_one_back()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var id = (await w.AddRoutine(w.Anna, Walk())).Id;
+        await w.Run(w.Anna);
+        await w.Db.Data.ExecAsync("delete from outbox", Ct);
+        Ok(await w.Anna.Run(w.Svc<UpdateRoutine>(), new UpdateRoutineInput(id, Walk(title: "Run (example)"))));
+        var run = await w.Run(w.Anna);
+        Assert.Equal(0, run.Created);
+        var ahead = (await w.Blocks(w.Anna)).Where(b => b.Start > DateTimeOffset.UtcNow.AddHours(1)).ToList();
+        Assert.NotEmpty(ahead);
+        Assert.All(ahead, b => Assert.Equal("Run (example)", b.Title));
+        Assert.True(await w.Db.Data.ScalarAsync<long>("select count(*) from outbox where op = 'update'", Ct) > 0);
+        Assert.True(await w.Db.Data.ScalarAsync<long>("select count(*) from plan_change where run_id = $1 and action = 'rename'", Ct, run.RunId!.Value) > 0);
+        var undo = Ok(await w.Anna.Run(w.Svc<UndoRun>(), run.RunId!.Value));
+        Assert.True(undo.Undone > 0);
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and title = 'Run (example)'", Ct, w.Anna.Id));
+    }
+
+    [Fact]
+    public async Task A_shortened_routine_replaces_the_old_blocks_in_the_stored_plan()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var id = (await w.AddRoutine(w.Anna, Walk(minutes: 60))).Id;
+        await w.Run(w.Anna);
+        Ok(await w.Anna.Run(w.Svc<UpdateRoutine>(), new UpdateRoutineInput(id, Walk(minutes: 30))));
+        await w.Run(w.Anna);
+        var ahead = (await w.Blocks(w.Anna)).Where(b => b.Start > DateTimeOffset.UtcNow.AddHours(1)).ToList();
+        Assert.NotEmpty(ahead);
+        Assert.All(ahead, b => Assert.Equal(TimeSpan.FromMinutes(30), b.End - b.Start));
+    }
+
+    [Fact]
+    public async Task A_person_with_tasks_only_gets_the_morning_run()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var zone = new[] { "Pacific/Kiritimati", "Asia/Dhaka", "Atlantic/South_Georgia" }.First(z => TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(z)).Hour is >= 5 and <= 17);
+        await w.SetSettings(w.Anna, s => s with { Zone = zone });
+        Ok(await w.Anna.Run(w.Svc<AddTask>(), new("Call (example)", null, 30, null, null, null, null, null, null)));
+        await w.Db.Data.ExecAsync("update plan_state set dirty_at = null", Ct);
+        await w.Planner.RunOnceAsync(Ct);
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from day_overview where user_id = $1", Ct, w.Anna.Id));
+        Assert.NotNull(await w.Db.Data.ScalarAsync<DateOnly?>("select last_morning_on from plan_state where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from day_overview where user_id = $1", Ct, w.Ben.Id));         // nothing to plan for him
+    }
+
+    [Fact]
+    public async Task An_overdue_task_is_laid_today()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        Ok(await w.Anna.Run(w.Svc<AddTask>(), new("Late (example)", null, 30, null, null, null, null, null, null)));
+        await w.Db.Data.ExecAsync("update task set due_on = $2 where user_id = $1", Ct, w.Anna.Id, TodayLocal().AddDays(-3));
+        var run = await w.Run(w.Anna);
+        Assert.True(run.Created >= 1);
+        Assert.Equal(0, run.Unplaced);
+        var block = Assert.Single((await w.Entries(w.Anna)).Mine, e => e.Origin == "task");
+        Assert.True(DayPlanner.LocalDate(block.Start, Berlin) >= TodayLocal());
+    }
+
+    [Fact]
+    public async Task Deleting_an_app_key_with_its_tasks_makes_one_run()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        Ok(await w.Anna.Run(w.Svc<AddAppKey>(), new("notes", null)));
+        foreach (var i in Enumerable.Range(0, 5)) Ok(await w.Anna.Run(w.Svc<AddTask>(), new($"Task {i} (example)", null, 30, null, null, null, null, null, null)));
+        await w.Db.Data.ExecAsync("update task set source = 'app', source_app = 'notes', source_ref = id::text where user_id = $1", Ct, w.Anna.Id);
+        await w.Run(w.Anna);
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from plan_run where user_id = $1", Ct, w.Anna.Id));
+        var keyId = Ok(await w.Anna.Run(w.Svc<ReadAppKeys>(), new None()))[0].Id;
+        Ok(await w.Anna.Run(w.Svc<DeleteAppKey>(), new(keyId, true)));
+        Assert.Equal(2, await w.Db.Data.ScalarAsync<long>("select count(*) from plan_run where user_id = $1", Ct, w.Anna.Id));          // the plan, then one removal
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and origin = 'task' and deleted_at is null", Ct, w.Anna.Id));
+    }
 }

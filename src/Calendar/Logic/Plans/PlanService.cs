@@ -46,13 +46,15 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
         var frozenUntil = started.AddMinutes(DayPlanner.FrozenMinutes);
         var movable = existing.Where(e => e.State == "planned" && !e.Pinned && e.Start >= frozenUntil && DayPlanner.LocalDate(e.Start, zone) >= today).ToDictionary(e => e.Key);
         var titles = all.ToDictionary(r => r.Id);
-        var created = new List<PlanStore.Created>(); var moved = new List<PlanStore.Moved>(); var kept = new HashSet<string>();
+        var created = new List<PlanStore.Created>(); var moved = new List<PlanStore.Moved>(); var renamed = new List<PlanStore.Renamed>(); var kept = new HashSet<string>();
         foreach (var b in output.Blocks)
         {
             if (movable.TryGetValue(b.Key, out var old))
             {
                 kept.Add(b.Key);
                 if (old.Start != b.Start || old.End != b.End) moved.Add(new(old, b.Start, b.End, b.Reason));
+                var title = titles.TryGetValue(b.RoutineId, out var owner) ? owner.Title : openTasks.FirstOrDefault(t => t.Id == b.RoutineId)?.Title;
+                if (title is not null && title != old.Title) renamed.Add(new(old, title));
             }
             else
             {
@@ -64,23 +66,28 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
 
         var unplaced = JsonSerializer.SerializeToElement(output.Unplaced.Take(200).Select(u => new { u.RoutineId, day = u.Day.ToString("yyyy-MM-dd"), u.Reason, u.Week }), JsonSerializerOptions.Web);
         var own = await google.OwnCalendarAsync(userId, ct);
-        var run = await plans.ApplyAsync(userId, by, s.Zone, own?.Id, created, moved, removed, unplaced, started, ct);
+        var run = await plans.ApplyAsync(userId, by, s.Zone, own?.Id, created, moved, removed, unplaced, started, ct, renamed);
         if (run is not null && own is not null) worker.Nudge();
         return new(run, created.Count, moved.Count, removed.Count, output.Unplaced.Count);
     }
 
     /// <summary>
-    /// A routine is deleted: its blocks that are still ahead and were not placed or decided by the person are removed, as a run that can be taken back. What is done,
+    /// Routines or tasks are deleted: their blocks that are still ahead and were not placed or decided by the person are removed in one run that can be taken back (one read, one run). What is done,
     /// skipped or placed by hand stays as an entry of its own.
     /// </summary>
-    public async Task RemoveRoutineAsync(Guid userId, Guid routineId, CancellationToken ct)
+    public async Task RemoveOwnersAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
+        if (ids.Count == 0) return;
         var now = clock.GetUtcNow();
         var existing = await plans.ExistingAsync(userId, now, now.AddYears(1), ct);
-        var removed = existing.Where(e => e.RoutineId == routineId && e.State == "planned" && !e.Pinned && e.Start >= now).Select(e => new PlanStore.Removed(e, "routine_gone")).ToList();
-        if (removed.Count > 0) await plans.ApplyAsync(userId, "person", "UTC", null, [], [], removed, null, now, ct);
-        if (removed.Count > 0) worker.Nudge();
+        var removed = existing.Where(e => ids.Contains(e.RoutineId) && e.State == "planned" && !e.Pinned && e.Start >= now).Select(e => new PlanStore.Removed(e, "routine_gone")).ToList();
+        if (removed.Count == 0) return;
+        await plans.ApplyAsync(userId, "person", "UTC", null, [], [], removed, null, now, ct);
+        worker.Nudge();
     }
+
+    /// <summary>One owner: <see cref="RemoveOwnersAsync"/> with one id (kept for the task services).</summary>
+    public Task RemoveRoutineAsync(Guid userId, Guid id, CancellationToken ct) => RemoveOwnersAsync(userId, [id], ct);
 
     /// <summary>Takes a run back (see <see cref="PlanStore.UndoAsync"/>); the writes to Google follow through the queue.</summary>
     public async Task<(int Undone, int Kept)?> UndoAsync(Guid userId, Guid runId, CancellationToken ct)

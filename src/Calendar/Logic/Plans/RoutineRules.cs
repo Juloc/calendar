@@ -42,6 +42,7 @@ public static class RoutineRules
         if (v.Ok && (to.CompareTo(from) <= 0 || (TimeOnly.Parse(to) - TimeOnly.Parse(from)).TotalMinutes < minutes)) v.Fail("windowTo", Validator.OutOfRange);      // the window must hold the block
         if (v.Ok && starts is { } s && ends is { } e && e < s) v.Fail("endsOn", Validator.OutOfRange);
         if (v.Ok && per == "week" && times > BitCount(days)) v.Fail("times", Validator.OutOfRange);
+        if (v.Ok && !(b.Flexible ?? true) && per == "day" && times > 1) v.Fail("times", Validator.OutOfRange);      // a fixed routine sits at the start of its window: twice a day cannot be
         return v.Ok ? (v, new RoutineInput(title, kind, minutes, per, times, days, from, to, b.Flexible ?? true, gap, after, priority, b.Active ?? true, starts, ends)) : (v, null);
     }
 

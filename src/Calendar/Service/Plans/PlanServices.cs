@@ -67,7 +67,7 @@ public sealed class UndoAddRoutine(RoutineStore routines, PlanStore plans, PlanS
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
-        await service.RemoveRoutineAsync(c.UserId, c.In, c.Ct);
+        await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct);
         if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();
@@ -94,7 +94,7 @@ public sealed class UpdateRoutine : Service<UpdateRoutineInput, RoutineRow>
 
 /// <summary>
 /// Deletes a routine: its blocks that are still ahead and were not placed or decided by the person are removed first, as a run that can be taken back; what is done, skipped or placed by hand stays. stopgap: Execute, because that run is
-/// written by <see cref="PlanService.RemoveRoutineAsync"/> in a transaction of its own (see the note at the top of this file).
+/// written by <see cref="PlanService.RemoveOwnersAsync"/> in a transaction of its own (see the note at the top of this file).
 /// </summary>
 [NoTool("delete: left to the person")]
 public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanService service) : Service<Guid, None>
@@ -104,7 +104,7 @@ public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanSe
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
-        await service.RemoveRoutineAsync(c.UserId, c.In, c.Ct);
+        await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct);
         if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();
