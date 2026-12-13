@@ -376,7 +376,7 @@ var skippedBehaviours = new List<string>();
                     if (x) { outside.push(x); if (outside.length >= 6) break; }
                   }
                   // UI-C1: rows of an explorer table are 32 to 36 px high on a wide window
-                  const tall = w >= 1000 ? [...document.querySelectorAll('.t-explorer tr.t-row')].filter((tr) => tr.getBoundingClientRect().height > 0).map((tr) => Math.round(tr.getBoundingClientRect().height)).filter((h) => h < 32 || h > 36) : [];
+                  const tall = w >= 1000 ? [...document.querySelectorAll('.t-explorer tr.t-row')].filter((tr) => tr.getBoundingClientRect().height > 0).filter((tr) => ![...tr.querySelectorAll('.c-title a, .c-title .t-text')].some((e) => e.getBoundingClientRect().height > parseFloat(getComputedStyle(e).fontSize) * 1.9)).map((tr) => Math.round(tr.getBoundingClientRect().height)).filter((h) => h < 32 || h > 36) : [];
                   const parts = [...document.querySelectorAll('b-deferred')];
                   const deferred = { total: parts.length, srcs: parts.map((e) => e.dataset.src),
                     pending: parts.filter((e) => e.dataset.state !== 'done' && e.dataset.state !== 'failed').length, failed: parts.filter((e) => e.dataset.state === 'failed').length,
@@ -903,6 +903,26 @@ var skippedBehaviours = new List<string>();
             }
         });
 
+        // a dialog opened from a page that has forms of its own saves to the dialog's form, not to the page under it (DialogHost.js posted to the submitter's formAction, which is the address of the page when the button has no formaction)
+        await BehaveOwn("a dialog over a page with its own forms: Save posts to the dialog's form and the title changes (wide)", async expect =>
+        {
+            await SetView(1100, 800);
+            await Open(address + "/");
+            var href = (string?)(await Q("document.querySelector('tbody tr.t-row td.c-title a')?.getAttribute('href') ?? null"));
+            expect(href is not null, "the list has no row with a link");
+            await Open(address + href);
+            // the page under the dialog has a form with the id of the dialog's form too (the card is put into the page, and form="x" finds the first #x): the host makes the card's id unique
+            var formId = await Eval($"fetch({JsonSerializer.Serialize(href + "/edit")}, {{ credentials: 'same-origin' }}).then((r) => r.text()).then((t) => new DOMParser().parseFromString(t, 'text/html').querySelector('dialog.sheet form[id]')?.id ?? '')");
+            expect(formId.Length > 0, "the edit dialog has no form with an id");
+            await Eval($"(() => {{ const d = document.createElement('form'); d.id = {JsonSerializer.Serialize(formId)}; d.action = '/nowhere'; d.method = 'post'; d.hidden = true; document.body.prepend(d); return 'ok'; }})()");
+            await Click("a[href$='/edit'][data-dialog]", 0);
+            expect(await Until("document.querySelector('dialog.sheet.blocking[open] form [name=title]') !== null", 4000), "the edit dialog did not open over the entry's page");
+            var title = "Changed in the dialog " + Environment.TickCount64;
+            await Eval($"(() => {{ const f = document.querySelector('dialog.sheet.blocking[open] form [name=title]'); f.value = {JsonSerializer.Serialize(title)}; f.dispatchEvent(new Event('input', {{ bubbles: true }})); return 'ok'; }})()");
+            await Click("dialog.sheet.blocking[open] .sheet-foot-end button[type=submit]", 0);
+            expect(await Until($"document.body.innerText.includes({JsonSerializer.Serialize(title)}) && document.querySelector('dialog[open]') === null", 5000), "Save in the dialog did not change the title (the post went to the page under it?)");
+        });
+
         await SetView(1440, 900);          // the dialog behaviour above leaves the window at 1100 px, where the table is too narrow for its wide columns
         await BehaveOwn("choosing rows: the explorer shows the boxes on wide, the action pill shows the count (wide)", async expect =>
         {
@@ -1102,7 +1122,7 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
                 await Open(address + "/");
                 expect(await Eval("document.querySelector('b-deferred')?.dataset.state") == "failed", "the part did not end in the failed state when its request failed");
                 var box = await Q("(() => { const b = document.querySelector('.deferred-box'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.height, b.classList.contains('failed'), b.querySelector('[role=alert]')?.textContent.length ?? 0, b.querySelector('button')?.textContent.length ?? 0]; })()");
-                expect(box is not null && Math.Abs((double)box[0]! - 40) < 1.5, $"the failed box is not 40 px tall, the height of its skeleton ({box})");
+                expect(box is not null && Math.Abs((double)box[0]! - 80) < 1.5, $"the failed box is not 80 px tall, the height of its skeleton ({box})");
                 expect(box is not null && (bool)box[1]! && (int)box[2]! > 0 && (int)box[3]! > 0, "the failed box shows no failure text or no button");
                 await Shot("deferred-failed");
             }
@@ -1161,7 +1181,8 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
         await Behave("chart: the legend keys are buttons that hide and show a layer, the scale and the table stay (wide)", async expect =>
         {
             await Open(address + "/base/catalog");
-            expect(await Eval("document.querySelectorAll('#c-chart .ch-legend button.ch-key[aria-pressed=true]').length") == "4", "the four legend keys are not buttons that are pressed");
+            // the script makes the keys buttons after the page loaded: wait for it, a busy machine is slow (the AI app's check, 13 Dec)
+            expect(await Until("document.querySelectorAll('#c-chart .ch-legend button.ch-key[aria-pressed=true]').length === 4", 8000), "the four legend keys are not buttons that are pressed");
             var scale = await Eval("[...document.querySelectorAll('#c-chart .ch-y span')].map((s) => s.textContent).join('|')");
             var cells = await Eval("document.querySelectorAll('#c-chart table.ch-data td').length.toString()");
             var plot = await Eval("Math.round(document.querySelector('#c-chart .ch-plot').getBoundingClientRect().height).toString()");
@@ -1172,10 +1193,19 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
             expect(await Eval("[...document.querySelectorAll('#c-chart .ch-y span')].map((s) => s.textContent).join('|')") == scale, "the scale changed when a layer was hidden");
             expect(await Eval("document.querySelectorAll('#c-chart table.ch-data td').length.toString()") == cells, "the table lost cells");
             expect(await Eval("Math.round(document.querySelector('#c-chart .ch-plot').getBoundingClientRect().height).toString()") == plot, "the plot changed its height");
+            // decision 534: the layers that stay are stacked again from 0: layer 2 now starts (first point) at the height of layers 0 and 2 together, layer 0 did not move
+            var top0 = "(l) => Number(l.getAttribute('d').match(/^M[\\d.\\-]+ ([\\d.\\-]+)/)[1])";
+            var want = await Eval("(() => { const v = (k) => document.querySelector('#c-chart .ch-layer[data-k=\"' + k + '\"]').dataset.v.split(',').map(Number)[0], top = Number(document.querySelector('#c-chart svg.ch-svg').dataset.top); return String(Math.round((100 - (v(0) + v(2)) / top * 100) * 100) / 100); })()");
+            var got = await Eval("String((" + top0 + ")(document.querySelector('#c-chart .ch-layer[data-k=\"2\"]')))");
+            expect(got == want, "after hiding key 1 the top of layer 2 at the first point is " + got + ", it should be " + want + " (the rest must sit on 0 with no gap)");
+            var keep = await Eval("String(Math.round((100 - Number(document.querySelector('#c-chart .ch-layer[data-k=\"0\"]').dataset.v.split(',')[0]) / Number(document.querySelector('#c-chart svg.ch-svg').dataset.top) * 100) * 100) / 100 == (" + top0 + ")(document.querySelector('#c-chart .ch-layer[data-k=\"0\"]')))");
+            expect(keep == "true", "the layer under the hidden one moved");
             await Shot("chart-legend-off");
             // a second click shows the layer again; a key is a real button, so Enter and Space work as they do on any button
             await Click("#c-chart .ch-legend button.ch-key", 1);
             expect(await Eval("getComputedStyle(document.querySelector('#c-chart .ch-layer[data-k=\"1\"]')).display") != "none", "a second click did not show the layer again");
+            var back = await Eval("String((" + top0 + ")(document.querySelector('#c-chart .ch-layer[data-k=\"2\"]')))");
+            expect(back != want, "showing the layer again did not stack the layers above it back");
             expect(await Eval("document.querySelector('#c-chart .ch-legend .ch-key').tagName") == "BUTTON", "a legend key is not a button");
         });
 

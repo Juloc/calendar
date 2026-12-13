@@ -61,13 +61,13 @@ public class PageTests
             Assert.DoesNotContain("Annas dentist", html);
         }
 
-        // the small new-entry dialog: "More options" is a link in the body, so the foot holds only Cancel and Add (three foot buttons overflow at 375 px)
+        // the small new-entry dialog: "More options" is a quiet button at the start of the foot (base dev.74 keeps that foot in one row at 375)
         var (qs, quick) = await GetAsync(anna, "/entries/quick?day=" + iso);
         Assert.Equal(HttpStatusCode.OK, qs);
         var more = quick.IndexOf("href=\"/entries/new?day=" + iso, StringComparison.Ordinal);
         Assert.True(more >= 0, "More options link");
         var foot = quick.IndexOf("sheet-foot", StringComparison.Ordinal);
-        Assert.True(foot < 0 || more < foot, "More options link is in the body, not in the foot");
+        Assert.True(foot >= 0 && more > foot, "More options is in the foot");
         Assert.DoesNotContain("<b-changed", quick);
 
         // the page of an entry: her entry is not found for him, and a post to change or delete it changes nothing
