@@ -2,6 +2,7 @@ using System.Globalization;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Calendar.Components;
 using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
@@ -284,6 +285,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, AddEntry add, 
         var close = _from ?? "/?day=" + Days.Iso(_day);
         var s = EntryForm.New(_texts, _day);
         var full = FromView.Add("/entries/new?day=" + Days.Iso(_day), _from);
+        // Stopgap until base fixes the dialog foot (three buttons overflow at 375 px): "More options" is a link in the body, the foot holds only Cancel and Add. Base chief told 12 Dec.
         IComponent[] fields =
         [
             new FormControl("title", "entry.title", Form, maxLength: 200, start: s.Title).Required().Hints("off"),
@@ -292,8 +294,8 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, AddEntry add, 
             new FormSwitch("allDay", "entry.all_day", Form, s.AllDay),
             .. FromView.Hidden(_from),
         ];
-        page.Title("entry.new").AddDialog(new DialogCard("entry.new", close, [new Form("/entries/quick?day=" + Days.Iso(_day), fields) { Id = EntryForm.Id }],
-            [new LinkButton(full, "entry.more_options", ButtonKind.Quiet)],
+        page.Title("entry.new").AddDialog(new DialogCard("entry.new", close, [new Form("/entries/quick?day=" + Days.Iso(_day), fields) { Id = EntryForm.Id }, new El(Tag.Div, new LinkButton(full, "entry.more_options", ButtonKind.Quiet)).Class("cluster")],
+            [],
             [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("entry.add", ButtonKind.Primary) { FormId = EntryForm.Id, IconName = Ic.Check }], 's'));
     }
 }

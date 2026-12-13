@@ -61,6 +61,13 @@ public class PageTests
             Assert.DoesNotContain("Annas dentist", html);
         }
 
+        // the small new-entry dialog: "More options" is a link in the body, so the foot holds only Cancel and Add (three foot buttons overflow at 375 px)
+        var (qs, quick) = await GetAsync(anna, "/entries/quick?day=" + iso);
+        Assert.Equal(HttpStatusCode.OK, qs);
+        var more = quick.IndexOf("href=\"/entries/new?day=" + iso, StringComparison.Ordinal);
+        Assert.True(more >= 0 && more < quick.IndexOf("</form>", StringComparison.Ordinal) + 400, "More options link");
+        Assert.DoesNotContain("<b-changed", quick);
+
         // the page of an entry: her entry is not found for him, and a post to change or delete it changes nothing
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(ben, "/entries/" + mine.Value.Id)).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(ben, "/entries/" + mine.Value.Id + "/delete")).Status);
