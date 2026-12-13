@@ -15,7 +15,7 @@ internal static class PlanSettingsForm
 {
     public const string Id = "plan-settings";
 
-    /// <summary>The fields; with <paramref name="saveInForm"/> false the page brings Save and Cancel itself (<c>ActionBar.ShowOnChangeOf</c>, UI-12: they appear once something changed).</summary>
+    /// <summary>The fields; with <paramref name="saveInForm"/> true Save sits inside the card; false: the page brings its own bar.</summary>
     public static IComponent[] Fields(FormState state, PlanSettings s, bool canWrite, bool saveInForm = true)
     {
         IComponent Number(string name, string label, int value, string min, string max) =>

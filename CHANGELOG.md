@@ -6,7 +6,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 - Base 2.0.0-dev.71. "+ New" is base's page action in the head on a wide screen (the round "+" above the pill on a phone); it opens a small dialog with title, day, from/to and all day, and "More options" leads to the full form.
 - Deleting an entry is at once: a toast with Undo, and the entry stays 30 days in the bin (also at Google it is removed, and Undo writes it back). Only an entry that repeats asks "this one or all" in a small dialog. Done and Skip of a block are at once with Undo.
-- "Time and day" is back on the Settings page (Save and Cancel appear once you change something); the Plan page keeps the routines and "Plan now". Questions before deleting a routine, a link or a birthday name the item in the title.
+- "Time and day" is back on the Settings page (Save is inside its card); the Plan page keeps the routines and "Plan now". Questions before deleting a routine, a link or a birthday name the item in the title.
 - A To-Do chip keeps its title and the "opens To-Do" icon on one line; a long title is cut with an ellipsis.
 - On a wide screen "+ New" stands in the page head of every view; on a phone the round "+" above the pill stays.
 - On the wide schedule the "Show family" switch stands in the same centred column as the title and the list.

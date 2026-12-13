@@ -89,8 +89,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         page.Add(Google());
         page.Add(Calendars());
         // personal first (UI-12): Google, calendars, time and day, fixed dates; "Administration" and the connections are the base's areas in the list above
-        page.Add(new Card("plan.settings_title", new Form("/settings", PlanSettingsForm.Fields(Form, _plan, _canWrite, saveInForm: false)) { Id = PlanSettingsForm.Id }));
-        if (_canWrite) page.Add(new ActionBar(null, null, new LinkButton("/settings", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save", ButtonKind.Primary) { FormId = PlanSettingsForm.Id, IconName = Ic.Check }) { ShowOnChangeOf = PlanSettingsForm.Id });
+        page.Add(new Card("plan.settings_title", new Form("/settings", PlanSettingsForm.Fields(Form, _plan, _canWrite, saveInForm: true)) { Id = PlanSettingsForm.Id }));
         if (_canFixed) page.Add(Fixed());
     }
 
