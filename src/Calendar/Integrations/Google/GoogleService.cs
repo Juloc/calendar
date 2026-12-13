@@ -29,13 +29,29 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         return await RefreshCalendarsAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct);
     }
 
-    /// <summary>Reads the calendar list and makes sure the own calendar exists (once).</summary>
+    /// <summary>
+    /// The one lock of a person's Google work (F2, F3): the outbox round, the reading of her calendars and the making of the own calendar never run twice at once, here or in another instance. <paramref name="wait"/>: take the turn
+    /// when the other is done (up to half a minute); else null at once when somebody holds it. Dispose it to let go.
+    /// </summary>
+    public Task<PersonLock?> LockPersonAsync(Guid userId, bool wait, CancellationToken ct) => store.LockPersonAsync(userId, wait ? TimeSpan.FromSeconds(30) : TimeSpan.Zero, ct);
+
+    private static readonly Error Busy = Error.TooMany(10);
+
+    /// <summary>Reads the calendar list and makes sure the own calendar exists (once). It takes the person's lock (waits for a round that is running); the worker's round, which holds it already, calls <see cref="RefreshCalendarsLockedAsync"/>.</summary>
     public async Task<Result> RefreshCalendarsAsync(Guid userId, string zone, CancellationToken ct)
+    {
+        await using var held = await LockPersonAsync(userId, wait: true, ct);
+        return held is null ? Busy : await RefreshCalendarsLockedAsync(userId, zone, ct);
+    }
+
+    /// <summary>The body of <see cref="RefreshCalendarsAsync"/>; the caller holds the person's lock.</summary>
+    public async Task<Result> RefreshCalendarsLockedAsync(Guid userId, string zone, CancellationToken ct)
     {
         try
         {
             var listed = await access.RunAsync(userId, token => client.ListCalendarsAsync(token, ct), ct);
             await store.UpsertCalendarsAsync(userId, listed, ct);
+            // the lock is held, so nobody else makes the own calendar between this look at the row and the insert below
             if (await store.OwnCalendarAsync(userId, ct) is null)
             {
                 // Only a calendar this person kept at a disconnect is taken back, by the id we remembered (never by a marker in its description: anybody
@@ -60,15 +76,18 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         catch (GoogleException e)
         {
             log.LogWarning("Reading the calendar list failed: {Failure}", e.Failure);
-            return e.Failure switch
-            {
-                GoogleFailure.NotConnected => Error.Conflict("google.not_connected", "Google is not connected."),
-                GoogleFailure.Forbidden => Error.Forbidden("google.refused", "Google refused the request."),
-                GoogleFailure.RateLimited => Error.TooMany(60),
-                _ => Error.Conflict("google.unreachable", "Google is not reachable."),
-            };
+            return Failed(e);
         }
     }
+
+    /// <summary>A failed call as the error the person sees (a fixed code, never Google's text).</summary>
+    private static Error Failed(GoogleException e) => e.Failure switch
+    {
+        GoogleFailure.NotConnected => Error.Conflict("google.not_connected", "Google is not connected."),
+        GoogleFailure.Forbidden => Error.Forbidden("google.refused", "Google refused the request."),
+        GoogleFailure.RateLimited => Error.TooMany(60),
+        _ => Error.Conflict("google.unreachable", "Google is not reachable."),
+    };
 
     /// <summary>
     /// F37: the own calendar is gone at Google, so a new one is made there (the one place besides the connect that makes it) and the local own row and the waiting entries are pointed to it (the entries are written again). Only after the caller's
@@ -77,6 +96,8 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
     public async Task<Result> RecreateOwnCalendarAsync(Guid userId, string zone, CancellationToken ct)
     {
         if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
+        await using var held = await LockPersonAsync(userId, wait: true, ct);
+        if (held is null) return Busy;
         if (!await entries.OwnCalendarMissingAsync(userId, ct) || await store.OwnCalendarAsync(userId, ct) is null) return Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
         try
         {
@@ -86,13 +107,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         catch (GoogleException e)
         {
             log.LogWarning("Making the own calendar again failed: {Failure}", e.Failure);
-            return e.Failure switch
-            {
-                GoogleFailure.NotConnected => Error.Conflict("google.not_connected", "Google is not connected."),
-                GoogleFailure.Forbidden => Error.Forbidden("google.refused", "Google refused the request."),
-                GoogleFailure.RateLimited => Error.TooMany(60),
-                _ => Error.Conflict("google.unreachable", "Google is not reachable."),
-            };
+            return Failed(e);
         }
     }
 

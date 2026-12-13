@@ -43,17 +43,24 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
         }
     }
 
-    /// <summary>One person's round: the outbox, the calendar list when it is old, and the calendars that are due. Public for "sync now" (the service makes the calendars due first).</summary>
-    public async Task SyncPersonAsync(Guid userId, CancellationToken ct)
+    /// <summary>
+    /// One person's round: the outbox, the calendar list when it is old, and the calendars that are due. Public for "sync now" (the service makes the calendars due first). One round per person at a time (F2): while another runs
+    /// (the worker's or a button's, in this or another instance) a call with <paramref name="wait"/> false returns false at once (that round does the work), one with true waits its turn for up to half a minute.
+    /// </summary>
+    /// <returns>false when the round did not run because another one still held the person's turn.</returns>
+    public async Task<bool> SyncPersonAsync(Guid userId, CancellationToken ct, bool wait = false)
     {
+        await using var held = await service.LockPersonAsync(userId, wait, ct);
+        if (held is null) return false;
         await DrainOutboxAsync(userId, ct);
         var conn = await store.GetConnectionAsync(userId, ct);
         if (conn is { Status: "connected" } && (conn.CalendarsSyncedAt is null || conn.CalendarsSyncedAt < clock.GetUtcNow().AddHours(-6)))
         {
-            try { if (!(await service.RefreshCalendarsAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct)).Ok) await store.DelayCalendarListAsync(userId, ct); }
+            try { if (!(await service.RefreshCalendarsLockedAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct)).Ok) await store.DelayCalendarListAsync(userId, ct); }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogError("The calendar list failed: {Type}", e.GetType().Name); await store.DelayCalendarListAsync(userId, ct); }
         }
         foreach (var cal in await store.DueCalendarsAsync(userId, ct)) await sync.SyncCalendarAsync(cal, ct);     // each calendar catches its own failures
+        return true;
     }
 
     private async Task DrainOutboxAsync(Guid userId, CancellationToken ct)
@@ -69,8 +76,12 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
                     await entries.CompleteOutboxAsync(row, ct);          // only the version that was sent: a change made meanwhile stays queued
                     if (result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
                     break;
+                case WriteResult.OwnGone:
+                    // the own calendar itself is gone: every other row would fail the same way, and the read of the calendar has its own (longer) wait, which must stay (F6). The person's button makes the calendar again.
+                    await entries.FailOutboxAsync(row, code ?? "NotFound", GoogleWriter.Backoff(row.Attempts), ct);
+                    return;
                 case WriteResult.Conflict:
-                    // Google's version changed or is gone: read the calendar now; the sync decides (Google wins) and drops this row
+                    // Google's version changed or one event is gone: read the calendar now; the sync decides (Google wins) and drops this row
                     await entries.FailOutboxAsync(row, code ?? "conflict", TimeSpan.FromSeconds(30), ct);
                     if (await store.OwnCalendarAsync(userId, ct) is { } own) await store.RescheduleAsync(own.Id, clock.GetUtcNow(), ct);
                     break;

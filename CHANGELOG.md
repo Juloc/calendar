@@ -10,6 +10,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - An overdue task is planned as soon as possible from today; if it does not fit, the plan says "overdue".
 - A fixed routine that is set more than once a day is refused with a note on the field.
 - Deleting an app key with its data is one change in the list, not one per task.
+- Google writes are safe to repeat and to run side by side: an entry is sent with its own event id (a lost answer no longer makes a second event), one round per person at a time, and an edit changes only what the app owns, so guests and other data you added in Google stay.
+- A gone own calendar is retried with a growing wait instead of every 30 seconds, and the first read of a large calendar starts at the window's start, so it no longer fails on its history.
 - New-entry dialog: "More options" opens the full form in the same dialog (before, the dialog just closed).
 - Events read from Google show every Google colour (lavender, sage and flamingo as the nearest of ours) and the calendar's default reminder; saving an entry without changing them leaves them as they were in Google.
 - Putting back an entry the AI deleted brings back its place, note, colour, repeat, dates taken out and reminder (the 30-day bin's Undo already did).

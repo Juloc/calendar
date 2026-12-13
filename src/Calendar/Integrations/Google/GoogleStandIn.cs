@@ -10,7 +10,7 @@ namespace Calendar.Google;
 
 /// <summary>
 /// A stand-in for the Google Calendar API, for the tests and for running the app locally without any real account (CLAUDE.md rule 6). The OAuth side (consent, token, refresh, revoke) is the base's stand-in (<c>OutsideStandIn</c>, switched on by
-/// <c>BASE_OUTSIDE_STANDIN</c>); this one answers only the few Calendar calls the app makes: the calendar list, calendars (create, delete), events (list with sync tokens, insert, update, delete), and the reads of Tasks. A request is allowed by
+/// <c>BASE_OUTSIDE_STANDIN</c>); this one answers only the few Calendar calls the app makes: the calendar list, calendars (create, delete), events (list with sync tokens, get, insert with the client's id, update by PUT or PATCH, delete), and the reads of Tasks. A request is allowed by
 /// the access token the base's stand-in handed out (the account it belongs to is the account the consent signed in). It is mapped only while BOTH are on: the environment variable CALENDAR_GOOGLE_STANDIN (never in the production Compose file) in the Development
 /// environment, and the base's stand-in (which refuses a real client: the start stops when one is stored); it answers only to a connection from this machine or a private network. It enforces the rule the app relies on: a calendar the app did not create
 /// refuses every write (403). All names are made up.
@@ -27,10 +27,13 @@ public sealed class GoogleStandIn
     private readonly Dictionary<string, Account> _accounts = new();
     private readonly List<string> _seedOrder = [];            // the made-up accounts in the order they were made: "account-N" of the base's stand-in is the Nth
     private readonly Dictionary<string, List<(string List, string Id, string Title, string Notes, string? Due, bool Completed)>> _tasks = new();
-    private int _failStatus; private string _failReason = ""; private int _failCount; private bool _down; private bool _forgetSyncTokens;
+    private int _failStatus; private string _failReason = ""; private int _failCount; private bool _down; private bool _forgetSyncTokens; private int _loseAnswers;
 
     /// <summary>Every request the stand-in saw: "METHOD path" (tests assert that no write went to a calendar the app did not create).</summary>
     public List<string> Requests { get; } = [];
+
+    /// <summary>The query strings of the event lists ("calendar-id?query"), newest last (tests assert what a full read asks for).</summary>
+    public List<string> EventListQueries { get; } = [];
 
     private sealed class Account { public string Email = ""; public Dictionary<string, Cal> Calendars = new(); }
     private sealed class Cal
@@ -146,6 +149,10 @@ public sealed class GoogleStandIn
 
     public void FailNext(int status, string reason = "", int times = 1) { lock (_gate) { _failStatus = status; _failReason = reason; _failCount = times; } }
     public void SetDown(bool down) { lock (_gate) _down = down; }
+    /// <summary>The next write (POST, PUT, PATCH, DELETE) is done at Google but its answer never arrives (the app sees a 503): what a timeout after the request left looks like.</summary>
+    public void LoseNextWriteAnswer(int times = 1) { lock (_gate) _loseAnswers = times; }
+    /// <summary>Every write takes this long (tests make two requests overlap with it); the stand-in handles one request at a time, so the writes of two callers queue behind each other.</summary>
+    public TimeSpan WriteLatency { get; set; }
     /// <summary>Every sync token handed out so far stops working (answer 410).</summary>
     public void ExpireSyncTokens() { lock (_gate) _forgetSyncTokens = true; }
     /// <summary>The tokens the person's account holds at the base's stand-in (what the app was handed): refresh tokens that were not revoked.</summary>
@@ -180,6 +187,9 @@ public sealed class GoogleStandIn
         api.MapPost("/calendars", async (HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => InsertCalendar(a, body)); });
         api.MapDelete("/calendars/{id}", (string id, HttpContext c) => Call(c, (a, _) => DeleteCalendar(a, id)));
         api.MapGet("/calendars/{id}/events", (string id, HttpContext c) => Call(c, (a, _) => ListEvents(a, id, c.Request.Query)));
+        api.MapGet("/users/me/calendarList/{id}", (string id, HttpContext c) => Call(c, (a, _) => a.Calendars.ContainsKey(id) ? Results.Json(new { id }) : Error(404, "notFound")));
+        api.MapGet("/calendars/{id}/events/{eid}", (string id, string eid, HttpContext c) => Call(c, (a, _) => GetEvent(a, id, eid)));
+        api.MapMethods("/calendars/{id}/events/{eid}", ["PATCH"], async (string id, string eid, HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => WriteEvent(a, id, eid, c, body, merge: true)); });
         api.MapPost("/calendars/{id}/events", async (string id, HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => WriteEvent(a, id, null, c, body)); });
         api.MapPut("/calendars/{id}/events/{eid}", async (string id, string eid, HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => WriteEvent(a, id, eid, c, body)); });
         api.MapDelete("/calendars/{id}/events/{eid}", (string id, string eid, HttpContext c) => Call(c, (a, _) => DeleteEvent(a, id, eid)));
@@ -211,7 +221,11 @@ public sealed class GoogleStandIn
             if (_failCount > 0) { _failCount--; return Error(_failStatus, _failReason); }
             var bearer = c.Request.Headers.Authorization.ToString();
             if (!bearer.StartsWith("Bearer ") || outside.AccountOf(bearer[7..]) is not { } who || Resolve(who) is not { } email || !_accounts.TryGetValue(email, out var account)) return Error(401, "authError");
-            return run(account, email);
+            var write = c.Request.Method != "GET";
+            if (write && WriteLatency > TimeSpan.Zero) Thread.Sleep(WriteLatency);
+            var result = run(account, email);
+            if (write && _loseAnswers > 0) { _loseAnswers--; return Results.StatusCode(503); }
+            return result;
         }
     }
 
@@ -244,13 +258,17 @@ public sealed class GoogleStandIn
     private IResult ListEvents(Account a, string id, IQueryCollection q)
     {
         if (!a.Calendars.TryGetValue(id, out var cal)) return Error(404, "notFound");
+        EventListQueries.Add(id + "?" + string.Join("&", q.Select(x => x.Key + "=" + x.Value)));
         var sinceRev = 0;
         if (q.TryGetValue("syncToken", out var tok))
         {
             if (_forgetSyncTokens || !tok.ToString().StartsWith("st-") || !int.TryParse(tok.ToString()[3..], out sinceRev)) return Error(410, "fullSyncRequired");
         }
         else _forgetSyncTokens = false;         // a full read makes the world consistent again
-        var items = cal.Events.Where(e => e.Rev > sinceRev && (sinceRev > 0 || e.Status != "cancelled")).Select(e => EventJson(e)).ToArray();
+        // timeMin (a full read only; Google refuses it with a sync token): what ended before it is not listed
+        var since = sinceRev == 0 && q.TryGetValue("timeMin", out var tm) && DateTimeOffset.TryParse(tm.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t0) ? t0 : (DateTimeOffset?)null;
+        bool Ended(Ev e) => since is { } f && e.Body["end"]?["dateTime"]?.GetValue<string>() is { } end && DateTimeOffset.TryParse(end, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t1) && t1 <= f;
+        var items = cal.Events.Where(e => e.Rev > sinceRev && (sinceRev > 0 || e.Status != "cancelled") && !Ended(e)).Select(e => EventJson(e)).ToArray();
         return Results.Json(new JsonObject { ["items"] = new JsonArray(items), ["nextSyncToken"] = "st-" + cal.Rev });
     }
 
@@ -262,22 +280,50 @@ public sealed class GoogleStandIn
         return o;
     }
 
-    private IResult WriteEvent(Account a, string calId, string? eventId, HttpContext c, JsonObject body)
+    private IResult GetEvent(Account a, string calId, string eventId)
+    {
+        if (!a.Calendars.TryGetValue(calId, out var cal)) return Error(404, "notFound");
+        return cal.Events.FirstOrDefault(e => e.Id == eventId) is { } ev ? Results.Json(EventJson(ev)) : Error(404, "notFound");
+    }
+
+    /// <summary>An insert (the id is the client's when it sends one; a repeat of it is 409, also for a deleted event, as Google answers), an update that replaces (PUT) or one that only changes what the body names (PATCH: <paramref name="merge"/>; null removes a field).</summary>
+    private IResult WriteEvent(Account a, string calId, string? eventId, HttpContext c, JsonObject body, bool merge = false)
     {
         if (!a.Calendars.TryGetValue(calId, out var cal)) return Error(404, "notFound");
         if (!cal.ByApp) return Error(403, "forbidden");           // the rule the app relies on: no write outside the calendar it created
         Ev? ev;
-        if (eventId is null) { ev = new Ev { Id = "ev" + Random() }; cal.Events.Add(ev); }
+        if (eventId is null)
+        {
+            var wanted = body["id"] is { } idNode && idNode.GetValueKind() == JsonValueKind.String ? idNode.GetValue<string>() : null;
+            if (wanted is not null && (wanted.Length is < 5 or > 1024 || wanted.Any(ch => !(ch is >= '0' and <= '9' || ch is >= 'a' and <= 'v')))) return Error(400, "invalid");      // base32hex
+            if (wanted is not null && cal.Events.Any(e => e.Id == wanted)) return Error(409, "duplicate");
+            ev = new Ev { Id = wanted ?? "ev" + Random() }; cal.Events.Add(ev);
+        }
         else
         {
             ev = cal.Events.FirstOrDefault(e => e.Id == eventId);
-            if (ev is null || ev.Status == "cancelled") return Error(404, "notFound");
+            var restoring = merge && body["status"] is { } st && st.GetValueKind() == JsonValueKind.String && st.GetValue<string>() == "confirmed";          // a deleted event is made again by an update that confirms it
+            if (ev is null || (ev.Status == "cancelled" && !restoring)) return Error(404, "notFound");
             if (c.Request.Headers.TryGetValue("If-Match", out StringValues im) && im.ToString() != $"\"{ev.Rev}\"") return Error(412, "conditionNotMet");
         }
         // Google knows the event colours 1 to 11 only
         if (body["colorId"] is { } ci && (ci.GetValueKind() != JsonValueKind.String || !int.TryParse(ci.GetValue<string>(), out var cid) || cid is < 1 or > 11)) return Error(400, "invalid");
-        ev.Body = body; ev.Status = "confirmed"; Touch(cal, ev);
+        body.Remove("id"); body.Remove("status");
+        if (merge && eventId is not null) { if (ev.Status == "cancelled") ev.Body = new JsonObject(); Merge(ev.Body, body); }
+        else ev.Body = body;
+        ev.Status = "confirmed"; Touch(cal, ev);
         return Results.Json(EventJson(ev));
+    }
+
+    /// <summary>The merge of a PATCH: objects are merged by their fields, anything else (arrays too) is replaced, null removes.</summary>
+    private static void Merge(JsonObject target, JsonObject patch)
+    {
+        foreach (var (key, value) in patch.ToList())
+        {
+            if (value is null) target.Remove(key);
+            else if (value is JsonObject po && target[key] is JsonObject to) Merge(to, po);
+            else target[key] = value.DeepClone();
+        }
     }
 
     private IResult DeleteEvent(Account a, string calId, string eventId)
