@@ -54,16 +54,6 @@ public sealed class TaskStore(NpgsqlDataSource db)
 
     public static AreaRow ReadArea(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetInt32(2));
 
-    public async Task<long> AreaCountAsync(Guid userId, CancellationToken ct = default) => await db.ScalarAsync<long>(AreaCountSql, ct, userId);
-
-    public async Task<Guid?> AddAreaAsync(Guid userId, string name, int hue, CancellationToken ct = default)
-    {
-        var id = Ids.New();
-        return await db.ExecAsync(AreaInsertSql, ct, id, userId, name, hue) == 1 ? id : null;
-    }
-
-    public Task<Guid?> AreaByNameAsync(Guid userId, string name, CancellationToken ct = default) => db.ScalarAsync<Guid?>(AreaByNameSql, ct, userId, name);
-
     public async Task<bool> OwnsAreaAsync(Guid userId, Guid areaId, CancellationToken ct = default) => await db.ScalarAsync<bool>(OwnsAreaSql, ct, userId, areaId);
 
     // ---------- tasks ----------
@@ -71,15 +61,6 @@ public sealed class TaskStore(NpgsqlDataSource db)
     public Task<TaskRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) => db.FirstAsync(FindSql, Read, ct, userId, id);
 
     public Task<List<TaskRow>> OpenAsync(Guid userId, CancellationToken ct = default) => db.QueryAsync(OpenSql, Read, ct, userId);
-
-    public async Task<long> OpenCountAsync(Guid userId, CancellationToken ct = default) => await db.ScalarAsync<long>(OpenCountSql, ct, userId);
-
-    public async Task<Guid> AddAsync(Guid userId, TaskInput i, string source = "hand", string? sourceApp = null, string? sourceRef = null, CancellationToken ct = default)
-    {
-        var id = Ids.New();
-        await db.ExecAsync(InsertSql, ct, id, userId, i.AreaId, i.Title, i.Note, i.Minutes, i.MinPartMinutes, i.Splittable, i.DueOn, i.NotBefore, i.Priority, source, sourceApp, sourceRef);
-        return id;
-    }
 
     public async Task<bool> DeleteAsync(Guid userId, Guid id, CancellationToken ct = default) => await db.ExecAsync(DeleteSql, ct, userId, id) == 1;
 
