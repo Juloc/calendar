@@ -22,5 +22,8 @@ jobs:
       # The full test run happens here, not on the machine (C-10); base's check starts its own throwaway PostgreSQL with Docker.
       - name: Tests (base's quick check)
         run: base/tools/check.sh --quick
+      - name: Failing tests
+        if: failure()
+        run: grep -E -A12 "^\s*failed " ~/.cache/base-check/calendar/tests.log | cut -c1-300 | head -150 || true
       - name: Image
         run: docker build -t calendar:ci .
