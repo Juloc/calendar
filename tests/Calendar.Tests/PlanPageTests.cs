@@ -2,6 +2,8 @@ using System.Net;
 using Base.Core;
 using Base.Data;
 using Base.Service;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Calendar.Plans;
 using Calendar.Services;
 
@@ -52,7 +54,9 @@ public class PlanPageTests
         Assert.DoesNotContain("Annas walk", html);
 
         // the Changes page: her run is listed for her, and he has none
-        Assert.Contains("/plan/runs/" + run.Id, (await GetAsync(w.Anna, "/changes")).Html);
+        var changes = (await GetAsync(w.Anna, "/changes")).Html;
+        Assert.Contains($"href=\"/plan/runs/{run.Id}\"", changes);                                   // the row of the run links to it (the undo post URL is not the link)
+        Assert.Contains($"/plan/runs/{run.Id}/undo", changes);                                         // she may write: the undo row is there too
         Assert.DoesNotContain("/plan/runs/" + run.Id, (await GetAsync(w.Ben, "/changes")).Html);
 
         // the pages of her routine and of her run: found for her, not found for him (a post to change or delete would be as little found)
@@ -66,5 +70,25 @@ public class PlanPageTests
 
         // what the pages did not touch
         Assert.Equal("Annas walk (example)", await w.Db.Data.ScalarAsync<string>("select title from routine where id = $1", PlanWorld.Ct, annas.Id));
+    }
+
+    [Fact]
+    public async Task A_person_who_may_only_read_sees_the_list_of_runs_without_the_undo()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        await w.AddRoutine(w.Anna, PlanWorld.Walk("Annas walk (example)"));
+        await w.Run(w.Anna);
+        var run = PlanWorld.Ok(await w.Anna.Run(w.Svc<ReadPlanRuns>(), new None())).Single();
+        // the person is made a "viewer" (no such role in the app: the table of roles is replaced in a second host on the same database, only for this test)
+        await w.Db.Data.ExecAsync("update users set roles = '{viewer}' where id = $1", PlanWorld.Ct, w.Anna.Id);
+        await using var readOnly = w.App.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton(new Permissions(new Dictionary<string, string[]> { ["viewer"] = ["plans.read"] }))));
+        var http = readOnly.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false, BaseAddress = new Uri(TestApp.Origin) });
+        var req = new HttpRequestMessage(HttpMethod.Get, "/changes");
+        req.Headers.Add("Cookie", w.Anna.Cookie);
+        var res = await http.SendAsync(req);
+        var html = await res.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Contains($"href=\"/plan/runs/{run.Id}\"", html);                                      // the list is there
+        Assert.DoesNotContain("/undo", html);                                                          // the undo is not
     }
 }
