@@ -4,6 +4,9 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The Changes page lists the runs of the planner again (who started each, what it made, moved and removed; a taken-back run says so), each opening the run; the undo of the newest run stays the first row.
+- The key of another app stops working when its person is blocked or no longer active; a key is switched off by deleting it (the unused "enabled" flag is gone). The counter of a key's use names its owner in the statement.
+- Dead code removed: unused store methods and the unused read-in of Google Tasks.
 - New-entry dialog: "More options" opens the full form in the same dialog (before, the dialog just closed).
 - Events read from Google show every Google colour (lavender, sage and flamingo as the nearest of ours) and the calendar's default reminder; saving an entry without changing them leaves them as they were in Google.
 - Putting back an entry the AI deleted brings back its place, note, colour, repeat, dates taken out and reminder (the 30-day bin's Undo already did).
