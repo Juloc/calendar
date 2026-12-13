@@ -24,6 +24,6 @@ jobs:
         run: base/tools/check.sh --quick
       - name: Failing tests
         if: failure()
-        run: grep -E -A12 "^\s*failed " ~/.cache/base-check/calendar/tests.log | cut -c1-300 | head -150 || true
+        run: sed -E 's/\x1b\[[0-9;]*m//g' ~/.cache/base-check/calendar/tests.log | grep -i -E -A10 'failed ' | cut -c1-300 | head -200 || true
       - name: Image
         run: docker build -t calendar:ci .
