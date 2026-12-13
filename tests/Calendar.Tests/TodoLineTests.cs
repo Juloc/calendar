@@ -13,6 +13,37 @@ public class TodoLineTests
     private static readonly CancellationToken Ct = CancellationToken.None;
     private const string Origin = "https://todo.example.com";
 
+    // ---------- the client's time limit ----------
+
+    private sealed class SlowBody : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new HangingStream()) });
+
+        private sealed class HangingStream : Stream
+        {
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) { await Task.Delay(Timeout.Infinite, ct); return 0; }
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+            public override bool CanRead => true; public override bool CanSeek => false; public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException(); public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
+    [Fact]
+    public async Task Reading_the_door_ends_when_the_body_stalls_and_is_told_as_unreachable()
+    {
+        var client = new TodoClient(new TodoHttp(new HttpClient(new SlowBody())), TimeSpan.FromMilliseconds(200));
+        var link = new AppConnection(Origin, Origin, "key-example-123", ["plan"]);
+        var read = client.ReadAsync(link, null, Ct);
+        Assert.Same(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(10))));
+        Assert.Equal(TodoFailure.Unreachable, (await read).Failure);
+    }
+
     // ---------- the mapper (pure) ----------
 
     private static string Answer(string items, string cursor = "c1", bool full = true, string gone = "") =>

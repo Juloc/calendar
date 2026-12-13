@@ -14,6 +14,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - A gone own calendar is retried with a growing wait instead of every 30 seconds, and the first read of a large calendar starts at the window's start, so it no longer fails on its history.
 - Quick entry reads "heute Morgen 7", "morgen früh 8", "um 10.05" (a time, not 10 May) and "10-2pm" (10:00-14:00) correctly.
 - The AI's day context now includes repeating entries, counts only busy time as busy, finds every free gap of the day, and says when a list was cut.
+- Fixed dates from a link: repeat rules are read in full (weekdays, month and day limits) or the event is left out; dates taken out or changed in another time form match; a link is read once when added; reading To-Do has a time limit.
 - New-entry dialog: "More options" opens the full form in the same dialog (before, the dialog just closed).
 - Events read from Google show every Google colour (lavender, sage and flamingo as the nearest of ours) and the calendar's default reminder; saving an entry without changing them leaves them as they were in Google.
 - Putting back an entry the AI deleted brings back its place, note, colour, repeat, dates taken out and reminder (the 30-day bin's Undo already did).

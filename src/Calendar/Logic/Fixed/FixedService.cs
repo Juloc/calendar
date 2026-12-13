@@ -30,23 +30,21 @@ public sealed class FixedService(FixedStore store, FeedFetcher fetcher, PlanSett
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new FeedException("too_complex"); }
     }
 
-    /// <summary>Fetches the link and checks that it can be read (used before a link is kept); returns the text so it is not fetched twice.</summary>
-    public async Task<string> CheckAsync(string url, Guid userId, CancellationToken ct)
+    /// <summary>Fetches the link and reads it (used before a link is kept); returns the occurrences, so the feed is neither fetched nor read twice.</summary>
+    public async Task<List<Occurrence>> CheckAsync(string url, Guid userId, CancellationToken ct)
     {
         var text = await fetcher.FetchAsync(url, ct);
-        await ExpandAsync(text, GoogleWriter.Zone((await plan.GetAsync(userId, ct)).Zone), ct);
-        return text;
+        return await ExpandAsync(text, GoogleWriter.Zone((await plan.GetAsync(userId, ct)).Zone), ct);
     }
 
-    /// <returns>null when it worked, else a fixed error code. <paramref name="text"/>: the feed as it was just fetched, if it was.</returns>
-    public async Task<string?> RefreshAsync(SourceRow source, CancellationToken ct, string? text = null)
+    /// <returns>null when it worked, else a fixed error code. <paramref name="items"/>: the feed as it was just fetched and read (by <see cref="CheckAsync"/>); then nothing is fetched or read again.</returns>
+    public async Task<string?> RefreshAsync(SourceRow source, CancellationToken ct, List<Occurrence>? items = null)
     {
         var settings = await plan.GetAsync(source.UserId, ct);
         var zone = GoogleWriter.Zone(settings.Zone);
         try
         {
-            text ??= await fetcher.FetchAsync(source.Url, ct);
-            var items = await ExpandAsync(text, zone, ct);
+            items ??= await ExpandAsync(await fetcher.FetchAsync(source.Url, ct), zone, ct);
             await store.ReplaceEntriesAsync(source.UserId, source.Id, settings.Zone, "other", items, ct);
             await store.SaveResultAsync(source.UserId, source.Id, null, clock.GetUtcNow() + Ok, 0, ct);
             return null;
