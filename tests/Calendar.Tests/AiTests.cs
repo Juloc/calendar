@@ -395,6 +395,62 @@ public class AiTests
     }
 
     [Fact]
+    public async Task A_weekly_series_that_began_before_the_day_is_in_the_context_and_its_occurrence_cannot_be_moved()
+    {
+        await using var w = await StartAsync();
+        var own = await Cal(w, w.Anna.Id, "own", own: true);
+        var series = Guid.NewGuid();
+        await w.Db.Data.ExecAsync("""
+            insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, recur)
+            values ($1, $2, $3, 'hand', 'event', 'Weekly club (example)', $4, $5, false, 'Europe/Berlin', true, 'FREQ=WEEKLY')
+            """, Ct, series, w.Anna.Id, own, Tomorrow(9).AddDays(-28), Tomorrow(10).AddDays(-28));
+        var c = await w.Context.BuildAsync(w.Anna.Id, World.Range, AiPurpose.Day, Ct);
+        var lines = c.Text.Split('\n').Where(l => l.StartsWith('e') && l.Contains("Weekly club (example)")).ToList();
+        Assert.NotEmpty(lines);
+        foreach (var l in lines) Assert.Null(AiRefs.Resolve(c.Labels, l[..l.IndexOf('|')]));                    // named, never resolvable
+        Assert.DoesNotContain(c.Labels.Values, l => l.Id == series);
+    }
+
+    [Fact]
+    public async Task A_non_busy_event_of_an_all_calendar_is_not_busy_time()
+    {
+        await using var w = await StartAsync();
+        var cal = await Cal(w, w.Anna.Id, "read", ai: "all");
+        var day = new AiRange(Tomorrow(0), Tomorrow(0).AddDays(1));
+        var before = (await w.Context.BuildAsync(w.Anna.Id, day, AiPurpose.Parse, Ct)).Text;
+        await Entry(w, w.Anna.Id, cal, "Maybe (example)", Tomorrow(9), busy: false);
+        var after = (await w.Context.BuildAsync(w.Anna.Id, day, AiPurpose.Parse, Ct)).Text;
+        Assert.Contains("Maybe (example)", after);                                                              // still listed
+        string FreeLine(string t) { var l = t.Split('\n'); return l[Array.FindIndex(l, x => x.StartsWith("# free time")) + 1]; }
+        Assert.Equal(FreeLine(before), FreeLine(after));
+        await Entry(w, w.Anna.Id, cal, "Meeting (example)", Tomorrow(9));
+        Assert.NotEqual(FreeLine(before), FreeLine(((await w.Context.BuildAsync(w.Anna.Id, day, AiPurpose.Parse, Ct)).Text)));
+    }
+
+    [Fact]
+    public void The_free_gap_after_the_last_busy_block_inside_the_window_is_kept_when_a_later_block_lies_outside()
+    {
+        var d = new DateTimeOffset(2026, 12, 14, 0, 0, 0, TimeSpan.Zero);
+        DateTimeOffset H(int h) => d.AddHours(h);
+        var gaps = AiFreeTime.Gaps(H(7), H(18), [(H(9), H(17)), (H(19), H(20))], 15);
+        Assert.Equal([(H(7), H(9)), (H(17), H(18))], gaps);
+        Assert.Equal([(H(7), H(8))], AiFreeTime.Gaps(H(7), H(18), [(H(8), H(25))], 15));                       // a block running past the window is clipped
+    }
+
+    [Fact]
+    public async Task An_own_list_that_exactly_fills_the_cap_marks_the_lists_as_cut_when_a_later_list_has_rows()
+    {
+        await using var w = await StartAsync();
+        var cal = await Cal(w, w.Anna.Id, "read", ai: "all");
+        for (var i = 0; i < AiContext.MaxEntries; i++) await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone) values ($1, $2, 'hand', 'event', 'E', $3, $4, 'UTC')", Ct, Guid.NewGuid(), w.Anna.Id, Tomorrow(1).AddMinutes(i), Tomorrow(1).AddMinutes(i + 1));
+        Assert.False((await w.Context.BuildAsync(w.Anna.Id, World.Range, AiPurpose.Day, Ct)).Truncated);       // nothing skipped
+        await Entry(w, w.Anna.Id, cal, "Skipped (example)", Tomorrow(12));
+        var c = await w.Context.BuildAsync(w.Anna.Id, World.Range, AiPurpose.Day, Ct);
+        Assert.True(c.Truncated);
+        Assert.Contains("The lists are cut", c.Text);
+    }
+
+    [Fact]
     public void A_label_names_only_the_persons_own_unpinned_planner_blocks_everything_else_is_dropped()
     {
         var mine = Guid.NewGuid(); var task = Guid.NewGuid(); var hand = Guid.NewGuid(); var pinned = Guid.NewGuid(); var other = Guid.NewGuid();

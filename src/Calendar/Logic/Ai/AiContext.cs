@@ -44,34 +44,38 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         var data = new StringBuilder();
 
         // the person's own entries: the own calendar's blocks and hand entries, and fixed dates (no calendar of Google behind them)
-        var own = await db.QueryAsync("""
-            select e.id, e.starts_at, e.ends_at, e.all_day, e.kind, e.origin, e.state, e.pinned, e.title
+        var ownRows = await db.QueryAsync("""
+            select e.id, e.starts_at, e.ends_at, e.all_day, e.kind, e.origin, e.state, e.pinned, e.title, e.busy, e.recur, e.zone, e.exdates
             from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+            where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
               and (g.id is null or (g.user_id = $1 and g.is_own and g.hidden_at is null))
             order by e.starts_at, e.id limit $4
-            """, r => (Id: r.GetGuid(0), Start: r.Time(1), End: r.Time(2), AllDay: r.GetBoolean(3), Kind: r.GetString(4), Origin: r.GetString(5), State: r.GetString(6), Pinned: r.GetBoolean(7), Title: r.GetString(8)),
+            """, r => new EntryDto(r.GetGuid(0), r.GetString(8), r.Time(1), r.Time(2), r.GetBoolean(3), r.GetBoolean(9), r.GetString(5), r.GetString(4), false, true, true, false, r.GetBoolean(7), r.GetString(6), null,
+                Recur: r.TextOrNull(10), Zone: r.GetString(11), Exdates: r.GetFieldValue<DateOnly[]>(12)),
             ct, userId, from, to, MaxEntries + 1);
+        var own = EntryStore.Occurrences(ownRows, from, to, MaxEntries + 1);                                    // a series is replaced by its occurrences, the same expansion every view uses
         if (own.Count > MaxEntries) { truncated = true; own.RemoveAt(own.Count - 1); }
         data.Append("# own entries: label|start|end|all day|kind|origin|state|title\n");
         for (var i = 0; i < own.Count; i++)
         {
             var e = own[i];
-            labels["e" + (i + 1)] = new(LabelKind.Own, e.Id, e.Origin, e.Pinned, e.State);
+            // an occurrence of a series is nameable but never resolvable: moving a series from the AI is out of scope
+            labels["e" + (i + 1)] = e.SeriesId is null ? new(LabelKind.Own, e.Id, e.Origin, e.Pinned, e.State) : new(LabelKind.Series, Guid.Empty, e.Origin, e.Pinned, e.State);
             var title = e.Kind == "birthday" ? "Birthday" : AiText.Plain(e.Title, MaxTitle);               // the name in a birthday is the name of a person: never sent
             data.Append($"e{i + 1}|{Time(e.AllDay, e.Start, Local, Day)}|{Time(e.AllDay, e.End, Local, Day)}|{(e.AllDay ? "yes" : "no")}|{e.Kind}|{e.Origin}|{e.State}|{title}\n");
         }
 
         // events of the read calendars, as far as each calendar's ai_visibility goes; 'none' is not even asked for
         var room = MaxEntries - own.Count;
-        var read = room <= 0 ? [] : await db.QueryAsync("""
-            select e.starts_at, e.ends_at, e.all_day, case when g.ai_visibility = 'all' then e.title else null end
+        var readRows = await db.QueryAsync("""
+            select e.starts_at, e.ends_at, e.all_day, case when g.ai_visibility = 'all' then e.title else null end, e.busy, e.recur, e.zone, e.exdates
             from entry e join google_calendar g on g.id = e.calendar_id
             where e.user_id = $1 and g.user_id = $1 and not g.is_own and g.chosen and g.hidden_at is null and g.ai_visibility in ('all', 'busy')
               and (g.ai_visibility = 'all' or e.busy)
-              and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+              and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
             order by e.starts_at, e.id limit $4
-            """, r => (Start: r.Time(0), End: r.Time(1), AllDay: r.GetBoolean(2), Title: r.TextOrNull(3)), ct, userId, from, to, room + 1);
+            """, r => ListedDto(r), ct, userId, from, to, room + 1);                                           // always asked for room + 1: a full list before it must still say "cut"
+        var read = EntryStore.Occurrences(readRows, from, to, room + 1);
         if (read.Count > room) { truncated = true; read.RemoveAt(read.Count - 1); }
         room -= read.Count;
         data.Append("# events of other calendars: label|start|end|all day|title\n");
@@ -82,15 +86,16 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         }
 
         // the other person's shared calendars: at most what the owner lets their AI see AND what the owner shares with the family; busy entries only
-        var family = room <= 0 ? [] : await db.QueryAsync("""
+        var familyRows = await db.QueryAsync("""
             select e.starts_at, e.ends_at, e.all_day,
-                   case when g.ai_visibility = 'all' and g.family_visibility = 'all' then e.title else null end
+                   case when g.ai_visibility = 'all' and g.family_visibility = 'all' then e.title else null end, e.busy, e.recur, e.zone, e.exdates
             from entry e join google_calendar g on g.id = e.calendar_id
             where e.user_id <> $1 and g.user_id = e.user_id and g.shared_with_family and g.chosen and g.hidden_at is null and not g.is_own
               and g.family_visibility in ('all', 'busy') and g.ai_visibility in ('all', 'busy')
-              and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and e.ends_at > $2
+              and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
             order by e.starts_at, e.id limit $4
-            """, r => (Start: r.Time(0), End: r.Time(1), AllDay: r.GetBoolean(2), Title: r.TextOrNull(3)), ct, userId, from, to, room + 1);
+            """, r => ListedDto(r), ct, userId, from, to, room + 1);
+        var family = EntryStore.FamilyOccurrences(familyRows, from, to, room + 1);
         if (family.Count > room) { truncated = true; family.RemoveAt(family.Count - 1); }
         data.Append("# shared dates of the family: label|start|end|all day|title\n");
         for (var i = 0; i < family.Count; i++)
@@ -105,16 +110,9 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
             var date = DayPlanner.LocalDate(from, zone);
             var open = DayPlanner.ToInstant(date, TimeOnly.ParseExact(s.DayStart, "HH:mm", CultureInfo.InvariantCulture), zone);
             var close = DayPlanner.ToInstant(date, TimeOnly.ParseExact(s.DayEnd, "HH:mm", CultureInfo.InvariantCulture), zone);
-            var busy = own.Where(e => !e.AllDay && e.State != "skipped").Select(e => (e.Start, e.End))
-                .Concat(read.Where(e => !e.AllDay).Select(e => (e.Start, e.End))).Concat(family.Where(e => !e.AllDay).Select(e => (e.Start, e.End))).OrderBy(b => b.Item1).ToList();
-            var free = new List<string>();
-            var at = open;
-            foreach (var (bs, be) in busy)
-            {
-                if (bs > at && bs <= close && (bs - at).TotalMinutes >= 15) free.Add($"{Clock(at)}-{Clock(bs)}");
-                if (be > at) at = be;
-            }
-            if (close > at && (close - at).TotalMinutes >= 15) free.Add($"{Clock(at)}-{Clock(close)}");
+            var busy = own.Where(e => !e.AllDay && e.Busy && e.State != "skipped").Select(e => (e.Start, e.End))
+                .Concat(read.Where(e => !e.AllDay && e.Busy).Select(e => (e.Start, e.End))).Concat(family.Where(e => !e.AllDay).Select(e => (e.Start, e.End)));
+            var free = AiFreeTime.Gaps(open, close, busy, 15).Select(g => $"{Clock(g.Start)}-{Clock(g.End)}").ToList();
             data.Append($"# free time on {date:yyyy-MM-dd} inside the day window\n{(free.Count == 0 ? "none" : string.Join(", ", free.Take(8)))}\n");
             var areas = await db.QueryAsync("select name from area where user_id = $1 order by name limit 50", r => r.GetString(0), ct, userId);
             data.Append("# areas of the person's tasks (names)\n" + string.Join("; ", areas.Select(a => AiText.Plain(a, 50))) + "\n");
@@ -152,6 +150,11 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
             .Append($"Range: {Day(from)} to {Day(to)}.{(truncated ? " The lists are cut: not everything is shown." : "")}\n");
         return new(head + "<data>\n" + data + "</data>", labels, truncated);
     }
+
+    /// <summary>A row of a read or family list (columns: start, end, all day, title, busy, recur, zone, exdates) as the shared entry shape, so the shared expansion can run on it.</summary>
+    private static EntryDto ListedDto(NpgsqlDataReader r) =>
+        new(Guid.NewGuid(), r.TextOrNull(3), r.Time(0), r.Time(1), r.GetBoolean(2), r.GetBoolean(4), "google", "event", true, false, false, false, true, "planned", null,
+            Recur: r.TextOrNull(5), Zone: r.GetString(6), Exdates: r.GetFieldValue<DateOnly[]>(7));
 
     private static string Time(bool allDay, DateTimeOffset t, Func<DateTimeOffset, string> local, Func<DateTimeOffset, string> day) => allDay ? day(t) : local(t);
 }
