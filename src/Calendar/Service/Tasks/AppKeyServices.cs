@@ -74,7 +74,7 @@ public sealed class DeleteAppKey(AppKeys keys, TaskStore tasks, PlanStore plans,
     {
         if ((await keys.ListAsync(c.UserId, c.Ct)).FirstOrDefault(k => k.Id == c.In.Id) is not { } key) return Error.NotFound();
         var withData = c.In.WithData == true;
-        if (withData) foreach (var taskId in await tasks.AppTaskIdsAsync(c.UserId, key.App, c.Ct)) await service.RemoveRoutineAsync(c.UserId, taskId, c.Ct);
+        if (withData) await service.RemoveOwnersAsync(c.UserId, await tasks.AppTaskIdsAsync(c.UserId, key.App, c.Ct), c.Ct);
         await keys.DeleteAsync(c.UserId, c.In.Id, withData, c.Ct);
         if (withData) await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();

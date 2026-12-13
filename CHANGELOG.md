@@ -5,6 +5,12 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 ## Unreleased
 
 - New-entry dialog: "More options" opens the full form (before, the dialog just closed).
+- The plan follows routine edits: a shortened routine or a fixed routine with a new start is laid again, and a new title of a routine or task renames its planned blocks (Changes shows it and can take it back).
+- The morning plan also runs for people who only have tasks.
+- An overdue task is planned as soon as possible from today; if it does not fit, the plan says "overdue".
+- A fixed routine that is set more than once a day is refused with a note on the field.
+- Deleting an app key with its data is one change in the list, not one per task.
+- New-entry dialog: "More options" opens the full form in the same dialog (before, the dialog just closed).
 - Events read from Google show every Google colour (lavender, sage and flamingo as the nearest of ours) and the calendar's default reminder; saving an entry without changing them leaves them as they were in Google.
 - Putting back an entry the AI deleted brings back its place, note, colour, repeat, dates taken out and reminder (the 30-day bin's Undo already did).
 - Base 2.0.1-dev.3. Dates read the same everywhere ("30 Nov 2026, 13:05" in stamps, a short date in lists); toasts say what happened ("Eintrag hinzugefügt.").

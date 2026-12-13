@@ -127,4 +127,18 @@ public class PlannerTaskTests
         Assert.Equal(a.Blocks, b.Blocks);
         foreach (var d in a.Blocks.GroupBy(DayOf)) Assert.True(d.Sum(x => (x.End - x.Start).TotalMinutes) <= 240);
     }
+
+    [Fact]
+    public void An_overdue_task_is_laid_today_in_its_order_and_when_it_does_not_fit_it_says_overdue()
+    {
+        var o = DayPlanner.Plan(Input([Task(B, 60, due: 3, order: 0), Task(A, 60, due: -2, order: 1)]));
+        var first = o.Blocks.OrderBy(b => b.Start).First();
+        Assert.Equal(A, first.RoutineId);                                                          // overdue goes first
+        Assert.Equal(Mon, DayOf(first));
+        Assert.Empty(o.Unplaced);
+
+        var full = Enumerable.Range(0, 7).Select(d => new BusySpan(L(d, 6), L(d, 22), "event")).ToList();
+        var u = Assert.Single(DayPlanner.Plan(Input([Task(A, 60, due: -2)], busy: full)).Unplaced);
+        Assert.Equal((A, "overdue"), (u.RoutineId, u.Reason));
+    }
 }
