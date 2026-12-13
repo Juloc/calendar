@@ -65,7 +65,9 @@ public class PageTests
         var (qs, quick) = await GetAsync(anna, "/entries/quick?day=" + iso);
         Assert.Equal(HttpStatusCode.OK, qs);
         var more = quick.IndexOf("href=\"/entries/new?day=" + iso, StringComparison.Ordinal);
-        Assert.True(more >= 0 && more < quick.IndexOf("</form>", StringComparison.Ordinal) + 400, "More options link");
+        Assert.True(more >= 0, "More options link");
+        var foot = quick.IndexOf("sheet-foot", StringComparison.Ordinal);
+        Assert.True(foot < 0 || more < foot, "More options link is in the body, not in the foot");
         Assert.DoesNotContain("<b-changed", quick);
 
         // the page of an entry: her entry is not found for him, and a post to change or delete it changes nothing
