@@ -15,12 +15,14 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - Quick entry reads "heute Morgen 7", "morgen früh 8", "um 10.05" (a time, not 10 May) and "10-2pm" (10:00-14:00) correctly.
 - The AI's day context now includes repeating entries, counts only busy time as busy, finds every free gap of the day, and says when a list was cut.
 - Fixed dates from a link: repeat rules are read in full (weekdays, month and day limits) or the event is left out; dates taken out or changed in another time form match; a link is read once when added; reading To-Do has a time limit.
+- The full entry sheet has an end date: entries over several days and entries past midnight keep their end when saved (before, saving cut them to one day).
 - New-entry dialog: "More options" opens the full form in the same dialog (before, the dialog just closed).
 - Events read from Google show every Google colour (lavender, sage and flamingo as the nearest of ours) and the calendar's default reminder; saving an entry without changing them leaves them as they were in Google.
 - Putting back an entry the AI deleted brings back its place, note, colour, repeat, dates taken out and reminder (the 30-day bin's Undo already did).
 - Base 2.0.1-dev.3. Dates read the same everywhere ("30 Nov 2026, 13:05" in stamps, a short date in lists); toasts say what happened ("Eintrag hinzugefügt.").
 - The round "+" on the phone opens the new-entry dialog as a dialog; on a wide screen there is one "+ New" only.
 - Settings, "Time and day": Save and Cancel appear in the bar once you change a field (on a phone in the pill).
+- The full entry sheet has an end date: entries over several days and entries past midnight keep their end when saved (before, saving cut them to one day).
 - New-entry dialog: "More options" is back next to Cancel and Add, in one row also at 375 px (an icon on a phone).
 - The "More" tab of the pill looks current while you are on Plan or Changes.
 - Room under the content, so the pill and the round "+" no longer cover the last row.
