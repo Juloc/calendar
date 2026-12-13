@@ -4,21 +4,21 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Where it stands
 
-- **Daily use (2026-12-12), version 1.0.0-dev.2:** the owner's choices after Google Calendar (DECISIONS "Daily use", mockup `docs/mockups/2026-12-11-daily-use.html`).
+- **Released 1.0.0 (2026-12-13, in the store, the owner installs).** Daily use (2026-12-12): the owner's choices after Google Calendar (DECISIONS "Daily use", mockup `docs/mockups/2026-12-11-daily-use.html`).
   - Views: Schedule (`/`, start page), Day (`/day`, now line), Week (`/week`, three days on a phone, seven wide), Month (`/month`, titled chips), Plan, Changes, Settings. The base's pill (phone) and side menu (wide); the round "+" is the page's ActionBar.
   - Entries: place, note, colour, repeat (rule plus occurrences, "this one" or "all"), a reminder (bell and phone push, once per occurrence), and a quick entry line without AI ("Dentist Fri 3 pm"). Google carries all of it; the own calendar is read as series.
   - Checked: the full check is green (build, file rules, budgets, all tests, walkthrough). The signed-in pages were looked at by hand at 375 and 1440, light and dark: schedule, day with now line, week, month, menu, entry sheet, "this one only", quick entry.
-- **Live:** nothing runs on the server now. The owner chose the store (2026-12-11): the hand stack and its volumes were taken down, the docker app keeps a copy of the 0.2.0 volume. **The owner installs Calendar from the store** (version 1.0.0-dev.2 is published), makes the first account or signs in through the hub, then connects Google ([FIRST-RUN.md](FIRST-RUN.md)). The store still lists Calendar as installed until the docker app can forget an old stack.
+- **Live:** nothing runs on the server now. The owner chose the store (2026-12-11): the hand stack and its volumes were taken down, the docker app keeps a copy of the 0.2.0 volume. **The owner installs Calendar from the store** (version 1.0.0 is published), makes the first account or signs in through the hub, then connects Google ([FIRST-RUN.md](FIRST-RUN.md)). The store still lists Calendar as installed until the docker app can forget an old stack.
 - Scope: [SCOPE.md](SCOPE.md); design: [ARCHITECTURE.md](ARCHITECTURE.md); decisions: [DECISIONS.md](DECISIONS.md); lessons: [LESSONS.md](LESSONS.md); with To-Do: [DATES-WITH-TODO.md](DATES-WITH-TODO.md).
 
 - **On base 2.0.0-dev.71 (night 12 Dec, build/base-71):** "+ New" is base's `InHeadWide`, a new entry opens a small dialog (`/entries/quick`), a single entry is deleted at once with Undo and the 30-day bin (`AddBinPurge("entry")`), Done and Skip have Undo, "Time and day" is on the Settings page. Not looked at in a browser yet (no browser in this build): 375 and 1440, light and dark.
 
-- **On base 2.0.0-dev.74 (13 Dec, build/base-74, version 1.0.1):** both dev.72 workarounds are gone (Settings "Time and day" uses the page bar with `ShowOnChangeOf`; "Weitere Optionen" sits in the dialog foot). Stopgaps kept because base dev.74 still lacks the exact part: AllDayChips, AnchoredCard (Card has no id), MiniIconLink (LinkButton has no Mini), MonthChips (MonthGrid cuts chips on a phone), ScheduleList, DateText (date field is the browser's), FamilyToggle (base `Chips` is a swipe row without `aria-pressed`).
+- **On base 2.0.0 (13 Dec, version 1.0.1, on `dev`, not released):** both dev.72 workarounds are gone (Settings "Time and day" uses the page bar with `ShowOnChangeOf`; "Weitere Optionen" sits in the dialog foot). Stopgaps kept because base 2.0.0 still lacks the exact part: AllDayChips, AnchoredCard (Card has no id), MiniIconLink (LinkButton has no Mini), MonthChips (MonthGrid cuts chips on a phone), ScheduleList, DateText (date field is the browser's), FamilyToggle (base `Chips` is a swipe row without `aria-pressed`). Checked on Debian: full check green with base 2.0.0 (walkthrough pictures at 375, 820 and 1440, light and dark, looked at). Base's 2.0.0 carries the dialog mark on the phone "+", hides an empty pill and leaves room under the page (read in base's code and the pictures). Not checked: those clicks in a real browser (no click driver on this machine yet).
 
 ## Next step
 
 1. Due tasks of To-Do as a small line on the day: built on `build/todo-line` (2026-12-12, `TodoSyncWorker`, migration 016, ARCHITECTURE 7.1); needs the administrator's connect with the scope `plan` and To-Do's door live. "As a task to To-Do" on the new-entry sheet is built on `build/todo-send` (`SendAsTask`, `TodoClient.SendTaskAsync`, shared `TodoLink`; needs To-Do's `POST /api/v1/items` live and the person's switch on). Still open: progress back.
-2. The README pictures (`docs/screenshots/`) still show the old views: new ones with made-up data before the next release (C-12).
+2. (done for 1.0.0) The README pictures are current, with made-up data; take them again when something visible changes (C-12).
 3. (done) `build/ai-changes` is merged: the AI's write tools tell the base's AI changes part (TOOL-06).
 4. Small open points of the entry work:
    - A purge restore (`RestoreEntry`, `AiRecords`) does not keep place, note, colour, repeat and reminder.
