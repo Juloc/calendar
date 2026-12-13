@@ -473,7 +473,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         }
         var isBlock = Rail.IsBlock(e);
         var (repeat, every, unit, until) = EntryForm.Describe(_texts, e.Recur, _day);
-        var sheet = new Sheet(e.Title ?? "", DateText.Format(_texts, IsSeries ? _day : EntryForm.LocalDay(e.Start, _zone)), DateText.Format(_texts, IsSeries ? _day.AddDays(EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber) : EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone)),          // the entry's own first and last day (an entry over several days opened from its second day keeps its start) EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
+        // the entry's own first and last day: a single entry over several days opened from its second day keeps its start; an occurrence of a series is the shown day
+        var sheet = new Sheet(e.Title ?? "", DateText.Format(_texts, IsSeries ? _day : EntryForm.LocalDay(e.Start, _zone)), DateText.Format(_texts, IsSeries ? _day.AddDays(EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber) : EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone)), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
             e.RemindMinutes?.ToString(CultureInfo.InvariantCulture) ?? "", e.Color ?? "", e.Notes ?? "", "this");
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, e.RemindMinutes?.ToString(CultureInfo.InvariantCulture)), .. FromView.Hidden(_from)],
