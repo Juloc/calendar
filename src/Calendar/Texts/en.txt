@@ -17,6 +17,7 @@ entry.new = New entry
 entry.edit = Edit entry
 entry.title = Title
 entry.date = Date
+entry.end_date = End date (optional)
 entry.start = From
 entry.end = To
 entry.all_day = All day

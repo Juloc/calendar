@@ -44,6 +44,63 @@ public class EntrySheetPageTests
         Assert.Equal(1L, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and title = 'Sheet (example)' and recur is null", Ct, anna.Id));
     }
 
+    private static async Task<(Person Anna, string Day, string Form)> SheetAsync(TestDb db, TestApp app)
+    {
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false)", Ct, Guid.CreateVersion7(), anna.Id);
+        var day = DateTime.UtcNow.Date.AddDays(3).ToString("yyyy-MM-dd");
+        return (anna, day, "/entries/new?day=" + day);
+    }
+
+    private static bool Saved(HttpStatusCode s) => s is HttpStatusCode.Redirect or HttpStatusCode.SeeOther;
+
+    [Fact]
+    public async Task A_three_day_all_day_entry_saved_unchanged_stays_three_days()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var (anna, day, form) = await SheetAsync(db, app);
+        var last = DateTime.Parse(day).AddDays(2).ToString("yyyy-MM-dd");
+        var (status, _) = await SettingsPageTests.PostAsync(anna, form, form, ("title", "Trip (example)"), ("date", day), ("endDate", last), ("allDay", "1"), ("start", "09:00"), ("end", "10:00"), ("busy", "1"), ("kind", "event"), ("repeat", "none"), ("every", "2"), ("unit", "week"));
+        Assert.True(Saved(status), "add answered " + status);
+        var id = await db.Data.ScalarAsync<Guid>("select id from entry where user_id = $1 and title = 'Trip (example)'", Ct, anna.Id);
+        var before = await db.Data.ScalarAsync<double>("select extract(epoch from ends_at - starts_at)::float8 from entry where id = $1", Ct, id);
+        Assert.Equal(3 * 86400d, before);
+
+        // open it again and save the sheet as it is shown: the end date is filled and nothing is cut
+        var edit = "/entries/" + id.ToString("D");
+        var html = (await SettingsPageTests.GetAsync(anna, edit)).Html;
+        Assert.Contains("value=\"" + last + "\"", html);
+        (status, _) = await SettingsPageTests.PostAsync(anna, edit, edit, ("title", "Trip (example)"), ("date", day), ("endDate", last), ("allDay", "1"), ("start", "09:00"), ("end", "10:00"), ("busy", "1"), ("kind", "event"), ("repeat", "none"), ("every", "2"), ("unit", "week"));
+        Assert.True(Saved(status), "save answered " + status);
+        Assert.Equal(before, await db.Data.ScalarAsync<double>("select extract(epoch from ends_at - starts_at)::float8 from entry where id = $1", Ct, id));
+    }
+
+    [Fact]
+    public async Task An_entry_from_22_00_to_02_00_saves_with_the_end_on_the_next_day()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var (anna, day, form) = await SheetAsync(db, app);
+        var next = DateTime.Parse(day).AddDays(1).ToString("yyyy-MM-dd");
+        var (status, _) = await SettingsPageTests.PostAsync(anna, form, form, ("title", "Night (example)"), ("date", day), ("endDate", next), ("start", "22:00"), ("end", "02:00"), ("busy", "1"), ("kind", "event"), ("repeat", "none"), ("every", "2"), ("unit", "week"));
+        Assert.True(Saved(status), "save answered " + status);
+        Assert.Equal(4 * 3600d, await db.Data.ScalarAsync<double>("select extract(epoch from ends_at - starts_at)::float8 from entry where user_id = $1 and title = 'Night (example)'", Ct, anna.Id));
+    }
+
+    [Fact]
+    public async Task An_end_date_before_the_date_is_refused_at_the_end_date_field()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var (anna, day, form) = await SheetAsync(db, app);
+        var before = DateTime.Parse(day).AddDays(-1).ToString("yyyy-MM-dd");
+        var (status, html) = await SettingsPageTests.PostAsync(anna, form, form, ("title", "Back (example)"), ("date", day), ("endDate", before), ("start", "09:00"), ("end", "10:00"), ("busy", "1"), ("kind", "event"), ("repeat", "none"), ("every", "2"), ("unit", "week"));
+        Assert.False(Saved(status));
+        Assert.Contains("The end must be after the start.", html);
+        Assert.Equal(0L, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and title = 'Back (example)'", Ct, anna.Id));
+    }
+
     [Theory]
     [InlineData("/", "/")]
     [InlineData("/week?day=2026-12-14", "/week?day=2026-12-14")]

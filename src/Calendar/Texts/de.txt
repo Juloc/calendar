@@ -17,6 +17,7 @@ entry.new = Neuer Eintrag
 entry.edit = Eintrag bearbeiten
 entry.title = Titel
 entry.date = Datum
+entry.end_date = Bis Datum (freiwillig)
 entry.start = Von
 entry.end = Bis
 entry.all_day = Ganztägig
