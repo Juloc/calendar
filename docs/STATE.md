@@ -2,14 +2,12 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Hand-over 13 Dec 18:00 (work moves to the dev VM)
+## Now (13 Dec, 22:30)
 
-Branches on GitHub, none merged into `dev` beyond what `dev` already holds:
-- `build/base-201-3`: base v2.0.1-dev.3 synced, the "More options" stopgap removed. Not checked (its check was withdrawn from the queue).
-- `build/bundle-1213` (**WIP, never compiled, never tested**): `build/base-201-3` plus the seven builder branches of the review of 13 Dec (`build/google-sync`, `build/quick-entry`, `build/sheet-end-date`, `build/ai-context`, `build/fixed-feeds`, `build/planner-fixes`, `build/keys-changes`, migration 018), the chief's follow-ups and `docs/reviews/2026-12-13-*.md`. Its own `docs/STATE.md` has the details.
-- Next step: run `base/tools/check.sh` once on `build/bundle-1213`, fix what is red (likely: the timing tests F2/F3 in the Google tests, the viewer test in PlanPageTests), look at the entry sheet's new end-date field (phone and wide, light and dark; a picture to the coordinator), run real clicks, then merge into `dev`. After that the entry-storage slice ("Still open" in `docs/reviews/2026-12-13-FIXES.md` on the bundle).
-- Only on the old PC, not on GitHub: the click tool (a copy of base's walkthrough with own click steps, in a scratch folder; rebuild it from `base/tools/walkthrough.cs` if needed), the walkthrough pictures, and the local branch `private-history` (kept local on purpose, never pushed). No keys or access were set up for calendar.
-- Open owner questions: fixed dates F6 (two update services only tests use: delete them or build edit pages); the date field in the app's language waits on base's mockup.
+- `build/bundle-1213` is merged into `dev` (b6071e3): base v2.0.1-dev.3, the seven review slices of 13 Dec (Google sync, quick entry, end date on the sheet, AI context, fixed feeds, planner fixes, keys and Changes page), migrations 018 and 019. Tests green on GitHub (518 tests, run 49165070148).
+- Fixed on the way: migration 019 lets the planner write the `rename` action of `plan_change` (the CHECK allowed only create/move/remove); a missing using in PlanTests; two test expectations (Berlin weekday window; the German sheet's date and error text).
+- CI: the `build` workflow now runs base's quick check (build, budgets, all tests) and can be started by hand; `base/tools/check-gh.sh` is the full test run before a merge into `dev`.
+- Next: look at the sheet's end-date field (375 and wide, light and dark) and click the review slices; then the entry-storage slice (`docs/reviews/2026-12-13-FIXES.md`, "Still open"). Builder worktrees `../calendar-wt-*` exist only on the old PC.
 
 ## Where it stands
 
@@ -25,10 +23,6 @@ Branches on GitHub, none merged into `dev` beyond what `dev` already holds:
 - **On base 2.0.0 (13 Dec, version 1.0.1, on `dev`, not released):** both dev.72 workarounds are gone (Settings "Time and day" uses the page bar with `ShowOnChangeOf`; "Weitere Optionen" sits in the dialog foot). Stopgaps kept because base 2.0.0 still lacks the exact part: AllDayChips, AnchoredCard (Card has no id), MiniIconLink (LinkButton has no Mini), MonthChips (MonthGrid cuts chips on a phone), ScheduleList, DateText (date field is the browser's), FamilyToggle (base `Chips` is a swipe row without `aria-pressed`). Checked on Debian: full check green with base 2.0.0 (walkthrough pictures at 375, 820 and 1440, light and dark, looked at). Base's 2.0.0 carries the dialog mark on the phone "+", hides an empty pill and leaves room under the page (read in base's code and the pictures). Not checked: those clicks in a real browser (no click driver on this machine yet).
 
 - **Clicked for real (13 Dec, headless Chromium over CDP, a copy of base's walkthrough with own steps, at 375, 820 and 1440, light and dark):** the "+" opens the dialog everywhere; delete with Undo works; the "More" menu lists Plan, Changes, People; nothing is covered at the page end; Save in Settings stores the value. Found: "More options" closed the dialog (base fault, stopgap `Dialog = true`; base fixed it on dev, decision 568: drop the stopgap after the next sync); the pill with Save hides while a field has focus, also on a PC (base decision 569, fixed on dev). Adding an entry without Google is refused with a clear message (by design: entries live in the own Google calendar). Not clicked: adding with Google connected (needs the stand-in connect).
-
-## Paused 13 Dec 17:10 (coordinator: stop until midnight)
-
-Branch `build/bundle-1213` (worktree `../calendar-wt-bundle`) holds base v2.0.1-dev.3 (More options stopgap removed) plus seven builder branches from the review of 13 Dec (Google sync, quick entry, end date on the sheet, AI context, fixed feeds, planner, keys and Changes page; migration 018) and the chief's follow-ups. **Never compiled, never tested**: the bundled full check was withdrawn from devq before it started. Next: run `base/tools/check.sh` once on the bundle, fix what is red (watch the timing tests F2/F3 in Google and the viewer test in PlanPageTests), then the click run, then merge into dev. After that the entry-storage slice (docs/reviews/2026-12-13-FIXES.md, "Still open"). Builder worktrees `../calendar-wt-*` can be removed once the bundle is in dev.
 
 ## Ready for release?
 
