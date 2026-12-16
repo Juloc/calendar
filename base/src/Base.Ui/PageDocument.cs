@@ -28,7 +28,7 @@ internal static class PageDocument
     /// <summary>Whether the client asks for a page: a browser's <c>Accept</c> names <c>text/html</c>. A script or a tool that does not keeps the short plain text.</summary>
     public static bool AcceptsHtml(HttpRequest request) => request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
 
-    public static void WriteHead(Html h, string? titleKey, string? titleText, string? appName, TextSet set, Caller? caller, Assets assets, PageUses uses, bool installable = false, Look? look = null, string? styleNonce = null, string? deskOrigin = null)
+    public static void WriteHead(Html h, string? titleKey, string? titleText, string? appName, TextSet set, Caller? caller, Assets assets, PageUses uses, bool installable = false, Look? look = null, string? styleNonce = null, string? deskOrigin = null, bool designedIcons = false)
     {
         h.Raw("<!doctype html>"u8);
         h.Open(Tag.Html); h.Set(Attr.Lang, set.Language);
@@ -54,7 +54,14 @@ internal static class PageDocument
         if (installable && caller is not null)
         {
             h.Open(Tag.Link); h.Set(Attr.Rel, "manifest"); h.Set(Attr.Href, "/manifest.webmanifest");
-            h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/svg+xml"); h.Set(Attr.Href, "/icon.svg");
+            if (designedIcons)
+            {
+                // the hand-drawn small favicons of the designed set: the svg for browsers that take it, the 32 px png and the ico for the others
+                h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/svg+xml"); h.Set(Attr.Href, "/favicon.svg");
+                h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/png"); h.Set(Attr.Sizes, "32x32"); h.Set(Attr.Href, "/favicon-32.png");
+                h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Sizes, "48x48"); h.Set(Attr.Href, "/favicon.ico");
+            }
+            else { h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/svg+xml"); h.Set(Attr.Href, "/icon.svg"); }
             h.Open(Tag.Link); h.Set(Attr.Rel, "apple-touch-icon"); h.Set(Attr.Href, "/apple-touch-icon.png");
         }
         // the font of the look is asked for at once, with the stylesheets, not only when the first text has been laid out: it is the exact address tokens.css names, so it is fetched once.
@@ -85,15 +92,11 @@ internal static class PageDocument
             }
         if (installable && caller is not null)
         {
-            // the texts of the offer "new version" come as attributes, as every script gets its texts (I18N-01); the module registers /sw.js and shows the offer when a new worker waits (decision 78)
-            h.Open(Tag.Script); h.Set(Attr.Type, "module"); h.Set(Attr.Src, assets.Url("pwa.js"));
-            h.AttrT(DataUpdate, "pwa.update"); h.AttrT(DataUpdateNow, "pwa.update_now");
-            h.Close(Tag.Script);
+            // the module only registers /sw.js; a new version needs no click (decision 742)
+            h.Open(Tag.Script); h.Set(Attr.Type, "module"); h.Set(Attr.Src, assets.Url("pwa.js")); h.Close(Tag.Script);
         }
         h.Close(Tag.Head);
     }
-
-    private static readonly Attr DataUpdate = Attr.Data("update"), DataUpdateNow = Attr.Data("update-now");
 
     private static bool IsStyle(string file) => file.EndsWith(".css", StringComparison.Ordinal);
 

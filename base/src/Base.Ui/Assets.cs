@@ -36,6 +36,7 @@ public sealed class Assets
     public Assets(Assembly[] assemblies, IReadOnlyDictionary<string, byte[]>? generated)
     {
         var raw = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
+        var owner = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var assembly in assemblies)
             foreach (var resource in assembly.GetManifestResourceNames())
             {
@@ -47,7 +48,8 @@ public sealed class Assets
                 using var ms = new MemoryStream();
                 stream.CopyTo(ms);
                 CheckVendored(path, ms.Length);
-                if (!raw.TryAdd(path, ms.ToArray())) throw new InvalidOperationException($"The file '{path}' exists twice.");
+                if (!raw.TryAdd(path, ms.ToArray())) throw new InvalidOperationException($"The file '{path}' exists twice: in {owner[path]} and in {assembly.GetName().Name}. Rename one.");
+                owner[path] = assembly.GetName().Name!;
             }
 
         if (generated is not null)
@@ -56,6 +58,10 @@ public sealed class Assets
                 CheckVendored(path, bytes.Length);
                 if (!raw.TryAdd(path, bytes)) throw new InvalidOperationException($"The file '{path}' exists twice.");
             }
+
+        // the app's own symbols join the one sprite (KIT-01, decision 677); the app's file is never served alone
+        if (raw.Remove("icons.app.svg", out var appIcons))
+            raw["icons.svg"] = IconSprite.Merge(raw.TryGetValue("icons.svg", out var kitIcons) ? kitIcons : throw new InvalidOperationException("The app has icons.app.svg but the base's icon file is missing."), appIcons);
 
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var (path, bytes) in raw)

@@ -145,8 +145,8 @@ public sealed class BlockPerson(PeopleService people) : Service<BlockInput, None
 }
 
 /// <summary>
-/// Deletes a person for good: the person, their devices, their settings and invitations go with the row. Nobody deletes themselves and the last active administrator stays (AUTH-12). It is a step with a step-up (1.2, AUTH-15, decision 346): the
-/// administrator confirms who they are first (the purpose <c>people.delete</c>), so a session left open cannot be used to remove a person; the page asks "Delete anna?" and the post that meets the missing proof is run again after it (one press).
+/// Deletes a person for good: the person, their devices, their settings and invitations go with the row. Nobody deletes themselves and the last active administrator stays (AUTH-12). It is a step with a step-up (1.2, AUTH-15, decision 346): it runs
+/// only after the press of the "Really?" that names it (the purpose <c>people.delete</c>); nobody is asked to sign in again (decision 762), so a person at an open device can do it. The page asks "Delete anna?" and the button is the press.
 /// </summary>
 [NoTool("a service of the accounts is never a tool (TOOL-04)")]
 public sealed class DeletePerson(PeopleService people, IEnumerable<IPersonDeleting>? hooks = null, ILogger<DeletePerson>? log = null) : Service<DeletePersonInput, None>
@@ -159,10 +159,12 @@ public sealed class DeletePerson(PeopleService people, IEnumerable<IPersonDeleti
         var asked = PersonDeleteHooks.Asked(hooks ?? [], c.In.Person);
         var keys = PersonDeleteHooks.Resolve(asked, c.In.Chosen);
         if (!keys.Ok) return keys.Error!;
-        var done = await people.DeleteAsync(CallerIdentity.Of(c), c.In.Person, c.Client.Address, c.Ct);
+        var logger = log ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        // the app's hooks may veto (decision 588): PeopleService asks them, after the cheap refusals and before the row goes
+        var done = await people.DeleteAsync(c.Caller, c.In.Person, c.Client.Address, c.Ct);
         if (!done.Ok) return done.Error!;
         // the delete has committed: each hook is told once with its key (a fault of a hook is logged, the person stays deleted)
-        await PersonDeleteHooks.NotifyAsync(asked, keys.Value, c.In.Person, log ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+        await PersonDeleteHooks.NotifyAsync(asked, keys.Value, c.In.Person, logger, CancellationToken.None);
         return new None();
     }
 }
