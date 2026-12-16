@@ -10,6 +10,20 @@ public sealed class Lead(string icon, string? tone = null) : IComponent
 }
 
 /// <summary>
+/// The lead of a row that is an app: the app's themed icon (<see cref="AppIcon"/>, KIT-04: the symbol of the kit's icon set, or the first letter of the name when the symbol is null or unknown) in the size of a <see cref="Lead"/>,
+/// in the shape of <c>--ico-r</c>. It is decoration (the name stands next to it) and has its own class <c>app-lead</c>, so the corner rule of <see cref="ListVariant.Tiles"/> leaves it at the start of the tile.
+/// </summary>
+public sealed class AppLead(string name, string? symbol = null) : IComponent
+{
+    public void Write(ref Html h)
+    {
+        h.Open(Tag.Span); h.Class("app-lead"u8); h.Set(Attr.AriaHidden, "true");
+        new AppIcon("/", name, symbol).Write(ref h);
+        h.Close(Tag.Span);
+    }
+}
+
+/// <summary>
 /// One row of a list in a card (<c>row</c>): a round lead (a <see cref="Lead"/> or an <see cref="Avatar"/>), the name, a second line, what stands under them in the text column (<see cref="Extra"/>: meters) and the tags at the right. It is a list item;
 /// <see cref="Href"/> makes the whole row one link, <see cref="Danger"/> tints it red. The tag stays at the right at every width.
 /// </summary>
@@ -118,7 +132,7 @@ public sealed class FilterChips(string labelKey, params CountChip[] items) : ICo
         h.Use("c/Swipe.js"); h.Open(Tag.Div); h.Class("chips"u8); h.Class("swipe"u8); h.Set(Attr.Role, "group"); h.AttrT(Attr.AriaLabel, labelKey);
         foreach (var c in items)
         {
-            h.Open(Tag.A); h.Class("chip"u8); if (c.On) h.Class("on"u8);
+            h.Gap(); h.Open(Tag.A); h.Class("chip"u8); if (c.On) h.Class("on"u8);
             h.Set(Attr.Href, c.Href); if (c.On) h.Set(Attr.AriaCurrent, "true");
             h.T(c.TextKey); h.Text(" · "); h.Number(c.Count);
             h.Close(Tag.A);

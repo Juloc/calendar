@@ -37,17 +37,17 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Frame", "Card", "A card with a title and its children stacked. Flush takes the padding away, for a table or a list inside.", typeof(Card))]
+    [Example("Frame", "Card", "A card with a title and its children stacked. Flush takes the padding away, for a table or a list inside. Id gives the card an anchor, so a link inside the page (#new-link) can lead to it.", typeof(Card))]
     private static IComponent CardExample()
     {
         // show
         return new El(Tag.Div,
-            new Card("catalog.card.title", new El(Tag.P, new T("catalog.card.text")).Class("muted")),
+            new Card("catalog.card.title", new El(Tag.P, new T("catalog.card.text")).Class("muted")) { Id = "catalog-card" },
             new Card("catalog.card.flush", new EmptyState(Ic.Inbox, "catalog.empty.title")) { Flush = true }).Class("stack");
         // end
     }
 
-    [Example("Frame", "Action bar", "The main step of a page or something that waits for a decision. On a phone it is folded into the pill (the first primary link is the plus, the other actions are in the three-dots menu), on a wide screen it floats at the bottom of the content (here it is held in its box).", typeof(ActionBar))]
+    [Example("Frame", "Action bar", "The page's actions, the same in every app (decision of 2026-12-14): a page adds an ActionBar and the frame writes it in the top bar, the page itself keeps nothing. The first primary action is the one main action (on a phone an icon beside the title, on a computer a button with its text in the page's head), every other action stands behind the three dots (a popover: it opens without script). Never more than the main action and the three dots on a phone. Nothing floats over the content. This page's own bar (the check mark and the three dots above) is the live example; here the bar is written in place, held in its box, as it looks where a page is outside the frame.", typeof(ActionBar))]
     private static IComponent ActionBarExample()
     {
         // show
@@ -57,13 +57,23 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Frame", "Action pill", "The page's main actions as a round, soft pill at the bottom centre of the content (on a phone above the bar of places): ActionBar with Pill. Every action stands in it as it is, a button may send a form that stands elsewhere on the page (Button.FormId). SelectionForm and SelectionActions turn it into \"N selected, actions, clear\" while a check box of that form is ticked; without script the pill stays as it is. Here it is held in its box.", typeof(ActionBar))]
+    [Example("Frame", "Action bar with selection and save", "The same ActionBar with its two extras, which the frame also puts in the top bar. SelectionForm and SelectionActions (with Pill) turn the top bar into the selection bar while a check box of that form is ticked: clear, \"n selected\", the actions as icons (more than three: two and the three dots), on a computer the floating bar at the bottom. ShowOnChangeOf names a form whose Save and Cancel stand in the top bar once something in it has changed (without script they stay). A button may send a form that stands elsewhere on the page (Button.FormId). Here the bar is held in its box.", typeof(ActionBar))]
     private static IComponent ActionPillExample()
     {
         // show
         return new ActionBar(null, null,
             new LinkButton("/base/catalog", "catalog.btn.quiet", ButtonKind.Quiet) { IconName = Ic.X },
             new LinkButton("/base/catalog", "catalog.btn.primary", ButtonKind.Primary) { IconName = Ic.Check }) { Pill = true };
+        // end
+    }
+
+    [Example("Frame", "Foot bar of a step flow", "The bar at the foot of a step flow (decision 768): the first action on the left (the way back), an optional text in the middle, the step's main action on the right. On a phone it is fixed above the tab pill, on a computer at the foot of the content, so the main button is never below long content; the frame leaves it where the page wrote it (it is no ActionBar, which the frame moves into the top bar), and a spacer lets the page's last line scroll clear of it. Here the bar is held in its box.", typeof(FootBar))]
+    private static IComponent FootBarExample()
+    {
+        // show
+        return new FootBar(new Text("Step 2 of 4"),
+            new LinkButton("/base/catalog", "catalog.btn.quiet", ButtonKind.Quiet) { IconName = Ic.X },
+            new LinkButton("/base/catalog", "catalog.btn.primary", ButtonKind.Primary) { IconName = Ic.Check });
         // end
     }
 
@@ -101,7 +111,7 @@ internal static partial class CatalogueExamples
 
     // ---- Actions ----
 
-    [Example("Actions", "Buttons", "A button sends its form; a link button leads somewhere. Every kind, with an icon, icon only (the label stays for a screen reader), wide (the door) and a link that opens in a new tab (NewTab: with rel noopener noreferrer).", typeof(Button), typeof(LinkButton), typeof(ButtonKind))]
+    [Example("Actions", "Buttons", "A button sends its form; a link button leads somewhere. Every kind, with an icon, icon only (the label stays for a screen reader), wide (the door) and a link that opens in a new tab (NewTab: with rel noopener noreferrer), and the small size of a row: LinkButton.Mini (default false, full size) and PostButton.Mini (default true), for a small icon link beside a small post button.", typeof(Button), typeof(LinkButton), typeof(PostButton), typeof(ButtonKind))]
     private static IComponent ButtonsExample()
     {
         // show
@@ -119,7 +129,18 @@ internal static partial class CatalogueExamples
                 new Button("common.edit", ButtonKind.Quiet) { IconName = Ic.Edit, IconOnly = true },
                 new LinkButton("/base/catalog", "catalog.btn.link", ButtonKind.Tonal) { IconName = Ic.Right },
                 new LinkButton("https://example.com/help", "catalog.btn.new_tab", ButtonKind.Outline) { NewTab = true }).Class("cluster"),
+            new El(Tag.Div,
+                new LinkButton("/base/catalog", "common.edit", ButtonKind.Quiet) { IconName = Ic.Edit, IconOnly = true, Mini = true },
+                new PostButton("/base/catalog", "common.delete") { Kind = ButtonKind.QuietDanger, IconName = Ic.Trash, IconOnly = true }).Class("cluster"),
             new Button("catalog.btn.wide", ButtonKind.Primary) { Wide = true }).Class("stack");
+        // end
+    }
+
+    [Example("Actions", "Speak button", "A quiet icon button that speaks a text with the voice of the device in a given language (a word to learn). It is written hidden and shown by its script only where the browser can speak. It takes the voice of the exact language, else one of the same language (Indonesian also as \"in\"), and with none it says so quietly and speaks nothing: never with a wrong voice.", typeof(SpeakButton))]
+    private static IComponent SpeakButtonExample()
+    {
+        // show
+        return new El(Tag.Div, new T("catalog.speak.word"), new SpeakButton("selamat pagi", "id-ID"), new SpeakButton("guten Morgen", "de-DE")).Class("cluster");
         // end
     }
 
@@ -199,6 +220,28 @@ internal static partial class CatalogueExamples
     {
         // show
         return new Form(Here, new ColorChoice("catalog.colour.label", "catalog.colour.hint", FormState.Empty, current: "#00897b"), new Button("common.save"));
+        // end
+    }
+
+    [Example("Forms", "Mark choice", "A round mark for a category or a collection: one of the ten category colours and one symbol of the app's list, each with \"none\" first, as real radio rows. The page reads the answer with MarkChoice.Read, which refuses anything else.", typeof(MarkChoice))]
+    private static IComponent MarkChoices()
+    {
+        // show
+        string[] symbols = ["bookmark", "key", "user", "bolt"];
+        return new El(Tag.Div,
+            new Form(Here, new MarkChoice(FormState.Empty, symbols, color: "4", icon: "key"), new Button("common.save")) { Id = "mark-chosen" },
+            new Form(Here, new MarkChoice(FormState.Empty, symbols), new Button("common.save")) { Id = "mark-none" },
+            new Form(Here, new MarkChoice(FormState.Empty, symbols, icon: "key").SymbolsOnly("sym", "catalog.mark.symbol").NoneShows("bolt"), new Button("common.save")) { Id = "mark-symbols" });
+        // end
+    }
+
+    [Example("Forms", "Text suggestions", "A text field that offers values while the person types (a datalist the browser shows); the person may type something else. Values are encoded, an empty list writes nothing.", typeof(FormControl))]
+    private static IComponent SuggestionsExample()
+    {
+        // show
+        return new Form(Here,
+            new FormControl("host", "catalog.field.title", FormState.Empty).Suggestions(["alpha", "bravo", "charlie"]),
+            new Button("common.save")) { Id = "suggest" };
         // end
     }
 
@@ -523,13 +566,13 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Dialogs", "Confirm dialog", "The question before a step that cannot be undone, when the question is made of components (a device name is a text of the page, a person's name is data): the title, the question, an optional Problem that the logic refused (shown on top in words), a cancel link and the button that posts to the action. Muted is the quiet line of help text it uses.", typeof(ConfirmDialog), typeof(Muted))]
+    [Example("Dialogs", "Confirm dialog", "The question before a step that cannot be undone, when the question is made of components (a device name is a text of the page, a person's name is data): the title, the question, an optional Problem that the logic refused (shown on top in words), a cancel link and the button that posts to the action. TitleValues fill places of the title (\"Stop {name}?\"), so the title names the thing. Muted is the quiet line of help text it uses.", typeof(ConfirmDialog), typeof(Muted))]
     private static IComponent ConfirmDialogExample()
     {
         // show
-        return new ConfirmDialog("catalog.confirm.off_title",
+        return new ConfirmDialog("catalog.confirm.named_title",
             [new Muted(new El(Tag.Strong, new Text("Groceries (weekly)"))), new Muted("catalog.confirm.off_question2")],
-            "catalog.confirm.off", "/base/catalog", "/base/catalog", danger: true, icon: Ic.XCircle) { Id = "confirm-dialog-form" };
+            "catalog.confirm.off", "/base/catalog", "/base/catalog", danger: true, icon: Ic.XCircle) { Id = "confirm-dialog-form", TitleValues = [("name", "Groceries")] };
         // end
     }
 
@@ -571,7 +614,7 @@ internal static partial class CatalogueExamples
 
     // ---- Parts with script (step 5): script only where a view is live or the browser lacks a control; every one works without it ----
 
-    [Example("Parts with script", "Dropdown with search", "A real select that works without script. With script the base's own list takes the browser's place: a sheet on a phone, hanging at the button on a wide screen, a search field that filters as you type (Search), arrows, Enter, Escape and type-ahead. The select stays the value of the form and holds the same room.", typeof(FormSelect))]
+    [Example("Parts with script", "Dropdown with search", "A real select that works without script. A choice may carry a second line (Sub), a quiet tag (Badge) and a group (Group, shown as a header; search matches label and second line). With script the base's own list takes the browser's place: a sheet on a phone, hanging at the button on a wide screen, a search field that filters as you type (Search), arrows, Enter, Escape and type-ahead. The select stays the value of the form and holds the same room.", typeof(FormSelect))]
     private static IComponent DropdownExample()
     {
         // show
@@ -579,6 +622,14 @@ internal static partial class CatalogueExamples
         return new Form(Here,
             new FormSelect("month", "catalog.dd.month", FormState.Empty, months, start: "6") { Search = true }.Hint("catalog.dd.hint"),
             new FormSelect("view", "catalog.dd.view", FormState.Empty, [new("list", "catalog.field.list_view"), new("grid", "catalog.field.grid_view")], start: "list") { Dropdown = true },
+            // a second line (Sub), a quiet tag (Badge) and headers (Group, equal groups next to each other); without script it is the native select with optgroups and the label alone
+            new FormSelect("plan", "catalog.dd.plan", FormState.Empty,
+            [
+                new("free", "", Text: "Free", Sub: "One person, 3 projects", Group: "Personal"),
+                new("plus", "", Text: "Plus", Sub: "Unlimited projects", Badge: "Popular", Group: "Personal"),
+                new("team", "", Text: "Team", Sub: "Shared space, roles", Group: "Work"),
+                new("org", "", Text: "Organisation", Sub: "Single sign-on, audit log", Badge: "New", Group: "Work"),
+            ], start: "plus") { Search = true },
             new Button("common.save"));
         // end
     }

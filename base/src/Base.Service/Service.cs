@@ -21,7 +21,7 @@ public enum Area { Public, User, Admin, Door, System }
 
 /// <summary>
 /// How careful one must be with a service (SVC-02), in one place. <see cref="None"/>: a read. <see cref="Routine"/>: a write that is easy to undo or harmless (the default of a write or execute).
-/// <see cref="Dangerous"/>: deletes, blocks, hands out rights, changes where traffic goes. <see cref="Critical"/>: what a step-up guards; a step-up implies it.
+/// <see cref="Dangerous"/>: deletes, blocks, hands out rights, changes where traffic goes. <see cref="Critical"/>: what a step-up guards (a "Really?" before it runs); a step-up implies it.
 /// </summary>
 public enum Danger { None, Routine, Dangerous, Critical }
 
@@ -36,17 +36,11 @@ public readonly record struct ServiceInfo
     public string Permission { get; }
 
     /// <summary>
-    /// The purpose of a dangerous step (<c>people.delete</c>, a short key of the app): the service then runs only while the session was confirmed in the last five minutes (AUTH-15, <see cref="StepUpRule"/>), else the
-    /// call is refused with <c>stepup.needed</c> before anything is read or written, and a page sends the person to confirm and back. Null: no confirmation asked (the default).
+    /// The purpose of a critical step (<c>people.delete</c>, a short key of the app): the mark of a step that hands out or changes what reaches beyond the app (AUTH-15). The service then runs only when the person pressed the button of a form that names this very purpose
+    /// (<see cref="StepUpRule.ButtonField"/>, decision 465); a call without that press is refused with <c>stepup.needed</c> before anything is read or written, and a page answers it with "Really?" in a dialog on the same page (decision 762, the owner, 15 December 2026).
+    /// Nobody is asked to sign in again. The mark also makes the service <see cref="Danger.Critical"/>, so it is never a tool. Null: no confirmation asked (the default).
     /// </summary>
     public string? StepUp { get; init; }
-
-    /// <summary>
-    /// With <see cref="StepUp"/>: the proof is USED UP by this call, so one confirmation is one step (a grant of a key, AUTH-15, CONTRACT-03). The framework clears the session's confirmation inside the call's own transaction, before the
-    /// service runs: a call that fails, or whose service returns an error, rolls it back, so a refused request costs no proof; two calls with the same proof cannot both pass. Only for a <see cref="Op.Write"/> service that names a step-up
-    /// (anything else stops the start).
-    /// </summary>
-    public bool SpendsProof { get; init; }
 
     private readonly Danger? _danger;
 
@@ -131,9 +125,19 @@ public readonly record struct ServiceInfo
 /// <see cref="Ip"/> is the address the connection has after <c>ProxyTrust</c> ran: the forwarded address when the request came from a trusted proxy, else the address of the connection;
 /// never a raw header (an untrusted caller cannot say who it is), null when there is none. A service that must know the real address ("this change would block you out") reads it here.
 /// <see cref="Device"/> is the mark of the device (the cookie of <see cref="DeviceMark"/>, checked for its shape), null when the request has none: it only says which device of a person asks, never who. Set once per request in the <see cref="RequestScope"/>.
+/// <see cref="Host"/> is the host the caller names (the Host header, chosen by the caller: never a ground for a security decision, unlike <see cref="Ip"/>; lower case, the port only when it is not the default of the scheme; the forwarded host already applied by <c>ProxyTrust</c>), null for a job or a call without HTTP.
 /// </summary>
-public readonly record struct ClientInfo(string Address, string? UserAgent, string? Ip = null, string? Device = null)
+public readonly record struct ClientInfo(string Address, string? UserAgent, string? Ip = null, string? Device = null, string? Host = null)
 {
+    /// <summary>The host of a request as <see cref="Host"/> says it, null when the request names none.</summary>
+    public static string? HostOf(Microsoft.AspNetCore.Http.HttpRequest request)
+    {
+        var host = request.Host;
+        if (!host.HasValue || host.Host.Length == 0) return null;
+        var name = host.Host.ToLowerInvariant().TrimEnd('.');          // "example.com." and "example.com" are one host
+        return host.Port is { } port && port != (request.IsHttps ? 443 : 80) ? $"{name}:{port}" : name;
+    }
+
     /// <summary>The text of an address as a person writes it: an IPv4 address inside an IPv6 one (<c>::ffff:192.0.2.1</c>) is the IPv4 address.</summary>
     public static string? Plain(System.Net.IPAddress? address) => address is null ? null : (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
 }

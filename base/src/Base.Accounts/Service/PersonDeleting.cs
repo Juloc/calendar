@@ -1,4 +1,5 @@
 using Base.Core;
+using Base.Service;
 using Microsoft.Extensions.Logging;
 
 namespace Base.Accounts;
@@ -18,6 +19,17 @@ public interface IPersonDeleting
 {
     /// <summary>What the administrator may choose for this person: two to four options with distinct keys, or none.</summary>
     IReadOnlyList<PersonDeleteChoice> Choices(Guid personId);
+
+    /// <summary>
+    /// A veto (decision 588): called BEFORE the person is deleted, for every hook that is registered (also one with no choices), with the administrator who deletes, once the cheap refusals are past (not yourself, the person exists) and outside the lock that serialises
+    /// changes of people, so a hook may call a change of a person itself. Returns null to let it go on, or the KEY OF A TEXT of the app that tells the administrator why not (for example a teacher who still has pupils): the delete is then refused with a conflict (409,
+    /// code <c>person.delete_vetoed</c>) and nothing is deleted or changed. An exception refuses too (fail closed: the hook could not say yes), with the same code and no reason of the app. The default is no veto.
+    /// <para>
+    /// A veto is the app's answer at that moment, NOT a lock on its data: between the answer and the delete the app's own rows may change (a pupil is added to the teacher a moment after the hook said "no pupils"). An app whose rule must hold for ever also protects it
+    /// where it keeps the data (a foreign key, a check when it writes).
+    /// </para>
+    /// </summary>
+    ValueTask<string?> VetoAsync(Guid personId, Caller admin, CancellationToken ct) => ValueTask.FromResult<string?>(null);
 
     /// <summary>
     /// Called ONCE after the person's delete committed, with the key that was chosen. The person is gone, so this cannot be undone or rolled back: an exception is logged and does not undo the delete, and the hook must be able to run again for the same person.
@@ -42,6 +54,31 @@ public static class PersonDeleteHooks
             asked.Add((hook, choices));
         }
         return asked;
+    }
+
+    /// <summary>The refusal of a delete that a hook vetoed (<see cref="IPersonDeleting.VetoAsync"/>): a conflict that names the app's reason text for the page.</summary>
+    public const string VetoedCode = "person.delete_vetoed";
+
+    /// <summary>
+    /// Asks every hook, in the order of registration, whether the person may be deleted (decision 588): the first veto wins and is the error (409 <see cref="VetoedCode"/>, with the hook's text key); a hook that throws refuses too and the fault is logged
+    /// (fail closed: the delete is the one thing that cannot be taken back). A cancelled request stays a cancelled request.
+    /// </summary>
+    public static async Task<Result> VetoAsync(IEnumerable<IPersonDeleting> hooks, Guid person, Caller admin, ILogger log, CancellationToken ct)
+    {
+        foreach (var hook in hooks)
+        {
+            string? reason;
+            try { reason = await hook.VetoAsync(person, admin, ct); }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log.LogError(e, "A hook of a person's deletion failed while it was asked for a veto ({Hook}); the person is not deleted.", hook.GetType().Name);
+                return new Error(ErrorKind.Conflict, VetoedCode, "The deletion was refused because the app could not be asked.");
+            }
+            if (reason is null) continue;
+            log.LogWarning("A hook vetoed the deletion of a person ({Hook}): {Reason}", hook.GetType().Name, reason);
+            return new Error(ErrorKind.Conflict, VetoedCode, "The app refused to delete this person (" + reason + ").", TextKey: reason.Length > 0 ? reason : null);
+        }
+        return Result.Success;
     }
 
     /// <summary>The key that stands when nothing was chosen: the one marked as the default, else the first.</summary>

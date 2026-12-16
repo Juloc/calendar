@@ -34,7 +34,7 @@ public sealed class Toolbar(string labelKey, string action) : IComponent
         h.Open(Tag.Div); h.Class("list-bar-row"u8);
         if (Search)
         {
-            h.Open(Tag.Div); h.Class("search"u8); h.Class("list-bar-search"u8);
+            h.Open(Tag.Div); h.Class("search"u8); h.Class("list-bar-search"u8); h.Set(Attr.Id, "list-bar-search");     // the top bar's search icon on a phone links here (:target opens the field, no script)
             Icon.Write(ref h, Ic.Search);
             h.Open(Tag.Input); h.Class("input"u8); h.Set(Attr.Type, "search"); h.Set(Attr.NameOf, SearchName); h.Set(Attr.Value, SearchValue);
             if (SearchPlaceholderKey is not null) h.AttrT(Attr.Placeholder, SearchPlaceholderKey);
@@ -59,7 +59,7 @@ public sealed class Toolbar(string labelKey, string action) : IComponent
             for (var i = 0; i < Chips.Length; i++)
             {
                 ref readonly var c = ref Chips[i];
-                h.Open(Tag.Span); h.Class("chip"u8); h.Class("on"u8); h.Class("list-bar-chip"u8); h.Set(Attr.Role, "listitem");
+                h.Gap(); h.Open(Tag.Span); h.Class("chip"u8); h.Class("on"u8); h.Class("list-bar-chip"u8); h.Set(Attr.Role, "listitem");
                 var words = c.Text;
                 h.Open(Tag.Span);
                 if (c.TextKey is null) h.Text(c.Text);

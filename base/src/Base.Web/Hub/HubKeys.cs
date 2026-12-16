@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Base.Accounts;
 using Base.Data;
+using Base.Web.Net;
 using Base.Web.Settings;
 
 namespace Base.Web;
@@ -32,6 +33,15 @@ public sealed record AiConnection(string? Url, string? Key, string? InnerUrl, bo
 {
     public bool Complete => Url is not null && Key is not null;
 
+    /// <summary>
+    /// The AI is at the address of the hosting platform (<c>MATAI_URL</c>, <c>MATAI_KEY</c>, <c>MATAI_MODEL</c>, decision 782): an OpenAI-style <c>POST {url}/chat/completions</c> with that key and model. Only while no hub and no AI of its own is linked (<see cref="HubKeyStore.AiFrom"/>);
+    /// the platform's key never goes to the hub's address nor the hub's key to the platform's.
+    /// </summary>
+    public bool Platform { get; init; }
+
+    /// <summary>The model the platform names (<c>MATAI_MODEL</c>), only with <see cref="Platform"/>.</summary>
+    public string? Model { get; init; }
+
     /// <summary>Where the server sends its AI calls: the inner address when it is set, else the public one.</summary>
     public string? CallUrl => InnerUrl ?? Url;
 
@@ -46,7 +56,7 @@ public sealed record AiConnection(string? Url, string? Key, string? InnerUrl, bo
 /// Calendar's own client kept the key as <c>ai.hub_url</c> and <c>ai.hub_key</c> with the same owner id: the base's migration <c>web/004</c> renames those rows,
 /// so an app that had that client keeps its key when it switches to this one.
 /// </summary>
-public sealed class HubKeyStore(SettingsStore store, SecretBox box)
+public sealed class HubKeyStore(SettingsStore store, SecretBox box, PlatformEnv? platform = null)
 {
     public const string UrlKey = "hub.api_url", InnerUrlKey = "hub.inner_url", KeyKey = "hub.app_key";
 
@@ -94,6 +104,8 @@ public sealed class HubKeyStore(SettingsStore store, SecretBox box)
         var own = OwnFrom(all);
         if (own.Url is not null) return new AiConnection(own.Url, own.Key, own.InnerUrl, true);
         var hub = From(all);
+        // no hub AI and none of its own: the platform's, when it set the three variables (an address with the path /v1, a key and a model); otherwise the hub's, as it always was
+        if (!hub.Complete && platform is { AiOn: true } env) return new AiConnection(PlatformEnv.Joined(env.AiUrl!, ""), env.AiKey, null, false) { Platform = true, Model = env.AiModel };
         return new AiConnection(hub.Url, hub.Key, hub.InnerUrl, false);
     }
 
@@ -185,7 +197,7 @@ public sealed class HubKeyStore(SettingsStore store, SecretBox box)
     /// <summary>
     /// The inner address: https to any host, or plain http inside the own network only, that is to this machine, to an address of a private network
     /// (10/8, 172.16/12, 192.168/16, fc00::/7) or to a name without a dot (a service of the stack, such as the hub's container). Without path, query or user.
-    /// A name is judged again when it is used: plain http goes only to what it resolves to inside the own network (<see cref="HubDirectory.GuardedConnectAsync"/>).
+    /// A name is judged again when it is used: plain http goes only to what it resolves to inside the own network (<see cref="Outbound"/>).
     /// </summary>
     public static string? NormalizeInnerUrl(string? input)
     {
@@ -200,8 +212,8 @@ public sealed class HubKeyStore(SettingsStore store, SecretBox box)
         return inside ? uri.GetLeftPart(UriPartial.Authority) : null;
     }
 
-    // the typed address is only the first check; the connection checks again what a name resolves to (HubDirectory.GuardedConnectAsync, 0.5.1)
-    private static bool Private(IPAddress ip) => HubDirectory.Inside(ip) && HubDirectory.Allowed(ip);
+    // the typed address is only the first check; the connection checks again what a name resolves to (Outbound, 0.5.1)
+    private static bool Private(IPAddress ip) => Outbound.IsPrivate(ip) && Outbound.IsAllowed(ip, HubDirectory.Rules);
 
     /// <summary>A key as the hub gives it: 8 to 300 characters, no space or control character.</summary>
     public static bool KeyOk(string key) => key.Length is >= 8 and <= 300 && !key.Any(c => char.IsControl(c) || char.IsWhiteSpace(c));

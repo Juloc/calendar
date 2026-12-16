@@ -75,10 +75,10 @@ internal sealed class AiToolsPage(ReadFreedTools read, SaveSettings save, BaseAp
 }
 
 /// <summary>
-/// One tool's choice: asks first, free, or "do it, tell me, let me undo" (only for a tool that names its undo). To free a tool asks the person to confirm who they are first (AUTH-15; the proof is used up, and the post is run again after it, so one press is enough);
+/// One tool's choice: asks first, free, or "do it, tell me, let me undo" (only for a tool that names its undo). To free a tool is a critical step (AUTH-15): the button of the form is the press that confirms it (decision 465), nobody is asked to sign in again (decision 762);
 /// to go back to "asks first" asks for nothing. A tool that does not exist, is not for this role or is dangerous is a 404: it has no choice to make.
 /// </summary>
-[Page(AiToolsPage.Address + "/{tool}", Permissions.Session, MaxBody = 4096, KeepOnStepUp = ["mode"])]
+[Page(AiToolsPage.Address + "/{tool}", Permissions.Session, MaxBody = 4096)]
 internal sealed class AiToolPage(ReadFreedTools read, FreeTool free, UnfreeTool unfree) : Page
 {
     private AiToolRow? _tool;
@@ -174,7 +174,7 @@ internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUnd
     {
         if (r.Undone) { Badge.Write(ref h, "aiact.undone", "wait"); return; }
         if (r.NoUndo) { Badge.Write(ref h, "aiact.no_undo", "no"); return; }          // sent, not to be taken back: a note instead of the Undo button (decision 556)
-        h.Open(Tag.Span); h.Class("badge"u8); h.Class(Badge.ClassOf(ResultKind(r.Result)));
+        h.Gap(); h.Open(Tag.Span); h.Class("badge"u8); h.Class(Badge.ClassOf(ResultKind(r.Result)));
         if (!h.TryT("aiact.result." + r.Result)) h.T("aiact.result.other");
         h.Close(Tag.Span);
     }
@@ -400,7 +400,7 @@ internal sealed class ChipLink(string href, string labelKey) : IComponent
 {
     public void Write(ref Html h)
     {
-        h.Open(Tag.A); h.Class("chip"u8); h.Set(Attr.Href, href); h.T(labelKey); h.Close(Tag.A);
+        h.Gap(); h.Open(Tag.A); h.Class("chip"u8); h.Set(Attr.Href, href); h.T(labelKey); h.Close(Tag.A);
     }
 }
 
