@@ -50,9 +50,9 @@ public sealed class ItemList(IReadOnlyList<string> items, int more) : IComponent
 {
     public void Write(ref Html h)
     {
-        h.Open(Tag.Div); h.Class("ov-list"u8);
+        h.Open(Tag.Div); h.Class("stack"u8); h.Class("s"u8);
         foreach (var item in items) { h.Open(Tag.Div); h.Text(item); h.Close(Tag.Div); }
-        if (more > 0) { h.Open(Tag.Div); h.Class("ov-more"u8); h.T("overview.more", ("n", more)); h.Close(Tag.Div); }
+        if (more > 0) { h.Open(Tag.Div); h.Class("muted"u8); h.T("overview.more", ("n", more)); h.Close(Tag.Div); }
         h.Close(Tag.Div);
     }
 }

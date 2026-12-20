@@ -478,7 +478,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             e.RemindMinutes?.ToString(CultureInfo.InvariantCulture) ?? "", e.Color ?? "", e.Notes ?? "", "this");
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, e.RemindMinutes?.ToString(CultureInfo.InvariantCulture)), .. FromView.Hidden(_from)],
-            [new El(Tag.Div, [.. before]).Class("sheet-info")], [DeleteButton(here, query, _from)]));
+            [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from)]));
     }
 
     /// <summary>A single entry is deleted at once (a post, the toast has Undo, the bin keeps it 30 days: P4); one that repeats opens the small choice "only this / all" as a dialog.</summary>
