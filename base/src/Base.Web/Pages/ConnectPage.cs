@@ -11,7 +11,7 @@ namespace Base.Web.Pages;
 /// that was not checked.</b> The page needs the session and the permission of the settings; a visit that arrives from another site is bounced once so a signed-in person is recognised (<see cref="PageAttribute.BounceCrossSite"/>).
 /// Allow and Deny are two buttons of ONE form of this page: it carries the session's form token (SEC-04) and posts to this very address, so everything is read again from the address, checked again, and nothing the browser could have changed is trusted.
 /// The page is never framed (<see cref="PageAttribute.NeverFramed"/>, also for an embeddable app), and it grants nothing while this app is reached over plain http from a host that is not this machine (the key would travel in clear).
-/// Allow is the confirmation of the grant (AUTH-15, decision 465: the form names the purpose), and it is used up by the grant; there is no page of confirmation first. Allow and Deny go on to the asking app's checked return address (<see cref="PageResult.GoOn"/>): the code
+/// Allow is the confirmation of the grant (AUTH-15, decision 465: the form names the purpose), and it serves this one grant; there is no page of confirmation first. Allow and Deny go on to the asking app's checked return address (<see cref="PageResult.GoOn"/>): the code
 /// (or <c>error=access_denied</c>), the <c>state</c> and <c>iss</c>, the address of this app as the browser used it, which the asking app compares with the granter it sent the person to. The key never passes through the browser: the asking app's server
 /// exchanges the code at <c>POST /api/connect/token</c>.
 /// </summary>
@@ -61,7 +61,7 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
                 var scopes = request.Want.Where(s => form.Get("scope_" + s) == "1").ToArray();
                 var done = await c.Run(grant, new ConnectGrantInput(request, scopes, form.Get("replace") == "1", iss));
                 if (!done.Ok)
-                    // a step-up leads to the confirm page and back (the pipeline); anything else shows the consent again with the words of the error
+                    // a step that no press confirmed shows "Really?" on this page (the pipeline); anything else shows the consent again with the words of the error
                     return done.Error!.Code is "return_changed" or "connect.no_scope" ? PageResult.Again(done.Error) : PageResult.From(done.Error);
                 return PageResult.GoOn(ConnectRules.WithQuery(request.Return, ("code", done.Value.Code), ("state", request.State), ("iss", iss)));
 
@@ -75,7 +75,7 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
         page.Title("connect.title").Layout("narrow stack");
         if (_request is null)
         {
-            page.Add(new Card("connect.bad", new Notice("warn", new T("connect.bad_text"), new Text(" "), new Text(_problem ?? ""))));
+            page.Add(new Card("connect.bad", Notice.Warn(new T("connect.bad_text"), new Text(" "), new Text(_problem ?? ""))));
             return;
         }
         var items = new List<IComponent>
@@ -97,14 +97,14 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
         if (_existing is not null)
         {
             var known = _existing.RevokedAt is null ? "connect.known" : "connect.known_revoked";
-            items.Add(new Notice("", new Say(known, ("name", _existing.Name))));
+            items.Add(Notice.Info(new Say(known, ("name", _existing.Name))));
             // the asking app wants the key renewed: say so, the old key stops (decision 369); without it the key is kept and only the rights grow
-            if (_request.NewKey && _existing.RevokedAt is null) items.Add(new Notice("warn", new T("connect.new_key")));
+            if (_request.NewKey && _existing.RevokedAt is null) items.Add(Notice.Warn("connect.new_key"));
         }
         items.Add(new ProblemNotice(Form.Problem));
         if (_insecure)
         {
-            items.Add(new Notice("warn", new T("connect.insecure_text")));
+            items.Add(Notice.Warn("connect.insecure_text"));
             page.Add(new Card(null, [.. items]));
             return;
         }
@@ -113,11 +113,12 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
             form.Add(new FormCheck("scope_" + key, options.Scopes.First(s => s.Key == key).TextKey, Form, start: true));
         if (_existing is { ReturnUri.Length: > 0 } before && before.ReturnUri != _request.Return)
         {
-            form.Add(new Notice("warn", new Say("connect.return_was", ("was", ConnectRules.ReturnPath(before.ReturnUri)), ("now", ConnectRules.ReturnPath(_request.Return)))));
+            form.Add(Notice.Warn(new Say("connect.return_was", ("was", ConnectRules.ReturnPath(before.ReturnUri)), ("now", ConnectRules.ReturnPath(_request.Return)))));
             form.Add(new FormSwitch("replace", "connect.replace", Form, false, "connect.replace_hint"));
         }
+        var allowKey = _existing is null ? "connect.allow" : "connect.allow_again";
         form.Add(new El(Tag.Div,
-            new Button(_existing is null ? "connect.allow" : "connect.allow_again") { Name = "do", Value = "allow", IconName = Ic.Check },
+            new Button(allowKey, ButtonKind.Primary) { Name = "do", Value = "allow", IconName = Ic.Check },
             new Button("connect.deny", ButtonKind.Quiet) { Name = "do", Value = "deny", IconName = Ic.X }).Class("form-actions").Class("reverse"));
         // posts to this very address, query and all: the request is read again from it, and a step-up that comes back lands on the same page
         items.Add(new Form(_here, [.. form]) { Confirms = "connect.grant" });

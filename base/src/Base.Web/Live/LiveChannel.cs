@@ -100,6 +100,9 @@ public sealed class LiveHub
         });
     }
 
+    /// <summary>The names of the topics that have a subscriber now and start with <paramref name="prefix"/> (the activity ring tells every person who is connected).</summary>
+    public string[] TopicsStartingWith(string prefix) { lock (_gate) return [.. _topics.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal))]; }
+
     /// <summary>How many subscribers a topic has (for tests and the page of performance).</summary>
     public int Subscribers(string topic) { lock (_gate) return _topics.TryGetValue(topic, out var l) ? l.Count : 0; }
 }
@@ -113,8 +116,8 @@ public sealed record LiveOptions
     /// <summary>A stream ends after this long and the browser reconnects, so the session is looked at again (a person who was blocked or signed out is not kept for ever).</summary>
     public TimeSpan MaxAge { get; init; } = TimeSpan.FromMinutes(15);
 
-    /// <summary>Open streams one person may have; one more is refused with 429. A page keeps one stream for the bell and one or two of its own, so four were two tabs (a reload or a second tab ran into the 429 at once, K12): twelve are about five tabs.</summary>
-    public int PerPerson { get; init; } = 12;
+    /// <summary>Open streams one person may have; one more is refused with 429. A page keeps one stream for the bell and one or two of its own, so four were two tabs (K12) and twelve about five. A desk page shares its streams with its windows and a window opens no bell (stream.js, Notify.js), but a person has a desk, a few tabs and apps of another origin, which cannot share: twenty-four leaves room for them; the 429 carries Retry-After and the client backs off.</summary>
+    public int PerPerson { get; init; } = 24;
 }
 
 /// <summary>The streams the host maps, and how many each person has open. One list, so a test can compare it with the endpoints the host really maps (SEC-03).</summary>
@@ -219,7 +222,7 @@ public static class LiveChannel
             if (!RequestChecks.FetchSiteOk(request)) { await HttpErrors.WriteAsync(ctx, Error.Forbidden("request.refused", "Request refused.")); return; }
             var scope = ctx.RequestServices.GetRequiredService<RequestScope>();
             scope.Enter();
-            var caller = await scope.ResolveCallerAsync(request.Cookies[Cookies.SessionName(app, request.IsHttps)], ct);
+            var caller = await scope.ResolveCallerAsync(Cookies.ReadSession(app, request).Value, ct);
             if (caller is null) { await HttpErrors.WriteAsync(ctx, Error.Unauthorized()); return; }
             if (!scope.Allows(permission)) { await HttpErrors.WriteAsync(ctx, Error.Forbidden()); return; }
             // the values of the address: each declared one is checked; a value that is not one of the app's is no such stream

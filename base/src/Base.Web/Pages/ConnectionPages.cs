@@ -11,7 +11,7 @@ namespace Base.Web.Pages;
 /// The connections page (0.x: <c>hubCard()</c> and <c>connectionsCard()</c> of <c>ui/hub.js</c>, in their words and order), for whoever holds <see cref="BasePermissions.Settings"/> (the role admin always). Three cards, each a plain form to this page:
 /// the hub for signing in (address, client id, secret, the switch, what to enter at the hub), the hub for the AI (public address, optional inner address, the app key) and the level of the AI (model, effort, the cap, the pseudonym switch). Which button was
 /// pressed is the field <c>do</c>: every button carries its own value, the first button of a form (Save) is what Enter presses, and no form has a second <c>do</c> of its own. Nothing needs script: "Check connection" is a post that shows its result on the page. The secret and the key are stored encrypted, never written into a page again (the field is empty and says "a secret is stored"), and
-/// saving one is a step with a step-up (AUTH-15): without a fresh proof the post leads to the confirm page and back, and the page says so above, so the person confirms before typing. A wrong address stands at its field in words. The checks call another
+/// saving one is a step with a step-up (AUTH-15): a post that no press confirmed shows the same page with "Really?" over it, and its button saves at once (decision 762). A wrong address stands at its field in words. The checks call another
 /// server, which the services mark as exempt from the time budget; the page itself reads one service.
 /// </summary>
 // Budget: saving a connection checks it against the other server and writes through its own connection (5 trips), PERF-02.
@@ -75,7 +75,7 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
         if (!saved.Ok) return Again(saved.Error!, names);
         if (secret.Length > 0)
         {
-            // a secret needs a fresh proof: without one nothing of it is stored and the pipeline leads to the confirm page (what was saved above stays, and the switch waits for the secret)
+            // a secret is a critical step: without a press nothing of it is stored and the pipeline shows "Really?" on this page (what was saved above stays, and the switch waits for the secret)
             var stored = await c.Run(setSecret, secret);
             if (!stored.Ok) return Again(stored.Error!, names);
         }
@@ -174,7 +174,7 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
         var level = _view.Level;
 
         // ---- the hub for signing in ----
-        var hubCheckNotice = _hubCheckError is not null ? (IComponent)new ProblemNotice(_hubCheckError) : _hubChecked is not null ? new Notice("ok", new Say("hub.check_ok", ("name", _hubChecked.Name))) : new Nothing();
+        var hubCheckNotice = _hubCheckError is not null ? (IComponent)new ProblemNotice(_hubCheckError) : _hubChecked is not null ? Notice.Ok(new Say("hub.check_ok", ("name", _hubChecked.Name))) : new Nothing();
         page.Add(new Card("hub.title",
             new Muted("hub.intro"),
             new ProblemNotice(IsStep("hub-save") ? Form.Problem : null),
@@ -185,7 +185,7 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 new FormSwitch("hub_enabled", "hub.enabled", Form, hub.Enabled, "hub.enabled_hint"),
                 hubCheckNotice,
                 new El(Tag.Div,
-                    new Button("common.save") { Name = "do", Value = "hub-save", IconName = Ic.Check },
+                    new Button("common.save", ButtonKind.Primary) { Name = "do", Value = "hub-save", IconName = Ic.Check },
                     new Button("hub.check", ButtonKind.Outline) { Name = "do", Value = "hub-check", IconName = Ic.CheckCircle },
                     hub.Url is null ? new Nothing() : new LinkButton(Address + "/hub/remove", "hub.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash }).Class("form-actions").Class("reverse")) { Confirms = "hub.secret" }));
         page.Add(new Card("hub.enter",
@@ -198,7 +198,7 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
         if (_view.Messages is { } messages)
             page.Add(new Card("hubmsg.title",
                 new Muted("hubmsg.intro"),
-                messages.Connected ? new Notice("ok", new T("hubmsg.state_ready")) : new Notice("warn", new T("hubmsg.state_off")),
+                messages.Connected ? Notice.Ok("hubmsg.state_ready") : Notice.Warn("hubmsg.state_off"),
                 new El(Tag.P, new Say("hubmsg.waiting", ("count", messages.Waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)))),
                 messages.LastCode is { } code ? new El(Tag.P, new Say("hubmsg.last", ("code", code))) : new Nothing(),
                 messages.Connected ? new Nothing() : new El(Tag.Div, new LinkButton(ConnectAskPage.Address, "hubmsg.connect", ButtonKind.Outline) { IconName = Ic.Link }).Class("form-actions")));
@@ -206,9 +206,9 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
         if (pages is not null && !pages.Set.HasFlag(BasePageSet.Ai)) return;     // an app that is itself the AI gateway: no AI through the centre
 
         // ---- the hub for the AI ----
-        var state = ai.Url is null ? new Notice("", new T("conn.state_none")) : !ai.KeySet ? new Notice("warn", new T("conn.state_no_key")) : new Notice("ok", new Say("conn.state_ready", ("host", ai.Host ?? "")));
+        var state = ai.Url is null ? Notice.Info("conn.state_none") : !ai.KeySet ? Notice.Warn("conn.state_no_key") : Notice.Ok(new Say("conn.state_ready", ("host", ai.Host ?? "")));
         IComponent CheckNotice(bool ownCard) => _aiCheckError is not null && _checkedOwn == ownCard ? new ProblemNotice(_aiCheckError)
-            : _aiChecked && _models is not null && _checkedOwn == ownCard ? new Notice("ok", new Say("conn.check_ok", ("host", _view.AiHost ?? ""))) : new Nothing();
+            : _aiChecked && _models is not null && _checkedOwn == ownCard ? Notice.Ok(new Say("conn.check_ok", ("host", _view.AiHost ?? ""))) : new Nothing();
         var aiCheckNotice = CheckNotice(false);
         var own = _view.Own ?? new HubConnectionDto(null, false, null, null);
         var ownOn = own.Url is not null;
@@ -222,12 +222,12 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 Masked(new FormControl("ai_key", "conn.key", Form, ControlKind.Password, maxLength: 300).Hint(ai.KeySet ? "conn.key_kept" : "conn.key_hint").Hints("off").NoEcho(), ai.KeySet),
                 aiCheckNotice,
                 new El(Tag.Div,
-                    new Button("common.save") { Name = "do", Value = "ai-save", IconName = Ic.Check },
+                    new Button("common.save", ButtonKind.Primary) { Name = "do", Value = "ai-save", IconName = Ic.Check },
                     new Button("conn.check", ButtonKind.Outline) { Name = "do", Value = "ai-check", IconName = Ic.CheckCircle },
                     ai.Url is null ? new Nothing() : new LinkButton(Address + "/ai/remove", "conn.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash }).Class("form-actions").Class("reverse")) { Confirms = "ai.key" }));
 
         // ---- the AI at an address of its own (1.0.3) ----
-        var ownState = !ownOn ? new Notice("", new T("own.state_off")) : !own.KeySet ? new Notice("warn", new T("conn.state_no_key")) : new Notice("ok", new Say("conn.state_ready", ("host", own.Host ?? "")));
+        var ownState = !ownOn ? Notice.Info("own.state_off") : !own.KeySet ? Notice.Warn("conn.state_no_key") : Notice.Ok(new Say("conn.state_ready", ("host", own.Host ?? "")));
         page.Add(new Card("own.title",
             new Muted("own.intro"),
             ownState,
@@ -239,7 +239,7 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 Masked(new FormControl("own_key", "own.key", Form, ControlKind.Password, maxLength: 300).Hint(own.KeySet ? "conn.key_kept" : "own.key_hint").Hints("off").NoEcho(), own.KeySet),
                 CheckNotice(true),
                 new El(Tag.Div,
-                    new Button("common.save") { Name = "do", Value = "own-save", IconName = Ic.Check },
+                    new Button("common.save", ButtonKind.Primary) { Name = "do", Value = "own-save", IconName = Ic.Check },
                     new Button("conn.check", ButtonKind.Outline) { Name = "do", Value = "own-check", IconName = Ic.CheckCircle },
                     ownOn ? new LinkButton(Address + "/ai-own/remove", "own.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash } : new Nothing()).Class("form-actions").Class("reverse")) { Confirms = "ai.key" }));
 
@@ -255,7 +255,7 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 new FormSelect("ai_effort", "conn.effort", Form, EffortChoices, Plain(effortJson) ?? "") { Dropdown = true },
                 new FormControl("ai_cap", "conn.cap", Form, ControlKind.Number, start: cap ?? "").Hint("conn.cap_hint").Range("1", "1000").Placeholder("conn.cap_placeholder"),
                 new FormSwitch("ai_person_header", "conn.person_header", Form, !(level.TryGetValue(HubAi.PersonHeaderKey, out var ph) && ph == "false"), "conn.person_header_hint"),
-                new El(Tag.Div, new Button("conn.save_level") { Name = "do", Value = "level-save", IconName = Ic.Check }).Class("form-actions"))));
+                new El(Tag.Div, new Button("conn.save_level", ButtonKind.Primary) { Name = "do", Value = "level-save", IconName = Ic.Check }).Class("form-actions"))));
         // the other pages of connecting stand under this one (decision 488): linking to another app, the apps that may use this one, outside accounts; each only where this app has it
         page.Add(new SettingsAreas { Parent = Address });
     }

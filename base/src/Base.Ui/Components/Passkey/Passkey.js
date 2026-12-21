@@ -1,5 +1,5 @@
 // <b-passkey>: the passkey ceremony (AUTH-17, CODE-06). The browser's WebAuthn API is script, so this is the one part whose button exists only with script: without it the button stays hidden and the page is the password way and the rest
-// of the page (PAGE-01). The server's markup works around it; this module talks to the six doors with the own origin and the header X-Base: 1 (SEC-04), turns the base64url members of the options into bytes and the browser's answer back
+// of the page (PAGE-01). The server's markup works around it; this module talks to the doors with the own origin and the header X-Base: 1 (SEC-04), turns the base64url members of the options into bytes and the browser's answer back
 // into JSON, and goes on. No word of a person lives here: every message comes from a data- attribute the server wrote (I18N-01), and nothing is made into markup (SEC-05).
 import { word } from './dom.js';
 
@@ -55,6 +55,7 @@ class BPasskey extends HTMLElement {
   get #button() { return this.querySelector('.passkey-go'); }
 
   connectedCallback() {
+    if (this.#mode === 'setup') { this.#setupWay(); return; }
     if (!window.PublicKeyCredential || !navigator.credentials) { this.classList.add('unsupported'); return; }     // no WebAuthn here: the part is not offered, and its room goes
     for (const el of this.querySelectorAll('[hidden]:not(.passkey-msg)')) el.hidden = false;
     this.classList.add('ready');
@@ -64,8 +65,59 @@ class BPasskey extends HTMLElement {
 
   disconnectedCallback() {
     this.#button?.removeEventListener('click', this.#onClick);
+    this.closest('form')?.removeEventListener('submit', this.#onSubmit);
     this.#conditional?.abort();
   }
+
+  /**
+   * The first account (decision 802): the form of the step holds the radio "way" (passkey or password), the fields of each way (data-way) and the form's own "Create account". With script the fields of the chosen way show without a post; a press with the passkey chosen
+   * makes the passkey first, writes the answer into the form and posts it, so the page finishes the account and shows the recovery codes once. A browser without passkeys takes that way out of the choice.
+   */
+  #setupWay() {
+    const form = this.closest('form');
+    if (!form) return;
+    const radios = [...form.querySelectorAll('input[name="way"]')];
+    const show = () => {
+      const chosen = radios.find((r) => r.checked)?.value;
+      for (const group of form.querySelectorAll('[data-way]')) group.hidden = group.dataset.way !== chosen;
+    };
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      this.classList.add('unsupported');
+      const password = radios.find((r) => r.value === 'password');
+      if (password) password.checked = true;
+      const passkey = radios.find((r) => r.value === 'passkey');
+      if (passkey) { passkey.checked = false; (passkey.closest('.choice') || passkey).hidden = true; }
+      show();
+      return;
+    }
+    this.classList.add('ready');
+    for (const radio of radios) radio.addEventListener('change', show);
+    show();
+    form.addEventListener('submit', this.#onSubmit);
+  }
+
+  #onSubmit = async (event) => {
+    const form = event.currentTarget;
+    const way = form.querySelector('input[name="way"]:checked')?.value;
+    if (way !== 'passkey' || form.elements.credential.value) return;       // the password way, or the second post that carries the answer
+    event.preventDefault();
+    if (this.#busy) return;
+    this.#busy = true;
+    const go = form.querySelector('button[type="submit"]:not([form])');
+    if (go) go.disabled = true;
+    this.#say(word(this, 'busy'));
+    try {
+      const options = await post(this.dataset.begin, { code: form.elements.code.value, user: form.elements.user.value });
+      const made = await navigator.credentials.create({ publicKey: creationOptions(options) });
+      form.elements.credential.value = JSON.stringify(attestation(made));
+      form.submit();
+    } catch (error) {
+      // the person closed the dialog of the browser: nothing went wrong, nothing is said
+      this.#say(error?.name === 'NotAllowedError' || error?.name === 'AbortError' ? '' : this.#wordFor(error));
+      this.#busy = false;
+      if (go) go.disabled = false;
+    }
+  };
 
   #say(text) {
     const msg = this.querySelector('.passkey-msg');
@@ -92,7 +144,6 @@ class BPasskey extends HTMLElement {
     } catch (error) {
       // the person closed the dialog of the browser: nothing went wrong, nothing is said
       this.#say(error?.name === 'NotAllowedError' || error?.name === 'AbortError' ? '' : this.#wordFor(error));
-      if (error instanceof Refused && error.status === 403 && error.message === 'stepup.needed' && this.dataset.confirm) { location.assign(this.dataset.confirm); return; }
       if (this.#mode === 'signin') this.#autofill();
     } finally {
       this.#busy = false;
@@ -102,6 +153,15 @@ class BPasskey extends HTMLElement {
 
   async #ceremony() {
     const mode = this.#mode;
+    if (mode === 'invite') {
+      // an invitation (decision 788): the options of the link, the new passkey, and then the page's own form is posted: the page finishes the invitation and shows the recovery codes once
+      const invited = await post(this.dataset.begin, { token: this.dataset.token });
+      const made = await navigator.credentials.create({ publicKey: creationOptions(invited) });
+      const form = this.closest('form');
+      form.elements.credential.value = JSON.stringify(attestation(made));
+      form.submit();
+      return;
+    }
     const options = await post(this.dataset.begin);
     if (mode === 'add') {
       const created = await navigator.credentials.create({ publicKey: creationOptions(options) });

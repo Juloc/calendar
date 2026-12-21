@@ -37,17 +37,18 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Frame", "Card", "A card with a title and its children stacked. Flush takes the padding away, for a table or a list inside.", typeof(Card))]
+    [Example("Frame", "Card", "A card with a title and its children stacked. Flush takes the padding away, for a table or a list inside. Id gives the card an anchor, so a link inside the page (#new-link) can lead to it. Action is a button or a link written beside the title, at the end of the head (the last card here); without it the card is as it was.", typeof(Card))]
     private static IComponent CardExample()
     {
         // show
         return new El(Tag.Div,
-            new Card("catalog.card.title", new El(Tag.P, new T("catalog.card.text")).Class("muted")),
-            new Card("catalog.card.flush", new EmptyState(Ic.Inbox, "catalog.empty.title")) { Flush = true }).Class("stack");
+            new Card("catalog.card.title", new El(Tag.P, new T("catalog.card.text")).Class("muted")) { Id = "catalog-card" },
+            new Card("catalog.card.flush", new EmptyState(Ic.Inbox, "catalog.empty.title")) { Flush = true },
+            new Card("catalog.card.title", new El(Tag.P, new T("catalog.card.text")).Class("muted")) { Action = new LinkButton("/", "common.next", ButtonKind.Quiet) }).Class("stack");
         // end
     }
 
-    [Example("Frame", "Action bar", "The main step of a page or something that waits for a decision. On a phone it is folded into the pill (the first primary link is the plus, the other actions are in the three-dots menu), on a wide screen it floats at the bottom of the content (here it is held in its box).", typeof(ActionBar))]
+    [Example("Frame", "Action bar", "The page's actions, the same in every app (decision of 2026-12-14): a page adds an ActionBar and the frame writes it in the top bar, the page itself keeps nothing. The first primary action is the one main action (on a phone an icon beside the title, on a computer a button with its text in the page's head), every other action stands behind the three dots (a popover: it opens without script). Never more than the main action and the three dots on a phone. Nothing floats over the content, unless the app sets BaseAppOptions.ActionsDock: then a wide screen (from 900 px) shows the main action and the three dots in a floating dock at the bottom, which becomes the selection bar while rows are chosen (a phone keeps the top bar). This page's own bar (the check mark and the three dots above) is the live example; here the bar is written in place, held in its box, as it looks where a page is outside the frame.", typeof(ActionBar))]
     private static IComponent ActionBarExample()
     {
         // show
@@ -57,13 +58,23 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Frame", "Action pill", "The page's main actions as a round, soft pill at the bottom centre of the content (on a phone above the bar of places): ActionBar with Pill. Every action stands in it as it is, a button may send a form that stands elsewhere on the page (Button.FormId). SelectionForm and SelectionActions turn it into \"N selected, actions, clear\" while a check box of that form is ticked; without script the pill stays as it is. Here it is held in its box.", typeof(ActionBar))]
+    [Example("Frame", "Action bar with selection and save", "The same ActionBar with its two extras, which the frame also puts in the top bar. SelectionForm and SelectionActions (with Pill) turn the top bar into the selection bar while a check box of that form is ticked: clear, \"n selected\", the actions as icons (more than three: two and the three dots), on a computer the floating bar at the bottom. ShowOnChangeOf names a form whose Save and Cancel stand in the top bar once something in it has changed (without script they stay). A button may send a form that stands elsewhere on the page (Button.FormId). Here the bar is held in its box.", typeof(ActionBar))]
     private static IComponent ActionPillExample()
     {
         // show
         return new ActionBar(null, null,
             new LinkButton("/base/catalog", "catalog.btn.quiet", ButtonKind.Quiet) { IconName = Ic.X },
             new LinkButton("/base/catalog", "catalog.btn.primary", ButtonKind.Primary) { IconName = Ic.Check }) { Pill = true };
+        // end
+    }
+
+    [Example("Frame", "Foot bar of a step flow", "The bar at the foot of a step flow (decision 768): the first action on the left (the way back), an optional text in the middle, the step's main action on the right. On a phone it is fixed above the tab pill, on a computer at the foot of the content, so the main button is never below long content; the frame leaves it where the page wrote it (it is no ActionBar, which the frame moves into the top bar), and a spacer lets the page's last line scroll clear of it. Here the bar is held in its box.", typeof(FootBar))]
+    private static IComponent FootBarExample()
+    {
+        // show
+        return new FootBar(new Text("Step 2 of 4"),
+            new LinkButton("/base/catalog", "catalog.btn.quiet", ButtonKind.Quiet) { IconName = Ic.X },
+            new LinkButton("/base/catalog", "catalog.btn.primary", ButtonKind.Primary) { IconName = Ic.Check });
         // end
     }
 
@@ -77,7 +88,17 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Frame", "Capsule and tabs", "A bar of links to states (capsule) or to pages (tabs). The page says which one is current, so it works without script and after a reload.", typeof(Capsule), typeof(Tabs), typeof(NavLink))]
+    [Example("Frame", "Settings layout", "The areas beside the section (UI-12); a phone shows the list, then the section with a way back. The frame writes it when the app sets SettingsBeside.", typeof(SettingsLayout))]
+    private static IComponent SettingsLayoutExample()
+    {
+        // show
+        var area = new El(Tag.A, new T("settings.appearance")).Class("area-item").Set(Attr.Href, "/base/catalog").Set(Attr.AriaCurrent, "page");
+        var section = new El(Tag.Div, new Text("settings.sub.appearance")).Class("settings-section");
+        return new El(Tag.Div, new El(Tag.Nav, area).Class("area-list"), section).Class("settings-layout has-section");
+        // end
+    }
+
+    [Example("Frame", "Capsule and tabs", "A bar of links to states (capsule) or to pages (tabs; with Wrap they wrap onto a second line on a phone instead of swiping). The page says which one is current, so it works without script and after a reload.", typeof(Capsule), typeof(Tabs), typeof(NavLink))]
     private static IComponent CapsuleTabsExample()
     {
         // show
@@ -87,7 +108,9 @@ internal static partial class CatalogueExamples
             new("/base/catalog?open=1", "catalog.nav.open"),
             new("/base/catalog?done=1", "catalog.nav.done"),
         ];
-        return new El(Tag.Div, new Capsule("catalog.nav.label", items), new Tabs("catalog.nav.label", items)).Class("stack");
+        return new El(Tag.Div, new Capsule("catalog.nav.label", items), new Tabs("catalog.nav.label", items),
+            // Wrap: on a phone the tabs wrap onto a second line instead of swiping sideways, a tab never wider than the row
+            new Tabs("catalog.nav.label", items) { Wrap = true }).Class("stack");
         // end
     }
 
@@ -101,7 +124,7 @@ internal static partial class CatalogueExamples
 
     // ---- Actions ----
 
-    [Example("Actions", "Buttons", "A button sends its form; a link button leads somewhere. Every kind, with an icon, icon only (the label stays for a screen reader), wide (the door) and a link that opens in a new tab (NewTab: with rel noopener noreferrer).", typeof(Button), typeof(LinkButton), typeof(ButtonKind))]
+    [Example("Actions", "Buttons", "A button sends its form; a link button leads somewhere. Every kind, with an icon, icon only (the label stays for a screen reader), wide (the door) and a link that opens in a new tab (NewTab: with rel noopener noreferrer), and the small size of a row: LinkButton.Mini (default false, full size) and PostButton.Mini (default true), for a small icon link beside a small post button.", typeof(Button), typeof(LinkButton), typeof(PostButton), typeof(ButtonKind))]
     private static IComponent ButtonsExample()
     {
         // show
@@ -119,7 +142,18 @@ internal static partial class CatalogueExamples
                 new Button("common.edit", ButtonKind.Quiet) { IconName = Ic.Edit, IconOnly = true },
                 new LinkButton("/base/catalog", "catalog.btn.link", ButtonKind.Tonal) { IconName = Ic.Right },
                 new LinkButton("https://example.com/help", "catalog.btn.new_tab", ButtonKind.Outline) { NewTab = true }).Class("cluster"),
+            new El(Tag.Div,
+                new LinkButton("/base/catalog", "common.edit", ButtonKind.Quiet) { IconName = Ic.Edit, IconOnly = true, Mini = true },
+                new PostButton("/base/catalog", "common.delete") { Kind = ButtonKind.QuietDanger, IconName = Ic.Trash, IconOnly = true }).Class("cluster"),
             new Button("catalog.btn.wide", ButtonKind.Primary) { Wide = true }).Class("stack");
+        // end
+    }
+
+    [Example("Actions", "Speak button", "A quiet icon button that speaks a text with the voice of the device in a given language (a word to learn). It is written hidden and shown by its script only where the browser can speak. It takes the voice of the exact language, else one of the same language (Indonesian also as \"in\"), and with none it says so quietly and speaks nothing: never with a wrong voice.", typeof(SpeakButton))]
+    private static IComponent SpeakButtonExample()
+    {
+        // show
+        return new El(Tag.Div, new T("catalog.speak.word"), new SpeakButton("selamat pagi", "id-ID"), new SpeakButton("guten Morgen", "de-DE")).Class("cluster");
         // end
     }
 
@@ -145,7 +179,7 @@ internal static partial class CatalogueExamples
             new FormControl("note", "catalog.field.note", state, ControlKind.Multiline, maxLength: 500).Hint("catalog.field.note_hint", ("n", 500)),
             new FormControl("q", "common.search", state, ControlKind.Search).LabelHidden("catalog.field.search"),
             new HiddenField("next", "/base/catalog"),
-            new Button("common.save"));
+            Button.Primary("common.save"));
         // end
     }
 
@@ -157,7 +191,7 @@ internal static partial class CatalogueExamples
             new FormControl("title", "catalog.field.title", FormState.Empty, maxLength: 100).LabelHidden("catalog.field.title_ph"),
             new InfoTip("catalog-line-tip", "catalog.line.tip"),
             new HiddenField("next", "/base/catalog"),
-            new Button("common.save")) { Layout = "line" };
+            Button.Primary("common.save")) { Layout = "line" };
         // end
     }
 
@@ -172,7 +206,7 @@ internal static partial class CatalogueExamples
         return new Form(Here,
             new FormControl("title", "catalog.field.title", state, maxLength: 100).Required(),
             new FormControl("amount", "catalog.field.amount", state, ControlKind.Number).Range("0", "100").Hint("catalog.field.hint"),
-            new Button("common.save"));
+            Button.Primary("common.save"));
         // end
     }
 
@@ -190,7 +224,7 @@ internal static partial class CatalogueExamples
             new FormSegmented("view", "catalog.field.view", state,
                 [new("list", "catalog.field.list_view", Ic.List), new("grid", "catalog.field.grid_view", Ic.Sliders), new("table", "catalog.field.table_view")], start: "table"),
             new FormSlider("volume", "catalog.field.slider", state, 0, 100, 70),
-            new Button("common.save"));
+            Button.Primary("common.save"));
         // end
     }
 
@@ -198,7 +232,29 @@ internal static partial class CatalogueExamples
     private static IComponent ColourExample()
     {
         // show
-        return new Form(Here, new ColorChoice("catalog.colour.label", "catalog.colour.hint", FormState.Empty, current: "#00897b"), new Button("common.save"));
+        return new Form(Here, new ColorChoice("catalog.colour.label", "catalog.colour.hint", FormState.Empty, current: "#00897b"), Button.Primary("common.save"));
+        // end
+    }
+
+    [Example("Forms", "Mark choice", "A round mark for a category or a collection: one of the ten category colours and one symbol of the app's list, each with \"none\" first, as real radio rows. The page reads the answer with MarkChoice.Read, which refuses anything else.", typeof(MarkChoice))]
+    private static IComponent MarkChoices()
+    {
+        // show
+        string[] symbols = ["bookmark", "key", "user", "bolt"];
+        return new El(Tag.Div,
+            new Form(Here, new MarkChoice(FormState.Empty, symbols, color: "4", icon: "key"), Button.Primary("common.save")) { Id = "mark-chosen" },
+            new Form(Here, new MarkChoice(FormState.Empty, symbols), Button.Primary("common.save")) { Id = "mark-none" },
+            new Form(Here, new MarkChoice(FormState.Empty, symbols, icon: "key").SymbolsOnly("sym", "catalog.mark.symbol").NoneShows("bolt"), Button.Primary("common.save")) { Id = "mark-symbols" });
+        // end
+    }
+
+    [Example("Forms", "Text suggestions", "A text field that offers values while the person types (a datalist the browser shows); the person may type something else. Values are encoded, an empty list writes nothing.", typeof(FormControl))]
+    private static IComponent SuggestionsExample()
+    {
+        // show
+        return new Form(Here,
+            new FormControl("host", "catalog.field.title", FormState.Empty).Suggestions(["alpha", "bravo", "charlie"]),
+            Button.Primary("common.save")) { Id = "suggest" };
         // end
     }
 
@@ -222,8 +278,8 @@ internal static partial class CatalogueExamples
             new("catalog.table.name", static (ref Html h, Row r) => h.Text(r.Title)) { Link = static (ref Html h, Row r) => h.SetUrl(Attr.Href, "/items/", r.Id) },
             new("catalog.table.state", static (ref Html h, Row r) =>
             {
-                if (r.Done) Badge.Write(ref h, "catalog.badge.done", "ok");
-                else Badge.Write(ref h, "catalog.badge.open", "");
+                if (r.Done) Badge.Write(ref h, "catalog.badge.done", BadgeKind.Ok);
+                else Badge.Write(ref h, "catalog.badge.open", BadgeKind.Neutral);
             }),
             new("catalog.table.created", static (ref Html h, Row r) => h.Stamp(r.At)) { From = ColumnFrom.M },
         ];
@@ -293,16 +349,35 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Lists", "Number boxes", "One to four number boxes in a row: a number and a label (the icon is not drawn in the B2 look); a box with a link leads to the list it counts. A grid of two columns on a phone. A count a list must not make itself comes in a deferred part (see Parts with script).", typeof(NumberBox), typeof(NumberStrip))]
+    [Example("Lists", "Number boxes", "One to four number boxes in a row: a number and a label (a text key, or a ready text with NumberBox.OfText; the icon is not drawn in the B2 look); a box with a link leads to the list it counts. A grid of two columns on a phone. A count a list must not make itself comes in a deferred part (see Parts with script).", typeof(NumberBox), typeof(NumberStrip))]
     private static IComponent NumberBoxExample()
     {
         // show
         return new NumberStrip("number.strip",
             new NumberBox(Ic.Clock, 12, "catalog.nav.open", "/base/catalog?open=1"),
-            new NumberBox(Ic.Check, 5, "catalog.nav.done"),
+            // a label that is a text of the app's own (a name from data), encoded when written
+            NumberBox.OfText(Ic.Check, 5, "Jularr Usenet"),
             new NumberBox(Ic.List, 17, "catalog.nav.all", "/base/catalog"),
             // a value of the app's own words, with the change against before: an arrow, a sign, a tone
             new NumberBox(Ic.Down, "1.3 GB", "catalog.nav.size") { Change = new NumberChange("+12 %", ChangeDirection.Up, "warn") });
+        // end
+    }
+
+    [Example("Lists", "State tiles and a row of panels", "More than four number boxes (NumberStrip.Many) are tiles of equal height in a grid that fits as many as it can in one row and two columns on a phone; a box may have a tag (a Badge or a StateTag), a second line and a selected state (a link to the chosen filter says aria-current). PanelRow puts panels with weights side by side (2 next to 1), equal in height, stacked on a phone; no script.", typeof(NumberBox), typeof(NumberStrip), typeof(PanelRow))]
+    private static IComponent StateTilesExample()
+    {
+        // show
+        var tiles = new NumberStrip("number.strip",
+            new NumberBox(Ic.List, 17, "catalog.nav.all", "/base/catalog") { Selected = true, Sub = "2 added today" },
+            new NumberBox(Ic.Clock, 12, "catalog.nav.open", "/base/catalog?open=1") { Badge = new StateTag("waiting") },
+            new NumberBox(Ic.Check, 5, "catalog.nav.done", "/base/catalog?done=1") { Badge = new StateTag("ok") },
+            new NumberBox(Ic.Down, "1.3 GB", "catalog.nav.size") { Sub = "of 20 GB" },
+            new NumberBox(Ic.Clock, 3, "catalog.nav.open") { Badge = new StateTag("warn") },
+            new NumberBox(Ic.Check, 0, "catalog.nav.done")) { Many = true };
+        // two panels: the first twice as wide as the second, as high as the row
+        return new El(Tag.Div, tiles, new PanelRow(
+            (2, new Card("catalog.nav.open", new El(Tag.P, new Text("Two parts of the width.")))),
+            (1, new Card("catalog.nav.done", new El(Tag.P, new Text("One part.")))))).Class("stack");
         // end
     }
 
@@ -313,9 +388,9 @@ internal static partial class CatalogueExamples
         return new El(Tag.Div,
             new Card("catalog.list.title",
                 new RowList(
-                    new ListRow(new Lead(Ic.Inbox), new T("catalog.list.first"), new T("catalog.list.first_sub"), new Badge("catalog.badge.new", "wait")),
-                    new ListRow(new Lead(Ic.Check, "c"), new T("catalog.list.second"), new T("catalog.list.second_sub"), new Badge("catalog.badge.done", "ok")),
-                    new ListRow(new Lead("folder", "f"), new T("catalog.list.third"), new T("catalog.list.third_sub"), new Badge("catalog.badge.failed", "danger")),
+                    new ListRow(new Lead(Ic.Inbox), new T("catalog.list.first"), new T("catalog.list.first_sub"), Badge.Wait("catalog.badge.new")),
+                    new ListRow(new Lead(Ic.Check, "c"), new T("catalog.list.second"), new T("catalog.list.second_sub"), Badge.Ok("catalog.badge.done")),
+                    new ListRow(new Lead("folder", "f"), new T("catalog.list.third"), new T("catalog.list.third_sub"), Badge.Danger("catalog.badge.failed")),
                     new AddRow("/base/catalog", "catalog.list.add")
                 )),
             new DeleteRow("/base/catalog", "catalog.list.delete", "catalog.list.delete_sub")).Class("stack");
@@ -340,7 +415,7 @@ internal static partial class CatalogueExamples
     {
         // show
         return new El(Tag.Div,
-            new El(Tag.Div, new Badge("catalog.hero.badge", "ok"), new El(Tag.Span, new T("catalog.hero.sub")).Class("rm")).Class("hs"),
+            new El(Tag.Div, Badge.Ok("catalog.hero.badge"), new El(Tag.Span, new T("catalog.hero.sub")).Class("rm")).Class("hs"),
             new El(Tag.Div,
                 new El(Tag.Div, new El(Tag.B, new T("catalog.trio.a_v")), new El(Tag.Span, new T("catalog.trio.a"))),
                 new El(Tag.Div, new El(Tag.B, new T("catalog.trio.b_v")), new El(Tag.Span, new T("catalog.trio.b"))),
@@ -410,18 +485,19 @@ internal static partial class CatalogueExamples
 
     // ---- Messages ----
 
-    [Example("Messages", "Notices and badges", "A notice stays in the page, in four tones (a danger notice is announced at once). A badge is a small label with a state.", typeof(Notice), typeof(Badge))]
+    [Example("Messages", "Notices and badges", "A notice stays in the page, in four tones (a danger notice is announced at once). A badge is a small label with a state; its words are a text key or, for a word from data, a ready text (Badge.OfText).", typeof(Notice), typeof(Badge))]
     private static IComponent NoticeExample()
     {
         // show
         return new El(Tag.Div,
-            new Notice("", new T("catalog.notice.info")),
-            new Notice("ok", new T("catalog.notice.ok")),
-            new Notice("warn", new T("catalog.notice.warn")),
-            new Notice("danger", new T("catalog.notice.danger")),
+            Notice.Info("catalog.notice.info"),
+            Notice.Ok("catalog.notice.ok"),
+            Notice.Warn("catalog.notice.warn"),
+            Notice.Danger("catalog.notice.danger"),
             new El(Tag.Div,
-                new Badge("catalog.badge.open"), new Badge("catalog.badge.done", "ok"), new Badge("catalog.badge.late", "warn"),
-                new Badge("catalog.badge.failed", "danger"), new Badge("catalog.badge.new", "accent"), new Badge("catalog.badge.error", "fail")).Class("cluster")).Class("stack");
+                Badge.Neutral("catalog.badge.open"), Badge.Ok("catalog.badge.done"), Badge.Gone("catalog.badge.late"),
+                Badge.Danger("catalog.badge.failed"), Badge.Wait("catalog.badge.new"), Badge.Fail("catalog.badge.error"),
+                Badge.OfText("VPN · NL", BadgeKind.Ok)).Class("cluster")).Class("stack");
         // end
     }
 
@@ -464,8 +540,8 @@ internal static partial class CatalogueExamples
             new StateTag("ok"), new StateTag("warn"), new StateTag("blocked"), new StateTag("hidden"), new StateTag("waiting"),
             new StateTag("ok") { Icon = Ic.Key, TextKey = "catalog.badge.done" },
             // a badge has the icon of its kind by itself (decision 422), and Fixed gives a column of them one width
-            new Badge("catalog.badge.done", "ok") { Fixed = true }, new Badge("catalog.badge.late", "warn") { Fixed = true },
-            new Badge("catalog.badge.failed", "danger") { Fixed = true }, new Badge("catalog.badge.open", "no") { Fixed = true }).Class("cluster");
+            new Badge("catalog.badge.done", BadgeKind.Ok) { Fixed = true }, new Badge("catalog.badge.late", BadgeKind.Gone) { Fixed = true },
+            new Badge("catalog.badge.failed", BadgeKind.Danger) { Fixed = true }, new Badge("catalog.badge.open", BadgeKind.No) { Fixed = true }).Class("cluster");
         // end
     }
 
@@ -499,6 +575,24 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Messages", "Step card", "One step of a wizard: \"Step n of m\" on one line with what the step is called beside it and the bar under it (StepHeader), a title and the body (StepCard), and one end row that stays on one line at 375 px (StepEnd, the way back quiet at the left, the main action at the right). The first start of an app and the guided setup use this very card, so the numbers run on from step 1 to the last.", typeof(StepCard), typeof(StepHeader), typeof(StepEnd))]
+    private static IComponent StepCardExample()
+    {
+        // show
+        return new StepCard(new StepHeader(3, 7, "catalog.step.name"), "catalog.step.title", null,
+            new Muted("catalog.step.line"),
+            new StepEnd(new LinkButton("/", "common.back", ButtonKind.Quiet) { IconName = Ic.Left }, new LinkButton("/", "common.next", ButtonKind.Primary) { IconName = Ic.Right }));
+        // end
+    }
+
+    [Example("Forms", "Time zone pick", "A select of the zones a person is likely to need, and with script the zone of the browser chosen and named under it (\"Europe/Berlin detected. You can change it.\"). A zone the person chose stays. Without script it is the select with its hint.", typeof(ZonePick))]
+    private static IComponent ZonePickExample()
+    {
+        // show
+        return new ZonePick("zone", FormState.Empty, "Europe/Berlin");
+        // end
+    }
+
     // ---- Dialogs ----
 
     [Example("Dialogs", "Dialog page", "A dialog is a page of its own address: head, body and foot. Delete stands bottom left, cancel and the main action bottom right; a button outside the form names it with FormId, and a secondary one may send the form to an address of its own (FormAction; the form's token travels with it). On a phone the foot is fixed (held here). A link to a dialog page marked Dialog = true (LinkButton, MenuItem.Link(dialog: true), TableSelection.Dialog) opens this card as a modal dialog over the page with script, and the form posts by fetch; without script it is a page (decision 483). Delete is a danger button set apart at the left of the one-row foot (decision 490). A dialog's form id is made unique by the host; prefer ids of your own.", typeof(DialogCard))]
@@ -509,8 +603,7 @@ internal static partial class CatalogueExamples
         return new DialogCard("catalog.dialog.title", "/base/catalog",
             [new Form(Here, new FormControl("title", "catalog.field.title", FormState.Empty, start: "Buy milk")) { Id = id }],
             [new LinkButton("/base/catalog", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash }],
-            [new LinkButton("/base/catalog", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("catalog.dialog.save_more", ButtonKind.Tonal) { FormId = id, FormAction = "/base/catalog?more=1", IconName = Ic.Plus }, new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }],
-            size: 's');
+            [new LinkButton("/base/catalog", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("catalog.dialog.save_more", ButtonKind.Tonal) { FormId = id, FormAction = "/base/catalog?more=1", IconName = Ic.Plus }, new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }]);
         // end
     }
 
@@ -523,13 +616,13 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Dialogs", "Confirm dialog", "The question before a step that cannot be undone, when the question is made of components (a device name is a text of the page, a person's name is data): the title, the question, an optional Problem that the logic refused (shown on top in words), a cancel link and the button that posts to the action. Muted is the quiet line of help text it uses.", typeof(ConfirmDialog), typeof(Muted))]
+    [Example("Dialogs", "Confirm dialog", "The question before a step that cannot be undone, when the question is made of components (a device name is a text of the page, a person's name is data): the title, the question, an optional Problem that the logic refused (shown on top in words), a cancel link and the button that posts to the action. TitleValues fill places of the title (\"Stop {name}?\"), so the title names the thing. Muted is the quiet line of help text it uses.", typeof(ConfirmDialog), typeof(Muted))]
     private static IComponent ConfirmDialogExample()
     {
         // show
-        return new ConfirmDialog("catalog.confirm.off_title",
+        return new ConfirmDialog("catalog.confirm.named_title",
             [new Muted(new El(Tag.Strong, new Text("Groceries (weekly)"))), new Muted("catalog.confirm.off_question2")],
-            "catalog.confirm.off", "/base/catalog", "/base/catalog", danger: true, icon: Ic.XCircle) { Id = "confirm-dialog-form" };
+            "catalog.confirm.off", "/base/catalog", "/base/catalog", danger: true, icon: Ic.XCircle) { Id = "confirm-dialog-form", TitleValues = [("name", "Groceries")] };
         // end
     }
 
@@ -571,7 +664,7 @@ internal static partial class CatalogueExamples
 
     // ---- Parts with script (step 5): script only where a view is live or the browser lacks a control; every one works without it ----
 
-    [Example("Parts with script", "Dropdown with search", "A real select that works without script. With script the base's own list takes the browser's place: a sheet on a phone, hanging at the button on a wide screen, a search field that filters as you type (Search), arrows, Enter, Escape and type-ahead. The select stays the value of the form and holds the same room.", typeof(FormSelect))]
+    [Example("Parts with script", "Dropdown with search", "A real select that works without script. A choice may carry a second line (Sub), a quiet tag (Badge) and a group (Group, shown as a header; search matches label and second line). With script the base's own list takes the browser's place: a sheet on a phone, hanging at the button on a wide screen, a search field that filters as you type (Search), arrows, Enter, Escape and type-ahead. The select stays the value of the form and holds the same room.", typeof(FormSelect))]
     private static IComponent DropdownExample()
     {
         // show
@@ -579,15 +672,23 @@ internal static partial class CatalogueExamples
         return new Form(Here,
             new FormSelect("month", "catalog.dd.month", FormState.Empty, months, start: "6") { Search = true }.Hint("catalog.dd.hint"),
             new FormSelect("view", "catalog.dd.view", FormState.Empty, [new("list", "catalog.field.list_view"), new("grid", "catalog.field.grid_view")], start: "list") { Dropdown = true },
-            new Button("common.save"));
+            // a second line (Sub), a quiet tag (Badge) and headers (Group, equal groups next to each other); without script it is the native select with optgroups and the label alone
+            new FormSelect("plan", "catalog.dd.plan", FormState.Empty,
+            [
+                new("free", "", Text: "Free", Sub: "One person, 3 projects", Group: "Personal"),
+                new("plus", "", Text: "Plus", Sub: "Unlimited projects", Badge: "Popular", Group: "Personal"),
+                new("team", "", Text: "Team", Sub: "Shared space, roles", Group: "Work"),
+                new("org", "", Text: "Organisation", Sub: "Single sign-on, audit log", Badge: "New", Group: "Work"),
+            ], start: "plus") { Search = true },
+            Button.Primary("common.save"));
         // end
     }
 
-    [Example("Parts with script", "Part that arrives later", "A Deferred holds a skeleton of a fixed height (a multiple of 40 px, here 80 and 120 on a phone) and, with script, fetches a Part right after the page: a class like a page, one component, its own permission and counts, answered without the shell. A failure keeps the room and offers Try again. Without script its room holds a quiet card of the same height with one line and a plain link to the part's address.", typeof(Deferred), typeof(Part))]
+    [Example("Parts with script", "Part that arrives later", "A Deferred holds a skeleton of a fixed height (a multiple of 40 px, here 40: the numbers are 49 px high, so the page hardly moves when they come) and, with script, fetches a Part right after the page: a class like a page, one component, its own permission and counts, answered without the shell. A failure keeps the room and offers Try again. Without script its room holds a quiet card of the same height with one line and a plain link to the part's address.", typeof(Deferred), typeof(Part))]
     private static IComponent DeferredExample()
     {
         // show
-        return new Deferred("/base/catalog/numbers", 80, 120);
+        return new Deferred("/base/catalog/numbers", 40);
         // a part is a class: [Part("/base/catalog/numbers", Permissions.Session)] ... Load(PageContext c) and Define() returns the component
         // end
     }
@@ -620,6 +721,14 @@ internal static partial class CatalogueExamples
             new El(Tag.P, new Text("<b>Encoded</b> & safe")).Class("muted"),
             new El(Tag.P, new Say("catalog.say.sample", ("name", "<Ada>"), ("app", "Start App"))),
             new El(Tag.P, new SayAt("catalog.sayat.sample", "when", new DateTimeOffset(2026, 11, 30, 13, 5, 0, TimeSpan.Zero), ("name", "Ada")))).Class("stack");
+        // end
+    }
+
+    [Example("Building blocks", "MonoText", "Fixed-width text inside a line, such as a code, an address or a key: a span with the class mono (the font of code, a little smaller). A string is literal text and is written encoded; a component can be given too. It takes no colour or size of its own.", typeof(MonoText))]
+    private static IComponent MonoExample()
+    {
+        // show
+        return new El(Tag.P, new Text("Reference "), new MonoText("INV-2026-0042"), new Text(" was sent to "), new MonoText("192.0.2.10"), new Text("."));
         // end
     }
 

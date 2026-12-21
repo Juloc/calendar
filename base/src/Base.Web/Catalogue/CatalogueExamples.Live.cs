@@ -12,57 +12,18 @@ internal static partial class CatalogueExamples
 {
     // ---- Parts with script (step 7b) ----
 
-    [Example("Parts with script", "Chart", "A stacked area chart drawn on the server: smooth layers in the category colours (or a tone: ok, warn, danger, as the third layer here, and neutral for a series that is neither good nor bad, the last one), three guide lines with their numbers (four round steps, whole numbers for counts), an axis, a legend and a sentence and a hidden table for a screen reader. The title of a tip is a text key with values (ChartPoint.TitleKey and TitleValues), so it follows the person's language. With script a dark tip with every value follows the pointer, a tap and the arrow keys, and the keys of the legend become buttons that hide or show a layer (the scale stays, the table keeps every value). Without script that is the whole chart and the legend is plain text.", typeof(Chart), typeof(ChartSeries), typeof(ChartPoint))]
-    private static IComponent ChartExample()
-    {
-        // show
-        string[] months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        double[][] values =
-        [
-            [820, 340, 120], [820, 310, 160], [820, 360, 90], [830, 420, 210], [830, 390, 140], [830, 450, 80],
-            [830, 480, 260], [830, 430, 190], [840, 400, 150], [840, 460, 120], [840, 520, 310], [840, 610, 380],
-        ];
-        var points = new ChartPoint[months.Length];
-        for (var i = 0; i < months.Length; i++) points[i] = new ChartPoint(months[i], [.. values[i], 60 + i * 8]) { TitleKey = "catalog.live.chart.month", TitleValues = [("month", months[i]), ("year", "2026")] };
-        return new Chart("catalog-chart", [ChartSeries.Keyed("catalog.live.chart.rent"), new("Food"), new("Fun", Tone: "danger"), new("Other", Tone: "neutral")], points) { TitleKey = "catalog.live.chart.title" };
-        // end
-    }
-
-    [Example("Parts with script", "Chart bars", "The same chart as bars (Kind = ChartKind.Bars): a group of vertical bars per point, one bar per series side by side (months of this year against last year), drawn on the server in the series' colours. The scale is the highest single value, not the sum; the legend, the tip, Format and Height work as on the area chart. Without script it is the whole chart.", typeof(Chart), typeof(ChartKind), typeof(ChartMath))]
-    private static IComponent ChartBarsExample()
-    {
-        // show
-        string[] months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"];
-        double[][] values = [[120, 90], [140, 110], [95, 130], [180, 150], [160, 170], [210, 160]];
-        var points = new ChartPoint[months.Length];
-        for (var i = 0; i < months.Length; i++) points[i] = new ChartPoint(months[i], values[i]);
-        return new Chart("catalog-chart-bars", [new ChartSeries("2026", 1), new ChartSeries("2025", Tone: "neutral")], points) { Kind = ChartKind.Bars, Height = 160 };
-        // end
-    }
-
-    [Example("Parts with script", "Chart horizontal bars", "One row per point with a bar per series (Kind = ChartKind.BarsHorizontal): the names of the rows stand at the left, the values under the bars. Good for a ranking or long names; the height is the plot's usual Height, so give a chart with many rows more of it.", typeof(Chart), typeof(ChartKind))]
-    private static IComponent ChartBarsHorizontalExample()
-    {
-        // show
-        string[] names = ["Files", "Notes", "Calendar", "Photos"];
-        double[][] values = [[42, 30], [18, 24], [35, 12], [60, 55]];
-        var points = new ChartPoint[names.Length];
-        for (var i = 0; i < names.Length; i++) points[i] = new ChartPoint(names[i], values[i]);
-        return new Chart("catalog-chart-bars-h", [new ChartSeries("This month", 0), new ChartSeries("Last month", Tone: "neutral")], points) { Kind = ChartKind.BarsHorizontal, Height = 190 };
-        // end
-    }
-
     [Example("Parts with script", "Live feed", "Rows with a colour dot, the newest first. The server writes the first rows, so without script it is a plain list. With a Stream (the address of a server-sent event stream of the app, whose events are one row each, written with LiveFeed.Row) and script the element follows it, a button pauses it and counts the rows that wait. This example has no stream, so it shows the plain state.", typeof(LiveFeed), typeof(FeedItem), typeof(FeedTone))]
     private static IComponent LiveFeedExample()
     {
         // show
+        var day = new DateTimeOffset(2026, 12, 4, 0, 0, 0, TimeSpan.Zero);
         FeedItem[] items =
         [
-            new("Backup finished", FeedTone.Ok, Sub: "12 files, 3.4 MB", Time: "10:42", Href: "/base/catalog", MarkKey: "catalog.live.feed.new"),
-            new("Disk almost full", FeedTone.Warn, Sub: "91 % of 40 GB used", Time: "10:31"),
-            new("Sign-in from a new device", FeedTone.Info, Time: "10:12", Meta: "192.0.2.17"),
-            new("Update failed", FeedTone.Danger, Sub: "The package source did not answer", Time: "09:58"),
-            new("Idle", FeedTone.Muted, Time: "09:00"),
+            new(Base.Ui.Words.Data("Backup finished"), FeedTone.Ok, Sub: Base.Ui.Words.Join(" · ", Base.Ui.Words.Data("12 files"), Base.Ui.Words.Data("3.4 MB")), At: day.AddHours(10).AddMinutes(42), Href: "/base/catalog", MarkKey: "catalog.live.feed.new"),
+            new("Disk almost full", FeedTone.Warn, Sub: "91 % of 40 GB used", At: day.AddHours(10).AddMinutes(31)),
+            new("Sign-in from a new device", FeedTone.Info, At: day.AddHours(10).AddMinutes(12), Meta: "192.0.2.17"),
+            new("Update failed", FeedTone.Danger, Sub: "The package source did not answer", At: day.AddHours(9).AddMinutes(58)),
+            new("Idle", FeedTone.Muted, At: day.AddHours(9).AddMinutes(0)),
         ];
         return new LiveFeed("catalog.live.feed.label", items) { TitleKey = "catalog.live.feed.title" };
         // a feed that follows events: new LiveFeed(label, items) { Stream = "/events" } and, in the stream, data: <the markup of LiveFeed.Row(texts, item)>
@@ -92,6 +53,64 @@ internal static partial class CatalogueExamples
         return new LiveRegion("tiles", "/base/catalog", null,
             new El(Tag.Div, new NumberBox(Ic.Clock, 12, "catalog.live.region.open"), new NumberBox(Ic.Check, 40, "catalog.live.region.done")).Class("cat-grid"));
         // a page with a stream: new LiveRegion("tiles", "/parts/tiles", "/api/live/overview", <the part's own components>), and a write publishes hub.PublishRegion(topic, "tiles")
+        // end
+    }
+
+    [Example("Parts with script", "Job panel", "What a long job looks like on its page: the step in words, n of m with a bar, the way on when it is done, the reason and \"try again\" when it failed, and a way to start again when it is gone (JobPanel, decision 679). Inside JobPanel.Region it follows the app's stream and the page reloads itself when the job is done; without script a refresh every 3 seconds does the same. The registry of jobs and the step texts (StepPrefix + step) are the app's; these examples use made-up steps.", typeof(JobPanel), typeof(JobProgress), typeof(NoScriptRefresh))]
+    private static IComponent JobPanels()
+    {
+        // show
+        return new El(Tag.Div,
+            new JobPanel(new JobProgress("running", "copy", 3, 5, null), "/base/catalog", "/base/catalog") { StepPrefix = "catalog.job.step." },
+            new JobPanel(new JobProgress("running", "check", 0, 0, null), "/base/catalog", "/base/catalog") { StepPrefix = "catalog.job.step." },
+            new JobPanel(new JobProgress("done", null, 5, 5, null), "/base/catalog", "/base/catalog"),
+            new JobPanel(new JobProgress("failed", null, 2, 5, null), "/base/catalog", "/base/catalog"),
+            new JobPanel(null, "/base/catalog", "/base/catalog")).Class("stack");
+        // a page with a stream: JobPanel.Region("job", "/jobs/panel?job=" + id, "/api/live/jobs", progress, "/result", "/start"), and the app's registry publishes hub.PublishRegion(topic, "job") when a step moves
+        // end
+    }
+
+    [Example("Parts with script", "Job with steps", "A job with steps that survives a restart (JobPanel with a StepJobView, decision 785): the steps with their state, ONE bar from the real part-progress of the steps (a step that has done 40 of 100 counts 40 %, a step that took longer weighs more), and, while the app is away, the line \"{what} – back in about N s\" with a running clock while the bar stands still. With script the panel asks the app's part by itself from its last seq (long poll, every 2 seconds again during a gap or after a lost connection) and continues exactly where the job is; when the job ended the page reads itself again: green when it is ok, the reason when it failed (the app adds its own way-back button below). The store is JobRuns (steps, progress, gap, end; all in the database) and the hub follows the same runs at GET /api/jobs/v1 with the scope jobs. The panels below are made-up states (Live = false) and do not poll.", typeof(JobPanel), typeof(StepJobView), typeof(JobEvent), typeof(JobStepDef))]
+    private static IComponent JobWithSteps()
+    {
+        // show
+        static StepJobView Run(params JobEvent[] events)
+        {
+            var view = new StepJobView([new("pull", 3), new("stop", 1), new("restart", 1), new("verify", 1)]);
+            foreach (var e in events) view.Apply(e);
+            return view;
+        }
+        var t = new DateTimeOffset(2026, 1, 5, 9, 0, 0, TimeSpan.Zero);   // a made-up time: the panels are demo states
+        JobEvent Pull(long seq) => new(seq, t, "step", "pull", "running");
+        JobEvent Done(long seq, string step) => new(seq, t, "step", step, "done");
+        // a step runs and says how far it is: the bar is the weighted share of all steps
+        var running = Run(Pull(1), new(2, t, "progress", "pull", Done: 40, Total: 100, Unit: "MB"));
+        // the app announced its restart: the line counts down by itself, the bar stands still
+        var gap = Run(Pull(1), Done(2, "pull"), new(3, t, "step", "restart", "running"), new(4, t, "gap", GapWhat: "Calendar restarts", GapSeconds: 20));
+        var ok = Run(Pull(1), Done(2, "pull"), Done(3, "stop"), Done(4, "restart"), Done(5, "verify"), new(6, t, "end", Outcome: "ok"));
+        var failed = Run(Pull(1), new(2, t, "step", "pull", "failed"), new(3, t, "end", Outcome: "pull_failed"));
+        return new El(Tag.Div,
+            new JobPanel(running, "/base/catalog/job-demo") { StepPrefix = "catalog.job.s.", Live = false },
+            new JobPanel(gap, "/base/catalog/job-demo") { StepPrefix = "catalog.job.s.", Live = false },
+            new JobPanel(ok, "/base/catalog/job-demo") { StepPrefix = "catalog.job.s.", Live = false },
+            new JobPanel(failed, "/base/catalog/job-demo") { StepPrefix = "catalog.job.s.", Live = false }).Class("stack");
+        // in an app: var id = await runs.StartAsync("update", "Update Calendar", [new("pull", 3), new("stop"), new("restart"), new("verify")]);  await runs.ProgressAsync(id, "pull", 40, 100, "MB");  await runs.GapAsync(id, "Calendar restarts", 20);  await runs.EndAsync(id);
+        // and the page: var (run, view) = (await runs.ReadViewAsync(id))!;  new JobPanel(view, "/jobs/events?job=" + id);  with the app's part answering  await runs.WriteAnswerAsync(ctx, id)  after it checked that the person may see the run
+        // end
+    }
+
+    [Example("Parts with script", "Wake a sleeping resource", "The question before a step that needs a machine that is asleep, and its progress (WakeAsk, decision 734): a blocking dialog with the sentence of what lies there, the facts, \"cancel\" (quiet), an optional \"wait\" choice and the main action, which is a normal form post with the form's token. After the post the app writes WakeAsk.Waking: the steps (done, now, open), the seconds against the estimate, and \"close\". With script the part asks the status address (GET, JSON {state, step, readyInSeconds, error?}) every 3 seconds while the dialog is open, goes on when it is ready and shows the error text of the code (err.<code> of the app's texts) when it failed; without script a refresh link does it. The words are the app's (texts or keys); these examples use made-up data.", typeof(WakeAsk), typeof(WakeStep), typeof(WakeWord))]
+    private static IComponent WakeAskExample()
+    {
+        // show
+        return new El(Tag.Div,
+            new WakeAsk(WakeWord.Key("catalog.wake.title"), WakeWord.Key("catalog.wake.what"),
+                [(WakeWord.Key("catalog.wake.f_time"), WakeWord.Key("catalog.wake.v_time")), (WakeWord.Key("catalog.wake.f_awake"), WakeWord.Key("catalog.wake.v_awake")), (WakeWord.Key("catalog.wake.f_next"), WakeWord.Key("catalog.wake.v_next"))],
+                WakeWord.Key("catalog.wake.main"), "/base/catalog", "/base/catalog") { WaitText = WakeWord.Key("catalog.wake.wait"), WaitAction = "/base/catalog", Id = "wake-ask-form" },
+            WakeAsk.Waking(WakeWord.Key("catalog.wake.title"),
+                [new WakeStep("signal", WakeWord.Key("catalog.wake.s_signal"), ApplyState.Done), new WakeStep("answers", WakeWord.Key("catalog.wake.s_answers"), ApplyState.Running), new WakeStep("share", WakeWord.Key("catalog.wake.s_share"))],
+                42, 120, "/base/catalog/wake-status", "/base/catalog", "/base/catalog", "/base/catalog", ["wake_unreachable"])).Class("stack");
+        // the app's status address answers {"state":"waking","step":"answers","readyInSeconds":70}, then {"state":"ready"} or {"state":"error","error":"wake_unreachable"}
         // end
     }
 
@@ -134,6 +153,7 @@ internal static partial class CatalogueExamples
             Link = static (ref Html h, Spend r) => h.SetUrl(Attr.Href, "/base/catalog?spend=", r.Id),
             Today = Today,
             Earlier = new DayMore("/base/catalog/days", Part: "/base/catalog/days"),
+            Selectable = static r => r.Place != "Landlord",      // the rent is only expected: a line with a link and no box
             Selection = new TableSelection<Spend>(Here, "spend", static (ref Html h, Spend r) => h.SetValue(Attr.Value, r.Id), new BulkAction("common.delete", "delete", Ic.Trash, ButtonKind.QuietDanger)),
         };
         // the part that answers the earlier days: a class with [Part(route, permission)] whose Define returns the same list with Fragment = true (see CatalogueDaysPart)
@@ -195,13 +215,15 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Parts with script", "File drop", "A real file input in a real form (multipart, the session's token first), so it works without script. With script the field takes dropped files (it lights up while you drag over it), a button opens the chooser, the chosen files are listed with their sizes and can be removed, and a file that does not fit is refused in words. This form posts to the catalogue, whose body limit is 64 KiB: an upload page needs a larger MaxBody and reads c.Request.Form.Files. Folder chooses a whole folder: each file arrives with its path inside it, and UploadPaths.Read checks them (no .. , no absolute path, no backslash, no control characters, caps on depth, count and bytes). Capture (\"environment\" or \"user\", with Accept = \"image/*\") makes a phone open its camera for a picture instead of the chooser.", typeof(FileDrop), typeof(UploadPaths))]
+    [Example("Parts with script", "File drop", "A real file input in a real form (multipart, the session's token first), so it works without script. With script the field takes dropped files (it lights up while you drag over it), a button opens the chooser, the chosen files are listed with their sizes and can be removed, and a file that does not fit is refused in words. This form posts to the catalogue, whose body limit is 64 KiB: an upload page needs a larger MaxBody and reads c.Request.Form.Files. Folder chooses a whole folder: each file arrives with its path inside it, and UploadPaths.Read checks them (no .. , no absolute path, no backslash, no control characters, caps on depth, count and bytes). FilesAndFolder is one box with two choosers (files, folder) that also takes a dropped folder, each file arriving with its path inside it; SendOnChoose posts the form as soon as something is chosen or dropped (the button stays without script). Capture (\"environment\" or \"user\", with Accept = \"image/*\") makes a phone open its camera for a picture instead of the chooser.", typeof(FileDrop), typeof(UploadPaths))]
     private static IComponent FileDropExample()
     {
         // show
         return new El(Tag.Div,
             new FileDrop("/base/catalog", "file") { HintKey = "catalog.live.drop.hint", Accept = ".csv,.txt", Multiple = true },
             new FileDrop("/base/catalog", "site") { Folder = true, Id = "drop-folder", HintKey = "catalog.live.drop.folder_hint" },
+            // FilesAndFolder: one box for dropped files and dropped folders (and two choosers); SendOnChoose posts as soon as something is chosen
+            new FileDrop("/base/catalog", "both") { FilesAndFolder = true, SendOnChoose = true, Id = "drop-both", HintKey = "catalog.live.drop.both_hint" },
             // Capture: a phone opens its camera (the back one) for a picture instead of the file chooser
             new FileDrop("/base/catalog", "photo") { Accept = "image/*", Capture = "environment", Id = "drop-camera", HintKey = "catalog.live.drop.camera_hint" }).Class("stack");
         // end

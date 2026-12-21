@@ -51,6 +51,9 @@ public ref struct Html
     /// <summary>The id of the form being written (<see cref="Form.Id"/>), so a control knows whether the post that is answered was its own form's; null outside a form or in one without an id.</summary>
     internal string? FormId;
 
+    /// <summary>How many linked list rows this writer has written: each takes an id for its title from it (<see cref="ListRow"/>).</summary>
+    internal int RowSeq;
+
     /// <summary>The state of the form the page was answered again with (a failed post), so the first form of the page can show a problem that belongs to no field by itself.</summary>
     internal readonly FormState? Posted { get; }
 
@@ -139,6 +142,19 @@ public ref struct Html
         BeforeAttr();
         if (attr.IsUrl) { Put(attr.Prefix); WriteUrl(value); }
         else { Put(attr.Prefix); EncodeText(value); }
+        Put("\""u8);
+    }
+
+    /// <summary>
+    /// The hand-back address of a native app (<see cref="PageResult.HandBack"/>): a custom scheme, which <see cref="Set(Attr, string)"/> refuses on purpose. Written encoded, and only when the address is one that <see cref="HandBackRules.Build"/> makes
+    /// (no control character, the length limit); the scheme itself was checked against the app's list before the page was made.
+    /// </summary>
+    internal void SetHandBack(Attr attr, string address)
+    {
+        if (!attr.IsUrl || address.Length > HandBackRules.MaxLength || address.Any(c => c < 0x20 || c >= 0x7f)) throw new ArgumentException("Not a hand-back address.", nameof(address));
+        BeforeAttr();
+        Put(attr.Prefix);
+        EncodeText(address);
         Put("\""u8);
     }
 
@@ -278,6 +294,12 @@ public ref struct Html
         EndStart();
         EncodeText(value);
     }
+
+    /// <summary>
+    /// One collapsible space (KIT-06). A tag, badge, chip or pill writes it before itself (and after, when text may follow), so it never sits glued to the word next to it:
+    /// in running text it is the word space (and what a screen reader and a copy need: "Name New", not "NameNew"); at a line start it collapses and between flex or grid items it is dropped, so a row with a <c>gap</c> does not change.
+    /// </summary>
+    public void Gap() => Text(" ");
 
     /// <summary>A text of the page by key, in the language of the request; encoded once at start.</summary>
     public void T(string key)

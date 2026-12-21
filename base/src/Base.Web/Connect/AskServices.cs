@@ -23,12 +23,15 @@ public sealed record AskView(IReadOnlyList<ConnectionRow> Connections);
 internal static class AskRules
 {
     /// <summary>The rights the hub (JulOS) knows and a person may ask for from this app.</summary>
-    public static readonly string[] HubScopes = ["ai", "signin", ConnectScope.NotifyKey];
+    public static readonly string[] HubScopes = ["ai", "signin", ConnectScope.NotifyKey, ReportScope];
+
+    /// <summary>The right to send the app's error reports to the hub (decision 784): asked for with the connect of every app whose <see cref="BaseAppOptions.ErrorReports"/> is on, with no tick.</summary>
+    public const string ReportScope = "report";
 
     public const int MaxScopes = 10;
 
     /// <summary>The rights a person may ask the hub for in this app (decision 416): the built-in ones and the app's declared <see cref="BaseAppOptions.HubScopes"/>.</summary>
-    public static IEnumerable<string> HubAllowed(BaseAppOptions options) => HubScopes.Concat(options.HubScopes);
+    public static IEnumerable<string> HubAllowed(BaseAppOptions options) => HubScopes.Where(s => s != ReportScope || options.ErrorReports).Concat(options.HubScopes);
 
     /// <summary>The declared extra rights of the hub: each a scope name, none of the built-in ones, no duplicate, all together at most <see cref="MaxScopes"/>. A wrong list stops the start.</summary>
     public static void CheckHubScopes(BaseAppOptions options)
@@ -57,6 +60,10 @@ internal static class AskRules
     public static bool HoldsHubKey(ConnectionRow? row, HubConnection hub, string granter) =>
         row is { KeyHash: not null } && row.Origin == granter && hub.Url == row.BaseUrl && hub.Key is not null && ConnectRules.Hash(hub.Key) == row.KeyHash;
 
+    /// <summary>Whether this app holds the right <paramref name="scope"/> at the hub: the connection <paramref name="row"/> carries it and the hub's key in the settings is the very one this connect stored (<see cref="HoldsHubKey"/>).</summary>
+    public static bool HoldsHubScope(ConnectionRow? row, HubConnection hub, string scope) =>
+        row is not null && hub.Complete && row.Scopes.Contains(scope, StringComparer.Ordinal) && HoldsHubKey(row, hub, row.Origin);
+
     /// <summary>Whether this app holds the AI's own key that its connection <paramref name="row"/> stored (address and SHA-256 of the key), still as the connect made it.</summary>
     public static bool HoldsAiKey(ConnectionRow? row, HubConnection own) =>
         row is { AiBase: not null, AiKeyHash: not null } && own.Url == row.AiBase && own.Key is not null && ConnectRules.Hash(own.Key) == row.AiKeyHash;
@@ -84,13 +91,14 @@ public sealed class ReadConnectAsk : Service<None, AskView>
 
 /// <summary>
 /// Starts a connect (CONTRACT-03, the asking half): makes the state and the code verifier (256 random bits each), keeps them on the server (the state as a hash, the verifier sealed) bound to this session and this person for ten minutes and
-/// once, and answers the address of the granter's consent page to go on to. A dangerous step (AUTH-15): it points the app's key, and for the hub its sign-in, at another server, so a fresh proof is asked for and USED UP by it (a stolen session
-/// cannot start one). The granter's address is checked like the hub's (https, http only for this machine); this app's own address must be https or this machine as well, since the granter sends its code back there.
+/// once, and answers the address of the granter's consent page to go on to. A critical step (AUTH-15): it points the app's key, and for the hub its sign-in, at another server, so it runs only after the press of a "Really?", which serves this one call (decision 762; whoever sits at an open device can start one). The granter's address is checked like the hub's (https, http only for this machine); this app's own address must be https or this machine as well, since the granter sends its code back there.
 /// </summary>
 [NoTool("part of the connect flow, guarded by a step-up")]
 public sealed class BeginConnectAsk(AppConnectionStore store, AppInfo info, AppRoles roles, AuditStore audit, HubKeyStore hubKeys, BaseAppOptions options) : Service<ConnectStartInput, ConnectStarted>
 {
-    public override ServiceInfo Info => new(Op.Write, BasePermissions.Settings, Area.Admin) { StepUp = "connect.ask", SpendsProof = true };
+    public override ServiceInfo Info => new(Op.Write, BasePermissions.Settings, Area.Admin) { StepUp = "connect.ask" };
+
+    private const string ReportScopeName = AskRules.ReportScope;
 
     /// <summary>The path the granter sends the person back to: fixed for the app, so a granter that remembers a return address (CONTRACT-03) never sees it change.</summary>
     public const string ReturnPath = "/connect/back";
@@ -104,7 +112,7 @@ public sealed class BeginConnectAsk(AppConnectionStore store, AppInfo info, AppR
         {
             // the hub's rights are the built-in ones and the app's declared HubScopes (decision 416): ONE connection to the hub carries them all
             var allowed = AskRules.HubAllowed(options).ToArray();
-            if (input.Scopes.Length == 0 || !input.Scopes.All(s => allowed.Contains(s, StringComparer.Ordinal))) return ConnectionRules.Wrong("want_signin", "linkto.want", "Ask for at least one right: AI or sign-in.");
+            if (!input.Scopes.Any(s => s != ReportScopeName) || !input.Scopes.All(s => allowed.Contains(s, StringComparer.Ordinal))) return ConnectionRules.Wrong("want_signin", "linkto.want", "Ask for at least one right: AI or sign-in.");
             // messages (decision 404): only an app that sends them asks for the right, and the hub writes only to people who sign in through it, so the two are asked for together
             if (input.Scopes.Contains(ConnectScope.NotifyKey, StringComparer.Ordinal))
             {
@@ -134,11 +142,13 @@ public sealed class BeginConnectAsk(AppConnectionStore store, AppInfo info, AppR
 
         var state = ConnectRules.NewState();
         var verifier = ConnectRules.NewVerifier();
-        await store.AddAskAsync(c.Tx, c.UserId, c.Caller.SessionId, ConnectRules.Hash(state), verifier, granter, c.In.Kind, c.In.Scopes, ret, c.Ct);
+        // the right to report errors (decision 784) goes with every connect to the hub of an app that reports: no tick, the app's own switch BaseAppOptions.ErrorReports decides
+        string[] scopes = c.In.Kind == ConnectionKind.Hub && options.ErrorReports ? [.. c.In.Scopes.Append(ReportScopeName).Distinct(StringComparer.Ordinal)] : c.In.Scopes;
+        await store.AddAskAsync(c.Tx, c.UserId, c.Caller.SessionId, ConnectRules.Hash(state), verifier, granter, c.In.Kind, scopes, ret, c.Ct);
 
         var fields = new List<(string, string?)>
         {
-            ("app", ConnectRules.NameProblem(info.Name) is null ? info.Name.Trim() : null), ("return", ret), ("want", string.Join(",", c.In.Scopes)), ("state", state),
+            ("app", ConnectRules.NameProblem(info.Name) is null ? info.Name.Trim() : null), ("return", ret), ("want", string.Join(",", scopes)), ("state", state),
             ("code_challenge", ConnectRules.S256(verifier)), ("code_challenge_method", "S256"),
             ("client_id", ConnectRules.ClientIdOk(info.Id) ? info.Id : null),          // the id this app has at the hub: the granter keeps it, and the hub's statements for tool calls name it (azp)
         };
@@ -150,7 +160,7 @@ public sealed class BeginConnectAsk(AppConnectionStore store, AppInfo info, AppR
             fields.Add(("signin_backchannel_logout", own + HubPaths.BackChannelLogout));
             fields.Add(("signin_roles", string.Join(",", roles.All.Select(r => r.Key))));
         }
-        await audit.AddAsync(c.Tx, c.Caller.Name, "connect.link.start", c.Client.Address, $"{c.In.Kind} {granter} want={string.Join(",", c.In.Scopes)}", c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "connect.link.start", c.Client.Address, $"{c.In.Kind} {granter} want={string.Join(",", scopes)}", c.Ct);
         return new ConnectStarted(ConnectRules.WithQuery(granter + "/connect", [.. fields]));
     }
 }
@@ -285,7 +295,7 @@ public sealed class FinishConnectAsk(DataSources data, AppConnectionStore store,
 }
 
 /// <summary>
-/// Forgets a connection here in ONE transaction that USES UP the proof (AUTH-15): the check that the session still holds, the proof, the settings it made, the row and the history entry commit together or not at all. The hub's key and address, the sign-in
+/// Forgets a connection here in ONE transaction (AUTH-15): the check that the session still holds, the settings it made, the row and the history entry commit together or not at all. The hub's key and address, the sign-in
 /// client and the AI connection are removed only while each is still what this connect stored (the key by its SHA-256, the sign-in client by its issuer and id, the AI connection by its address and the SHA-256 of its key), so something the administrator set by
 /// hand since is never taken for it. The settings are read and deleted through the same transaction.
 /// </summary>
@@ -299,7 +309,6 @@ public sealed class ConnectionForgetter(DataSources data, ISessionGate gate, Hub
         try
         {
             if (!await gate.HoldsAsync(tx, caller, ct)) { await tx.RollbackAsync(); return Error.Unauthorized(); }
-            if (!await gate.SpendProofAsync(tx, caller, ct)) { await tx.RollbackAsync(); return StepUpRule.Needed(Purpose); }
             if ((await tx.QueryAsync(AppConnectionStore.ByIdSql, AppConnectionStore.Read, ct, id)).FirstOrDefault() is not { } row) { await tx.RollbackAsync(); return Error.NotFound("connect.unknown", "This connection is not there (anymore)."); }
             var removed = new List<string>();
             if (row.Kind == ConnectionKind.Hub)
@@ -340,8 +349,8 @@ public sealed class ConnectionForgetter(DataSources data, ISessionGate gate, Hub
 
 /// <summary>
 /// Unlinks from the granter: <c>DELETE {base}/api/connect/me</c> with the key as Bearer, so the granter takes the key back (and, at the hub, the sign-in client); only when that worked (or the granter no longer knows the key) is the connection forgotten here,
-/// by <see cref="ConnectionForgetter"/>, in one transaction that uses up the proof. A granter that cannot be told leaves everything as it was, the proof included, so the person can try again or forget on purpose (<see cref="ForgetConnection"/>). The hub's
-/// key is sent only while it is still the one this connect stored (an address or a key set by hand since is not this connect's to revoke). A dangerous step (AUTH-15): the proof is asked for and used up. Execute: it calls another server.
+/// by <see cref="ConnectionForgetter"/>, in one transaction. A granter that cannot be told leaves everything as it was, the press included, so the person can try again or forget on purpose (<see cref="ForgetConnection"/>). The hub's
+/// key is sent only while it is still the one this connect stored (an address or a key set by hand since is not this connect's to revoke). A critical step (AUTH-15): the press of its question serves this one call. Execute: it calls another server.
 /// </summary>
 [NoTool("part of the connect flow, guarded by a step-up")]
 public sealed class UnlinkConnection(AppConnectionStore store, ConnectClient client, HubKeyStore hubKeys, ConnectionForgetter forgetter, AuditStore audit) : Service<Guid, string>
@@ -374,7 +383,7 @@ public sealed class UnlinkConnection(AppConnectionStore store, ConnectClient cli
 }
 
 /// <summary>
-/// Forgets the connection here WITHOUT telling the granter (it could not be reached, or the person wants it so): the same one transaction as <see cref="UnlinkConnection"/> ends with, which uses up the proof. The history says <c>remote=skipped</c>.
+/// Forgets the connection here WITHOUT telling the granter (it could not be reached, or the person wants it so): the same one transaction as <see cref="UnlinkConnection"/> ends with. The history says <c>remote=skipped</c>.
 /// A dangerous step (AUTH-15). Execute: the transaction is the forgetter's own.
 /// </summary>
 [NoTool("part of the connect flow, guarded by a step-up")]

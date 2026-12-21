@@ -5,8 +5,11 @@
 #   base/tools/check.sh [--quick]      in an app (in the base repository: tools/check.sh checks the base and its start app)
 #
 # An app of 1.0 (its base/ has src/Base.Ui) also gets the budget step: its tests include the app's PageBudgetTests (service calls, trips and size of every page, PERF-02,
-# PERF-04), and the walkthrough prints the table of times. A page over its budget in calls, trips or size is red; a page over 30 ms is named and not red (the time
-# of a shared machine is a measure, not a gate; the counts are the gate). An app must HAVE a PageBudgetTests.
+# PERF-04), and the walkthrough prints the table of times. Since decision 725 (the owner, 13 Dec) the check blocks only on the build, the tests (security
+# tests among them), the migration and the guards of the base; what the walkthrough measures (layout shifts, page times, budgets) and a page over its budget
+# are warnings, named under their step and counted in the last line. An app must HAVE a PageBudgetTests.
+# Two more guards of the kit layer (KIT-07): "ui guard" (an app only: tools/ui-guard.sh, no CSS beyond tokens and no free class beyond the layout helpers, today's hits on
+# scripts/ui-allow.txt that only shrinks) and "test count" (tools/test-count.sh: fewer tests than the target branch fail; no comparison possible is a skip).
 # --quick leaves the walkthrough out (for a change no page shows). A step that cannot run on this machine (no Docker, no Chromium) is
 # skipped and named in the last line; it never turns the check red. BASE_REPO names the base repository for the file rules (default: ../base).
 # Logs of a red run stay in ~/.cache/base-check/<app>/ for reading.
@@ -30,7 +33,7 @@ export DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_UI_LANGUAGE=en
 logs="${XDG_CACHE_HOME:-$HOME/.cache}/base-check/$(basename "$root")"
 rm -rf "$logs"; mkdir -p "$logs"
 start=$SECONDS
-failed=(); notes=()
+failed=(); notes=(); warnings=()
 
 # step NAME COMMAND...: runs quietly; shows the end of the log only when it fails. Exit code 3 means "cannot run here": skipped, not failed.
 step() {
@@ -42,8 +45,13 @@ step() {
   else
     printf '  FAIL %s (%s s)\n' "$name" "$((SECONDS - t))"
     # the lines that name a failure first (a failed test, a compiler error, a fault of the walkthrough), else the end of the log
-    if grep -qE '^failed |^- |: error |^error' "$log"; then grep -E -A4 '^failed |^- |: error |^error' "$log" | head -n 30 | sed 's/^/       /'
-    else tail -n 25 "$log" | sed 's/^/       /'; fi
+    # colour codes off first (decision 620): on a GitHub runner the test lines start with them, and the grep found nothing
+    local plain="$log.plain"
+    sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$log" >"$plain"
+    if grep -qE '^failed |^- |: error |^error' "$plain"; then grep -E -A8 '^failed |^- |: error |^error' "$plain" | head -n 40 | sed 's/^/       /'
+    else tail -n 25 "$plain" | sed 's/^/       /'; fi
+    # on GitHub (CI is set) also the last 30 lines, since the log file stays on the runner
+    if [ -n "${CI:-}" ]; then echo "       --- the last 30 lines of the log:"; tail -n 30 "$plain" | sed 's/^/       /'; fi
     printf '       log: %s\n' "$log"
     failed+=("$name")
   fi
@@ -60,7 +68,7 @@ tests() {
   if [ -z "${BASE_TEST_DB:-}" ]; then
     command -v docker >/dev/null 2>&1 || { echo "Docker is not available and BASE_TEST_DB is not set"; return 3; }
     local pg="check-pg-$$" port probe
-    . "$here/probe-db.sh"; probe_sweep; probe="$(probe_args postgres:18 check)" || return 1
+    . "$here/probe-db.sh"; probe_sweep; probe="$(probe_args postgres:18 check)" || { echo "no PostgreSQL image for the tests"; return 1; }
     # shellcheck disable=SC2086 # the probe arguments are words on purpose
     docker run -d --rm --name "$pg" $probe -e POSTGRES_DB=base -e POSTGRES_USER=base -e POSTGRES_PASSWORD=test-throwaway -p 127.0.0.1::5432 postgres:18 >/dev/null || return 1
     trap 'docker rm -f -v "'"$pg"'" >/dev/null 2>&1' RETURN
@@ -87,40 +95,64 @@ budget_test() {
   grep -rlq 'PageBudgetTests' tests --include=*.cs 2>/dev/null || { echo "the app has no PageBudgetTests (a test that asks every page and compares its calls, trips and size with its budget; new-app.sh writes one)"; return 1; }
 }
 
-# the walkthrough with the time not a gate: it exits 1 for every fault; when the only faults are "the server needs N ms" (PERF-01) the step is ok and the pages are named
-# under it. A fault in calls, trips or size (PERF-02, PERF-04) or anything else stays red.
+# the walkthrough reports, it is not a gate (decision 725, the owner of 13 Dec): it exits 1 for every fault it measured (a layout shift, a page time, a budget,
+# a page wider than its window, a console error); those faults become warnings under its step and the step is ok. Exit 2 (the walk itself broke, as when
+# the app does not start) stays red, exit 3 (no Chromium, no Docker) is skipped.
 walk_run() {
-  local out code=0 slow other
-  out="$(mktemp)"
-  "$here/walkthrough.sh" >"$out" 2>&1 || code=$?
-  cat "$out"
-  if [ "$code" -eq 1 ]; then
-    slow="$(grep -E '^- .*the server needs [0-9.]+ ms .*\(PERF-01\)' "$out" || true)"
-    other="$(grep -E '^- ' "$out" | grep -vE 'the server needs [0-9.]+ ms .*\(PERF-01\)' || true)"
-    if [ -n "$slow" ] && [ -z "$other" ]; then code=0; fi
-  fi
-  rm -f "$out"
+  local code=0
+  "$here/walkthrough.sh" || code=$?
+  [ "$code" -eq 1 ] && code=0
   return "$code"
 }
 
+# a stale index of RULES.md or GUIDE.md is a warning: the rules are a guide since decision 725
+rules_index() { scripts/rules-index.sh --check || echo "- the indexes of RULES.md or GUIDE.md are stale: run scripts/rules-index.sh" >"$logs/index-stale.txt"; return 0; }
+
+# prints the lines of a file as warnings under the step before and counts them for the last line
+warn_lines() {
+  local f="$1" n
+  [ -s "$f" ] || return 0
+  n=$(wc -l <"$f")
+  head -n 15 "$f" | sed -E 's/^(- )?/       warning: /'
+  [ "$n" -le 15 ] || echo "       ... and $((n - 15)) more (log: $logs)"
+  warnings+=("$n")
+}
+
+# a merge whose conflict was not resolved leaves its markers in a file that may still build (a CHANGELOG, a CSS or a text file): a line that starts with
+# seven < or > and a space or the line end is red, in every tracked text file (the 18:00 review of 18 Dec)
+conflict_markers() {
+  local hits
+  hits="$(git -C "$root" grep -InE '^(<{7}|>{7})( |$)' -- . 2>/dev/null | head -n 20)"
+  [ -z "$hits" ] && return 0
+  echo "a conflict was not resolved (merge markers left in the files):"; echo "$hits"; return 1
+}
 
 sln="$(ls ./*.slnx ./*.sln 2>/dev/null | head -n1)"
 [ -n "$sln" ] || { echo "check: red (no solution file in $root)"; exit 1; }
+step "conflict markers" conflict_markers
 step "build" nice -n 10 dotnet build "$sln" -clp:ErrorsOnly
 if [ ${#failed[@]} -eq 0 ]; then
   [ "$is_app" -eq 0 ] || step "file rules" rules
+  [ "$is_app" -eq 0 ] || step "ui guard" "$here/ui-guard.sh"
+  step "test count" "$here/test-count.sh"
   # the base only: an app does not have these scripts. The guard of the major version, a fresh app that builds and is clean, and the move of a 0.x app
   if [ "$is_app" -eq 0 ]; then
-    step "rules index" scripts/rules-index.sh --check
+    step "rules index" rules_index
+    warn_lines "$logs/index-stale.txt"
     step "sync guard" scripts/test-sync-guard.sh
+    step "lift apps" scripts/test-lift-apps.sh
     step "new app" scripts/test-new-app.sh
     step "migration" scripts/test-migrate.sh
     step "layout check" scripts/test-check-layout.sh
+    step "ui guard script" scripts/test-ui-guard.sh
     step "walkthrough pages" scripts/test-walkthrough-pages.sh
+    step "walkthrough project" scripts/test-walkthrough-project.sh
   elif [ -d base/src/Base.Ui ]; then
     step "page budgets" budget_test
   fi
+  export BASE_BUDGET_REPORT="$logs/budget-over.txt"; : >"$BASE_BUDGET_REPORT"
   step "tests" tests
+  warn_lines "$BASE_BUDGET_REPORT"        # pages over their budget in calls, trips or size (an app's PageBudgetTests): reported, not red (decision 725)
   if [ "$quick" -eq 1 ]; then notes+=("walkthrough left out (--quick)")
   else
     # what the walkthrough saw, the folder of the pictures, the table of times of an app of 1.0 and the pages over 30 ms (named, not red), under the line of its step
@@ -130,14 +162,18 @@ if [ ${#failed[@]} -eq 0 ]; then
       grep -E '^[0-9]+ views|^Pictures:' "$log" 2>/dev/null | sed 's/^/       /'
       if grep -q '^| page | ms (median' "$log" 2>/dev/null; then
         sed -n '/^| page | ms (median/,/^Budgets:/p' "$log" | sed 's/^/       /'
-        grep -E '^- .*the server needs [0-9.]+ ms' "$log" | sed -E 's/^- /       over its time, named and not red: /' | head -n 10
       fi
+      grep -E '^- ' "$log" 2>/dev/null >"$logs/walk-faults.txt"
+      warn_lines "$logs/walk-faults.txt"
     }
     # in the base repository the walkthrough walks the start app named in scripts/lib.sh (START_APP_DIR)
-    walk "walkthrough"
+    # the start app runs with its desk (--desk-demo) so the behaviours of the desktop wall can keep what they change (decision 737); WALK_NODESK keeps the
+    # walk's own visits on the pages themselves, which the desk would otherwise catch (decision 503)
+    WALK_NODESK="${WALK_NODESK:-1}" WALK_APP_ARGS="${WALK_APP_ARGS:---desk-demo}" walk "walkthrough"
   fi
 fi
 
+if [ ${#warnings[@]} -gt 0 ]; then w=0; for n in "${warnings[@]}"; do w=$((w + n)); done; notes+=("$w warning(s), named above"); fi
 extra=""
 [ ${#notes[@]} -eq 0 ] || extra=" ($(IFS=';'; echo "${notes[*]}" | sed 's/;/; /g'))"
 echo "time: $((SECONDS - start)) s"
