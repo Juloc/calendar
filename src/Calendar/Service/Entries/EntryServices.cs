@@ -129,11 +129,11 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
     protected override async ValueTask<Result<EntryDto>> Run(Call<MoveEntryInput> c)
     {
         var (_, entry) = EntryRules.Check(c.In.Entry);
+        if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseMove) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        var kind = existing.Origin is "routine" or "task" ? existing.Kind : entry.Kind;     // a block of a routine keeps its kind; moving it pins it
-        var row = await EntryWrites.UpdateAsync(c.Tx, c.UserId, c.In.Id, entry with { Kind = kind, Recur = c.In.KeepRepeat ? existing.Recur : entry.Recur }, c.Ct);
+        var row = await EntryWrites.MoveAsync(c.Tx, c.UserId, existing, entry, c.In.KeepRepeat, c.Ct);          // moving it pins it
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));          // TOOL-06: before and after (no undo: the base's undo works from an id alone)
@@ -161,6 +161,7 @@ public sealed class MoveOccurrence(PlanStore plans) : Service<MoveOccurrenceInpu
     protected override async ValueTask<Result<EntryDto>> Run(Call<MoveOccurrenceInput> c)
     {
         var (_, entry) = EntryRules.Check(c.In.Entry);
+        if (await AiCalendar.RefusalAsync(c, c.In.At.Id, AiCalendar.UseMove) is { } refused) return refused;
         var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.At.Id, c.Ct);
         if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
         if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
@@ -182,6 +183,7 @@ public sealed class DeleteOccurrence(PlanStore plans) : Service<OccurrenceRef, N
 
     protected override async ValueTask<Result<None>> Run(Call<OccurrenceRef> c)
     {
+        if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseDelete) is { } refused) return refused;
         var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
         if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
@@ -226,6 +228,7 @@ public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<G
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
+        if (await AiCalendar.RefusalAsync(c, c.In, AiCalendar.UseDelete) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
@@ -280,6 +283,7 @@ public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
 
     protected override async ValueTask<Result<EntryDto>> Run(Call<BlockStateInput> c)
     {
+        if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseMove) is { } refused) return refused;
         var before = c.Recording ? await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct) : null;
         if (!await TaskBlocks.SetStateAsync(c.Tx, c.UserId, c.In.Id, c.In.State, c.Ct)) return Error.NotFound();          // state and done minutes in one step
         if (c.In.State != "done") await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);                          // time came free (or was taken back): the plan is made again
@@ -301,6 +305,7 @@ public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
+        if (await AiCalendar.RefusalAsync(c, c.In, AiCalendar.UseDelete) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null || existing.Origin != "hand") return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
@@ -380,6 +385,7 @@ public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
 
     protected override async ValueTask<Result<None>> Run(Call<UndoDeleteInput> c)
     {
+        if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseUndoDelete) is { } refused) return refused;
         var restored = c.In.Day is { } day
             ? await EntryWrites.RemoveExdateAsync(c.Tx, c.UserId, c.In.Id, day, c.Ct)
             : await EntryWrites.RestoreAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
