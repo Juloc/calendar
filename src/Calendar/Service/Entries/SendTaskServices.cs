@@ -12,7 +12,7 @@ public sealed record TaskSendInput(string Title, string Date, string? Time, stri
 /// "No time? As a task to To-Do": sends the line through To-Do's door (<c>POST /api/v1/items</c>) instead of making an entry. Needs the connection with the scope <c>plan</c> and a person who signs in through the hub: the person is the caller's own
 /// <c>users.hub_sub</c> (DATA-03: never an input). Whatever the other side answers becomes a fixed error code; its words are never shown. It changes nothing here (a write service for the permission and the rate, not for a row).
 /// </summary>
-[NoTool("the AI plans through the calendar; sending a line to To-Do is the person's own button")]
+[Tool]
 public sealed class SendAsTask(TodoLink link, TodoClient client) : Service<TaskSendInput, None>
 {
     public const int MaxTitle = 200, MaxNote = 2000;

@@ -11,7 +11,13 @@ namespace Calendar.Services;
 /// </summary>
 internal static class AiRecords
 {
-    public const string EntryEntity = "entry", RoutineEntity = "routine";
+    public const string EntryEntity = "entry", RoutineEntity = "routine", OccurrenceEntity = "occurrence";
+
+    /// <summary>The id an archived date is kept under: the series and the day.</summary>
+    public static string OccurrenceId(Guid series, DateOnly day) => series.ToString("D") + "|" + day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>What <see cref="RestoreOccurrence"/> needs to put a date back into its series.</summary>
+    public static JsonObject ArchivedOccurrence(Guid series, string title, DateOnly day) => new() { ["seriesId"] = series.ToString("D"), ["title"] = title, ["date"] = day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) };
 
     /// <summary>The fields a person needs to see of an entry: no Google ids, no owner.</summary>
     public static JsonObject Shown(EntryRow e) => new()
