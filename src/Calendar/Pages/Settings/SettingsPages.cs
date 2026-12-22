@@ -34,11 +34,11 @@ internal static class CalendarWords
 /// Google is connected on the base's Connections page; where no calendar is there yet, the card says so (Google comes with its own work, docs/migration-1.0.md). Tasks, areas and the keys for other apps are not here: tasks live in the todo
 /// app (docs/DECISIONS.md). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
-// BUDGET (PERF-02): four reads (the Google connection, the calendars, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
+// BUDGET (PERF-02): five reads (the Google connection, the calendars, what is wrong with the sync, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
 // package 7); so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/settings", "plans.read")]
-[Budget(Calls = 6, Trips = 9)]
-public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, ReadSendFailures readFailures, ReadPlanSettings readSettings, UpdatePlanSettings update, TextCatalog texts) : Page
+[Budget(Calls = 7, Trips = 10)]
+public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, ReadSendFailures readFailures, ReadPlanSettings readSettings, UpdatePlanSettings update, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private OutsideAccountView _google = OutsideStore.NoView(GoogleProvider.Name);
@@ -46,6 +46,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
     private IReadOnlyList<CalendarDto> _calendars = [];
     private int _links, _birthdays;
     private SendFailures _failures = new(0, false);
+    private SyncHealth _sync = SyncHealth.Fine;
     private PlanSettings _plan = PlanSettingsStore.Defaults;
     private bool _canWrite, _canFixed, _canOutside;
 
@@ -66,6 +67,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         var plan = await c.Run(readSettings, new None());
         if (!plan.Ok) { c.Fail(plan.Error!); return; }
         _plan = plan.Value;
+        if ((await c.Run(readSync, new None())) is { Ok: true } sync) _sync = sync.Value;
         if ((await c.Run(readFailures, new None())) is { Ok: true } failures) _failures = failures.Value;          // F37: a write to Google that keeps failing is said here
         if (!_canFixed) return;
         if ((await c.Run(readSources, new None())) is { Ok: true } sources) _links = sources.Value.Count;
@@ -124,18 +126,20 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/disconnect", "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = "/settings/google/disconnect" }).Class("cluster"));
                 break;
             case "needs_reconnect":
-                body.Add(new Notice("warn", new El(Tag.B, new T("google.again_title")), new Text(" "), new T("google.again_text")));
-                if (_canWrite) body.Add(Connect("google.again_go"));
+                var again = new List<IComponent> { new El(Tag.B, new T("google.again_title")), new Text(" "), new T("google.again_text") };
+                if (_sync.ConnectionLost) again.Add(new El(Tag.P, new Text(SyncWords.Lost(_texts, _sync.LostSince, Today, Zone))));
+                body.Add(new Notice("warn", [.. again]));
+                if (_canWrite) body.Add(SyncWords.Connect("google.again_go"));
                 break;
             default:
-                if (_outcome != "ready" && _canWrite) body.Add(Connect("google.connect"));
+                if (_outcome != "ready" && _canWrite) body.Add(SyncWords.Connect("google.connect"));
                 break;
         }
         return new Card("google.card_title", [.. body]);
     }
 
-    private static IComponent Connect(string labelKey) =>
-        new El(Tag.Div, new Form(OutsidePaths.Connect(GoogleProvider.Name), new Button(labelKey, ButtonKind.Primary) { IconName = Ic.Calendar }) { Layout = "" }).Class("cluster");
+    private TimeZoneInfo Zone => Days.Zone(_plan.Zone);
+    private DateOnly Today => Days.Today(clock, Zone);
 
     private IComponent Calendars()
     {
@@ -146,7 +150,13 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
             var tags = new List<IComponent>(1);
             if (cal.IsOwn) tags.Add(new Badge("cal.badge_own", "ok"));
             else if (!cal.Chosen) tags.Add(new Badge("cal.badge_off", "no"));
-            rows.Add(new ListRow(new TintDot(cal.IsOwn ? 0 : 1 + i % 7), new Text(cal.Summary), new Text(CalendarWords.Line(_texts, cal)), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
+            var line = CalendarWords.Line(_texts, cal);
+            if (_sync.Calendars.FirstOrDefault(x => x.Id == cal.Id) is { } problem)          // the same words as the notice on the calendar; first, a phone cuts the end of the line
+            {
+                tags.Add(new Badge("cal.badge_unread", "danger"));
+                line = (problem.Since is { } at ? DateWords.Say(_texts, "cal.unread_since", ("since", SyncWords.Since(_texts, at, Today, Zone))) : DateWords.Plain(_texts, "cal.unread_never")) + " · " + line;
+            }
+            rows.Add(new ListRow(new TintDot(cal.IsOwn ? 0 : 1 + i % 7), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
         }
         return new Card("settings.calendars_title", new Muted("settings.calendars_intro"),
             rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows));
