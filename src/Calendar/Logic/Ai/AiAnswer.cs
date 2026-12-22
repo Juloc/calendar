@@ -1,3 +1,4 @@
+using Base.Core.Ics;
 using System.Text.Json;
 using Base.Core;
 using Base.Web;
@@ -15,7 +16,7 @@ public static class AiRefused
 /// <summary>Text that goes into a prompt: one line, none of the characters of the data block, no control characters, cut (MILESTONE-5.md 7, point 2).</summary>
 public static class AiText
 {
-    public static string Plain(string? s, int max) => TextClean.Clean((s ?? "").Replace('<', ' ').Replace('>', ' ').Replace('\n', ' ').Replace('\r', ' ').Replace('|', '/'), max);
+    public static string Plain(string? s, int max) => IcsText.Clean((s ?? "").Replace('<', ' ').Replace('>', ' ').Replace('\n', ' ').Replace('\r', ' ').Replace('|', '/'), max);
 }
 
 /// <summary>
@@ -71,7 +72,7 @@ public static class AiJson
 
     /// <summary>A string value, cleaned and cut; "" when the key is missing or not a string. Never HTML: the page shows it as text.</summary>
     public static string Text(JsonElement o, string key, int max) =>
-        o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? TextClean.Clean(v.GetString(), max) : "";
+        o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? IcsText.Clean(v.GetString(), max) : "";
 }
 
 /// <summary>What a label of the context stands for. The id stays on the server; the AI only ever sees the label.</summary>

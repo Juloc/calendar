@@ -109,7 +109,7 @@ public static class Recurrence
         var dict = rule.Split(';').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
         var tod = local.TimeOfDay;
         var ex = exdates.Select(d => d.ToDateTime(TimeOnly.MinValue) + tod).ToHashSet();
-        var ev = new IcsEvent("series", "", local, zone, allDay, duration, dict, ex, null, false);
+        var ev = new FeedEvent("series", "", local, zone, allDay, duration, dict, ex, null, false);
         List<Occurrence> found;
         try { found = IcsParser.Expand([ev], from, to); }
         catch (IcsTooComplexException) { return []; }

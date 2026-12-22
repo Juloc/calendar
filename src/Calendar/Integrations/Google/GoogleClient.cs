@@ -1,3 +1,4 @@
+using Base.Core.Ics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -127,7 +128,7 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
         {
             var body = await CallAsync(HttpMethod.Get, token, "/users/@me/lists?maxResults=100&fields=" + Uri.EscapeDataString("items(id,title),nextPageToken") + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page)), null, null, ct, endpoints.TasksBase);
             if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("items", out var items))
-                foreach (var i in items.EnumerateArray()) if (i.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 and <= 300 } ident) all.Add((ident, TextClean.Clean(i.TryGetProperty("title", out var t) ? t.GetString() : "", 200)));
+                foreach (var i in items.EnumerateArray()) if (i.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 and <= 300 } ident) all.Add((ident, IcsText.Clean(i.TryGetProperty("title", out var t) ? t.GetString() : "", 200)));
             page = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null;
             if (++pages > 10 || all.Count > 50) break;
         } while (page is not null);
@@ -151,10 +152,10 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
                     {
                         if ((i.TryGetProperty("deleted", out var d) && d.ValueKind == JsonValueKind.True) || (i.TryGetProperty("hidden", out var hd) && hd.ValueKind == JsonValueKind.True && !includeCompleted)) continue;
                         var id = i.GetProperty("id").GetString()!;
-                        var title = TextClean.Clean(i.TryGetProperty("title", out var t) ? t.GetString() : "", 200);
+                        var title = IcsText.Clean(i.TryGetProperty("title", out var t) ? t.GetString() : "", 200);
                         if (id.Length is 0 or > 300 || title.Length == 0) continue;
                         DateOnly? due = i.TryGetProperty("due", out var du) && DateTimeOffset.TryParse(du.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt) && dt.Year is >= 2000 and <= 2100 ? DateOnly.FromDateTime(dt.UtcDateTime) : null;   // only the date counts
-                        all.Add(new(id, title, TextClean.Clean(i.TryGetProperty("notes", out var n) ? n.GetString() : "", 4000), due, i.TryGetProperty("status", out var s) && s.GetString() == "completed"));
+                        all.Add(new(id, title, IcsText.Clean(i.TryGetProperty("notes", out var n) ? n.GetString() : "", 4000), due, i.TryGetProperty("status", out var s) && s.GetString() == "completed"));
                     }
                     catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or FormatException) { /* an item that cannot be read is skipped */ }
                     if (all.Count >= max) return all;
@@ -297,7 +298,7 @@ public static class EventJson
     }
 
     /// <summary>Text from outside: control characters (also NUL) removed, at most <paramref name="max"/> characters.</summary>
-    public static string Clean(string? text, int max = 500) => TextClean.Clean(text, max);
+    public static string Clean(string? text, int max = 500) => IcsText.Clean(text, max);
 
     public static GoogleEvent Parse(JsonElement e, TimeZoneInfo zone, int[]? defaultReminders = null)
     {
@@ -337,7 +338,7 @@ public static class EventJson
     /// <summary>Place, note, colour, repeat and reminder of an event, bounded like the person's own input (text from outside is cleaned).</summary>
     public static Calendar.Entries.EntryExtras Extras(JsonElement e, TimeZoneInfo zone, int[]? defaultReminders = null)
     {
-        string? Text(string name, int max) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && TextClean.Clean(v.GetString(), max) is { Length: > 0 } t ? t : null;
+        string? Text(string name, int max) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && IcsText.Clean(v.GetString(), max) is { Length: > 0 } t ? t : null;
         string? color = null, googleColor = null;
         if (e.TryGetProperty("colorId", out var ci) && ci.ValueKind == JsonValueKind.String && ci.GetString() is { } cid)
         {
@@ -355,7 +356,7 @@ public static class EventJson
         string? notes = null;
         if (e.TryGetProperty("description", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { } raw)
         {
-            var joined = string.Join('\n', raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Take(200).Select(l => TextClean.Clean(l, Calendar.Entries.EntryRules.MaxNotes))).Trim('\n', ' ');
+            var joined = string.Join('\n', raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Take(200).Select(l => IcsText.Clean(l, Calendar.Entries.EntryRules.MaxNotes))).Trim('\n', ' ');
             notes = joined.Length == 0 ? null : joined.Length > Calendar.Entries.EntryRules.MaxNotes ? joined[..Calendar.Entries.EntryRules.MaxNotes] : joined;
         }
         return new(Text("location", Calendar.Entries.EntryRules.MaxLocation), notes, color, rule, ex, reminders, googleColor, useDefault);

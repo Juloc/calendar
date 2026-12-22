@@ -1,3 +1,4 @@
+using Base.Core.Ics;
 using System.Globalization;
 using Base.Core;
 using Calendar.Fixed;
@@ -91,8 +92,8 @@ public static class TaskRules
     public static string TextCheck(Validator v, string field, string? value, int max)
     {
         var t = v.Text(field, value, max);
-        if (v.Ok && IcsParser.Clean(t).Length == 0) v.Fail(field, Validator.Required);
-        return v.Ok ? TextClean.Clean(t, max) : t;
+        if (v.Ok && IcsText.Clean(t, IcsParser.MaxTitle).Length == 0) v.Fail(field, Validator.Required);
+        return v.Ok ? IcsText.Clean(t, max) : t;
     }
 
     public static DateOnly? Date(Validator v, string field, string? value)

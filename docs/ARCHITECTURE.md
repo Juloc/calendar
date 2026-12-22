@@ -291,7 +291,7 @@ create table birthday (
 -- The dates of an ics_link are cached as `entry` rows with origin='fixed', readonly=true, calendar_id=null.
 ```
 
-The `.ics` fetch is a plain `GET` of an address the person typed, with the same SSRF care as the hub's `about` fetch (http/https only, no redirects to private ranges, 5 s, 1 MiB, never from the pages' input to an internal address); parsing is our own small reader for `VEVENT` with `DTSTART/DTEND/RRULE` (daily/weekly/monthly/yearly with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `EXDATE`). A feed that needs more is shown as "not supported yet", never half-read.
+The `.ics` fetch is a plain `GET` of an address the person typed, with the same SSRF care as the hub's `about` fetch (http/https only, no redirects to private ranges, 5 s, 1 MiB, never from the pages' input to an internal address); the file is read by base's reader (`Base.Core.Ics`); `Logic/Fixed/IcsParser.cs` narrows its events (a UID is needed, at most 31 days, 200 characters of title) and expands them (daily/weekly/monthly/yearly with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `EXDATE`, changed dates). An event with a rule it does not apply is left out, never half-read.
 
 ### 1.7 Who sees what between the two people
 
