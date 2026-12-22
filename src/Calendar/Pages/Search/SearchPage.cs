@@ -29,13 +29,13 @@ public sealed class SearchPage(CalendarSearchSource source) : Page
         page.Add(new SearchField("/search", _query) { Focus = _query.Length == 0 });
         if (_query.Length == 0) return;
         if (_hits.Entries.Count + _hits.Routines.Count + _hits.Birthdays.Count == 0) { page.Add(new EmptyState(Ic.Search, "search.nothing")); return; }
-        Group(page, "search.entries", _hits.Entries);
+        Group(page, "search.entries", _hits.Entries, _hits.EntryCats);
         Group(page, "search.routines", _hits.Routines);
         Group(page, "search.birthdays", _hits.Birthdays);
     }
 
-    private static void Group(PageBody page, string key, IReadOnlyList<SearchHit> hits)
+    private static void Group(PageBody page, string key, IReadOnlyList<SearchHit> hits, IReadOnlyList<int>? cats = null)
     {
-        if (hits.Count > 0) page.Add(new Card(key, new RowList(hits.Select(h => (IComponent)new ListRow(new Lead(h.Icon ?? Ic.Calendar), new Text(h.Title), h.Sub is { } sub ? new Text(sub) : null) { Href = h.Href }))));
+        if (hits.Count > 0) page.Add(new Card(key, new RowList(hits.Select((h, i) => (IComponent)new ListRow(cats is null ? new Lead(h.Icon ?? Ic.Calendar) : new TintDot(cats[i]), new Text(h.Title), h.Sub is { } sub ? new Text(sub) : null) { Href = h.Href }))));
     }
 }

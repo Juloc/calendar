@@ -63,13 +63,28 @@ public sealed class FixedService(FixedStore store, FeedFetcher fetcher, PlanSett
         }
     }
 
+    private List<Occurrence> BirthdayDates(IEnumerable<BirthdayRow> birthdays, TimeZoneInfo zone)
+    {
+        var (from, to) = Window();
+        return [.. birthdays.SelectMany(b => IcsParser.BirthdayOccurrences(b.Name, b.Month, b.Day, b.Year, from, to, zone)).OrderBy(o => o.Start)];
+    }
+
+    /// <summary>The same in the transaction of a change to a birthday, so the dates and the journal go with it.</summary>
+    public async ValueTask RebuildBirthdaysAsync(Base.Data.SqlTx tx, Guid userId, CancellationToken ct)
+    {
+        var settings = await plan.GetAsync(userId, ct);
+        var source = await FixedStore.BirthdaySourceAsync(tx, userId, ct);
+        var rows = await tx.QueryAsync(FixedStore.BirthdaysSql, FixedStore.ReadBirthday, ct, userId);
+        await FixedStore.ReplaceEntriesAsync(tx, userId, source, settings.Zone, "birthday", BirthdayDates(rows, GoogleWriter.Zone(settings.Zone)), ct);
+        await tx.ExecAsync("update fixed_source set next_fetch_at = $2 where user_id = $1 and kind = 'birthdays'", ct, userId, clock.GetUtcNow().AddHours(12));
+    }
+
     /// <summary>Makes the entries of all the person's birthdays inside the window (also when there are none: it then removes the old ones).</summary>
     public async Task RebuildBirthdaysAsync(Guid userId, CancellationToken ct)
     {
         var settings = await plan.GetAsync(userId, ct);
         var zone = GoogleWriter.Zone(settings.Zone);
-        var (from, to) = Window();
-        var items = (await store.BirthdaysAsync(userId, ct)).SelectMany(b => IcsParser.BirthdayOccurrences(b.Name, b.Month, b.Day, b.Year, from, to, zone)).OrderBy(o => o.Start).ToList();
+        var items = BirthdayDates(await store.BirthdaysAsync(userId, ct), zone);
         var source = await store.BirthdaySourceAsync(userId, ct);
         await store.ReplaceEntriesAsync(userId, source, settings.Zone, "birthday", items, ct);
         await store.ScheduleBirthdaysAsync(userId, clock.GetUtcNow().AddHours(12), ct);           // the window moves with the days

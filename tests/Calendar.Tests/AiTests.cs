@@ -44,7 +44,7 @@ public class AiTests
     {
         var id = Guid.NewGuid();
         await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility) values ($1, $2, $3, $4, 'owner', $5, true, $6, $7, $8)",
-            Ct, id, user, "gid-" + id, summary, own, ai, shared, family);
+            Ct, id, user, "gid-" + id, summary, own, own ? "all" : ai, shared, family);          // the own calendar is open to the AI from the start, as the app makes it
         return id;
     }
 

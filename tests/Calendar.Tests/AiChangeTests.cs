@@ -23,7 +23,7 @@ public class AiChangeTests
 
     /// <summary>The columns an entry is made of, as text, to compare a restored entry with the original.</summary>
     private static async Task<string> Snapshot(PlanWorld w, Guid id) => (await w.Db.Data.ScalarAsync<string?>(
-        "select concat_ws('|', calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, state, location, notes, color, recur, exdates::text, remind_minutes, coalesce(deleted_at::text, 'alive')) from entry where id = $1", Ct, id))!;
+        "select concat_ws('|', calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, state, location, notes, color, recur, exdates::text, reminders, coalesce(deleted_at::text, 'alive')) from entry where id = $1", Ct, id))!;
 
     [Fact]
     public async Task An_add_is_told_with_its_after_and_the_undo_takes_the_entry_back_for_its_person_only()
@@ -110,7 +110,7 @@ public class AiChangeTests
             Location: "Hall (example)", Notes: "bring the sheets", Color: "tomato", Recur: "FREQ=WEEKLY", RemindMinutes: 30))).Result);
         await w.Db.Data.ExecAsync("update entry set exdates = '{2031-03-04,2031-03-11}' where id = $1", Ct, made.Id);
         var original = await Snapshot(w, made.Id);
-        Assert.Contains("Hall (example)|bring the sheets|tomato|FREQ=WEEKLY|{2031-03-04,2031-03-11}|30", original);
+        Assert.Contains("Hall (example)|bring the sheets|tomato|FREQ=WEEKLY|{2031-03-04,2031-03-11}|{30}", original);
 
         var (_, journal) = await w.Anna.RunRecorded(w.Svc<DeleteEntry>(), made.Id);
         var archived = journal.Archives[0];
@@ -133,13 +133,13 @@ public class AiChangeTests
         var made = Ok((await Add(w, "Old (example)", Tomorrow(10))).Result);
         var (_, journal) = await w.Anna.RunRecorded(w.Svc<DeleteEntry>(), made.Id);
         var json = JsonNode.Parse(journal.Archives[0].Json)!.AsObject();
-        foreach (var key in new[] { "location", "notes", "color", "recur", "exdates", "remindMinutes" }) json.Remove(key);          // the old format
+        foreach (var key in new[] { "location", "notes", "color", "recur", "exdates", "reminders" }) json.Remove(key);          // the old format
         var old = journal.Archives[0] with { Json = json.ToJsonString() };
         await w.Db.Data.ExecAsync("delete from outbox", Ct);
         await w.Db.Data.ExecAsync("delete from entry where id = $1", Ct, made.Id);
         Assert.True((await w.Anna.Run(w.Svc<RestoreEntry>(), old)).Ok);
-        Assert.Equal(("Old (example)", null, null, null, null, "{}", null), (await w.Db.Data.QueryAsync("select title, location, notes, color, recur, exdates::text, remind_minutes from entry where id = $1",
-            r => (r.GetString(0), r.TextOrNull(1), r.TextOrNull(2), r.TextOrNull(3), r.TextOrNull(4), r.GetString(5), r.IsDBNull(6) ? (short?)null : r.GetInt16(6)), Ct, made.Id)).Single());
+        Assert.Equal(("Old (example)", null, null, null, null, "{}", "{}"), (await w.Db.Data.QueryAsync("select title, location, notes, color, recur, exdates::text, reminders::text from entry where id = $1",
+            r => (r.GetString(0), r.TextOrNull(1), r.TextOrNull(2), r.TextOrNull(3), r.TextOrNull(4), r.GetString(5), r.GetString(6)), Ct, made.Id)).Single());
     }
 
     [Fact]

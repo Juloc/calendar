@@ -72,15 +72,34 @@ public sealed class FixedStore(NpgsqlDataSource db, SecretBox box, TimeProvider 
     public Task ReplaceEntriesAsync(Guid userId, Guid sourceId, string zone, string kind, IReadOnlyList<Occurrence> items, CancellationToken ct = default) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
-            // two refreshes of one source at once take turns (the second waits here), so they cannot both insert and double the dates
-            await using (var lockCmd = conn.Cmd(tx, "select 1 from fixed_source where id = $1 and user_id = $2 for update", sourceId, userId)) await lockCmd.ExecuteScalarAsync(ct);
-            await conn.ExecAsync(tx, "delete from entry where user_id = $1 and fixed_source_id = $2", ct, userId, sourceId);
-            foreach (var o in items.Take(MaxEntriesPerSource))
-                await conn.ExecAsync(tx, """
-                    insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, fixed_source_id)
-                    values ($1, $2, 'fixed', $3, $4, $5, $6, $7, $8, false, false, true, $9)
-                    """, ct, Ids.New(), userId, kind, o.Title, o.Start, o.End, o.AllDay, zone, sourceId);
+            await using var sql = SqlTx.Over(conn, tx);
+            await ReplaceEntriesAsync(sql, userId, sourceId, zone, kind, items, ct);
         }, ct);
+
+    /// <summary>The same in the transaction of the caller.</summary>
+    public static async ValueTask ReplaceEntriesAsync(SqlTx tx, Guid userId, Guid sourceId, string zone, string kind, IReadOnlyList<Occurrence> items, CancellationToken ct)
+    {
+        // two refreshes of one source at once take turns (the second waits here), so they cannot both insert and double the dates
+        await LockSourceAsync(tx, userId, sourceId, ct);
+        await tx.ExecAsync("delete from entry where user_id = $1 and fixed_source_id = $2", ct, userId, sourceId);
+        foreach (var o in items.Take(MaxEntriesPerSource))
+            await tx.ExecAsync("""
+                insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, fixed_source_id)
+                values ($1, $2, 'fixed', $3, $4, $5, $6, $7, $8, false, false, true, $9)
+                """, ct, Ids.New(), userId, kind, o.Title, o.Start, o.End, o.AllDay, zone, sourceId);
+    }
+
+    public static async ValueTask LockSourceAsync(SqlTx tx, Guid userId, Guid sourceId, CancellationToken ct) =>
+        await tx.QueryAsync("select 1 from fixed_source where id = $1 and user_id = $2 for update", r => r.GetInt32(0), ct, sourceId, userId);
+
+    /// <summary>The hidden "birthdays" source, in the transaction of the caller and locked until it ends.</summary>
+    public static async ValueTask<Guid> BirthdaySourceAsync(SqlTx tx, Guid userId, CancellationToken ct)
+    {
+        await tx.ExecAsync("insert into fixed_source (id, user_id, kind, title) values ($1, $2, 'birthdays', 'Birthdays') on conflict (user_id) where kind = 'birthdays' do nothing", ct, Ids.New(), userId);
+        var id = (await tx.QueryAsync("select id from fixed_source where user_id = $1 and kind = 'birthdays'", r => r.GetGuid(0), ct, userId))[0];
+        await LockSourceAsync(tx, userId, id, ct);
+        return id;
+    }
 
     // ---------- birthdays ----------
 

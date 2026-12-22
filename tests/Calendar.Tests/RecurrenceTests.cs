@@ -155,7 +155,7 @@ public class RecurrenceTests
     {
         var id = Guid.NewGuid();
         var start = Local(2026, 12, 7, 8);
-        var extras = new EntryExtras("Dental practice (example)", "bring the card\nsecond line", "tomato", "FREQ=WEEKLY;BYDAY=MO", [D(2026, 12, 14)], 30);
+        var extras = new EntryExtras("Dental practice (example)", "bring the card\nsecond line", "tomato", "FREQ=WEEKLY;BYDAY=MO", [D(2026, 12, 14)], [30]);
         var body = EventJson.Body(id, "Dentist (example)", start, start.AddHours(1), false, true, Zone, Berlin, extras);
         Assert.Equal("Dental practice (example)", body["location"]!.GetValue<string>());
         Assert.Equal("bring the card\nsecond line", body["description"]!.GetValue<string>());
@@ -167,7 +167,8 @@ public class RecurrenceTests
 
         var back = EventJson.Parse(JsonDocument.Parse("{\"id\":\"x\"," + body.ToJsonString()[1..]).RootElement, Zone);
         var got = back.Extras!;
-        Assert.Equal((extras.Location, extras.Notes, extras.Color, extras.Recur, extras.RemindMinutes), (got.Location, got.Notes, got.Color, got.Recur, got.RemindMinutes));
+        Assert.Equal((extras.Location, extras.Notes, extras.Color, extras.Recur), (got.Location, got.Notes, got.Color, got.Recur));
+        Assert.Equal(extras.Reminders, got.Reminders);
         Assert.Equal(extras.Exdates, got.Exdates);
         Assert.Equal((start, start.AddHours(1)), (back.Start, back.End));
     }
@@ -175,12 +176,12 @@ public class RecurrenceTests
     [Fact]
     public void No_reminder_and_no_place_are_written_empty_and_read_as_none()
     {
-        var body = EventJson.Body(Guid.NewGuid(), "x", Local(2026, 12, 7, 8), Local(2026, 12, 7, 9), false, true, Zone, Berlin, new EntryExtras(null, null, null, null, [], null));
+        var body = EventJson.Body(Guid.NewGuid(), "x", Local(2026, 12, 7, 8), Local(2026, 12, 7, 9), false, true, Zone, Berlin, new EntryExtras(null, null, null, null, [], []));
         Assert.Equal("", body["location"]!.GetValue<string>());
         Assert.Empty(body["reminders"]!["overrides"]!.AsArray());
         Assert.Null(body["recurrence"]);
         var back = EventJson.Parse(JsonDocument.Parse("{\"id\":\"x\"," + body.ToJsonString()[1..]).RootElement, Zone).Extras!;
-        Assert.Equal((null, null, null, null, 0, null), (back.Location, back.Notes, back.Color, back.Recur, back.Exdates.Length, back.RemindMinutes));
+        Assert.Equal((null, null, null, null, 0, 0), (back.Location, back.Notes, back.Color, back.Recur, back.Exdates.Length, back.Reminders.Length));
     }
 
     [Fact]
@@ -188,12 +189,12 @@ public class RecurrenceTests
     {
         var json = JsonNode.Parse("""{"id":"e","start":{"dateTime":"2026-12-07T08:00:00+01:00"},"end":{"dateTime":"2026-12-07T09:00:00+01:00"},"colorId":"1","reminders":{"useDefault":true},"location":"x","recurrence":["RRULE:FREQ=DAILY;BYSETPOS=1"]}""")!;
         var e = EventJson.Parse(JsonDocument.Parse(json.ToJsonString()).RootElement, Zone).Extras!;
-        Assert.Equal((null, "grape", "x", "1", true), (e.RemindMinutes, e.Color, e.Location, e.GoogleColor, e.RemindDefault));
+        Assert.Equal((0, "grape", "x", "1", true), (e.Reminders.Length, e.Color, e.Location, e.GoogleColor, e.RemindDefault));
         Assert.Null(e.Recur);
         var big = JsonNode.Parse("{\"id\":\"e\",\"start\":{\"dateTime\":\"2026-12-07T08:00:00Z\"},\"end\":{\"dateTime\":\"2026-12-07T09:00:00Z\"},\"description\":\"" + new string('n', 5000) + "\",\"reminders\":{\"useDefault\":false,\"overrides\":[{\"method\":\"popup\",\"minutes\":99999999}]}}")!;
         var b = EventJson.Parse(JsonDocument.Parse(big.ToJsonString()).RootElement, Zone).Extras!;
         Assert.Equal(EntryRules.MaxNotes, b.Notes!.Length);
-        Assert.Null(b.RemindMinutes);
+        Assert.Empty(b.Reminders);
     }
 
     [Theory]
@@ -213,19 +214,19 @@ public class RecurrenceTests
     }
 
     [Fact]
-    public void An_event_with_the_default_reminder_shows_the_calendars_first_popup_and_is_written_as_default()
+    public void An_event_with_the_default_reminder_shows_the_calendars_popups_and_is_written_as_default()
     {
         var json = JsonDocument.Parse("{\"reminders\":{\"useDefault\":true}}").RootElement;
-        var e = EventJson.Extras(json, Zone, 15);
-        Assert.Equal((15, true), (e.RemindMinutes, e.RemindDefault));
-        Assert.Null(EventJson.Extras(json, Zone).RemindMinutes);                        // the calendar has no default popup
+        var e = EventJson.Extras(json, Zone, [15]);
+        Assert.Equal((15, true), (e.Reminders.Single(), e.RemindDefault));
+        Assert.Empty(EventJson.Extras(json, Zone).Reminders);                        // the calendar has no default popup
         var body = EventJson.Body(Guid.NewGuid(), "x", Local(2026, 12, 7, 8), Local(2026, 12, 7, 9), false, true, Zone, Berlin, e);
         Assert.True(body["reminders"]!["useDefault"]!.GetValue<bool>());
         Assert.Null(body["reminders"]!["overrides"]);
-        var own = EventJson.Extras(JsonDocument.Parse("{\"reminders\":{\"useDefault\":false,\"overrides\":[{\"method\":\"popup\",\"minutes\":5}]}}").RootElement, Zone, 15);
-        Assert.Equal((5, false), (own.RemindMinutes, own.RemindDefault));
-        Assert.Equal(20, EventJson.DefaultRemind(JsonDocument.Parse("{\"defaultReminders\":[{\"method\":\"email\",\"minutes\":99},{\"method\":\"popup\",\"minutes\":20}]}").RootElement));
-        Assert.Null(EventJson.DefaultRemind(JsonDocument.Parse("{\"defaultReminders\":[]}").RootElement));
+        var own = EventJson.Extras(JsonDocument.Parse("{\"reminders\":{\"useDefault\":false,\"overrides\":[{\"method\":\"popup\",\"minutes\":5}]}}").RootElement, Zone, [15]);
+        Assert.Equal((5, false), (own.Reminders.Single(), own.RemindDefault));
+        Assert.Equal([20], EventJson.DefaultReminders(JsonDocument.Parse("{\"defaultReminders\":[{\"method\":\"email\",\"minutes\":99},{\"method\":\"popup\",\"minutes\":20}]}").RootElement));
+        Assert.Empty(EventJson.DefaultReminders(JsonDocument.Parse("{\"defaultReminders\":[]}").RootElement));
     }
 
     [Fact]

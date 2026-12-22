@@ -56,10 +56,10 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>The person's own dates in the range that block time: busy, with a time of day, not made by the planner (those are the "existing" blocks). With <paramref name="aiEyes"/> a calendar the AI may see nothing of does not count.</summary>
     public async Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default, bool aiEyes = false)
     {
-        var rows = await db.QueryAsync("""
+        var rows = await db.QueryAsync($"""
             select e.starts_at, e.ends_at, e.kind, e.all_day, e.recur, e.exdates, e.zone from entry e left join google_calendar g on g.id = e.calendar_id
             where e.user_id = $1 and e.origin not in ('routine', 'task') and e.busy and not e.all_day and e.deleted_at is null and e.state in ('planned', 'done') and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
-              and (not $4 or g.id is null or g.is_own or g.ai_visibility <> 'none')
+              and (not $4 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
             """, r => (Start: r.Time(0), End: r.Time(1), Kind: r.GetString(2) == "appointment" ? "appointment" : "event", Recur: r.TextOrNull(4), Ex: r.GetFieldValue<DateOnly[]>(5), Zone: r.GetString(6)), ct, userId, from, to, aiEyes);
         var spans = new List<BusySpan>();
         foreach (var e in rows)

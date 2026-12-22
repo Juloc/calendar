@@ -23,9 +23,17 @@ internal static class AiCalendar
     public static async ValueTask<EntryRow?> EntryAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct) =>
         (await tx.QueryAsync($"select {EntryStore.Cols} from entry e join google_calendar g on g.id = e.calendar_id and g.user_id = e.user_id and g.is_ai where e.user_id = $1 and e.id = $2", EntryStore.Read, ct, userId, id)).FirstOrDefault();
 
-    /// <summary>For the other write tools: a caller that did not come in a browser is sent to the AI calendar's own tool; null lets the call go on (the person on the pages edits these like any entry).</summary>
-    public static async ValueTask<Error?> RefusalAsync<T>(Call<T> c, Guid id, Error use) =>
-        c.Caller.SeesAsAi() && await EntryAsync(c.Tx, c.UserId, id, c.Ct) is not null ? use : null;
+    /// <summary>
+    /// For the other write tools: a caller that did not come in a browser is sent to the AI calendar's own tool, and an entry of a calendar the person did not open to the AI ("everything") is not there for it. Null lets the call go on (the person
+    /// on the pages edits every entry of theirs).
+    /// </summary>
+    public static async ValueTask<Error?> RefusalAsync<T>(Call<T> c, Guid id, Error use)
+    {
+        if (!c.Caller.SeesAsAi()) return null;
+        var found = await c.Tx.QueryAsync($"select coalesce(g.is_ai, false), {EntryStore.AiOpen} from entry e left join google_calendar g on g.id = e.calendar_id where e.user_id = $1 and e.id = $2",
+            r => (Ai: r.GetBoolean(0), Open: r.GetBoolean(1)), c.Ct, c.UserId, id);
+        return found.Count == 0 ? null : found[0].Ai ? use : found[0].Open ? null : Error.NotFound();
+    }
 }
 
 /// <summary>Adds an entry into the calendar the person gave the AI (origin "ai": made by the AI; pinned, so the planner never moves it). Its undo is <see cref="DeletePlanEntry"/>.</summary>

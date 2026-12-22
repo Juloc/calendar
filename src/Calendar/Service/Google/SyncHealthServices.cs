@@ -32,7 +32,7 @@ public sealed class ReadSyncHealth(TimeProvider clock) : Service<None, SyncHealt
         select 'lost', null::uuid, null::text, false, null::text, (select max(synced_at) from google_calendar where user_id = $1 and chosen and hidden_at is null), null::text
           from conn where state = 'needs_reconnect'
         union all
-        select 'calendar', c.id, c.summary, c.is_own, c.ai_visibility, c.synced_at, c.sync_state
+        select 'calendar', c.id, c.summary, c.is_ai, c.ai_visibility, c.synced_at, c.sync_state
           from conn, google_calendar c
           where conn.state = 'connected' and c.user_id = $1 and c.chosen and c.hidden_at is null and (c.sync_state = 'error' or c.synced_at < $3)
         union all

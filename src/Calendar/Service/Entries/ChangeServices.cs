@@ -5,6 +5,7 @@ using Base.Core;
 using Base.Data;
 using Base.Service;
 using Calendar.Entries;
+using Calendar.Fixed;
 using Calendar.Plans;
 using Npgsql;
 
@@ -25,7 +26,12 @@ public sealed record ChangesInput(string? Who = null, bool? Deleted = null, stri
 /// One entry's change. <c>Id</c> is the id <c>undo_change</c> takes (<c>Planner</c> says which kind it is); <c>Action</c> is create, change, delete, restore, move, remove or rename. The old values are filled when they differ. Of an entry whose words the caller may not see, <c>Title</c> is null.
 /// </summary>
 public sealed record ChangeLine(long Id, bool Planner, Guid EntryId, string Action, string? Title, DateTimeOffset? Start, DateTimeOffset? End, bool AllDay,
-    DateTimeOffset? OldStart, DateTimeOffset? OldEnd, string? OldTitle, string? Reason, bool Undone, IReadOnlyList<string> Changed);
+    DateTimeOffset? OldStart, DateTimeOffset? OldEnd, string? OldTitle, string? Reason, bool Undone, IReadOnlyList<string> Changed)
+{
+    /// <summary>Set for a change of a birthday (then <c>EntryId</c> is the birthday's id and there are no times): the birth date, "--MM-dd" or "yyyy-MM-dd", and the date before when it changed.</summary>
+    public string? Birthday { get; init; }
+    public string? OldBirthday { get; init; }
+}
 
 /// <summary>One change of the person or the AI, or one run of the planner with its changes. <c>By</c>: person, ai, morning or event. <c>RunId</c> is set for a run (<c>undo_run</c> takes it). <c>InBin</c>: a deleted entry that can be brought back.</summary>
 public sealed record ChangeItem(DateTimeOffset At, string By, string? Client, Guid? RunId, bool Undone, bool InBin, IReadOnlyList<ChangeLine> Lines)
@@ -39,7 +45,7 @@ public sealed record ChangeItem(DateTimeOffset At, string By, string? Client, Gu
 public sealed record ChangesView(IReadOnlyList<ChangeItem> Items, string? Next, int InBin);
 
 /// <summary>
-/// What changed in the person's calendar, newest first, in pages: every change the person or the AI made (create, change, delete, restore) and every run of the planner with its changes and their reasons. <c>deleted</c> lists the bin instead.
+/// What changed in the person's calendar, newest first, in pages: every change the person or the AI made to entries and birthdays (create, change, delete, restore) and every run of the planner with its changes and their reasons. <c>deleted</c> lists the bin instead.
 /// Use it to tell the person what was done and to find the id <c>undo_change</c> takes. A tool sees no more than the person lets it see of a calendar.
 /// </summary>
 [Tool]
@@ -69,9 +75,9 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
 
     private static string CursorOf(DateTimeOffset at, string kind, string key) => Base.Core.Cursor.Encode(at.UtcTicks.ToString(CultureInfo.InvariantCulture), kind, key);
 
-    // what a tool may not see at all (a calendar set to "nothing") and what it may see only as a time ("only busy"): never met by the writes of this app (they are in its own calendars), checked all the same
+    // what a tool may not see at all (a calendar set to "nothing") and what it may see only as a time ("only busy")
     private static string Hidden(string entry, string snapshot, string level) => $"""
-        exists (select 1 from google_calendar g where g.user_id = $1 and not g.is_own and g.ai_visibility {level}
+        exists (select 1 from google_calendar g where g.user_id = $1 and not g.is_ai and g.ai_visibility {level}
           and (g.id = (select e.calendar_id from entry e where e.id = {entry} and e.user_id = $1) or g.id::text = {snapshot}))
         """;
 
@@ -86,7 +92,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var batch = c.Sql.Batch();
         var count = batch.Add($"""
             select count(*) from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or g.id is null or g.is_own or g.ai_visibility <> 'none')
+            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
             """, r => r.GetInt64(0), c.UserId, since, ai);
         return c.In.Deleted == true ? await BinAsync(c, batch, count, ai, since, limit, after) : await JournalAsync(c, batch, count, ai, who, limit, after);
     }
@@ -95,8 +101,8 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
     {
         Guid.TryParse(after?.Key, out var lastId);
         var found = batch.Add($"""
-            select {EntryStore.Cols}, not (g.id is null or g.is_own or g.ai_visibility = 'all') from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or g.id is null or g.is_own or g.ai_visibility <> 'none')
+            select {EntryStore.Cols}, not {EntryStore.AiOpen} from entry e left join google_calendar g on g.id = e.calendar_id
+            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
               and ($4::timestamptz is null or (e.deleted_at, e.id) < ($4, $5))
             order by e.deleted_at desc, e.id desc limit $6
             """, r => (Row: EntryStore.Read(r), Closed: r.GetBoolean(27)), c.UserId, since, ai, after?.At, lastId, limit + 1);
@@ -136,7 +142,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         // one trip for what the items of the page hold
         var details = c.Sql.Batch();
         var rows = ids.Length == 0 ? null : details.Add($"""
-            select c.id, c.at, c.who, c.client, c.action, c.entry_id, c.before_json::text, c.after_json::text, c.undone_at is not null, $3 and {Hidden("c.entry_id", SnapshotCalendar, "<> 'all'")}
+            select c.id, c.at, c.who, c.client, c.action, c.entry_id, c.before_json::text, c.after_json::text, c.undone_at is not null, $3 and {Hidden("c.entry_id", SnapshotCalendar, "<> 'all'")}, c.kind
             from entry_change c where c.user_id = $1 and c.id = any($2)
             """, r => (Id: r.GetInt64(0), Item: ReadChange(r)), c.UserId, ids, ai);
         var lineRows = runIds.Length == 0 ? null : details.Add($"""
@@ -168,14 +174,29 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var after = r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7))!.AsObject();
         var action = r.GetString(4);
         var hidden = r.GetBoolean(9);
+        if (r.GetString(10) == EntryJournal.Birthday) return new ChangeItem(r.Time(1), r.GetString(2), r.TextOrNull(3), null, false, false, [BirthdayLine(r.GetInt64(0), r.GetGuid(5), action, before, after, r.GetBoolean(8))]);
         var shown = action == EntryJournal.Delete ? before ?? after! : after ?? before!;
         var old = action == EntryJournal.Change ? before : null;
-        var changed = old is null ? [] : new[] { "title", "start", "end", "allDay", "location", "notes", "color", "recur", "remindMinutes", "exdates", "busy", "kind", "state" }.Where(k => !JsonNode.DeepEquals(old[k], after![k])).ToArray();
+        var movedCalendar = old is not null && (string?)old["calendarId"] is { } was && (string?)after!["calendarId"] is { } now_ && was != now_;
+        var changed = old is null ? [] : new[] { "title", "start", "end", "allDay", "location", "notes", "color", "recur", "reminders", "exdates", "busy", "kind", "state" }.Where(k => !JsonNode.DeepEquals(old[k], after![k])).Concat(movedCalendar ? ["calendarId"] : []).ToArray();
         static DateTimeOffset? At(JsonObject? o, string key) => o is null ? null : DateTimeOffset.Parse((string)o[key]!, CultureInfo.InvariantCulture);
         var moved = changed.Contains("start") || changed.Contains("end");
         var line = new ChangeLine(r.GetInt64(0), false, r.GetGuid(5), action, hidden ? null : (string?)shown["title"], At(shown, "start"), At(shown, "end"), (bool)shown["allDay"]!,
             moved ? At(old, "start") : null, moved ? At(old, "end") : null, !hidden && changed.Contains("title") ? (string?)old!["title"] : null, null, r.GetBoolean(8), changed);
         return new ChangeItem(r.Time(1), r.GetString(2), r.TextOrNull(3), null, false, false, [line]);
+    }
+
+    private static ChangeLine BirthdayLine(long id, Guid birthday, string action, JsonObject? before, JsonObject? after, bool undone)
+    {
+        static string Date(JsonObject o) => (o["year"] is { } y ? ((int)y).ToString("0000", CultureInfo.InvariantCulture) : "-") + "-" + ((int)o["month"]!).ToString("00", CultureInfo.InvariantCulture) + "-" + ((int)o["day"]!).ToString("00", CultureInfo.InvariantCulture);
+        var shown = after ?? before!;
+        var old = action == EntryJournal.Change ? before : null;
+        var renamed = old is not null && (string?)old["name"] != (string?)shown["name"];
+        var redated = old is not null && Date(old) != Date(shown);
+        return new ChangeLine(id, false, birthday, action, (string?)shown["name"], null, null, true, null, null, renamed ? (string?)old!["name"] : null, null, undone, [])
+        {
+            Birthday = Date(shown), OldBirthday = redated ? Date(old!) : null,
+        };
     }
 
     private static ChangeLine ReadPlanLine(NpgsqlDataReader r)
@@ -202,7 +223,7 @@ public sealed record UndoChangeInput(long Id, bool? Planner = null);
 /// A tool may only take back changes of entries in the AI's own calendar; the person takes back every one on the Changes page.
 /// </summary>
 [Tool]
-public sealed class UndoChange(PlanStore plans, TimeProvider clock) : Service<UndoChangeInput, None>
+public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService dates, TimeProvider clock) : Service<UndoChangeInput, None>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");
 
@@ -221,19 +242,46 @@ public sealed class UndoChange(PlanStore plans, TimeProvider clock) : Service<Un
 
     private async ValueTask<Error?> JournalAsync(Call<UndoChangeInput> c)
     {
-        var rows = await c.Tx.QueryAsync("select entry_id, before_json::text, after_json::text, undone_at is not null from entry_change where user_id = $1 and id = $2 for update",
-            r => (Entry: r.GetGuid(0), Before: r.TextOrNull(1), After: r.GetString(2), Undone: r.GetBoolean(3)), c.Ct, c.UserId, c.In.Id);
+        var rows = await c.Tx.QueryAsync("select entry_id, before_json::text, after_json::text, undone_at is not null, kind from entry_change where user_id = $1 and id = $2 for update",
+            r => (Entry: r.GetGuid(0), Before: r.TextOrNull(1), After: r.TextOrNull(2), Undone: r.GetBoolean(3), Kind: r.GetString(4)), c.Ct, c.UserId, c.In.Id);
         if (rows.Count == 0) return Error.NotFound();
         var row = rows[0];
-        var after = JsonNode.Parse(row.After)!.AsObject();
+        if (row.Kind == EntryJournal.Birthday) return await BirthdayAsync(c, row.Entry, row.Before, row.After, row.Undone);
+        var after = JsonNode.Parse(row.After!)!.AsObject();
         var current = await EntryWrites.LockedAsync(c.Tx, c.UserId, row.Entry, c.Ct);
         if (c.Caller.SeesAsAi() && !await InAiCalendarAsync(c, current?.CalendarId ?? (Guid.TryParse((string?)after["calendarId"], out var was) ? was : null))) return OnlyAi;
         if (row.Undone) return Already;
         // an entry the bin removed is as a delete left it
         if (current is null ? !((bool?)after["deleted"] ?? false) : !EntryJournal.Same(EntryJournal.Snapshot(current), after)) return ChangedSince;
         var by = Writers.By(c);
+        var before = row.Before is null ? null : JsonNode.Parse(row.Before)!.AsObject();
+        // only a change that moved the entry between calendars moves it back, and only when it is still where that change put it
+        if (before is not null && (string?)before["calendarId"] == (string?)after["calendarId"]) before.Remove("calendarId");
+        else if (before?["calendarId"] is not null)
+        {
+            if (current is not null && current.CalendarId?.ToString("D") != (string?)after["calendarId"]) return ChangedSince;
+            if (c.Caller.SeesAsAi()) return OnlyAi;          // the other calendar is not the AI's
+        }
         if (row.Before is null) return await EntryWrites.DeleteAsync(c.Tx, by, row.Entry, clock.GetUtcNow(), c.Ct, c.In.Id) ? null : ChangedSince;
-        return await EntryWrites.PutAsync(c.Tx, by, row.Entry, JsonNode.Parse(row.Before)!.AsObject(), clock.GetUtcNow(), c.Ct, undoes: c.In.Id) is null ? Error.Conflict("entry.not_restorable", "This entry cannot be put back.") : null;
+        return await EntryWrites.PutAsync(c.Tx, by, row.Entry, before!, clock.GetUtcNow(), c.Ct, undoes: c.In.Id) is null ? Error.Conflict("entry.not_restorable", "This entry cannot be put back.") : null;
+    }
+
+    /// <summary>A change of a birthday taken back: the same rules (only while it is still as the change left it, once), and the change of the take back is listed too. Never by a tool: a birthday is not in the AI's calendar.</summary>
+    private async ValueTask<Error?> BirthdayAsync(Call<UndoChangeInput> c, Guid id, string? before, string? after, bool undone)
+    {
+        if (c.Caller.SeesAsAi()) return OnlyAi;
+        if (undone) return Already;
+        var current = await Birthdays.LockedAsync(c.Tx, c.UserId, id, c.Ct);
+        if (current is null ? after is not null : after is null || !JsonNode.DeepEquals(EntryJournal.Snapshot(current), JsonNode.Parse(after))) return ChangedSince;
+        var by = Writers.By(c);
+        var old = before is null ? null : JsonNode.Parse(before)!.AsObject();
+        var back = old is null ? null : new Calendar.Fixed.BirthdayRow(id, (string)old["name"]!, (int)old["month"]!, (int)old["day"]!, (int?)old["year"]);
+        if (back is null) await Birthdays.DeleteAsync(c.Tx, c.UserId, id, c.Ct);
+        else if (current is null) await Birthdays.InsertAsync(c.Tx, c.UserId, back, c.Ct);
+        else await Birthdays.UpdateAsync(c.Tx, c.UserId, back, c.Ct);
+        await EntryJournal.WriteBirthdayAsync(c.Tx, by, back is null ? EntryJournal.Delete : current is null ? EntryJournal.Restore : EntryJournal.Change, id, current, back, c.Ct, c.In.Id);
+        await dates.RebuildBirthdaysAsync(c.Tx, c.UserId, c.Ct);
+        return null;
     }
 
     private static async ValueTask<Error?> PlannerAsync(Call<UndoChangeInput> c)

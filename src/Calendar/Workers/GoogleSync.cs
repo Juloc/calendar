@@ -33,8 +33,10 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             if (read.Skipped.Count > 0 || read.SkippedWithoutId) log.LogWarning("Events that could not be read were skipped: {Count}", read.Skipped.Count + (read.SkippedWithoutId ? 1 : 0));
 
             var changed = false;
+            // an entry that moved to another calendar of the app and is not out of this one yet: what this one still says of it is over
+            var leaving = cal.IsOwn ? await entries.LeavingAsync(cal.UserId, cal.Id, ct) : [];
             // a series before the occurrences of it that were changed or cancelled (those take their date out of the series, which must be there first)
-            foreach (var ev in events.OrderBy(e => e.RecurringEventId is null ? 0 : 1)) changed |= await ApplyAsync(cal, settings.Zone, ev, now, ct);
+            foreach (var ev in events.Where(e => !leaving.Contains(e.Id) && !leaving.Contains(e.RecurringEventId ?? "")).OrderBy(e => e.RecurringEventId is null ? 0 : 1)) changed |= await ApplyAsync(cal, settings.Zone, ev, now, ct);
             // in a full read, what Google no longer lists is gone there. An event that was listed but could not be read is still there (it is kept as it was);
             // one without an id makes the whole list uncertain, so nothing is removed this time
             if (full && !read.SkippedWithoutId)
@@ -87,7 +89,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             // a full read starts at the window's start (F7), so the calendar's whole history is not paged through; MaxPages is only a guard: a stranger's shared calendar with endless events must not load everything into memory
             if (++pages > GoogleClient.MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_events");
             var pageToken = page;
-            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultRemind, SyncRules.WindowStart(now)), ct);
+            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultReminders, SyncRules.WindowStart(now)), ct);
             all.AddRange(p.Events);
             if (p.Skipped is not null) skipped.AddRange(p.Skipped);
             withoutId |= p.SkippedWithoutId;

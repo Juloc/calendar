@@ -7,29 +7,39 @@ namespace Calendar.Entries;
 
 public sealed record EntryRow(Guid Id, Guid UserId, Guid? CalendarId, string? GoogleEventId, string? GoogleEtag, DateTimeOffset? GoogleUpdated, string Origin, string Kind, string Title,
     DateTimeOffset StartsAt, DateTimeOffset EndsAt, bool AllDay, string Zone, bool Busy, bool Pinned, bool Readonly, string State, DateTimeOffset? DeletedAt, bool Pending,
-    string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, DateOnly[]? Exdates = null, int? RemindMinutes = null, string? GoogleColor = null, bool RemindDefault = false);
+    string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, DateOnly[]? Exdates = null, int[]? Reminders = null, string? GoogleColor = null, bool RemindDefault = false);
 
 /// <summary>
 /// What a page gets. <c>Title</c> is null for somebody else's entry that is shared as "busy" only. An entry that repeats comes as its occurrences: <c>Id</c> and <c>SeriesId</c> are the series' id, <c>Start</c> and <c>End</c> are the
 /// occurrence's, <c>OccurrenceDate</c> is its local date (in <c>Zone</c>); a link to one occurrence is <c>/entries/{id}?on={date}</c>. A single entry has no series id and no date.
 /// </summary>
 public sealed record EntryDto(Guid Id, string? Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string Origin, string Kind, bool Readonly, bool Own, bool Mine, bool Pending, bool Pinned, string State, Guid? CalendarId,
-    Guid? SeriesId = null, DateOnly? OccurrenceDate = null, string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null, string? Zone = null, DateOnly[]? Exdates = null);
+    Guid? SeriesId = null, DateOnly? OccurrenceDate = null, string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int[]? Reminders = null, string? Zone = null, DateOnly[]? Exdates = null)
+{
+    /// <summary>The colour of the entry's calendar (0 to 9), for the pages; not part of what a tool reads.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int? CalendarCat { get; init; }
+
+    /// <summary>The entry's calendar is hidden from view: the views, the search and the widgets leave it out. Nothing else does (a tool, the planner, the hints and the free time see it).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Hidden { get; init; }
+}
 
 public static class EntryDtos
 {
     /// <summary>The row of the person's own entry as a page gets it (no Google ids, no user id).</summary>
     public static EntryDto Own(EntryRow e, bool own = true) => new(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, own, true, e.Pending, e.Pinned, e.State, e.CalendarId,
-        null, null, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Zone, e.Exdates);
+        null, null, e.Location, e.Notes, e.Color, e.Recur, e.Reminders, e.Zone, e.Exdates);
 }
 
 /// <summary>A queued write. <paramref name="Version"/> changes with every change merged into the row, so a send acknowledges only what it read (ARCHITECTURE.md 3.2).</summary>
-public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts, long Version = 0);
+public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts, long Version = 0, string? Removals = null);
+
+/// <summary>An event still to be removed from the calendar an entry has left: the calendar's row and the event id.</summary>
+public sealed record Removal(Guid C, string E);
 
 /// <summary>What Google knows of an event besides title and time: place, note, colour name, repeat (canonical rule, dates taken out), reminder minutes.</summary>
 /// <param name="GoogleColor">The Google colour id when it is one the app shows as another colour (1, 2, 4); kept so a save without a colour change writes it back.</param>
-/// <param name="RemindDefault">The event uses the calendar's default reminder (<c>RemindMinutes</c> is its first popup, for display).</param>
-public sealed record EntryExtras(string? Location, string? Notes, string? Color, string? Recur, DateOnly[] Exdates, int? RemindMinutes, string? GoogleColor = null, bool RemindDefault = false);
+/// <param name="RemindDefault">The event uses the calendar's default reminders (<c>Reminders</c> holds its popups, for display).</param>
+public sealed record EntryExtras(string? Location, string? Notes, string? Color, string? Recur, DateOnly[] Exdates, int[] Reminders, string? GoogleColor = null, bool RemindDefault = false);
 
 public sealed record NoticeRow(Guid Id, Guid EntryId, string Kind, JsonElement Lost, DateTimeOffset CreatedAt);
 
@@ -42,12 +52,17 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     internal const string Cols = """
         e.id, e.user_id, e.calendar_id, e.google_event_id, e.google_etag, e.google_updated, e.origin, e.kind, e.title, e.starts_at, e.ends_at, e.all_day, e.zone, e.busy, e.pinned,
         e.readonly, e.state, e.deleted_at, exists (select 1 from outbox o where o.entry_id = e.id),
-        e.location, e.notes, e.color, e.recur, e.exdates, e.remind_minutes, e.google_color, e.remind_default
+        e.location, e.notes, e.color, e.recur, e.exdates, e.reminders, e.google_color, e.remind_default
         """;
 
     internal static EntryRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.TextOrNull(3), r.TextOrNull(4), r.IsDBNull(5) ? null : r.Time(5),
         r.GetString(6), r.GetString(7), r.TextOrNull(8)! /* null only in the AI reads, which make an EntryDto at once */, r.Time(9), r.Time(10), r.GetBoolean(11), r.GetString(12), r.GetBoolean(13), r.GetBoolean(14), r.GetBoolean(15), r.GetString(16),
-        r.IsDBNull(17) ? null : r.Time(17), r.GetBoolean(18), r.TextOrNull(19), r.TextOrNull(20), r.TextOrNull(21), r.TextOrNull(22), r.GetFieldValue<DateOnly[]>(23), r.IsDBNull(24) ? null : r.GetInt16(24), r.TextOrNull(25), r.GetBoolean(26));
+        r.IsDBNull(17) ? null : r.Time(17), r.GetBoolean(18), r.TextOrNull(19), r.TextOrNull(20), r.TextOrNull(21), r.TextOrNull(22), r.GetFieldValue<DateOnly[]>(23), Minutes(r, 24), r.TextOrNull(25), r.GetBoolean(26));
+
+    internal static int[] Minutes(NpgsqlDataReader r, int column) => [.. r.GetFieldValue<short[]>(column).Select(m => (int)m)];
+
+    /// <summary>The reminders as the database takes them.</summary>
+    internal static short[] Smallints(IEnumerable<int>? minutes) => [.. (minutes ?? []).Select(m => (short)m)];
 
     public Task<EntryRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) =>
         db.FirstAsync($"select {Cols} from entry e where e.user_id = $1 and e.id = $2", Read, ct, userId, id);
@@ -57,23 +72,26 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- the views ----------
 
+    /// <summary>What a read of entries joins from the calendar <c>g</c>: whether the app made it, its colour and whether it is shown (<see cref="ReadMine"/>).</summary>
+    internal const string CalCols = "coalesce(g.is_own, false), g.color_choice, g.google_color_hex, coalesce(g.shown, true)";
+
     /// <summary>The person's own entries of a range ($1 owner, $2 from, $3 to, $4 limit); the statement of <see cref="ListMineAsync"/> and of the service that reads it on the request's connection.</summary>
     internal static readonly string MineSql = $"""
-        select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {Cols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
         order by e.starts_at, e.id limit $4
         """;
 
     /// <summary>One of the person's own entries ($1 owner, $2 id): the columns and the filters of <see cref="MineSql"/>, for the page of one entry.</summary>
     internal static readonly string OneSql = $"""
-        select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {Cols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
         """;
 
     // ---------- the same reads for a caller that sees with the AI's eyes (ARCHITECTURE.md 6.6) ----------
 
-    /// <summary>The words of an entry (title, place, note, colour) are open to the AI: the person's own calendar, no calendar, or a calendar the person set to "everything".</summary>
-    internal const string AiOpen = "(g.id is null or g.is_own or g.ai_visibility = 'all')";
+    /// <summary>The words of an entry (title, place, note, colour) are open to the AI: no calendar, the AI's own, or a calendar the person set to "everything" ("Plan" is from the start).</summary>
+    internal const string AiOpen = $"({Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAll})";
 
     /// <summary>The entry is there at all for the AI: open, or a busy one of a calendar set to "only busy". "Nothing" never leaves the database.</summary>
     private const string AiThere = $"({AiOpen} or (g.ai_visibility = 'busy' and e.busy))";
@@ -86,14 +104,14 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         .Replace("e.color,", $"case when {AiOpen} then e.color end,");
 
     internal static readonly string MineAiSql = $"""
-        select {AiCols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {AiCols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
           and {AiThere}
         order by e.starts_at, e.id limit $4
         """;
 
     internal static readonly string OneAiSql = $"""
-        select {AiCols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {AiCols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
           and {AiThere}
         """;
@@ -102,7 +120,11 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     {
         var e = Read(r);
         return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, r.GetBoolean(27), true, e.Pending, e.Pinned, e.State, e.CalendarId,
-            null, null, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Zone, e.Exdates);
+            null, null, e.Location, e.Notes, e.Color, e.Recur, e.Reminders, e.Zone, e.Exdates)
+        {
+            CalendarCat = Calendar.Views.CalendarColours.Of(r.IsDBNull(28) ? null : r.GetInt16(28), r.TextOrNull(29)),
+            Hidden = !r.GetBoolean(30),
+        };
     }
 
     /// <summary>
@@ -172,6 +194,13 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         _ => wanted,
     };
 
+    /// <summary>Whether Google may hold an event of the entry ($1 owner, $2 entry): it has an id, or one is still to be removed from a calendar it left.</summary>
+    internal const string HasEventSql = "select google_event_id is not null or exists (select 1 from outbox o where o.user_id = $1 and o.entry_id = $2 and o.removals is not null) from entry where user_id = $1 and id = $2";
+
+    /// <summary>The events of a calendar that are about to be removed from it, because their entries moved away: a read of that calendar leaves them alone.</summary>
+    public async Task<HashSet<string>> LeavingAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
+        [.. await db.QueryAsync("select x->>'E' from outbox o, jsonb_array_elements(o.removals) x where o.user_id = $1 and x->>'C' = $2", r => r.GetString(0), ct, userId, calendarId.ToString("D"))];
+
     internal static async Task EnqueueAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid entryId, Guid userId, string wanted, CancellationToken ct)
     {
         await using var cmd = conn.Cmd(tx, "select op from outbox where entry_id = $1 for update", entryId);
@@ -180,7 +209,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         // "none" holds only while Google has never answered: an insert that is on its way (or done, not yet acknowledged) has given the entry an id, and then the event must be deleted there
         if (op == "none")
         {
-            await using var has = conn.Cmd(tx, "select google_event_id is not null from entry where user_id = $1 and id = $2", userId, entryId);
+            await using var has = conn.Cmd(tx, HasEventSql, userId, entryId);
             if (await has.ExecuteScalarAsync(ct) is true) op = "delete";
         }
         if (op == "none") { await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2", ct, userId, entryId); return; }
@@ -191,8 +220,8 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     }
 
     public Task<List<OutboxRow>> DueOutboxAsync(Guid userId, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("select entry_id, user_id, op, attempts, version from outbox where user_id = $1 and next_try_at <= $2 order by created_at limit $3",
-            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)), ct, userId, clock.GetUtcNow(), limit);
+        db.QueryAsync("select entry_id, user_id, op, attempts, version, removals::text from outbox where user_id = $1 and next_try_at <= $2 order by created_at limit $3",
+            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.TextOrNull(5)), ct, userId, clock.GetUtcNow(), limit);
 
     /// <summary>
     /// The row is done, but only in the version that was sent: a change that came in while the write was on its way has a new version and stays queued
@@ -264,20 +293,20 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task InsertFromGoogleAsync(Guid userId, Guid calendarId, bool own, string zone, string googleEventId, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy,
         string? etag, DateTimeOffset? updated, EntryExtras? extras = null, CancellationToken ct = default) =>
         db.ExecAsync("""
-            insert into entry (id, user_id, calendar_id, google_event_id, google_etag, google_updated, origin, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, location, notes, color, recur, exdates, remind_minutes, google_color, remind_default)
+            insert into entry (id, user_id, calendar_id, google_event_id, google_etag, google_updated, origin, title, starts_at, ends_at, all_day, zone, busy, pinned, readonly, location, notes, color, recur, exdates, reminders, google_color, remind_default)
             values ($1, $2, $3, $4, $5, $6, 'google', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
             on conflict (calendar_id, google_event_id) where google_event_id is not null do nothing
             """, ct, Ids.New(), userId, calendarId, googleEventId, etag, updated, title, start, end, allDay, zone, busy, own, !own,
-            extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], (short?)extras?.RemindMinutes, extras?.GoogleColor, extras?.RemindDefault ?? false);
+            extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], Smallints(extras?.Reminders), extras?.GoogleColor, extras?.RemindDefault ?? false);
 
     /// <param name="keepExdates">Dates taken out here that Google's version does not name (an edited occurrence of the series, told by its own event) stay out.</param>
     public Task UpdateFromGoogleAsync(Guid id, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, string? etag, DateTimeOffset? updated, bool pin, EntryExtras? extras = null, CancellationToken ct = default) =>
         db.ExecAsync("""
             update entry set title = $2, starts_at = $3, ends_at = $4, all_day = $5, busy = $6, google_etag = $7, google_updated = $8, pinned = pinned or $9, deleted_at = null, updated_at = now(),
-              location = $10, notes = $11, color = $12, recur = $13, remind_minutes = $15, google_color = $16, remind_default = $17,
+              location = $10, notes = $11, color = $12, recur = $13, reminders = $15, google_color = $16, remind_default = $17,
               exdates = (select coalesce(array_agg(distinct d order by d), '{}') from unnest(exdates || $14::date[]) d)
             where id = $1
-            """, ct, id, title, start, end, allDay, busy, etag, updated, pin, extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], (short?)extras?.RemindMinutes, extras?.GoogleColor, extras?.RemindDefault ?? false);
+            """, ct, id, title, start, end, allDay, busy, etag, updated, pin, extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], Smallints(extras?.Reminders), extras?.GoogleColor, extras?.RemindDefault ?? false);
 
     /// <summary>One occurrence of a series is gone or was edited at Google: its date is taken out of the series here (no write back).</summary>
     public Task AddExdateFromGoogleAsync(Guid userId, Guid id, DateOnly date, CancellationToken ct = default) =>
@@ -339,23 +368,23 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// The calendar kept at a disconnect (<paramref name="which"/>: "own" or "ai") is the one connected again: its entries go back into it under their event ids, so the first read finds them and nothing comes twice. What was
     /// changed or deleted here meanwhile (or still waited to be sent) is queued for Google.
     /// </summary>
-    public Task AdoptKeptAsync(Guid userId, Guid calendarId, string which, CancellationToken ct = default) =>
+    public Task AdoptKeptAsync(Guid userId, Guid calendarId, string which, CancellationToken ct = default, string? googleCalendar = null) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
             var send = new List<(Guid Id, string Op)>();
             await using (var cmd = conn.Cmd(tx, """
                 select id, deleted_at is not null from entry where user_id = $1 and kept_calendar = $2 and calendar_id is null and google_event_id is not null
-                  and (kept_at is null or updated_at > kept_at) for update
-                """, userId, which))
+                  and ($3::text is null or kept_google_calendar = $3) and (kept_at is null or updated_at > kept_at) for update
+                """, userId, which, googleCalendar))
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) send.Add((r.GetGuid(0), r.GetBoolean(1) ? "delete" : "update"));
-            await conn.ExecAsync(tx, "update entry set calendar_id = $3, kept_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2 and calendar_id is null", ct, userId, which, calendarId);
+            await conn.ExecAsync(tx, "update entry set calendar_id = $3, kept_calendar = null, kept_google_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2 and calendar_id is null and ($4::text is null or kept_google_calendar = $4)", ct, userId, which, calendarId, googleCalendar);
             foreach (var (id, op) in send) await EnqueueAsync(conn, tx, id, userId, op, ct);
         }, ct);
 
     /// <summary>The kept calendar is not there any more, or another account is connected: its event ids mean nothing. The entries stay here (the blocks and the AI's own are attached to the new calendar by the adopt methods).</summary>
     public Task ForgetKeptAsync(Guid userId, string which, CancellationToken ct = default) =>
-        db.ExecAsync("update entry set google_event_id = null, google_etag = null, google_updated = null, kept_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2", ct, userId, which);
+        db.ExecAsync("update entry set google_event_id = null, google_etag = null, google_updated = null, kept_calendar = null, kept_google_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2", ct, userId, which);
 
     /// <summary>Entries of the own calendar that Google does not have (no event id after the first full read) are queued for sending, once.</summary>
     public Task EnqueueUnsentAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>

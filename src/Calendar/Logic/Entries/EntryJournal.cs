@@ -27,7 +27,7 @@ public static class EntryJournal
         ["calendarId"] = e.CalendarId?.ToString("D"), ["origin"] = e.Origin, ["kind"] = e.Kind, ["title"] = e.Title,
         ["start"] = e.StartsAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture), ["end"] = e.EndsAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
         ["allDay"] = e.AllDay, ["zone"] = e.Zone, ["busy"] = e.Busy, ["pinned"] = e.Pinned, ["state"] = e.State,
-        ["location"] = e.Location, ["notes"] = e.Notes, ["color"] = e.Color, ["recur"] = e.Recur, ["remindMinutes"] = e.RemindMinutes,
+        ["location"] = e.Location, ["notes"] = e.Notes, ["color"] = e.Color, ["recur"] = e.Recur, ["reminders"] = new JsonArray((e.Reminders ?? []).Select(m => (JsonNode)m).ToArray()),
         ["exdates"] = new JsonArray((e.Exdates ?? []).Select(d => (JsonNode)d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray()),
         ["googleColor"] = e.GoogleColor, ["remindDefault"] = e.RemindDefault, ["deleted"] = e.DeletedAt is not null,
     };
@@ -43,6 +43,23 @@ public static class EntryJournal
             return copy;
         }
         return JsonNode.DeepEquals(Values(a), Values(b));
+    }
+
+    /// <summary>The kind of a journal row that is a birthday; every other row is an entry.</summary>
+    public const string Birthday = "birthday";
+
+    /// <summary>A birthday as the journal keeps it.</summary>
+    public static JsonObject Snapshot(Calendar.Fixed.BirthdayRow b) => new() { ["name"] = b.Name, ["month"] = b.Month, ["day"] = b.Day, ["year"] = b.Year };
+
+    /// <summary>One row for a birthday that was added, changed or deleted; feeds are not journalled. <paramref name="undoes"/> as in <see cref="WriteAsync"/>.</summary>
+    public static async ValueTask WriteBirthdayAsync(SqlTx tx, Author by, string action, Guid id, Calendar.Fixed.BirthdayRow? before, Calendar.Fixed.BirthdayRow? after, CancellationToken ct, long? undoes = null)
+    {
+        var b = before is null ? null : Snapshot(before);
+        var a = after is null ? null : Snapshot(after);
+        if (b is not null && a is not null && JsonNode.DeepEquals(b, a)) return;
+        await tx.ExecAsync("insert into entry_change (user_id, who, client, action, entry_id, before_json, after_json, undoes, kind) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, 'birthday')", ct,
+            by.UserId, by.Who, by.Client, action, id, b?.ToJsonString(), a?.ToJsonString(), undoes);
+        if (undoes is { } row) await tx.ExecAsync("update entry_change set undone_at = now() where user_id = $1 and id = $2", ct, by.UserId, row);
     }
 
     /// <summary>

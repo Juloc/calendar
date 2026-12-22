@@ -14,7 +14,7 @@ public class EntrySheetPageTests
         await using var db = await TestDb.CreateAsync();
         using var app = new TestApp(db);
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
-        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false)", Ct, Guid.CreateVersion7(), anna.Id);
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false, 'all')", Ct, Guid.CreateVersion7(), anna.Id);
         var day = DateTime.UtcNow.Date.AddDays(3).ToString("yyyy-MM-dd");
         var form = "/entries/new?day=" + day;
 
@@ -34,7 +34,7 @@ public class EntrySheetPageTests
         await using var db = await TestDb.CreateAsync();
         using var app = new TestApp(db);
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
-        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false)", Ct, Guid.NewGuid(), anna.Id);
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false, 'all')", Ct, Guid.NewGuid(), anna.Id);
         var day = DateTime.UtcNow.Date.AddDays(3).ToString("yyyy-MM-dd");
         var form = "/entries/new?day=" + day;
         // no repeat: the custom fields and "until" may hold anything (they are hidden), the entry is saved and does not repeat
@@ -47,7 +47,7 @@ public class EntrySheetPageTests
     private static async Task<(Person Anna, string Day, string Form)> SheetAsync(TestDb db, TestApp app)
     {
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
-        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false)", Ct, Guid.CreateVersion7(), anna.Id);
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, 'own@example.com', 'Plan (example)', 'owner', true, true, false, 'all')", Ct, Guid.CreateVersion7(), anna.Id);
         var day = DateTime.UtcNow.Date.AddDays(3).ToString("yyyy-MM-dd");
         return (anna, day, "/entries/new?day=" + day);
     }

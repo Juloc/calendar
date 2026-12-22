@@ -140,6 +140,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     {
         var title = line.Title is null ? Say("change.hidden_title") : line.Title;
         var parts = new List<string>();
+        if (line.Birthday is { } born) return BirthdayLine(item, line, title, born);
         if (item.InBin) parts.Add(Say("change.deleted_at", ("when", When(item.At))));
         else if (item.RunId is null) { parts.Add(EntryForm.Clock(item.At, _zone)); parts.Add(By(item)); }
         if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", !line.AllDay && Day(from) == Day(to) ? EntryForm.Clock(to, _zone) : Moment(to, line.AllDay))));
@@ -149,16 +150,38 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         if (fields.Count > 0) parts.Add(Say("change.also", ("what", string.Join(", ", fields))));
         if (line.Reason is { } reason) parts.Add(_texts.Has("change.reason." + reason) ? Say("change.reason." + reason) : reason);
 
-        IComponent[] end2 = [];
-        if (line.Undone) end2 = [new Badge("change.undone", BadgeKind.Wait)];
-        else if (_canWrite)
-            end2 = [item.InBin
-                ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true, IconName = Ic.Reply, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
-                : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true,          // a symbol: on a phone the words took a line of their own under every row
-                    IconName = Ic.Reply, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("next", _here)] }];
+        var end2 = RowEnd(item, line);
         var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };
         var head = item.InBin ? title : Say("change.t." + (line.Action == "change" && line.OldStart is not null ? "move" : line.Action), ("title", title));
         return new ListRow(new Lead(icon), new Text(head), new Text(string.Join(" · ", parts)), end2);
+    }
+
+    /// <summary>The button of a row: take back, bring back, or the badge of one taken back.</summary>
+    private IComponent[] RowEnd(ChangeItem item, ChangeLine line)
+    {
+        if (line.Undone) return [new Badge("change.undone", BadgeKind.Wait)];
+        if (!_canWrite) return [];
+        return [item.InBin
+            ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true, IconName = Ic.Reply, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
+            : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true,          // a symbol: on a phone the words took a line of their own under every row
+                IconName = Ic.Reply, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("next", _here)] }];
+    }
+
+    private ListRow BirthdayLine(ChangeItem item, ChangeLine line, string name, string born)
+    {
+        var parts = new List<string> { EntryForm.Clock(item.At, _zone), By(item) };
+        parts.Add(line.OldBirthday is { } was ? Say("change.from_to", ("a", Born(was)), ("b", Born(born))) : Born(born));
+        if (line.OldTitle is { } old) parts.Add(Say("change.was_called", ("title", old)));
+        return new ListRow(new Lead(line.Action switch { "create" => Ic.Plus, "delete" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit }),
+            new Text(Say("change.birthday." + line.Action, ("title", name))), new Text(string.Join(" · ", parts)), RowEnd(item, line));
+    }
+
+    /// <summary>"Dec 7" or "Dec 7 1990" of "--12-07" / "1990-12-07".</summary>
+    private string Born(string date)
+    {
+        var month = int.Parse(date[^5..^3], CultureInfo.InvariantCulture);
+        var day = DateWords.Short(_texts, new DateOnly(2000, month, int.Parse(date[^2..], CultureInfo.InvariantCulture)));
+        return date.StartsWith('-') ? day : day + " " + date[..4];
     }
 
     private string When(DateTimeOffset at) => DateWords.WeekdayShort(_texts, Day(at)) + " " + EntryForm.Clock(at, _zone);

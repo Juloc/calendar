@@ -103,7 +103,7 @@ public class CalendarViewTests
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
         var ben = await TestPeople.PersonAsync(app, "ben", "member");
         var calendar = Guid.CreateVersion7();
-        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, family_visibility) values ($1, $2, $3, 'Shared (example)', 'owner', true, true, true, 'busy')", CancellationToken.None, calendar, ben.Id, calendar + "@example.com");
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, family_visibility, ai_visibility) values ($1, $2, $3, 'Shared (example)', 'owner', true, true, true, 'busy', 'all')", CancellationToken.None, calendar, ben.Id, calendar + "@example.com");
         await db.Data.ExecAsync("insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, zone) values (gen_random_uuid(), $1, $2, 'google', 'event', 'Secret (example)', '2026-12-14T10:00Z', '2026-12-14T11:00Z', 'Europe/Berlin')", CancellationToken.None, ben.Id, calendar);
         await db.Data.ExecAsync("insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone) values (gen_random_uuid(), $1, 'hand', 'event', 'All day thing (example)', '2026-12-13T23:00Z', '2026-12-14T23:00Z', true, 'Europe/Berlin')", CancellationToken.None, anna.Id);
 

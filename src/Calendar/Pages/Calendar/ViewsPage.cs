@@ -73,7 +73,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         var range = new EntryRange(Days.Start(_from, _zone).ToString("o"), Days.Start(_to, _zone).ToString("o"), _family ? "family" : null) { Todo = new TodoSpan(_from, _to) };
         var view = await c.Run(readEntries, range);
         if (!view.Ok) { c.Fail(view.Error!); return; }
-        _entries = [.. view.Value.Mine, .. view.Value.Family];
+        _entries = [.. view.Value.Mine.Where(e => !e.Hidden), .. view.Value.Family];
         _nobody = _family && view.Value.Family.Count == 0;
         _todo = view.Value.Todo;
         if (_view is CalView.Month or CalView.Agenda) return;

@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Base.Core;
+using Base.Data;
+using Npgsql;
 using Calendar.Entries;
 
 namespace Calendar.Google;
@@ -10,7 +13,7 @@ namespace Calendar.Google;
 /// The connect, the tokens, the client and the revoke are the base's (<c>OutsideConnect</c>, <c>OutsideTokens</c>); here only the app's own calls to Google and the app's own rows. Failures are returned as errors with a fixed code (CODE-04);
 /// the text of Google's answers is never kept.
 /// </summary>
-public sealed class GoogleService(GoogleStore store, GoogleClient client, GoogleAccess access, PlanSettingsStore plan, EntryStore entries, ILogger<GoogleService> log)
+public sealed class GoogleService(GoogleStore store, GoogleClient client, GoogleAccess access, PlanSettingsStore plan, EntryStore entries, NpgsqlDataSource db, TimeProvider clock, ILogger<GoogleService> log)
 {
     public const string OwnCalendarName = "Plan";
 
@@ -76,6 +79,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
                 }
             }
             await RestoreAiCalendarAsync(userId, listed, ct);
+            await RestoreExtraCalendarsAsync(userId, listed, ct);
             await store.MarkCalendarsSyncedAsync(userId, ct);
             return Result.Success;
         }
@@ -101,6 +105,94 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         }
         else await entries.ForgetKeptAsync(userId, "ai", ct);
         await store.SetKeptAiCalendarAsync(userId, null, ct);
+    }
+
+    /// <summary>What a disconnect remembers of the calendars the person made: the account they belong to and, of each, its Google id, name, colour and whether it was shown.</summary>
+    private sealed record KeptExtras(string Account, IReadOnlyList<KeptExtra> Calendars);
+    private sealed record KeptExtra(string Id, string Name, int? Colour, bool Shown);
+
+    /// <summary>The kept calendars of the person are taken back like the own one (only for the same account); entries of one that is gone stay in the app without a calendar.</summary>
+    private async Task RestoreExtraCalendarsAsync(Guid userId, IReadOnlyList<GoogleCalendarInfo> listed, CancellationToken ct)
+    {
+        if (await store.KeptExtraCalendarsAsync(userId, ct) is { } json && JsonSerializer.Deserialize<KeptExtras>(json) is { } kept
+            && string.Equals(kept.Account, (await store.GetConnectionAsync(userId, ct))?.AccountLabel, StringComparison.OrdinalIgnoreCase))
+            foreach (var k in kept.Calendars)
+            {
+                if (listed.FirstOrDefault(c => c.Id == k.Id && c.AccessRole == "owner") is not { } found) continue;
+                var id = await store.AddExtraCalendarAsync(userId, found.Id, found.Summary, k.Colour, k.Shown, ct);
+                await entries.AdoptKeptAsync(userId, id, "extra", ct, k.Id);
+            }
+        await entries.ForgetKeptAsync(userId, "extra", ct);
+        await store.SetKeptExtraCalendarsAsync(userId, null, ct);
+    }
+
+    private static readonly Error NotConnected = Error.Conflict("google.not_connected", "Google is not connected.");
+
+    /// <summary>Makes another calendar of the person's own at Google (the app made it, so it may write there). At most <see cref="GoogleStore.MaxExtraCalendars"/>.</summary>
+    public async Task<Result<Guid>> MakeCalendarAsync(Guid userId, string name, int? colour, string zone, CancellationToken ct)
+    {
+        await using var held = await LockPersonAsync(userId, wait: true, ct);
+        if (held is null) return Busy;
+        if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return NotConnected;
+        if (await store.ExtraCountAsync(userId, ct) >= GoogleStore.MaxExtraCalendars) return Error.Conflict("calendar.too_many", "That is enough calendars.");
+        try
+        {
+            var made = await access.RunAsync(userId, token => client.InsertCalendar(token, name, Marker(userId), zone, ct), ct);
+            return await store.AddExtraCalendarAsync(userId, made.Id, name, colour, ct: ct);
+        }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Making a calendar failed: {Failure}", e.Failure);
+            return Failed(e);
+        }
+    }
+
+    /// <summary>Renames a calendar the person made, at Google and here. Any other calendar, or one of another person, is not found.</summary>
+    public async Task<Result> RenameCalendarAsync(Guid userId, Guid id, string name, CancellationToken ct)
+    {
+        await using var held = await LockPersonAsync(userId, wait: true, ct);
+        if (held is null) return Busy;
+        if (await store.FindCalendarAsync(userId, id, ct) is not { IsExtra: true } cal) return Error.NotFound();
+        if (cal.Summary == name) return Result.Success;
+        if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return NotConnected;
+        try
+        {
+            await access.RunAsync(userId, token => client.RenameCalendar(token, cal.GoogleId, name, ct), ct);
+            await store.SetSummaryAsync(userId, id, name, ct);
+            return Result.Success;
+        }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Renaming a calendar failed: {Failure}", e.Failure);
+            return Failed(e);
+        }
+    }
+
+    /// <summary>
+    /// Deletes a calendar the person made: at Google for good, then here. Its entries are not lost: each is deleted like any entry (listed on the Changes page), and waits in the bin for 30 days as one of the own calendar, from where it can be brought back.
+    /// </summary>
+    public async Task<Result> DeleteCalendarAsync(Author by, Guid id, CancellationToken ct)
+    {
+        var userId = by.UserId;
+        await using var held = await LockPersonAsync(userId, wait: true, ct);
+        if (held is null) return Busy;
+        if (await store.FindCalendarAsync(userId, id, ct) is not { IsExtra: true } cal) return Error.NotFound();
+        if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return NotConnected;
+        if (await store.OwnCalendarAsync(userId, ct) is not { } own) return NotConnected;
+        try { await access.RunAsync(userId, token => client.DeleteCalendar(token, cal.GoogleId, ct), ct); }
+        catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* gone already */ }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Deleting a calendar failed: {Failure}", e.Failure);
+            return Failed(e);
+        }
+        await db.InTransactionAsync(async (conn, tx) =>
+        {
+            await using var sql = SqlTx.Over(conn, tx);
+            await EntryWrites.LeaveCalendarAsync(sql, by, id, own.Id, clock.GetUtcNow(), ct);
+            await sql.ExecAsync("delete from google_calendar where user_id = $1 and id = $2", ct, userId, id);
+        }, ct);
+        return Result.Success;
     }
 
     /// <summary>
@@ -154,7 +246,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         {
             foreach (var cal in lost)
             {
-                var made = await access.RunAsync(userId, token => client.InsertCalendar(token, cal.IsAi ? cal.Summary : OwnCalendarName, Marker(userId), zone, ct), ct);
+                var made = await access.RunAsync(userId, token => client.InsertCalendar(token, cal.IsAi || cal.IsExtra ? cal.Summary : OwnCalendarName, Marker(userId), zone, ct), ct);
                 if (!await store.RepointCalendarAsync(userId, cal.Id, made.Id, ct)) return notMissing;
             }
             return Result.Success;
@@ -175,14 +267,17 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         var conn = await store.GetConnectionAsync(userId, ct);
         var own = await store.OwnCalendarAsync(userId, ct);
         var ai = await store.AiCalendarAsync(userId, ct);
+        var extras = (await store.ListCalendarsAsync(userId, ct)).Where(c => c.IsExtra).ToList();
         if (conn is not null && deleteOwnCalendar)
-            foreach (var cal in new[] { own, ai })          // every calendar the app made
+            foreach (var cal in new[] { own, ai }.Concat(extras))          // every calendar the app made
             {
                 if (cal is null) continue;
                 try { await access.RunAsync(userId, token => client.DeleteCalendar(token, cal.GoogleId, ct), ct); }
                 catch (GoogleException e) { log.LogWarning("Deleting the own calendar failed: {Failure}", e.Failure); }
             }
         string? Kept(CalendarRow? cal) => !deleteOwnCalendar && cal is not null && conn?.AccountLabel is { } label ? label + "\n" + cal.GoogleId : null;
-        await store.ForgetAllAsync(userId, deleteOwnCalendar, Kept(own), Kept(ai), ct);
+        var keptExtras = !deleteOwnCalendar && extras.Count > 0 && conn?.AccountLabel is { } account
+            ? JsonSerializer.Serialize(new KeptExtras(account, [.. extras.Select(c => new KeptExtra(c.GoogleId, c.Summary, c.ColorChoice, c.Shown))])) : null;
+        await store.ForgetAllAsync(userId, deleteOwnCalendar, Kept(own), Kept(ai), ct, keptExtras);
     }
 }
