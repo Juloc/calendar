@@ -3,6 +3,11 @@
 fmt.decimal = ,
 fmt.group = .
 fmt.percent = {n}%
+fmt.rate = {n}/s
+fmt.dur.s = {n} dtk
+fmt.dur.m = {n} mnt
+fmt.dur.h = {n} jam
+fmt.dur.d = {n} hr
 fmt.compact.k = {n} rb
 fmt.compact.m = {n} jt
 fmt.compact.b = {n} M
@@ -48,3 +53,4 @@ fmt.in.hour.one = dalam {n} jam
 fmt.in.hour.other = dalam {n} jam
 fmt.in.day.one = dalam {n} hari
 fmt.in.day.other = dalam {n} hari
+bar.live = Live

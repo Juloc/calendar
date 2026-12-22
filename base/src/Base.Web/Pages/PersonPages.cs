@@ -104,7 +104,7 @@ internal sealed class PersonAddPage(ReadRoles readRoles, AddPerson add) : Page
                     new FormControl("name", "people.name", Form, maxLength: 100).Hint("people.name_hint").Hints("off").Raw().Required().Autofocus(),
                     new RoleSelect("role", Form, _roles, start)) { Id = id },
             ],
-            [], [new LinkButton("/people", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("people.add") { FormId = id, IconName = Ic.Plus }]));
+            [], [new LinkButton("/people", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("people.add", ButtonKind.Primary) { FormId = id, IconName = Ic.Plus }]));
     }
 }
 
@@ -150,7 +150,7 @@ internal sealed class InviteByMemberPage(ReadRegistration read, InviteByMember i
                 new Muted("people.invite_text"),
                 new Form("/people/invite", new FormControl("name", "people.name", Form, maxLength: 100).Hint("people.name_hint").Hints("off").Raw().Required().Autofocus()) { Id = id },
             ],
-            [], [new LinkButton("/", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("people.add") { FormId = id, IconName = Ic.Plus }]));
+            [], [new LinkButton("/", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("people.add", ButtonKind.Primary) { FormId = id, IconName = Ic.Plus }]));
     }
 }
 
@@ -254,7 +254,7 @@ internal sealed class PersonRolePage(ReadPerson read, ReadPersonWithRoles readWi
                 new Muted(new Say("people.role_of", ("name", p.Name))),
                 new Form($"/people/{p.Id}/role", new RoleSelect("role", Form, _roles, p.Role ?? "")) { Id = id },
             ],
-            [], [new LinkButton($"/people/{p.Id}", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save") { FormId = id, IconName = Ic.Check }], size: 's'));
+            [], [new LinkButton($"/people/{p.Id}", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }]));
     }
 }
 
@@ -289,7 +289,7 @@ internal sealed class PersonUnblockPage(ReadPerson read, BlockPerson block) : Pe
 }
 
 /// <summary>
-/// The question before a person is deleted for good: the person, their devices and their settings go, and it cannot be undone; the question names the person. It asks the administrator to confirm who they are first (AUTH-15: the button of the question is the confirmation, decision 465, so Delete is pressed once; a post without it leads to the confirm page and, after it, is run again). Nobody deletes themselves; the last administrator stays (AUTH-12).
+/// The question before a person is deleted for good: the person, their devices and their settings go, and it cannot be undone; the question names the person. It is a critical step (AUTH-15): the button of the question is the confirmation (decision 465), so Delete is pressed once and nobody is asked to sign in again (decision 762). Nobody deletes themselves; the last administrator stays (AUTH-12).
 /// </summary>
 [Page("/people/{id:guid}/delete", BasePermissions.People, MaxBody = 4096)]
 internal sealed class PersonDeletePage(ReadPerson read, DeletePerson delete, IEnumerable<IPersonDeleting> hooks) : PersonDialogPage(read)
@@ -336,7 +336,7 @@ internal sealed class PersonHistoryPage(ReadPerson read, ReadPersonWithHistory r
         new("history.event", static (ref Html h, AuditEntry e) =>
         {
             var key = "history." + e.Event;
-            if (e.Event == "login.failed") Badge.Write(ref h, key, "danger");
+            if (e.Event == "login.failed") Badge.Write(ref h, key, BadgeKind.Danger);
             else if (h.Texts.Has(key)) h.T(key);
             else h.Text(e.Event);
         }),

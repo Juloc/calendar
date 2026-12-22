@@ -31,50 +31,6 @@ public sealed class AllDayChips(IReadOnlyList<AllDayItem> items) : IComponent
     }
 }
 
-/// <summary>
-/// STOPGAP until base fixes: <c>Card</c> has no <c>id</c>, so a link inside the page (<c>#new-link</c>) cannot lead to a card. This is the card of the base (<c>section.card.pad.stack</c> with its <c>h2.ct</c>) with an id on it.
-/// </summary>
-public sealed class AnchoredCard(string id, string titleKey, params IComponent[] children) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.Section); h.Set(Attr.Id, id); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8);
-        h.Open(Tag.H2); h.Class("ct"u8); h.T(titleKey); h.Close(Tag.H2);
-        foreach (var c in children) c.Write(ref h);
-        h.Close(Tag.Section);
-    }
-}
-
-/// <summary>
-/// STOPGAP until base fixes: <c>LinkButton</c> has no small size (<c>PostButton</c> has <c>Mini</c>), so a row with a small icon button that posts (read again) and one that only leads on (remove, after its question) has two sizes and wraps on a
-/// phone. This is the small, quiet, icon-only link button of the kit's classes (<c>btn ghost icon-only sm</c>); <paramref name="danger"/> tints it red.
-/// </summary>
-public sealed class MiniIconLink(string href, string labelKey, string icon, bool danger = false) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.A); h.Class("btn"u8); h.Class("ghost"u8); if (danger) h.Class("dgo"u8); h.Class("icon-only"u8); h.Class("sm"u8); h.Set(Attr.Href, href);
-        h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey);
-        Icon.Write(ref h, icon);
-        h.Close(Tag.A);
-    }
-}
-
-/// <summary>
-/// STOPGAP until base fixes: the choice "show the family" needs one control, not a switch with a button beside it (a switch in a get form needs its button without script). This is one link that looks like the kit's chip and toggles the
-/// choice in the address; it works without script and says its state to a screen reader (<c>aria-pressed</c>).
-/// </summary>
-public sealed class FamilyToggle(string href, bool on) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.A); h.Class("chip"u8); h.Class("app-family"u8); if (on) h.Class("on"u8); h.Set(Attr.Href, href); h.Set(Attr.AriaPressed, on ? "true" : "false");
-        Icon.Write(ref h, Ic.User);
-        h.Open(Tag.Span); h.T("week.family"); h.Close(Tag.Span);
-        h.Close(Tag.A);
-    }
-}
-
 /// <summary>The class of a colour of a calendar (0 to 9), as the kit names it (<c>cat-N</c>; the kit's own helper is internal).</summary>
 internal static class Cats
 {

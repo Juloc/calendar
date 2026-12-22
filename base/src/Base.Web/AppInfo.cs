@@ -37,6 +37,13 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// </summary>
     public IReadOnlyList<string> Languages { get; init; } = ["de", "en"];
 
+    /// <summary>
+    /// Further assemblies whose parts the base finds exactly like the app's own (decision 791): their services, pages and parts, texts (<c>texts/de.txt</c>, <c>texts/en.txt</c>), embedded files (<c>assets/...</c>) and tools. The order is the base, then these in list order, then the app.
+    /// A page path, a service or a tool name or a file path that two assemblies both have, and a text key that two parts both have, stops the start with a message naming both. A text key of the app that is also a part's needs <c>#! override</c> on the line above it,
+    /// as any text that replaces an earlier one. Migrations are not scanned: the app names the migration sets of a part in <see cref="Migrations"/>. Default empty: nothing changes.
+    /// </summary>
+    public IReadOnlyList<Assembly> PartAssemblies { get; init; } = [];
+
     /// <summary>The app's own numbered SQL scripts; they run after those of the base.</summary>
     public IReadOnlyList<MigrationSet> Migrations { get; init; } = [];
 
@@ -45,6 +52,39 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// (a plain identifier: letters, digits, underscore). Apps made by <c>new-app.sh</c> keep the default.
     /// </summary>
     public string MigrationTable { get; init; } = Migrator.DefaultTable;
+
+    /// <summary>
+    /// A step of the app that runs right before the base applies pending migrations, for example a backup. It gets the ids of the scripts that are pending (the base's own and the app's, in the order they run).
+    /// Called once per start, under the advisory lock of the migrator (so no second copy of the app migrates meanwhile), and only when at least one script is pending: a start with an up-to-date database does not call it.
+    /// An exception (of any kind, wrapped in an <see cref="InvalidOperationException"/>) stops the start at once and nothing is applied; the start's retry for an unreachable database never calls the step twice. On a first install the step runs on an empty database (every script is pending). Not called by a restore (the restore runs in its own transaction).
+    /// Null (the default): no step.
+    /// </summary>
+    public Func<IReadOnlyList<string>, CancellationToken, Task>? BeforeMigrations { get; init; }
+
+    /// <summary>
+    /// An own schema for everything the base and the app's migrations create: the history table, the accounts, the settings and the app's own scripts. Null (the default) leaves things as they were: the schema of the connection (<c>public</c>).
+    /// Only an app whose database already holds tables of its own sets this, so the base's tables stay out of their way. A plain lower-case identifier (not <c>public</c>, not <c>pg_*</c>), checked at the start.
+    /// It becomes the Search Path of every connection the base opens, and the base creates it before the migrations when it is missing; a connection string that names another Search Path stops the start.
+    /// The app's own SQL then sees only that schema: a table of the app in <c>public</c> must be named <c>public.name</c> there.
+    /// </summary>
+    public string? Schema { get; init; }
+
+    /// <summary>
+    /// How long a person imported with an old password hash (<c>PeopleImport</c>, decision 757) can still move over by signing in with it: from the import, 30 days by default (between a moment and ten years). After that the old hash is refused as any wrong password is,
+    /// and the person becomes an invited one: an administrator sends an invitation. Only an app that imports people sets this.
+    /// </summary>
+    public TimeSpan? ImportValidFor { get; init; }
+
+    /// <summary>
+    /// Whether the second factor is the person's choice or the app's rule (AUTH-06, the owner's decision of 17 Dec, decision 789). <see cref="SecondFactorMode.Optional"/> (the default): a right name and password alone sign a person in who has set no authenticator up, every role, administrators too (AUTH-05 limits,
+    /// AUTH-08 alike answers and the history stay); a person who has an authenticator is still asked for its code; the invitation offers a passkey first and an authenticator only as a step that can be left for later; a person can add an authenticator in the account and take it away again with the current
+    /// password. A passkey is a way in of its own and needs no password. An administrator who has a password alone gets a notice, never a block. <see cref="SecondFactorMode.Required"/>: the second factor is always part of the sign-in (the behaviour before 2.0.1): a password alone opens nothing, the authenticator
+    /// step of an invitation cannot be left out and the last factor cannot be taken away. Remembered devices (AUTH-18) are unchanged. An app that keeps the default accepts that a stolen password opens an account that has no second factor.
+    /// </summary>
+    public SecondFactorMode SecondFactor { get; init; } = SecondFactorMode.Optional;
+
+    /// <summary>The second factor is the person's choice here (<see cref="SecondFactor"/> is Optional), the one question the pages ask.</summary>
+    public bool SecondFactorOptional => SecondFactor == SecondFactorMode.Optional;
 
     /// <summary>
     /// Own doors: path prefixes under /api that the app protects itself, for a device or another app with a key instead of a person with a session (SEC-07).
@@ -60,6 +100,12 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     public IReadOnlyList<RawDoor> RawDoors { get; init; } = [];
 
     /// <summary>
+    /// The custom schemes of the native apps a sign-in may be handed back to (decision 587), named ONCE here: <c>["junotes"]</c> lets a page answer <see cref="PageResult.HandBack"/> with <c>junotes://paired?code=...&amp;state=...</c>. Any other scheme is a mistake of the
+    /// code (the answer is a 500 and a line in the log); a scheme on the short list of web, browser and dangerous ones (<c>http</c>, <c>javascript</c>, <c>data</c>, <c>ssh</c>, <c>smb</c> ...) or one of the wrong shape stops the start. Empty for most apps.
+    /// </summary>
+    public IReadOnlyList<string> HandBackSchemes { get; init; } = [];
+
+    /// <summary>
     /// The app takes people in by itself (decision 401, AUTH-11): the setting <c>people.registration</c> (an administrator invites, members may invite too, anybody may ask and an administrator approves, anybody may register; mode 1 until an administrator chooses), <c>/register</c>, <c>/people/invite</c> for a member and the approval on
     /// the people pages exist only when this is set. <see cref="RegistrationOptions.Role"/> is the role of a person who comes in that way. For an app whose accounts are local; an ordinary app with a hub keeps the hub's flow. The app's hook (<see cref="IRegistrationHook"/>, registered in the services) writes its own rows in the same transaction.
     /// </summary>
@@ -73,11 +119,24 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     public bool SendsHubMessages { get; init; }
 
     /// <summary>
+    /// The app uses the durable job queue (decision 739): its code calls <see cref="Jobs.QueueAsync"/> inside its writes, registers an <see cref="IJobHandler"/> per kind of job in the services, and a background service (<see cref="JobWorker"/>) runs the due jobs one at a time,
+    /// retries them with a back-off and takes a job again that was cut off by a restart. Off by default: an app that does not use the queue has no worker, never touches the table <c>jobs</c> (the migration creates it empty) and a call to <see cref="Jobs.QueueAsync"/> is refused.
+    /// </summary>
+    public bool UsesJobs { get; init; }
+
+    /// <summary>
     /// The extra rights this app may ask the hub (JulOS) for, beside the ones every app knows (<c>ai</c>, <c>signin</c>, <c>notify</c>), e.g. <c>["vault", "hosts"]</c> (decision 416). There is ONE connection to the hub and it carries all its rights: the
     /// page <c>/settings/connect</c> shows one tick per name (the text <c>linkto.want.&lt;name&gt;</c> of the app's texts when it has one, else the name), the start accepts for the hub only these and the built-in ones, and the hub's key
     /// (<see cref="Base.Accounts.AppConnections.GetAsync"/> of the hub's origin) holds the granted ones. Each name is a scope name (<see cref="Base.Accounts.ConnectRules.ScopeNameOk"/>), none of the built-in ones, no duplicate; a wrong list stops the start. Empty by default.
     /// </summary>
     public IReadOnlyList<string> HubScopes { get; init; } = [];
+
+    /// <summary>
+    /// The app tells the hub about its own crashes and server errors (decision 784), with nothing personal in them: an exception in a request, an answer with a status of 500 or more and an exception in a hosted worker become a report
+    /// (<see cref="ErrorReport"/>: type, own frames, route template, no message), grouped by fingerprint in memory and sent every 60 seconds to <c>POST {hub}/api/apps/errors</c> while the app is connected to a hub whose key carries the right
+    /// <c>report</c> (asked for with the connect, no tick). On by default; off, or without a link, nothing is caught, kept or sent.
+    /// </summary>
+    public bool ErrorReports { get; init; } = true;
 
     /// <summary>The app's own settings (the base brings language, light or dark and the trusted proxies).</summary>
     public IReadOnlyList<SettingRule> Settings { get; init; } = [];
@@ -89,11 +148,26 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// </summary>
     public Func<Microsoft.AspNetCore.Http.HttpRequest, string?>? SignInHost { get; init; }
 
+    /// <summary>
+    /// For an app that is itself a hub (decision 759): the local paths whose pages a popup passes that an app in a cross-site frame of this hub's desktop opened, for example its authorize path (<c>"/oidc/authorize"</c>). The sign-in page whose <c>next</c> and the page that goes on to a target
+    /// (<c>GoOn</c>) begin with one of them send <c>Cross-Origin-Opener-Policy: unsafe-none</c>, so the popup keeps its opener; every other page keeps <c>same-origin</c>. Plain local paths without query; a wrong one stops the start. Default empty.
+    /// </summary>
+    public IReadOnlyList<string> OpenerPaths { get; init; } = [];
+
     /// <summary>What the app is, in a sentence people read (English required, German expected). The app's name when not given.</summary>
     public Localized? Description { get; init; }
 
     /// <summary>The icon of the app: a name from the icon file of the base (<c>Base.Ui/Kit/icons.svg</c>).</summary>
     public string Icon { get; init; } = "grid";
+
+    /// <summary>
+    /// Opt-in to the designed JulOS icons: the id of the app's set (for example <c>"finance"</c>; ids: julos, ai, to-do, school, mail, calendar, caddy, docker, pages, jularr, remote, nas, receipts,
+    /// salary, purchases, products, photos, cookbook, health, life, meter, home, renovate, piano, kata, finance, files, paper, icon-studio). Default null: the icon is drawn from <see cref="Icon"/> as before.
+    /// With an id the base serves that set at <c>/icon.svg</c>, <c>/icon-maskable.svg</c>, <c>/icon-192.png</c>, <c>/icon-512.png</c>, <c>/icon-maskable-512.png</c> and <c>/apple-touch-icon.png</c>, plus the small favicons
+    /// <c>/favicon.svg</c>, <c>/favicon-32.png</c> and <c>/favicon.ico</c>, and the pages link them. Only the app's own set is embedded: the app's <c>Directory.Build.props</c> must name the same id,
+    /// <c>&lt;BaseAppIcon&gt;finance&lt;/BaseAppIcon&gt;</c>; an id that is not embedded stops the start. A file of the same name in the app's <c>wwwroot</c> still wins.
+    /// </summary>
+    public string? AppIcon { get; init; }
 
     /// <summary>
     /// The places of the app's menu (SHELL-01): path, text key, icon, permission. A place the signed-in person may not open is not shown; the place with <c>Foot</c> is the
@@ -128,17 +202,29 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// <summary>The frame of the app's pages (decision 438): <see cref="AppFrame.Menu"/> (the side menu on a wide screen and the pill of places on a phone, SHELL-01) or <see cref="AppFrame.TopBar"/> (no menu: one bar at the top with the app, a slot of the page, the bell, a gear to the settings and the person; for an app that is one workspace, the Files app). Under the settings both keep the menu of the areas.</summary>
     public Base.Ui.AppFrame Frame { get; init; } = Base.Ui.AppFrame.Menu;
 
+    /// <summary>The app lays its settings out as <c>SettingsLayout</c> (UI-12): every page under the settings, the app's and the base's, shows the list of areas beside the page and the side menu keeps the app's places. False: the menu swaps to the areas (decision 745).</summary>
+    public bool SettingsBeside { get; init; }
+
+    /// <summary>
+    /// The page's actions stand in a floating dock at the bottom of a wide screen (from 900 px, the menu frame): the main action and the "⋮" of every page's <c>ActionBar</c>, always visible, and the same dock turns into the selection bar (count and bulk actions)
+    /// while rows are chosen. A phone is unchanged (the top bar holds them). A page does nothing: it keeps writing its <c>ActionBar</c>. On by default (owner, 20 Dec, decision 837); off: the actions stand at the top of the page, in the head row.
+    /// </summary>
+    public bool ActionsDock { get; init; } = true;
+
     /// <summary>
     /// The app's own tab of the person's AI area (decision 439, from the To-Do app): it stands first in the tab bar over the base's AI pages, and the area's entry ("AI") leads to it, so the app's AI
     /// switches and the base's pages are ONE area. The app's page writes the same bar with <see cref="AiTabs.Bar"/> and is no place of its own. Null (default): the base's pages alone.
     /// </summary>
     public AiAppTab? AiTab { get; init; }
 
+    /// <summary>The page of the app's AI (a path of the app, e.g. its "Ask" page): when set, the wide top bar shows the spark in the accent colour that leads there (look 3D, Part 12). Null (default): the app has no AI on and no spark is drawn.</summary>
+    public string? AiPage { get; init; }
+
     /// <summary>The base's own settings areas that need an administrator's permission carry the tag "Admin" (decision 441), as the app marks its own with <c>Place.TagKey = "shell.tag_admin"</c>. Default false: no tags.</summary>
     public bool TagAdminAreas { get; init; }
 
     /// <summary>
-    /// Which of the base's own pages the app shows (1.0): by default all of them. A page the app does not show is not there (404) and not in its menu. The pages of the door and the confirm page that a step with a step-up leads to are always there.
+    /// Which of the base's own pages the app shows (1.0): by default all of them. A page the app does not show is not there (404) and not in its menu. The pages of the door are always there.
     /// </summary>
     public BasePageSet BaseApp { get; init; } = BasePageSet.All;
 
@@ -155,10 +241,11 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     public bool Dock { get; init; }
 
     /// <summary>
-    /// The app may be shown inside a window of the connected hub (contract: <c>about.embed.hub</c>). Only while a hub is connected and switched on does the base then
-    /// allow that one origin as frame ancestor (SEC-01, SEC-02); otherwise nobody may frame the app. Declared in code, so the answer belongs to a version.
+    /// The app may be shown inside a window of the connected hub (contract: <c>about.embed.hub</c>). On by default: every app opens in the hub's window without a code change. Only while a hub is connected and switched on does the base
+    /// allow that one origin as frame ancestor (SEC-01, SEC-02); with no hub linked, or with the hub switched off, nobody may frame the app, and the pages that are never framed (sign-in, connect) stay <c>DENY</c> either way. An app that must never be shown in a frame sets
+    /// <c>false</c>. Declared in code, so the answer belongs to a version.
     /// </summary>
-    public bool Embeddable { get; init; }
+    public bool Embeddable { get; init; } = true;
 
     /// <summary>
     /// The app runs vendored WebAssembly in the browser (an Argon2 library, say, also inside a Web Worker its own server serves): every answer of the app then has <c>script-src 'self' 'wasm-unsafe-eval'</c> (SEC-02, decision 450). Nothing else changes: never
@@ -215,6 +302,18 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     /// <c>/f/&lt;token&gt;</c>, the pages <c>/files...</c>, the two settings and the worker that purges are not there at all; the services and the tables are in every app. <see cref="FilesOptions.Share"/> switches the link and its public door off for an app that wants files only inside.
     /// </summary>
     public FilesOptions? Files { get; init; }
+
+    /// <summary>
+    /// What the app tells a hosting platform (decision 782, CONTRACT-05): its numbers (<see cref="PlatformOptions.State"/>), its buttons (<see cref="PlatformOptions.Actions"/>) and the settings the platform may change (<see cref="PlatformOptions.Configure"/>). Every app answers <c>GET /api</c> and, with the platform's key in
+    /// <c>MAT_API_KEY</c>, <c>/api/state</c>, <c>/api/connections</c> and <c>/api/actions/{id}</c> from what it already declares; this adds the rest. Null (the default): empty lists. <c>/api/configure</c> is there only while <see cref="PlatformOptions.Configure"/> has entries.
+    /// </summary>
+    public PlatformOptions? Platform { get; init; }
+
+    /// <summary>
+    /// The guided setup (decision 796): the steps the first administrator is led through at <c>/setup/steps</c>, with a step bar, skip and resume, a banner "N of M done" over the pages of an administrator and an end page that lists the steps put off. Null (the default): no setup, nothing
+    /// changes. A wrong declaration (no step, a key twice, a link that is no path of the app) stops the start. The state is one installation setting (<c>base.setup</c>), no table.
+    /// </summary>
+    public IReadOnlyList<SetupStep>? Setup { get; init; }
 }
 
 /// <summary>What an app that uses the file part says about it (<see cref="BaseAppOptions.Files"/>).</summary>
@@ -247,7 +346,7 @@ public sealed record ApiDoor(string Prefix, Func<HttpContext, ValueTask<bool>> C
     /// <summary>The first segment under /api that the base itself serves; a door cannot sit on any of them.</summary>
     public static readonly IReadOnlySet<string> ReservedFirstSegments = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "auth", "setup", "invite", "account", "health", "about", "people", "settings", "instance-settings", "hub-settings", "hub-connection", "connect",
+        "auth", "setup", "invite", "account", "health", "about", "people", "settings", "instance-settings", "hub-settings", "hub-connection", "connect", "state", "connections", "configure", "actions",
     };
 
     /// <summary>

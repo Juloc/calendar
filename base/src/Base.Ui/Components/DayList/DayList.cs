@@ -56,6 +56,9 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
     /// <summary>A row that is only expected, not yet real: set in italics and quiet.</summary>
     public Func<TRow, bool>? Quiet { get; init; }
 
+    /// <summary>Which rows can be chosen (null: all of them). A row that cannot (an expected booking, a plain line) has no check box; its place stays empty so the rows keep their line while choosing, and a click on it follows its link as without choosing. Only used with <see cref="Selection"/>.</summary>
+    public Func<TRow, bool>? Selectable { get; init; }
+
     public DayValue<TRow>? DayValue { get; init; }
 
     /// <summary>The day the list calls "today": the app's, in the person's zone (the time comes from the app's <see cref="TimeProvider"/>, CODE-05, never from the system clock here).</summary>
@@ -101,8 +104,7 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
     {
         if (rows.Count == 0 && !Fragment)
         {
-            if (Empty is not null) Empty.Write(ref h);
-            else { h.Open(Tag.Div); h.Class("empty"u8); h.Open(Tag.P); h.Class("empty-text"u8); h.T("day.empty"); h.Close(Tag.P); h.Close(Tag.Div); }
+            (Empty ?? new EmptyState(Ic.Calendar, "day.empty") { Compact = true }).Write(ref h);
             return;
         }
         var scripted = !Fragment && (Selection is not null || Earlier?.Part is not null || Later?.Part is not null);
@@ -196,15 +198,31 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
         if (Selection is { } choose)
         {
             h.Open(Tag.Span); h.Class("day-check"u8);
-            h.Open(Tag.Input); h.Class("t-check"u8); h.Set(Attr.Type, "checkbox"); h.Set(Attr.NameOf, choose.Name); choose.Value(ref h, row); h.Set(Attr.FormId, formId!); h.AttrT(Attr.AriaLabel, "table.select_row");
+            if (Selectable?.Invoke(row) != false)
+            {
+                h.Open(Tag.Input); h.Class("t-check"u8); h.Set(Attr.Type, "checkbox"); h.Set(Attr.NameOf, choose.Name); choose.Value(ref h, row); h.Set(Attr.FormId, formId!); h.AttrT(Attr.AriaLabel, "table.select_row");
+            }
             h.Close(Tag.Span);
         }
         var tag = Link is null ? Tag.Div : Tag.A;
         h.Open(tag); h.Class("day-row"u8); if (Quiet?.Invoke(row) == true) h.Class("day-expected"u8);
         Link?.Invoke(ref h, row);
+        // the link is named by the title alone (the same at every width), not by the whole row: the mark, the line under it, the columns of a wide screen, the amount,
+        // as a ListRow is; the id holds the list, the day and the row's number in this answer, so a part that adds days in place does not clash. Written on the stack: a row allocates nothing (PERF-04)
+        Span<char> idBuffer = stackalloc char[Id.Length + 24];
+        var idLength = 0;
+        if (Link is not null)
+        {
+            Id.AsSpan().CopyTo(idBuffer); idLength = Id.Length; idBuffer[idLength++] = '-';
+            if (Undated?.Invoke(row) == true) { "none".AsSpan().CopyTo(idBuffer[idLength..]); idLength += 4; }
+            else { day(row).TryFormat(idBuffer[idLength..], out var w, "yyyyMMdd", CultureInfo.InvariantCulture); idLength += w; }
+            idBuffer[idLength++] = '-'; idBuffer[idLength++] = 'r';
+            (++h.RowSeq).TryFormat(idBuffer[idLength..], out var n, default, CultureInfo.InvariantCulture); idLength += n;
+            h.Set(Attr.AriaLabelledBy, idBuffer[..idLength]);
+        }
         if (Lead is not null) { h.Open(Tag.Span); h.Class("day-lead"u8); h.Class("has-mark"u8); Lead(ref h, row); h.Close(Tag.Span); }
         h.Open(Tag.Span); h.Class("day-text"u8);
-        h.Open(Tag.Span); h.Class("day-title"u8); title(ref h, row); h.Close(Tag.Span);
+        h.Open(Tag.Span); h.Class("day-title"u8); if (idLength > 0) h.Set(Attr.Id, idBuffer[..idLength]); title(ref h, row); h.Close(Tag.Span);
         if (Sub is not null) { h.Open(Tag.Span); h.Class("day-sub"u8); Sub(ref h, row); h.Close(Tag.Span); }
         h.Close(Tag.Span);
         if (Amount is not null) { h.Open(Tag.Span); h.Class("day-amount"u8); Amount(ref h, row); h.Close(Tag.Span); }

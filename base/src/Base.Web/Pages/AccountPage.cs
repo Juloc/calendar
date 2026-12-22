@@ -22,14 +22,14 @@ internal sealed class AccountPage(ReadAccount read, Base.Web.Files.ReadFileUse r
     private IReadOnlyList<RememberedDevice> _remembered = [];
     private FileUse? _files;
     private string _name = "", _role = "";
-    private bool _viaHub, _local;
+    private bool _viaHub, _viaOidc, _local, _noAuthenticator, _hasPassword = true;
 
     private static readonly Column<AuditEntry>[] HistoryColumns =
     [
         new("history.event", static (ref Html h, AuditEntry e) =>
         {
             var key = "history." + e.Event;
-            if (e.Event == "login.failed") Badge.Write(ref h, key, "danger");
+            if (e.Event == "login.failed") Badge.Write(ref h, key, BadgeKind.Danger);
             else if (h.Texts.Has(key)) h.T(key);
             else h.Text(e.Event);       // an event the base has no words for stays readable as its code
         }),
@@ -42,6 +42,7 @@ internal sealed class AccountPage(ReadAccount read, Base.Web.Files.ReadFileUse r
         _name = c.Caller!.Name;
         _role = c.Caller.Role;
         _viaHub = c.Caller.ViaHub;
+        _viaOidc = c.Caller.ViaOidc;
         var account = await c.Run(read, 15);
         if (!account.Ok) { c.Fail(account.Error!); return; }
         _recoveryLeft = account.Value.RecoveryLeft;
@@ -51,6 +52,8 @@ internal sealed class AccountPage(ReadAccount read, Base.Web.Files.ReadFileUse r
         _push = account.Value.Push;
         _remembered = account.Value.Remembered;
         _local = account.Value.Local;
+        _noAuthenticator = account.Value.NoAuthenticator;
+        _hasPassword = account.Value.HasPassword;
         // the space of the file part (decision 407): one more read, only for an app that has it
         if (options.Files is not null)
         {
@@ -63,13 +66,28 @@ internal sealed class AccountPage(ReadAccount read, Base.Web.Files.ReadFileUse r
     {
         page.Title("account.title").Layout("narrow stack");
         var rows = new List<IComponent> { new ListRow(new Initial(_name), new Text(_name), new RoleName(roles, _role)) };
-        if (_viaHub)
-            rows.Add(new El(Tag.Li, new El(Tag.Div, new Notice("", new T("account.via_hub"))).Class("row")));
+        if (_viaHub || _viaOidc)
+            rows.Add(new El(Tag.Li, new El(Tag.Div, Notice.Info(new T(_viaOidc ? "account.via_oidc" : "account.via_hub"))).Class("row")));
         else
         {
-            rows.Add(new ListRow(new Lead(Ic.Lock), new T("account.password"), new T("account.password_sub"), new LinkButton("/account/password", "common.change", ButtonKind.Outline)));
-            rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new RecoveryLeft(_recoveryLeft), new LinkButton("/account/authenticator", "account.totp_replace", ButtonKind.Outline)));
+            // a person who made the account with a passkey has no password: they may add one (decision 788), and an authenticator needs the password to be asked for
+            if (_hasPassword) rows.Add(new ListRow(new Lead(Ic.Lock), new T("account.password"), new T("account.password_sub"), new LinkButton("/account/password", "common.change", ButtonKind.Outline)));
+            else rows.Add(new ListRow(new Lead(Ic.Lock), new T("account.password"), new T("account.password_none"), new LinkButton("/account/password", "account.password_add", ButtonKind.Outline)));
+            // a person without an authenticator (an optional second factor, decisions 769 and 789) can add one; one who has it can replace it and, while it is optional, take it away; a person without a password adds the password first
+            if (!_hasPassword)
+                rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new T("account.totp_needs_password")));
+            else if (_noAuthenticator)
+                rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new T("account.totp_none"), new LinkButton("/account/authenticator", "account.totp_add", ButtonKind.Outline)));
+            else if (options.SecondFactorOptional)
+                rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new RecoveryLeft(_recoveryLeft), new Menu("file.actions",
+                    MenuItem.Link("account.totp_replace", "/account/authenticator"),
+                    MenuItem.Link("account.totp_remove", "/account/authenticator?remove=1", danger: true))));
+            else
+                rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new RecoveryLeft(_recoveryLeft), new LinkButton("/account/authenticator", "account.totp_replace", ButtonKind.Outline)));
         }
+        // an administrator whose password is all there is: a notice, never a block (decision 789)
+        if (_local && AdminHint.Applies([_role], _hasPassword, _passkeys.Count > 0, !_noAuthenticator))
+            page.Add(new Card(null, Notice.Warn("account.admin_hint"), new LinkButton("#passkeys", "account.admin_hint_add", ButtonKind.Outline) { IconName = Ic.Key }));
         page.Add(new HeadedCard("account.security", null, new RowList([.. rows])));
         // passkeys are for the accounts of this app: a person of the hub signs in and confirms there (AUTH-17)
         if (_local) page.Add(new PasskeysCard(_passkeys, passkeySite.Available, options.BaseApp.HasFlag(BasePageSet.Settings)));
@@ -113,7 +131,7 @@ internal sealed class RememberedRow(RememberedDevice d) : IComponent
 
     public void Write(ref Html h) =>
         new ListRow(new Lead(d.Label.EndsWith("Android", StringComparison.Ordinal) || d.Label.EndsWith("iOS", StringComparison.Ordinal) ? Ic.Phone : Ic.Laptop), new RememberedName(d.Label), new Sub(d),
-            new LinkButton($"/account/remembered/{d.Id}/forget", "remembered.forget", ButtonKind.QuietDanger)).Write(ref h);
+            new Menu("file.actions", MenuItem.Link("remembered.forget", $"/account/remembered/{d.Id}/forget", danger: true))).Write(ref h);
 }
 
 /// <summary>"3 recovery codes left": the number, never the codes (AUTH-07).</summary>
@@ -137,12 +155,13 @@ internal sealed class DeviceRow(SessionListItem d) : IComponent
             if (d.Ip is not null) { h.Text(" · "); h.Text(d.Ip); }
             h.Text(" · ");
             h.T("devices.since", ("date", h.StampText(d.CreatedAt)));
+            if (d.Framed) { h.Text(" · "); h.T("devices.framed"); }
         }
     }
 
     public void Write(ref Html h)
     {
-        IComponent end = d.Current ? new Badge("devices.this", "accent") : new LinkButton($"/account/devices/{d.Id}/end", "devices.end", ButtonKind.QuietDanger);
+        IComponent end = d.Current ? Badge.Wait("devices.this") : new Menu("file.actions", MenuItem.Link("devices.end", $"/account/devices/{d.Id}/end", danger: true));
         new ListRow(new Lead(DeviceName.Of(d.UserAgent).Icon), new DeviceLabel(d.UserAgent), new Sub(d), end).Write(ref h);
     }
 }

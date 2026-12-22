@@ -30,17 +30,17 @@ internal sealed class PasskeysCard(IReadOnlyList<PasskeyRow> passkeys, bool avai
         if (passkeys.Count > 0)
             body.Add(new RowList(passkeys.Select(p => (IComponent)new ListRow(new Lead(Ic.Key), new Text(p.Name), new Sub(p),
                 new LinkButton($"/account/passkeys/{p.Id}/rename", "passkey.rename", ButtonKind.Quiet),
-                new LinkButton($"/account/passkeys/{p.Id}/remove", "passkey.remove", ButtonKind.QuietDanger))) ) { Variant = ListVariant.Dense });
+                new Menu("file.actions", MenuItem.Link("passkey.remove", $"/account/passkeys/{p.Id}/remove", danger: true)))) ) { Variant = ListVariant.Dense });
         else body.Add(new Muted("passkey.none"));
 
         if (!available) body.Add(new Muted(installationPage ? "passkey.no_address" : "passkey.no_address_plain"));
         else if (passkeys.Count >= PasskeyRules.MaxPerUser) body.Add(new Muted("passkey.full"));
         else
         {
-            body.Add(new Passkey(PasskeyMode.Add) { ConfirmUrl = $"{StepUpRule.ConfirmPath}?purpose=passkey.add&next=%2Faccount" });
+            body.Add(new Passkey(PasskeyMode.Add));
             body.Add(new Muted("passkey.hint"));
         }
-        new Card("passkey.title", [.. body]).Write(ref h);
+        new Card("passkey.title", [.. body]) { Id = "passkeys" }.Write(ref h);
     }
 }
 
@@ -69,12 +69,12 @@ internal sealed class PasskeyRenamePage(ReadPasskey read, RenamePasskey rename) 
         var path = $"/account/passkeys/{_passkey?.Id}/rename";
         page.Title("passkey.rename_title").AddDialog(new DialogCard("passkey.rename_title", "/account",
             [new ProblemNotice(Form.Problem), new Form(path, new FormControl("name", "passkey.name", Form, ControlKind.Text, PasskeyRules.NameMax, _passkey?.Name ?? "").Required().Autofocus()) { Id = id }],
-            [], [new LinkButton("/account", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save") { FormId = id, IconName = Ic.Check }], size: 's'));
+            [], [new LinkButton("/account", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }]));
     }
 }
 
 /// <summary>
-/// The question before a passkey is removed: it is named, the button says what it does. Removing asks for a fresh proof first (AUTH-15: the service declares it; the pipeline leads to the confirm page and runs this post again afterwards), and ends the other
+/// The question before a passkey is removed: it is named, the button says what it does. Removing is a plain press of the button of this question (AUTH-17, decision 762: nobody is asked to sign in again), and ends the other
 /// sessions that began with a passkey (AUTH-17). Another person's id is a 404.
 /// </summary>
 [Page("/account/passkeys/{id:guid}/remove", Permissions.Session, MaxBody = 4096)]
@@ -92,7 +92,7 @@ internal sealed class PasskeyRemovePage(ReadPasskey read, RemovePasskey remove) 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.RouteGuid("id") ?? Guid.Empty;
-        // the passkey of another person (or none) is a 404 BEFORE a proof is asked for: the question of the proof must not tell that the id exists
+        // the passkey of another person (or none) is a 404 before anything is done
         var found = await c.Run(read, id);
         if (!found.Ok) return PageResult.Fail(found.Error!);
         var result = await c.Run(remove, id);
@@ -101,5 +101,5 @@ internal sealed class PasskeyRemovePage(ReadPasskey read, RemovePasskey remove) 
 
     public override void Define(PageBody page) =>
         page.Title("passkey.remove_title").AddDialog(new ConfirmDialog("passkey.remove_title",
-            [new Muted(new El(Tag.Strong, new Text(_passkey?.Name ?? ""))), new Muted("passkey.remove_text")], "passkey.remove", $"/account/passkeys/{_passkey?.Id}/remove", "/account") { Confirms = "passkey.remove" });
+            [new Muted(new El(Tag.Strong, new Text(_passkey?.Name ?? ""))), new Muted("passkey.remove_text")], "passkey.remove", $"/account/passkeys/{_passkey?.Id}/remove", "/account"));
 }
