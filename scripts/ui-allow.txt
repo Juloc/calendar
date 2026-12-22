@@ -5,32 +5,21 @@ class	src/Calendar/Components/Stopgaps.cs	(expression)
 class	src/Calendar/Components/Stopgaps.cs	(expression)
 class	src/Calendar/Components/Stopgaps.cs	(expression)
 class	src/Calendar/Components/Stopgaps.cs	(expression)
-class	src/Calendar/Components/Stopgaps.cs	app-family
-class	src/Calendar/Components/Stopgaps.cs	btn
-class	src/Calendar/Components/Stopgaps.cs	card
-class	src/Calendar/Components/Stopgaps.cs	chip
 class	src/Calendar/Components/Stopgaps.cs	chip
 class	src/Calendar/Components/Stopgaps.cs	chip-t
 class	src/Calendar/Components/Stopgaps.cs	chip-t
 class	src/Calendar/Components/Stopgaps.cs	chips
-class	src/Calendar/Components/Stopgaps.cs	ct
-class	src/Calendar/Components/Stopgaps.cs	dgo
-class	src/Calendar/Components/Stopgaps.cs	ghost
-class	src/Calendar/Components/Stopgaps.cs	icon-only
 class	src/Calendar/Components/Stopgaps.cs	mc
 class	src/Calendar/Components/Stopgaps.cs	mc-cell
 class	src/Calendar/Components/Stopgaps.cs	mc-chip
 class	src/Calendar/Components/Stopgaps.cs	mc-day
 class	src/Calendar/Components/Stopgaps.cs	mc-more
-class	src/Calendar/Components/Stopgaps.cs	on
 class	src/Calendar/Components/Stopgaps.cs	out
-class	src/Calendar/Components/Stopgaps.cs	pad
 class	src/Calendar/Components/Stopgaps.cs	sch
 class	src/Calendar/Components/Stopgaps.cs	sch-chips
 class	src/Calendar/Components/Stopgaps.cs	sch-dn
 class	src/Calendar/Components/Stopgaps.cs	sch-row
 class	src/Calendar/Components/Stopgaps.cs	sch-week
-class	src/Calendar/Components/Stopgaps.cs	sm
 class	src/Calendar/Components/Stopgaps.cs	today
 class	src/Calendar/Components/Stopgaps.cs	today
 class	src/Calendar/Components/Stopgaps.cs	todo
@@ -103,7 +92,7 @@ css	src/Calendar/Pages/Schedule/SchedulePage.css	@media (min-width: 900px)
 css	src/Calendar/Pages/Schedule/SchedulePage.css	@media (min-width: 900px)
 css	src/Calendar/Pages/Schedule/SchedulePage.css	a.sch-chip.todo:hover
 css	src/Calendar/Pages/Schedule/SchedulePage.css	a.sch-chip:hover
-css	src/Calendar/Pages/Schedule/SchedulePage.css	body:has(.sch) .cluster:has(> .app-family), body:has(.sch) .cluster:has(> .app-family) ~ .muted
+css	src/Calendar/Pages/Schedule/SchedulePage.css	body:has(.sch) .cluster:has(> .chip), body:has(.sch) .cluster:has(> .chip) ~ .muted
 css	src/Calendar/Pages/Schedule/SchedulePage.css	body:has(.sch) .page-head
 css	src/Calendar/Pages/Week/WeekPage.css	.wk-card.v-phone .tg-week .tg-block
 css	src/Calendar/Pages/Week/WeekPage.css	.wk-card.v-phone .tg-week .tg-block > b

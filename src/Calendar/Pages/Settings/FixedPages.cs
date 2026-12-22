@@ -116,7 +116,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
             var failed = s.Error is { Length: > 0 };
             IComponent[] end = _canWrite
                 ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
-                   new MiniIconLink("/settings/fixed/links/" + id + "/delete", "common.delete", Ic.Trash, danger: true)]
+                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }]
                 : [];
             rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
         }
@@ -125,32 +125,32 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
     }
 
     private IComponent NewLink() =>
-        new AnchoredCard("new-link", "fixed.new_link",
+        new Card("fixed.new_link",
             new Form("/settings/fixed",
                 new FormControl("title", "fixed.field.title", Form, maxLength: 100).Required().Hints("off"),
                 new FormControl("url", "fixed.field.url", Form, maxLength: 2000).Required().Hint("fixed.field.url_hint").Placeholder("fixed.url_placeholder").Hints("off", "url"),
-                new Button("fixed.add_button", ButtonKind.Primary) { IconName = Ic.Plus, Wide = true }) { Id = LinkForm });
+                new Button("fixed.add_button", ButtonKind.Primary) { IconName = Ic.Plus, Wide = true }) { Id = LinkForm }) { Id = "new-link" };
 
     private IComponent Birthdays()
     {
         var rows = new List<IComponent>(_birthdays.Count + 1);
         foreach (var b in _birthdays.Take(MaxBirthdayRows))
             rows.Add(new ListRow(new Lead(Ic.Calendar), new Text(b.Name), new Text(FixedWords.Birthday(_texts, b)),
-                _canWrite ? [new MiniIconLink("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", Ic.Trash, danger: true)] : []));
+                _canWrite ? [new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }] : []));
         if (_birthdays.Count > MaxBirthdayRows) rows.Add(new ListRow(null, new Say("bd.more", ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture))), null));
         if (_canWrite) rows.Add(new AddRow("#new-birthday", "bd.add"));
-        return new AnchoredCard("birthdays", "bd.title", new Muted("bd.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "bd.empty_title", "bd.empty") : new RowList(rows));
+        return new Card("bd.title", new Muted("bd.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "bd.empty_title", "bd.empty") : new RowList(rows)) { Id = "birthdays" };
     }
 
     private IComponent NewBirthday() =>
-        new AnchoredCard("new-birthday", "bd.new",
+        new Card("bd.new",
             new Form("/settings/fixed",
                 new FormControl("name", "bd.name", Form, maxLength: 100).Required().Hints("off"),
                 new El(Tag.Div,
                     new FormControl("day", "bd.day", Form, ControlKind.Number).Required().Range("1", "31").Hints(null, "numeric"),
                     new FormControl("month", "bd.month", Form, ControlKind.Number).Required().Range("1", "12").Hints(null, "numeric"),
                     new FormControl("year", "bd.year", Form, ControlKind.Number).Range("1900", "2100").Hint("bd.year_hint").Hints(null, "numeric")).Class("cluster"),
-                new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true }) { Id = BirthdayForm });
+                new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true }) { Id = BirthdayForm }) { Id = "new-birthday" };
 }
 
 /// <summary>The question before a link is removed (its dates disappear with it, nothing else is changed). "Cancel" leads back to the list.</summary>

@@ -16,4 +16,4 @@ a.sch-chip.todo:hover { background: color-mix(in oklab, var(--text-2) 14%, var(-
 /* round 2: on a wide screen the title stands over the centred list, not at the far left */
 @media (min-width: 900px) { body:has(.sch) .page-head { width: 100%; max-width: 880px; margin-inline: auto; } }
 /* R3-3: on a wide screen the "Show family" switch (and its note) stand in the same centred column as the title and the list */
-@media (min-width: 900px) { body:has(.sch) .cluster:has(> .app-family), body:has(.sch) .cluster:has(> .app-family) ~ .muted { width: 100%; max-width: 880px; margin-inline: auto; } }
+@media (min-width: 900px) { body:has(.sch) .cluster:has(> .chip), body:has(.sch) .cluster:has(> .chip) ~ .muted { width: 100%; max-width: 880px; margin-inline: auto; } }

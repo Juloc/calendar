@@ -22,7 +22,7 @@ internal static class ViewKit
     /// <summary>The one choice "show the family", the same on every view: the toggle first on the page (its link flips the choice), and the note when nobody shares.</summary>
     public static void AddFamily(PageBody page, string toggleHref, bool on, bool nobody)
     {
-        page.Add(new El(Tag.Div, new FamilyToggle(toggleHref, on)).Class("cluster"));
+        page.Add(new El(Tag.Div, new ToggleChip(toggleHref, "week.family", on) { IconName = Ic.User }).Class("cluster"));
         if (nobody) page.Add(new Muted("week.family_none"));          // F29: pressing "show family" must say something when nothing comes
     }
 
