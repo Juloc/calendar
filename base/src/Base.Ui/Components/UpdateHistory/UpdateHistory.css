@@ -1,0 +1,5 @@
+/* ---------- Update history (UpdateHistory.cs): the card of the last updates; its rows are rows of the kit, the picture is that of the update rows (UpdateRow.css) ---------- */
+.ur-past .row { min-width: 0; gap: var(--s3); }
+.ur-past .row > .g { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ur-past .row-end { margin-left: auto; flex: none; }
+.ur-v { color: var(--text-2); font-weight: 400; }

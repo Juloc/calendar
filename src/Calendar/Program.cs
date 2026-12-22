@@ -87,6 +87,10 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<Calendar.Tasks.AppDoor>();                  // who stands behind the key of a request to /api/v1 (set by the check of the door)
 builder.Services.AddSingleton<Calendar.Tasks.TaskImportStore>();
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();
+// the two tasks of the AI, told to the gateway so that its owner can choose a model for each (AI-01)
+builder.Services.AddAiPurposes(
+    new AiPurpose("calendar.parse", AiPurposeKind.Text, "Schnelleingabe lesen", "Read a quick entry"),
+    new AiPurpose("calendar.sort", AiPurposeKind.Text, "Aufgaben einsortieren", "Sort tasks into areas"));
 builder.Services.AddSingleton<GoogleStore>();
 builder.Services.AddSingleton<Throttle>();
 builder.Services.AddSingleton<GoogleAccess>();
