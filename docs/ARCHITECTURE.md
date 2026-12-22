@@ -360,7 +360,7 @@ The app checks, after each consent, the `scope` string Google returns against th
 
 ### 2.2 The one write path
 
-`GoogleWriter` is the only class that sends a `POST/PUT/PATCH/DELETE` to `www.googleapis.com/calendar`. Its calls take an `entry` and resolve the calendar from the person's `is_own` row; there is no parameter for a calendar id. It refuses an entry with `readonly`. Tests: a source scan (as `RuleFileTests` do) that no other class builds a non-GET Google request, and a unit test that an entry of a read calendar cannot reach `outbox`. The AI's tools (section 6) call the same function as the person's pages do, not Google.
+`GoogleWriter` is the only class that sends a `POST/PUT/PATCH/DELETE` to `www.googleapis.com/calendar`. Its calls take an `entry` and resolve its calendar among the person's rows; there is no parameter for a calendar id. It writes only when that calendar is `is_own` (the app made it: the person's own one or the AI's, 3.7) and refuses an entry with `readonly`. Tests: a source scan (as `RuleFileTests` do) that no other class builds a non-GET Google request, and a unit test that an entry of a read calendar cannot reach `outbox`. The AI's tools (section 6) call the same function as the person's pages do, not Google.
 
 Never sent to Google: the person's name, task area names, notes of tasks, AI reasons. An own-calendar event carries title, time, `transparency`, since 2026-12-11 also place (`location`), note (`description`), colour (`colorId`, mapped from eight names), repeat (`recurrence`: one `RRULE:` line and one `EXDATE` line for the dates taken out; UNTIL of a timed event as a UTC time) and reminder (`reminders.overrides`, one `popup`; no reminder is written as `useDefault=false` with none), and two `extendedProperties.private` keys: `calApp=1` and `calEntry=<entry id>` (so a rebuilt database or a second device can match events to entries). Size limits of `extendedProperties` are **unconfirmed**; two short keys are far below any plausible limit. Titles that would reveal an area ("Dentist (health)") are not added; the title is what the person wrote.
 
@@ -474,6 +474,10 @@ A change in a **read** calendar, in a person's own calendar, a new routine or ta
 - Writes: stay in `outbox` with back-off (cap 10 minutes between tries, 7 days kept); the pages show "waiting" marks; the person can still plan, move, mark done. Nothing is lost; the order per calendar is kept.
 - `GET /api/health` is **never** `degraded` because Google is down (CONTRACT-01 forbids calling other services for it); `degraded` is set only by named signals of this app: `outbox_stuck` (oldest row older than 1 hour) and `needs_reconnect` for any person.
 - Google down for a day then back: the worker catches up in the order it was queued; a flood of 400 outbox rows is rate-limited to 5 per second.
+
+### 3.7 The calendar for the AI (`020_ai_calendar.sql`)
+
+Settings, card Calendars: one row "Calendar for the AI" with a button while a connected person has none; once made it stands in the list like the own one (badge "AI"). A person may give the AI a Google calendar of its own (`MakeAiCalendar`: `[NoTool]`, a right only the person gives; one per person under the person's Google lock, named from the texts, a second press changes nothing). `google_calendar.is_ai` marks it (at most one per person); it is also `is_own`, so sync, series, writes and the bin treat it like the own one, each entry by its own calendar. Where a query means THE person's own calendar (the planner's blocks, `add_entry`, making the own one) it says `is_own and not is_ai`. A calendar gone at Google is made again by the same button as the own one (each calendar with failing writes). A disconnect keeps or deletes it with the own one; a reconnect to the same account takes it back by the remembered id (`google_state.kept_ai_calendar_id`), and the entries of origin `ai` are attached to it again.
 
 ## 4. How a plan is laid (the planner)
 
@@ -596,12 +600,17 @@ Every action a person can do here is a base `[Tool]` (TOOL-01), except what is t
 |---|---|---|---|
 | `read_entries`, `read_entry`, `search_entries`, `find_free_time`, `read_hints`, `read_overview`, `read_routines`, `read_plan_state`, `read_plan_runs`, `read_plan_run`, `read_plan_settings`, `read_calendars`, `read_fixed_sources`, `read_fixed_birthdays`, `read_notices` | read | none | none |
 | `add_entry` (main) | write | routine | `undo_add_entry` |
+| `add_plan_entry` (main), `move_plan_entry` (main), `delete_plan_entry` (only the AI's calendar, 3.7) | write | routine | `delete_plan_entry`, `undo_move_plan_entry`, `undo_delete_plan_entry` |
 | `move_entry` (main), `move_occurrence`, `set_block_state` (main), `update_routine`, `update_plan_settings`, `choose_calendar`, `write_notice_seen`, `send_as_task`, `refresh_fixed_source`, `undo_delete`, `recreate_own_calendar`, `refresh_google_calendars`, `add_fixed_birthday` / `update_fixed_birthday`, `sync_google_now` | write or execute | routine | none: an undo of a change needs the old values, which the base's undo (an id only) does not carry, and the base records changes only for a write, not for an execute service |
 | `add_routine` | write | routine | `undo_add_routine` |
 | `plan_now` (main) | execute | routine | none as a mark (an execute service gets no journal from the door, so the history could not offer it); `undo_run` is a tool of its own and takes the run id from the answer (`runId`) |
 | `delete_entry` | write | dangerous | restore by the person: `RestoreEntry` (the base archives the row) |
 | `delete_occurrence` | write | dangerous | restore by the person: `RestoreOccurrence` (the date is archived, the person puts it back from "what my AI did") |
 | `delete_routine`, `delete_fixed_source`, `delete_fixed_birthday`, `disconnect_google` | write or execute | dangerous, `NoUndo` | none: the tool door always asks and shows no undo |
+
+**The planner** counts an entry of the AI's calendar like a date the person made (busy, never moved); origin `ai` tells it was made by the AI, and the words preview may move one like a hand entry.
+
+**The AI's own calendar (3.7).** The three `*_plan_entry` tools reach only entries of the calendar with `is_ai`; any other id is `not_found`, and without that calendar they answer `calendar.no_ai_calendar`. They are three tools because the base frees a tool as a whole, never per value. Each has an undo that is a tool: `move_plan_entry` keeps what it replaced on the entry (`entry.ai_undo`, the last 20; refused with `calendar.changed_since` when the entry changed since), a delete is the soft delete and its undo restores the row. The other write tools (`move_entry`, `move_occurrence`, `delete_entry`, `delete_occurrence`, `set_block_state`, `undo_add_entry`, `undo_delete`) refuse an entry of that calendar for a caller through the tool door with `calendar.use_..._plan_entry`; on the pages the person edits, moves and deletes it like any other.
 
 A restore is never a tool (the base stops the start if it is: an AI never restores for itself, TOOL-06). `search_entries` looks at the person's own rows and the calendars they read; what the family shares is a busy time without a title, so it is not searched. `find_free_time` is the pure `AiFreeTime.Slots` over the planner's own busy data (`PlanStore.BusyAsync` and the family's busy times), the person's day window and the buffers of the kind of each date.
 
@@ -647,7 +656,7 @@ The places (SHELL-01) are **Calendar**, **Routines** and **Changes**; Settings i
 
 ### 8.1 Search (decision 398)
 
-The calendar is a source of base's search (`Logic/Search/CalendarSearch.cs`, `ISearchSource` id `calendar`) and has a page `/search?q=`, reached by base's list search on the calendar (a phone: the icon in the top bar; a computer: the field under the bar). Hits: routines, birthdays (once, at the next date), and the entries of `SearchEntries` (the person's own and the calendars they read; title, place, note; `%` and `_` are letters). A hit leads to the day (a repeat: its next date) or the routine. Everything is read through the app's services as the person, so nothing of another person is found; the family's shared times have no words. The app has no desk, so base's search panel does not exist here and a hub does not ask an app for hits (base gap).
+The calendar is a source of base's search (`Logic/Search/CalendarSearch.cs`, `ISearchSource` id `calendar`) and has a page `/search?q=`, reached from the calendar (a computer: the button of base's calendar bar; a phone: "Search" behind the ⋮ of the top bar). Hits: routines, birthdays (once, at the next date), and the entries of `SearchEntries` (the person's own and the calendars they read; title, place, note; `%` and `_` are letters). A hit leads to the day (a repeat: its next date) or the routine. Everything is read through the app's services as the person, so nothing of another person is found; the family's shared times have no words. The app has no desk, so base's search panel does not exist here and a hub does not ask an app for hits (base gap).
 
 ### 8.2 Widgets (SHELL-04)
 

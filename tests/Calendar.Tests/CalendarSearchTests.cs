@@ -65,6 +65,6 @@ public sealed class CalendarSearchTests
         var ben = await w.Ben.GetPageAsync("/search?q=picnic");
         Assert.Contains("Picnic Alex", ben);
         Assert.DoesNotContain("Picnic Alex", await w.Anna.GetPageAsync("/search?q=picnic"));
-        Assert.Contains("list-bar-search", await w.Ben.GetPageAsync("/"));
+        Assert.Contains("href=\"/search\"", await w.Ben.GetPageAsync("/"));
     }
 }

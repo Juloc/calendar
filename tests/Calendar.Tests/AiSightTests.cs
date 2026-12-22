@@ -24,21 +24,7 @@ public class AiSightTests
     private static EntryRange Range(string? scope = null) => new(Iso(PlanWorld.At(1, 0)), Iso(PlanWorld.At(4, 0)), scope);
     private static string Json(object o) => JsonSerializer.Serialize(o);
 
-    /// <summary>The call as the tool door makes it: the person's caller with the way in it came by.</summary>
-    private static async Task<Result<TOut>> As<TIn, TOut>(PlanWorld w, Person p, Via via, Service<TIn, TOut> service, TIn input)
-    {
-        await using var probe = w.App.Services.CreateAsyncScope();
-        var first = probe.ServiceProvider.GetRequiredService<RequestScope>();
-        first.Enter();
-        first.SetClient(new ClientInfo("127.0.0.1", "test agent"));
-        var caller = await first.ResolveCallerAsync(p.Cookie[(p.Cookie.IndexOf('=') + 1)..], default);
-        await using var scope = w.App.Services.CreateAsyncScope();
-        var rs = scope.ServiceProvider.GetRequiredService<RequestScope>();
-        rs.Enter();
-        rs.SetClient(new ClientInfo("127.0.0.1", "test agent"));
-        rs.UseCaller(caller! with { Via = via });
-        return await rs.Run(service, input, default);
-    }
+    private static Task<Result<TOut>> As<TIn, TOut>(PlanWorld w, Person p, Via via, Service<TIn, TOut> service, TIn input) => p.RunVia(via, service, input);
 
     private static async Task<Guid> Calendar(PlanWorld w, Person p, string name, string ai, bool shared = false, string family = "none")
     {

@@ -32,7 +32,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
     private CalView _view;
     private DateOnly _today, _date, _from, _to;
     private int _days = CalendarViews.Step;
-    private bool _family, _nobody, _canAdd, _canPlan, _phone;
+    private bool _family, _nobody, _canAdd, _canPlan;
     private string _here = "/";
     private int? _now;
     private IReadOnlyList<EntryDto> _entries = [];
@@ -47,7 +47,6 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         _canAdd = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
         _here = c.Here;
-        _phone = Phone.Is(c.Request.Headers);
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _settings = settings.Value;
@@ -91,11 +90,9 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
 
     public override void Define(PageBody page)
     {
-        page.Title("nav.calendar").WithoutHead();
+        page.Title("nav.calendar").HeadUnseen();
         AddActions(page);
         page.Add(Bar());
-        // the search of the calendar: base's list search, so a phone has it behind the top bar's icon and a computer in the page
-        page.Add(new Toolbar("search.title", "/search") { SearchPlaceholderKey = "search.calendar_placeholder" });
 
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
             page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),
@@ -129,23 +126,21 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
             actions.Add(new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh });
             page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
         }
+        // the search on a phone: behind the ⋮ of the top bar (base's calendar bar shows its button from 900 px only, and the top bar's search icon needs a list search on the page)
+        actions.Add(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, InMenu = true });
         page.Add(new ActionBar(null, null, [.. actions]));
     }
 
     private IComponent Bar()
     {
-        var move = new El(Tag.Div,
-            new LinkButton(Url(_view, _today), "day.today", ButtonKind.Outline) { Mini = true },
-            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), "cal.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true, Mini = _phone },
-            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, 1), days: _days), "cal.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true, Mini = _phone },
-            new LinkButton("/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""), "cal.date_label", ButtonKind.Quiet)
-            { Words = [("d", CalendarViews.Label(_texts, _view, _date, _phone))], Dialog = true, Mini = _phone }).Class("cluster");
-
         var views = new List<MenuItem>();
         foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link("cal.view." + CalendarViews.Name(v), Url(v, _date), current: v == _view));
         views.Add(MenuItem.Separator());
         views.Add(MenuItem.Link("week.family", Url(_view, _date, !_family, _days), Ic.User, current: _family));
-        return new El(Tag.Div, move, new MediaSwitch(DateWords.Plain(_texts, "cal.view." + CalendarViews.Name(_view)), [.. views])).Class("cluster").Class("between");
+        return new CalendarBar(Url(_view, _today), Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1), days: _days),
+            CalendarViews.Label(_texts, _view, _date, false), CalendarViews.Label(_texts, _view, _date, true), "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""),
+            "cal.view." + CalendarViews.Name(_view), [.. views])
+        { DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true } };
     }
 
     /// <summary>The hints of the day as small chips; what did not fit and what is too close lead to the routines.</summary>

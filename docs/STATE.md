@@ -4,18 +4,19 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Now (22 Dec, branch `build/julos`, not merged)
 
-- JulOS: the calendar has a search (`/search`, base's list search on the calendar), three widgets (Today, Next appointment, Day plan), day notices (morning, does not fit, Google disconnected; migration 021) and a card on the person page (ARCHITECTURE 8.1 to 8.3). Base gaps: no search panel without a desk and no cross-app search, no per-kind notice switch. Not looked at yet: search and widgets in the walkthrough (375, wide, light and dark, tile sizes); the lines are in scripts/walkthrough-pages.txt.
+- JulOS: the calendar has a search (`/search`), three widgets (Today, Next appointment, Day plan), day notices (morning, does not fit, Google disconnected; migration 021) and a card on the person page (ARCHITECTURE 8.1 to 8.3). Base gaps: no search panel without a desk and no cross-app search, no per-kind notice switch, no search icon in the phone's top bar without a list search on the page. Not looked at yet: search and widgets in the walkthrough (375, wide, light and dark, tile sizes); the lines are in scripts/walkthrough-pages.txt.
 
 ## Before (22 Dec, branch `build/views`, not merged)
 
 - The calendar is one page like Google Calendar (approved mockup of 22 Dec): `/?view=day|3day|week|month|year|agenda&date=...`, bar with Today, back/forward, date and view menu; places Calendar, Routines, Changes; routines as list and tiles. All views are base parts; `Components/Stopgaps.cs`, `ViewKit.cs`, the page CSS files and the block-height rule are gone. See ARCHITECTURE section 8.
-- The phone's short date is chosen by the server (`Sec-CH-UA-Mobile`, else "Mobi" in the User-Agent): base has no text that changes with the width.
-- Seen in the walkthrough (375, 1440, light and dark; the short phone date with a forced phone detection). Open on a phone: the view menu stands on a second line under the date (no compact bar part), and a 15-minute block is too low for its title (base).
-- Base gaps: no menu button with words (the view menu uses `MediaSwitch` with the view's name); no single-date picker that goes there on choosing (a small dialog with a "Show" button); no legend part under the grid; no row of week dots for routine tiles (a `Meter` stands instead); no "Ask AI" in the actions (base offers it only with an AI page, which this app has not).
+- The bar is base's `CalendarBar` (one line on a phone, long and short date chosen by the width); the unseen heading is base's `PageBody.HeadUnseen` (decision 893).
+- Seen in the walkthrough (375, 820, 1440, light and dark): every view and both routine views.
+- Base gaps: no single-date picker that goes there on choosing (a small dialog with a "Show" button); no legend part under the grid; no row of week dots for routine tiles (a `Meter` stands instead); no "Ask AI" in the actions (base offers it only with an AI page, which this app has not).
 - Not done: ticking To-Do items in the all-day row, search, stored last view.
 
 ## Earlier (22 Dec, `build/lift-67`)
 
+- AI calendar (build/ai-calendar, ARCHITECTURE 3.7): a person can give the AI a calendar of its own, three tools with undos; migration 020. Not clicked in a browser; no change journal or Changes page yet.
 - On base 2.0.1-dev.67. Four stopgaps are gone because base has the part: `AnchoredCard` -> `Card.Id`, `MiniIconLink` -> `LinkButton.Mini`, `FamilyToggle` -> `ToggleChip`, `DateText` -> base's date field (`ControlKind.Date`, ISO value, the page's language with script). Kept until base has the part: `AllDayChips`, `ScheduleList`, `MonthChips`, `Cats`, `WeekPage.css`, the block-height rule. The app's colour is blue (`--accent-hue: 255` and `AccentHue = 255`; graphite and `AccentColor` removed).
 - The red test (`The_entry_links_and_the_plus_of_every_view_carry_the_view_as_from`) asserted `pill-add`; base now writes the page's main action as `top-act top-main` in the page head, so the assertion names that.
 - Not looked at in a browser yet: the date field with script at 375 and wide; the fixed dates page.

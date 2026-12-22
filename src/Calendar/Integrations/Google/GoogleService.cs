@@ -25,7 +25,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
     /// </summary>
     public async Task<Result> AfterConnectAsync(Guid userId, bool switched, CancellationToken ct)
     {
-        if (switched) await store.ForgetAllAsync(userId, dropOwnEntries: false, keepOwnCalendarId: null, ct);
+        if (switched) await store.ForgetAllAsync(userId, dropOwnEntries: false, keepOwnCalendarId: null, ct: ct);
         return await RefreshCalendarsAsync(userId, (await plan.GetAsync(userId, ct)).Zone, ct);
     }
 
@@ -70,12 +70,50 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
                 await store.SetKeptOwnCalendarAsync(userId, null, ct);
                 if (await store.OwnCalendarAsync(userId, ct) is { } created) await entries.AdoptLocalPlanAsync(userId, created.Id, ct);
             }
+            await RestoreAiCalendarAsync(userId, listed, ct);
             await store.MarkCalendarsSyncedAsync(userId, ct);
             return Result.Success;
         }
         catch (GoogleException e)
         {
             log.LogWarning("Reading the calendar list failed: {Failure}", e.Failure);
+            return Failed(e);
+        }
+    }
+
+    /// <summary>The AI's calendar kept at a disconnect is taken back like the own one, by the remembered id and only for the same account. Never made here: giving the AI a calendar is the person's act (<see cref="MakeAiCalendarAsync"/>).</summary>
+    private async Task RestoreAiCalendarAsync(Guid userId, IReadOnlyList<GoogleCalendarInfo> listed, CancellationToken ct)
+    {
+        if (await store.KeptAiCalendarAsync(userId, ct) is not { } kept) return;
+        var label = (await store.GetConnectionAsync(userId, ct))?.AccountLabel;
+        var keptId = label is not null && kept.StartsWith(label + "\n", StringComparison.OrdinalIgnoreCase) ? kept[(label.Length + 1)..] : null;
+        if (await store.AiCalendarAsync(userId, ct) is null && listed.FirstOrDefault(c => c.Id == keptId && c.AccessRole == "owner") is { } found)
+        {
+            await store.AddAiCalendarAsync(userId, found.Id, found.Summary, ct);
+            await entries.AdoptAiEntriesAsync(userId, (await store.AiCalendarAsync(userId, ct))!.Id, ct);
+        }
+        await store.SetKeptAiCalendarAsync(userId, null, ct);
+    }
+
+    /// <summary>
+    /// Makes the AI's calendar at Google, once: a second call finds the row and does nothing. The person's lock keeps two presses from making two. Only for a connected person.
+    /// </summary>
+    public async Task<Result> MakeAiCalendarAsync(Guid userId, string name, string zone, CancellationToken ct)
+    {
+        await using var held = await LockPersonAsync(userId, wait: true, ct);
+        if (held is null) return Busy;
+        if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
+        if (await store.AiCalendarAsync(userId, ct) is not null) return Result.Success;
+        try
+        {
+            var made = await access.RunAsync(userId, token => client.InsertCalendar(token, name, Marker(userId), zone, ct), ct);
+            await store.AddAiCalendarAsync(userId, made.Id, name, ct);
+            await entries.AdoptAiEntriesAsync(userId, (await store.AiCalendarAsync(userId, ct))!.Id, ct);
+            return Result.Success;
+        }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Making the AI's calendar failed: {Failure}", e.Failure);
             return Failed(e);
         }
     }
@@ -98,11 +136,19 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
         await using var held = await LockPersonAsync(userId, wait: true, ct);
         if (held is null) return Busy;
-        if (!await entries.OwnCalendarMissingAsync(userId, ct) || await store.OwnCalendarAsync(userId, ct) is null) return Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
+        var notMissing = Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
+        if (!await entries.OwnCalendarMissingAsync(userId, ct)) return notMissing;
+        var missing = await entries.MissingCalendarsAsync(userId, ct);
+        var lost = (await store.ListCalendarsAsync(userId, ct)).Where(x => x.IsOwn && missing.Contains(x.Id)).ToList();          // the own one, the AI's, or both
+        if (lost.Count == 0) return notMissing;
         try
         {
-            var made = await access.RunAsync(userId, token => client.InsertCalendar(token, OwnCalendarName, Marker(userId), zone, ct), ct);
-            return await store.RepointOwnCalendarAsync(userId, made.Id, ct) ? Result.Success : Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
+            foreach (var cal in lost)
+            {
+                var made = await access.RunAsync(userId, token => client.InsertCalendar(token, cal.IsAi ? cal.Summary : OwnCalendarName, Marker(userId), zone, ct), ct);
+                if (!await store.RepointCalendarAsync(userId, cal.Id, made.Id, ct)) return notMissing;
+            }
+            return Result.Success;
         }
         catch (GoogleException e)
         {
@@ -119,11 +165,15 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
     {
         var conn = await store.GetConnectionAsync(userId, ct);
         var own = await store.OwnCalendarAsync(userId, ct);
-        if (conn is not null && deleteOwnCalendar && own is not null)
-        {
-            try { await access.RunAsync(userId, token => client.DeleteCalendar(token, own.GoogleId, ct), ct); }
-            catch (GoogleException e) { log.LogWarning("Deleting the own calendar failed: {Failure}", e.Failure); }
-        }
-        await store.ForgetAllAsync(userId, deleteOwnCalendar, !deleteOwnCalendar && own is not null && conn?.AccountLabel is { } label ? label + "\n" + own.GoogleId : null, ct);
+        var ai = await store.AiCalendarAsync(userId, ct);
+        if (conn is not null && deleteOwnCalendar)
+            foreach (var cal in new[] { own, ai })          // every calendar the app made
+            {
+                if (cal is null) continue;
+                try { await access.RunAsync(userId, token => client.DeleteCalendar(token, cal.GoogleId, ct), ct); }
+                catch (GoogleException e) { log.LogWarning("Deleting the own calendar failed: {Failure}", e.Failure); }
+            }
+        string? Kept(CalendarRow? cal) => !deleteOwnCalendar && cal is not null && conn?.AccountLabel is { } label ? label + "\n" + cal.GoogleId : null;
+        await store.ForgetAllAsync(userId, deleteOwnCalendar, Kept(own), Kept(ai), ct);
     }
 }

@@ -8,7 +8,7 @@ An app of the owner's family: the plan of the day. It reads the family's calenda
 
 1. **Scope first.** Read [docs/SCOPE.md](docs/SCOPE.md) and [docs/STATE.md](docs/STATE.md) before starting. One milestone is open at a time; a new idea goes into `docs/IDEAS.md`, not into code. Update `docs/STATE.md` at the end of your work.
 2. **Design before code:** `docs/ARCHITECTURE.md` (plain SQL, the Google connection, how a plan is made and undone) is written and read by the orchestrator before any feature code.
-3. **Nothing of the family's is changed.** Their calendars are read only. The app writes only into the calendar it created itself; the AI as well.
+3. **Nothing of the family's is changed.** Their calendars are read only. The app writes only into calendars it made itself (the person's own one and, when the person gives it one, the AI's); the AI writes only through its own tools into its own calendar.
 4. **Every app of the family works alone.** The hub adds one sign-in and the access to the AI; without them the app still shows and plans.
 5. **Nothing private in the repository:** no real name, address, domain, account, calendar name or event text, also not in tests, pictures and sample data. Examples are made up.
 6. **Never type a real password and never sign in to a real Google account.** The owner connects Google himself; tests run against a stand-in.
@@ -18,7 +18,7 @@ An app of the owner's family: the plan of the day. It reads the family's calenda
 
 ## Rules of the base
 
-Built on the shared base of the app family. base version: **2.0.1-dev.67** (the copy in `base/`, synced with `sync-base.sh --pre` from the tag v2.0.1-dev.67; `base/COMMIT` names the commit; base releases 2.0.0 at the end). The copy is never edited here (CODE-07); the rulebook is [base/RULES.md](base/RULES.md). Our rules above come first and win where they differ.
+Built on the shared base of the app family. base version: **2.0.1-dev.69** (the copy in `base/`, synced with `sync-base.sh --pre` from the tag v2.0.1-dev.69; `base/COMMIT` names the commit; base releases 2.0.0 at the end). The copy is never edited here (CODE-07); the rulebook is [base/RULES.md](base/RULES.md). Our rules above come first and win where they differ.
 
 10. **The rulebook is [base/RULES.md](base/RULES.md).** Every rule there applies here; cite the numbers (`AUTH-03`) in comments and reviews. A SHOULD rule that this app does not follow is written down with its reason in `docs/DECISIONS.md`.
 11. **`base/` is a copy and is never edited here** (CODE-07). A change to it goes into the base repository and comes back with its `scripts/sync-base.sh`; `scripts/check-app.sh` shows drift. After a sync, the version above changes with it.
