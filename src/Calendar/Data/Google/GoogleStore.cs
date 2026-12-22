@@ -11,7 +11,7 @@ namespace Calendar.Google;
 public sealed record ConnectionRow(Guid UserId, string AccountLabel, string Scopes, string Status, string? StatusReason, DateTimeOffset? CalendarsSyncedAt, DateTimeOffset? ActiveUntil);
 
 public sealed record CalendarRow(Guid Id, Guid UserId, string GoogleId, string Summary, string AccessRole, bool IsOwn, bool Chosen, string AiVisibility,
-    bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState, int? DefaultRemind = null);
+    bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState, int? DefaultRemind = null, bool IsAi = false);
 
 /// <summary>
 /// A person's Google lock (a session-level advisory lock on a connection of its own, kept until it is disposed). It lives with the connection, so it also holds across instances and is let go when the process dies.
@@ -42,7 +42,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>Whether a calendar the person reads is one the AI may see nothing of ($1 owner): its busy times are then missing from what the AI is told.</summary>
     internal const string HiddenFromAiSql = "select exists (select 1 from google_calendar where user_id = $1 and chosen and hidden_at is null and not is_own and ai_visibility = 'none')";
 
-    private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_remind_minutes";
+    private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_remind_minutes, is_ai";
 
     // ---------- the person's lock ----------
 
@@ -114,19 +114,30 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     public Task SetKeptOwnCalendarAsync(Guid userId, string? id, CancellationToken ct = default) =>
         db.ExecAsync("insert into google_state (user_id, kept_own_calendar_id) values ($1, $2) on conflict (user_id) do update set kept_own_calendar_id = $2", ct, userId, id);
 
+    public Task<string?> KeptAiCalendarAsync(Guid userId, CancellationToken ct = default) =>
+        db.ScalarAsync<string>("select kept_ai_calendar_id from google_state where user_id = $1", ct, userId);
+
+    public Task SetKeptAiCalendarAsync(Guid userId, string? id, CancellationToken ct = default) =>
+        db.ExecAsync("insert into google_state (user_id, kept_ai_calendar_id) values ($1, $2) on conflict (user_id) do update set kept_ai_calendar_id = $2", ct, userId, id);
+
     // ---------- calendars ----------
 
     private static CalendarRow ReadCal(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetBoolean(6), r.GetString(7),
-        r.GetBoolean(8), r.GetString(9), r.TextOrNull(10), r.IsDBNull(11) ? null : r.Time(11), r.Time(12), r.GetInt32(13), r.GetString(14), r.IsDBNull(15) ? null : r.GetInt16(15));
+        r.GetBoolean(8), r.GetString(9), r.TextOrNull(10), r.IsDBNull(11) ? null : r.Time(11), r.Time(12), r.GetInt32(13), r.GetString(14), r.IsDBNull(15) ? null : r.GetInt16(15), r.GetBoolean(16));
 
     public Task<List<CalendarRow>> ListCalendarsAsync(Guid userId, CancellationToken ct = default) =>
-        db.QueryAsync($"select {CalColumns} from google_calendar where user_id = $1 and hidden_at is null order by is_own desc, lower(summary)", ReadCal, ct, userId);
+        db.QueryAsync($"select {CalColumns} from google_calendar where user_id = $1 and hidden_at is null order by is_own desc, is_ai, lower(summary)", ReadCal, ct, userId);
 
     public Task<CalendarRow?> FindCalendarAsync(Guid userId, Guid id, CancellationToken ct = default) =>
         db.FirstAsync($"select {CalColumns} from google_calendar where user_id = $1 and id = $2", ReadCal, ct, userId, id);
 
+    /// <summary>THE person's own calendar (the planner, add_entry): the AI's calendar is not it.</summary>
     public Task<CalendarRow?> OwnCalendarAsync(Guid userId, CancellationToken ct = default) =>
-        db.FirstAsync($"select {CalColumns} from google_calendar where user_id = $1 and is_own", ReadCal, ct, userId);
+        db.FirstAsync($"select {CalColumns} from google_calendar where user_id = $1 and is_own and not is_ai", ReadCal, ct, userId);
+
+    /// <summary>The calendar the person gave the AI, or null.</summary>
+    public Task<CalendarRow?> AiCalendarAsync(Guid userId, CancellationToken ct = default) =>
+        db.FirstAsync($"select {CalColumns} from google_calendar where user_id = $1 and is_ai", ReadCal, ct, userId);
 
     public Task<List<CalendarRow>> DueCalendarsAsync(Guid userId, CancellationToken ct = default) =>
         db.QueryAsync($"select {CalColumns} from google_calendar where user_id = $1 and chosen and hidden_at is null and next_sync_at <= $2 order by is_own desc", ReadCal, ct, userId, clock.GetUtcNow());
@@ -153,15 +164,22 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             on conflict (user_id, google_id) do update set is_own = true, chosen = true, hidden_at = null
             """, ct, Ids.New(), userId, googleId, summary);
 
+    /// <summary>The AI's calendar as the app made it: an own one (the app writes into it) marked as the AI's, which sees all of it.</summary>
+    public Task AddAiCalendarAsync(Guid userId, string googleId, string summary, CancellationToken ct = default) =>
+        db.ExecAsync("""
+            insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_ai, chosen, ai_visibility) values ($1, $2, $3, $4, 'owner', true, true, true, 'all')
+            on conflict (user_id, google_id) do update set is_own = true, is_ai = true, chosen = true, ai_visibility = 'all', hidden_at = null
+            """, ct, Ids.New(), userId, googleId, summary);
+
     /// <summary>
-    /// F37: the own calendar is gone at Google and a new one was made. The local own row (and so every entry that points to it) now stands for the new Google calendar; the events that were in the old one are gone, so every live entry of it is queued
-    /// to be written again from the start (insert) with its attempts reset, and a queued delete is dropped (there is nothing left to delete). Only this person's rows (DATA-03); false when she has no own row.
+    /// F37: a calendar the app made (the own one or the AI's) is gone at Google and a new one was made. Its local row (and so every entry that points to it) now stands for the new Google calendar; the events that were in the old one are gone, so every live entry of it is queued
+    /// to be written again from the start (insert) with its attempts reset, and a queued delete is dropped (there is nothing left to delete). Only this person's rows (DATA-03); false when she has no such row.
     /// </summary>
-    public Task<bool> RepointOwnCalendarAsync(Guid userId, string newGoogleId, CancellationToken ct = default) =>
+    public Task<bool> RepointCalendarAsync(Guid userId, Guid calendarId, string newGoogleId, CancellationToken ct = default) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
             Guid? ownId = null;
-            await using (var cmd = conn.Cmd(tx, "select id from google_calendar where user_id = $1 and is_own for update", userId))
+            await using (var cmd = conn.Cmd(tx, "select id from google_calendar where user_id = $1 and id = $2 and is_own for update", userId, calendarId))
                 if (await cmd.ExecuteScalarAsync(ct) is Guid id) ownId = id;
             if (ownId is null) return false;
             await conn.ExecAsync(tx, "update google_calendar set google_id = $3, hidden_at = null, sync_token = null, sync_state = 'needs_full', synced_at = null, next_sync_at = now() where user_id = $1 and id = $2", ct, userId, ownId, newGoogleId);
@@ -196,12 +214,12 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
 
     /// <summary>
     /// What the app keeps of a person's Google data goes, in one transaction: the cached events of read calendars, the own calendar's entries when the person does not keep the calendar, the queue, the notices and the calendars themselves. The connection
-    /// itself is the base's (<c>OutsideConnect.DisconnectAsync</c>), which the caller runs after this. <paramref name="keepOwnCalendarId"/> is remembered for a reconnect to the same account.
+    /// itself is the base's (<c>OutsideConnect.DisconnectAsync</c>), which the caller runs after this. <paramref name="keepOwnCalendarId"/> and <paramref name="keepAiCalendarId"/> are remembered for a reconnect to the same account.
     /// </summary>
-    public Task ForgetAllAsync(Guid userId, bool dropOwnEntries, string? keepOwnCalendarId, CancellationToken ct = default) =>
+    public Task ForgetAllAsync(Guid userId, bool dropOwnEntries, string? keepOwnCalendarId, string? keepAiCalendarId = null, CancellationToken ct = default) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
-            await conn.ExecAsync(tx, "insert into google_state (user_id, kept_own_calendar_id, calendars_synced_at) values ($1, $2, null) on conflict (user_id) do update set kept_own_calendar_id = $2, calendars_synced_at = null", ct, userId, keepOwnCalendarId);
+            await conn.ExecAsync(tx, "insert into google_state (user_id, kept_own_calendar_id, kept_ai_calendar_id, calendars_synced_at) values ($1, $2, $3, null) on conflict (user_id) do update set kept_own_calendar_id = $2, kept_ai_calendar_id = $3, calendars_synced_at = null", ct, userId, keepOwnCalendarId, keepAiCalendarId);
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and fixed_source_id is null", ct, userId);     // fixed dates do not belong to Google
             if (dropOwnEntries) await conn.ExecAsync(tx, "delete from entry where user_id = $1 and calendar_id is not null", ct, userId);
             else await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null, calendar_id = null where user_id = $1 and calendar_id is not null", ct, userId);

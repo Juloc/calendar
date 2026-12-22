@@ -97,3 +97,19 @@ public sealed class GoogleOwnCalendarPage(RecreateOwnCalendar recreate) : Page
         return PageResult.Redirect("/settings", "google.own_made");
     }
 }
+
+/// <summary>"Calendar for the AI" on the Settings page: the person gives the AI a calendar of its own, made at Google.</summary>
+[Page("/settings/google/ai-calendar", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class GoogleAiCalendarPage(MakeAiCalendar make) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(make, new None());
+        if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect("/settings", "google.hint.wait") : PageResult.From(result.Error);
+        return PageResult.Redirect("/settings", "cal.ai_made");
+    }
+}

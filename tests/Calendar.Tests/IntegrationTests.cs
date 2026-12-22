@@ -212,7 +212,7 @@ public class IntegrationTests
         foreach (var f in files.Where(f => !f.EndsWith("GoogleWriter.cs") && !f.EndsWith("GoogleClient.cs")))
         {
             var text = File.ReadAllText(f);
-            Assert.DoesNotContain(".InsertEvent(", text);        // event writes are made by GoogleWriter only, which takes the calendar from the person's own-calendar row
+            Assert.DoesNotContain(".InsertEvent(", text);        // event writes are made by GoogleWriter only, which takes the calendar from the person's row of a calendar the app made
             Assert.DoesNotContain(".UpdateEvent(", text);
             Assert.DoesNotContain(".DeleteEvent(", text);
         }
@@ -223,7 +223,8 @@ public class IntegrationTests
             Assert.DoesNotContain(".DeleteCalendar(", text);
         }
         var writer = File.ReadAllText(Path.Combine(src, "Integrations", "Google", "GoogleWriter.cs"));
-        Assert.Contains("OwnCalendarAsync", writer);
+        Assert.Contains("FindCalendarAsync(row.UserId", writer);                     // the calendar of the entry, among this person's rows
+        Assert.Contains("own is not { IsOwn: true }", writer);                          // and only one the app made (the own one or the AI's)
         Assert.DoesNotContain("calendarId", writer.Split("SendAsync(OutboxRow")[1].Split('\n')[0]);   // no parameter names a calendar
     }
 
