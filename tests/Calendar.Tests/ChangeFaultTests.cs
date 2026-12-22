@@ -66,6 +66,23 @@ public class ChangeFaultTests
     }
 
     [Fact]
+    public async Task Making_the_calendar_again_through_the_tool_door_never_makes_the_AIs()
+    {
+        await using var w = await StartAsync();
+        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new None()));
+        var own = await w.GoogleId(false);
+        var ai = await w.GoogleId(true);
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<AddPlanEntry>(), Input("Waits (example)", 9)));
+        Ok(await w.Anna.Run(w.Svc<AddEntry>(), Input("Own waits (example)", 10)));
+        w.App.Google.RemoveCalendarFromList(w.Anna.Email, own!);
+        w.App.Google.RemoveCalendarFromList(w.Anna.Email, ai!);
+        await w.Db.Data.ExecAsync("update outbox set attempts = 3, last_error = 'NotFound'", Ct);
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<RecreateOwnCalendar>(), new None()));
+        Assert.NotEqual(own, await w.GoogleId(false));
+        Assert.Equal(ai, await w.GoogleId(true));
+    }
+
+    [Fact]
     public async Task A_new_title_that_still_waited_when_a_run_removed_the_block_reaches_Google_after_the_undo()
     {
         await using var w = await StartAsync();

@@ -131,7 +131,8 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
     /// F37: the own calendar is gone at Google, so a new one is made there (the one place besides the connect that makes it) and the local own row and the waiting entries are pointed to it (the entries are written again). Only after the caller's
     /// own rows say NotFound; a person whose writes fail for another reason, or who has none failing, gets a conflict and nothing changes.
     /// </summary>
-    public async Task<Result> RecreateOwnCalendarAsync(Guid userId, string zone, CancellationToken ct)
+    /// <remarks>The AI's calendar is made again only with <paramref name="aiToo"/> (the person on the page): a calendar for the AI is the person's to give.</remarks>
+    public async Task<Result> RecreateOwnCalendarAsync(Guid userId, string zone, bool aiToo, CancellationToken ct)
     {
         if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
         await using var held = await LockPersonAsync(userId, wait: true, ct);
@@ -139,7 +140,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         var notMissing = Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
         if (!await entries.OwnCalendarMissingAsync(userId, ct)) return notMissing;
         var missing = await entries.MissingCalendarsAsync(userId, ct);
-        var lost = (await store.ListCalendarsAsync(userId, ct)).Where(x => x.IsOwn && missing.Contains(x.Id)).ToList();          // the own one, the AI's, or both
+        var lost = (await store.ListCalendarsAsync(userId, ct)).Where(x => x.IsOwn && missing.Contains(x.Id) && (aiToo || !x.IsAi)).ToList();          // the own one, the AI's, or both; the AI's only when the person asks
         if (lost.Count == 0) return notMissing;
         try
         {
