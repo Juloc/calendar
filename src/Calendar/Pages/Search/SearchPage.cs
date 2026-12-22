@@ -4,7 +4,7 @@ using Calendar.Search;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The search of the calendar as a page (<c>/search?q=</c>), a GET form that works without script (PAGE-01). The calendar has no desk of its own, so base's search panel is not there: this page shows base's search field and results with what the
+/// The search of the calendar as a page (<c>/search?q=</c>), a GET form that works without script (PAGE-01). The calendar has no desk of its own, so base's search panel is not there: this page shows base's search field and its normal lists with what the
 /// calendar's search source finds.
 /// </summary>
 // BUDGET (PERF-02): the search reads through the services of the app in a scope of its own (the same road as the desk's search), so the page itself asks for nothing.
@@ -27,11 +27,15 @@ public sealed class SearchPage(CalendarSearchSource source) : Page
     {
         page.Title("search.title").Layout("narrow stack");
         page.Add(new SearchField("/search", _query) { Focus = _query.Length == 0 });
-        var groups = new List<SearchGroup>();
-        void Group(string id, string key, IReadOnlyList<SearchHit> hits) { if (hits.Count > 0) groups.Add(new SearchGroup(id, key, hits)); }
-        Group("routines", "search.routines", _hits.Routines);
-        Group("birthdays", "search.birthdays", _hits.Birthdays);
-        Group("entries", "search.entries", _hits.Entries);
-        page.Add(new SearchResults(_query, groups));
+        if (_query.Length == 0) return;
+        if (_hits.Entries.Count + _hits.Routines.Count + _hits.Birthdays.Count == 0) { page.Add(new EmptyState(Ic.Search, "search.nothing")); return; }
+        Group(page, "search.entries", _hits.Entries);
+        Group(page, "search.routines", _hits.Routines);
+        Group(page, "search.birthdays", _hits.Birthdays);
+    }
+
+    private static void Group(PageBody page, string key, IReadOnlyList<SearchHit> hits)
+    {
+        if (hits.Count > 0) page.Add(new Card(key, new RowList(hits.Select(h => (IComponent)new ListRow(new Lead(h.Icon ?? Ic.Calendar), new Text(h.Title), h.Sub is { } sub ? new Text(sub) : null) { Href = h.Href }))));
     }
 }

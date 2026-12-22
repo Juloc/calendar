@@ -71,6 +71,7 @@ search_entries = Finds the person's entries (their own calendar and the calendar
 search_entries.words = The words to look for, separated by spaces: at most five words of at most 50 characters. Letters in any case.
 search_entries.limit = How many entries one page holds, from 1 to 50. Default 20.
 search_entries.cursor = The nextCursor of the page before, to get the next page. Leave it out for the first page.
+search_entries.withoutBlocks = true leaves out the blocks the planner made for routines and tasks. Default false.
 find_free_time = Lists the free slots of at least the given minutes between two days, inside the person's day window and keeping their buffers around dates and appointments, with the busy times the planner uses (the person's own dates and what the family shares as busy). Blocks the planner made itself count as free, because it moves them. Nothing before now. At most 100 slots; use it to find a time for an appointment. Calendars the person lets you see nothing of are not counted: when someCalendarsHidden is true, tell the person that a slot may already be taken in such a calendar.
 find_free_time.from = The first day, in the form 2026-12-31.
 find_free_time.to = The last day, not before the first and at most 14 days after it.

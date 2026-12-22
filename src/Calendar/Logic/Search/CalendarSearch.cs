@@ -20,7 +20,7 @@ public sealed record CalendarHits(IReadOnlyList<SearchHit> Routines, IReadOnlyLi
 
 /// <summary>
 /// The words of the search turned into hits, pure. The entries come from <see cref="SearchEntries"/> (its SQL, its rights, its rule that % and _ are letters); routines and birthdays are matched here the same way (every word, plain letters).
-/// A birthday is one hit at its next date, so the entries of birthdays are left out. The family's shared times are never searched: they have no words.
+/// A birthday is one hit at its next date and a routine one hit of its own, so the entries of birthdays and the planner's blocks are left out. The family's shared times are never searched: they have no words.
 /// </summary>
 public static class CalendarSearchHits
 {
@@ -40,10 +40,12 @@ public static class CalendarSearchHits
         foreach (var (b, next) in birthdays.Where(b => Matches(b.Name, words)).Select(b => (b, Next(b, today))).OrderBy(x => x.Item2).Take(limit))
             born.Add(new SearchHit(b.Name, Day(next)) { Icon = Ic.Calendar, Sub = DateWords.Plain(set, "search.birthday") + " · " + When(set, next, today) });
         var rest = new List<SearchHit>();
-        foreach (var e in entries.Where(e => e.Kind != "birthday"))
+        // what comes next stands first, then what is over, the latest first
+        var midnight = Days.Start(today, zone);
+        var ordered = entries.Where(e => e.Kind != "birthday").Select(e => (Entry: e, Start: Upcoming(e, today, zone)))
+            .OrderBy(x => x.Start < midnight).ThenBy(x => x.Start < midnight ? -x.Start.UtcTicks : x.Start.UtcTicks).Take(limit);
+        foreach (var (e, start) in ordered)
         {
-            if (rest.Count == limit) break;
-            var start = Upcoming(e, today, zone);
             var local = TimeZoneInfo.ConvertTime(start, zone);
             var day = DateOnly.FromDateTime(local.DateTime);
             var sub = When(set, day, today) + (e.AllDay ? "" : " · " + local.ToString("HH:mm", CultureInfo.InvariantCulture)) + (string.IsNullOrWhiteSpace(e.Location) ? "" : " · " + e.Location.Trim());
@@ -102,7 +104,7 @@ public sealed class CalendarSearchSource(IServiceScopeFactory scopes, TextCatalo
         var settings = await request.Run(Service<ReadPlanSettings>(), new None(), ct);
         var zone = Days.Zone(settings.Ok ? settings.Value.Zone : PlanSettingsStore.Defaults.Zone);
         // more than the limit: the birthdays' entries are dropped from the hits
-        var entries = await request.Run(Service<SearchEntries>(), new EntrySearch(string.Join(' ', words), SearchEntries.MaxLimit), ct);
+        var entries = await request.Run(Service<SearchEntries>(), new EntrySearch(string.Join(' ', words), SearchEntries.MaxLimit, WithoutBlocks: true), ct);
         var routines = await request.Run(Service<ReadRoutines>(), new None(), ct);
         var birthdays = await request.Run(Service<ReadFixedBirthdays>(), new None(), ct);
         return CalendarSearchHits.Make(texts.For(caller.Language, null), zone, Days.Today(clock, zone), words, limit,

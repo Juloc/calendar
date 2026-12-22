@@ -744,6 +744,7 @@ search.routine = Routine
 search.birthday = Birthday
 search.routines = Routines
 search.birthdays = Birthdays
+search.nothing = Nothing found
 search.entries = Entries
 # the app has no desk, so base's search field and hint are those of the calendar search page
 #! override

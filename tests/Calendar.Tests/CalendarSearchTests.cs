@@ -50,6 +50,22 @@ public sealed class CalendarSearchTests
     }
 
     [Fact]
+    public async Task What_comes_next_stands_first_and_the_planners_blocks_are_not_hits_of_their_own()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        async Task Add(string origin, string title, int inDays) =>
+            await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, title, starts_at, ends_at, zone) values ($1, $2, $3, $4, $5, $6, 'Europe/Berlin')",
+                Ct, Guid.CreateVersion7(), w.Anna.Id, origin, title, PlanWorld.At(inDays, 9), PlanWorld.At(inDays, 10));
+        await Add("hand", "Walk far", 9);
+        await Add("hand", "Walk soon", 2);
+        await Add("hand", "Walk long ago", -9);
+        await Add("hand", "Walk last week", -5);
+        for (var i = 1; i <= 60; i++) await Add("routine", "Walk", i);          // more than one read of the search holds: they must not push the real entries out
+        var source = w.App.Services.GetRequiredService<CalendarSearchSource>();
+        Assert.Equal(["Walk soon", "Walk far", "Walk last week", "Walk long ago"], (await source.FindAsync(As(w.Anna, "admin"), "walk", 8, Ct)).Entries.Select(h => h.Title));
+    }
+
+    [Fact]
     public void A_birthday_leads_to_its_next_date_and_29_february_to_the_28th()
     {
         var today = new DateOnly(2026, 12, 22);
@@ -64,6 +80,7 @@ public sealed class CalendarSearchTests
         await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, title, starts_at, ends_at, zone) values ($1, $2, 'hand', 'Picnic Alex', $3, $4, 'Europe/Berlin')", Ct, Guid.CreateVersion7(), w.Ben.Id, PlanWorld.At(2, 9), PlanWorld.At(2, 10));
         var ben = await w.Ben.GetPageAsync("/search?q=picnic");
         Assert.Contains("Picnic Alex", ben);
+        Assert.Contains("Nothing found", await w.Ben.GetPageAsync("/search?q=nowhere"));
         Assert.DoesNotContain("Picnic Alex", await w.Anna.GetPageAsync("/search?q=picnic"));
         Assert.Contains("href=\"/search\"", await w.Ben.GetPageAsync("/"));
     }
