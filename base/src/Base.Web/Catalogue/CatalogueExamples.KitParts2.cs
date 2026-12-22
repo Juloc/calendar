@@ -45,22 +45,26 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Lists", "Time rail", "A day as a time rail: the hours at the left, each block as high as it lasts (a quarter of an hour is the step), blocks that overlap side by side, and a line where it is now. Server markup and style only; a place and a size are classes, so a page writes no style.", typeof(DayRail), typeof(TimeBlock), typeof(TimeGrid))]
+    [Example("Calendar", "Time rail", "A day as a time rail: the hours at the left, each block a coloured plate as high as it lasts (a quarter of an hour is the step), blocks that overlap side by side, a line where it is now, and an all-day row with plates and a task chip that ticks. A block can be done (pale, a check), skipped (pale, struck) or busy (grey stripes), and carry a small icon and a text after the time. Server markup and style only; a place and a size are classes, so a page writes no style.", typeof(DayRail), typeof(TimeBlock), typeof(BlockState), typeof(AllDayItem), typeof(TimeGrid))]
     private static IComponent KitTimeRailExample()
     {
         // show
         return new DayRail("catalog.kp2.day", [
-            new TimeBlock("Stand-up", 9 * 60, 15, 0),
-            new TimeBlock("Design review", 10 * 60, 90, 6, "/base/catalog"),
+            new TimeBlock("Stand-up", 8 * 60 + 30, 30, 0, State: BlockState.Done),
+            new TimeBlock("Design review", 10 * 60, 90, 6, "/base/catalog", Sub: "Room 2"),
             new TimeBlock("Lunch", 12 * 60 + 30, 45, 2),
             new TimeBlock("Call with Mia", 13 * 60 + 15, 60, 3),
-            new TimeBlock("Backup window", 13 * 60 + 30, 90, 5),
-            new TimeBlock("Planning", 16 * 60, 60, 4)])
-        { FromHour = 8, ToHour = 18, Now = 11 * 60 + 20 };
+            new TimeBlock("Backup window", 13 * 60 + 30, 90, 5, Mark: "spark"),
+            new TimeBlock("Run", 15 * 60, 45, 2, State: BlockState.Skipped),
+            new TimeBlock("Sam", 16 * 60, 60, 9, State: BlockState.Busy, Sub: "busy")])
+        {
+            FromHour = 8, ToHour = 18, Now = 11 * 60 + 20,
+            AllDay = [new AllDayItem("Holiday", 1), new AllDayItem("Pay the invoice", 0, "/base/catalog") { TickAction = Here, TickFields = [("id", "7")] }, new AllDayItem("Wrap the gift", 0) { TickAction = Here, TickFields = [("id", "8")], Done = true }],
+        };
         // end
     }
 
-    [Example("Lists", "Week grid and weekday strip", "A week as seven columns with blocks (today in the colour of the accent, a line where it is now), and the strip of the days of one week with a dot for each thing that is due (at most three) and the day chosen; a day with an address is a link, so the choice lives in the address.", typeof(WeekGrid), typeof(DayHead), typeof(WeekStrip), typeof(StripDay))]
+    [Example("Calendar", "Week grid and weekday strip", "One to seven days as columns with blocks (the same part for a day, three days and a week; Google's head with the weekday over a round date, today filled in the accent; an all-day row; a line where it is now), and the strip of the days of one week with a dot for each thing that is due (at most three) and the day chosen; a day with an address is a link, so the choice lives in the address.", typeof(WeekGrid), typeof(DayHead), typeof(AllDayItem), typeof(WeekStrip), typeof(StripDay))]
     private static IComponent KitWeekExample()
     {
         // show
@@ -71,8 +75,35 @@ internal static partial class CatalogueExamples
                 new StripDay(days[3], 3, true, "/base/catalog"), new StripDay(days[4], 5, false, "/base/catalog"), new StripDay(days[5], 0, false, "/base/catalog"), new StripDay(days[6], 1, false, "/base/catalog")]),
             new WeekGrid("catalog.kp2.week", days, [
                 (0, new TimeBlock("Stand-up", 9 * 60, 30, 0)), (1, new TimeBlock("Review", 10 * 60, 90, 6)), (2, new TimeBlock("Lunch", 12 * 60, 60, 2)),
-                (3, new TimeBlock("Planning", 9 * 60 + 30, 120, 4)), (3, new TimeBlock("Call", 10 * 60, 45, 3)), (4, new TimeBlock("Release", 14 * 60, 90, 5)), (5, new TimeBlock("Run", 8 * 60 + 30, 60, 1))])
+                (3, new TimeBlock("Planning", 9 * 60 + 30, 120, 4)), (3, new TimeBlock("Call", 10 * 60, 45, 3)), (4, new TimeBlock("Release", 14 * 60, 90, 5)), (5, new TimeBlock("Run", 8 * 60 + 30, 60, 1, State: BlockState.Done))])
+            { FromHour = 8, ToHour = 16, Now = 11 * 60, AllDay = [[], [], [new AllDayItem("Holiday", 1)], [new AllDayItem("Pay the invoice", 0) { TickAction = Here, TickFields = [("id", "7")] }], [], [], []] },
+            new WeekGrid("catalog.kp2.week", [days[2], days[3], days[4]], [
+                (0, new TimeBlock("Lunch", 12 * 60, 60, 2)), (1, new TimeBlock("Planning", 9 * 60 + 30, 120, 4, Mark: "spark")), (2, new TimeBlock("Release", 14 * 60, 90, 5))])
             { FromHour = 8, ToHour = 16, Now = 11 * 60 }).Class("stack");
+        // end
+    }
+
+    [Example("Calendar", "Twelve months of a year", "A year as twelve small months (Google's year view): seven columns of days from the first day of the week, a dot under a day that has entries, today a filled circle in the accent, and every day a link. No script.", typeof(YearMonths))]
+    private static IComponent KitYearMonthsExample()
+    {
+        // show
+        HashSet<DateOnly> busy = [new(2026, 1, 6), new(2026, 3, 17), new(2026, 5, 21), new(2026, 12, 3), new(2026, 12, 24), new(2026, 12, 25)];
+        return new YearMonths("catalog.year.label", 2026, new DateOnly(2026, 12, 3), busy, static day => "/base/catalog?day=" + day.ToString("yyyy-MM-dd"));
+        // end
+    }
+
+    [Example("Calendar", "Agenda (schedule view)", "Google's schedule view: a heading for each month, a row for each day (the weekday over a round date, today filled), its entries at the right. On a wide screen an entry is a row of dot, time and title; on a phone it is a coloured plate. An entry can be done, skipped or busy and carry a small icon. No script.", typeof(Agenda), typeof(AgendaDay), typeof(AgendaEntry))]
+    private static IComponent KitAgendaExample()
+    {
+        // show
+        return new Agenda("catalog.agenda.label", new DateOnly(2026, 12, 3), [
+            new AgendaDay(new DateOnly(2026, 12, 3), [
+                new AgendaEntry("Holiday", "all day", 1),
+                new AgendaEntry("Stand-up", "08:30–09:00", 0, "/base/catalog", State: BlockState.Done),
+                new AgendaEntry("Backup window", "13:30–15:00", 5, "/base/catalog", Mark: "spark"),
+                new AgendaEntry("Sam", "16:00–17:00 · busy", 9, State: BlockState.Busy)], "/base/catalog"),
+            new AgendaDay(new DateOnly(2026, 12, 24), [new AgendaEntry("Family dinner", "16:00–19:00", 3, "/base/catalog")], "/base/catalog"),
+            new AgendaDay(new DateOnly(2027, 1, 1), [new AgendaEntry("New year", "all day", 6), new AgendaEntry("Run", "10:00–10:45", 2, State: BlockState.Skipped)], "/base/catalog")]);
         // end
     }
 
