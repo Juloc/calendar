@@ -83,6 +83,22 @@ public class ChangeFaultTests
     }
 
     [Fact]
+    public async Task A_move_of_a_series_leaves_the_dates_taken_out_alone_and_its_undo_keeps_them()
+    {
+        await using var w = await StartAsync();
+        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new None()));
+        var made = Ok(await w.Anna.RunVia(Via.Platform, w.Svc<AddPlanEntry>(), Input("Series (example)", 9) with { Recur = "FREQ=DAILY" }));
+        var day = DateOnly.FromDateTime(Tomorrow(9).UtcDateTime).AddDays(2);
+        Ok(await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(made.Id, day.ToString("yyyy-MM-dd"))));
+        async Task<string> Ex() => (await w.Db.Data.ScalarAsync<string>("select exdates::text from entry where id = $1", Ct, made.Id))!;
+        var before = await Ex();
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MovePlanEntry>(), Move(made.Id, "Series later (example)", 11)));                 // without a repeat: the entry becomes a single one
+        Assert.Equal(before, await Ex());
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<UndoMovePlanEntry>(), made.Id));
+        Assert.Equal(before, await Ex());
+    }
+
+    [Fact]
     public async Task A_new_title_that_still_waited_when_a_run_removed_the_block_reaches_Google_after_the_undo()
     {
         await using var w = await StartAsync();
