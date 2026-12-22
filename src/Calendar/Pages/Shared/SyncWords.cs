@@ -32,8 +32,9 @@ internal static class SyncWords
     }
 
     /// <summary>The connect form of the base's door (the session's token and the own origin are checked there).</summary>
-    public static IComponent Connect(string labelKey) =>
-        new El(Tag.Div, new Form(OutsidePaths.Connect(GoogleProvider.Name), new Button(labelKey, ButtonKind.Primary) { IconName = Ic.Calendar }) { Layout = "" }).Class("cluster");
+    public static IComponent Connect(string labelKey) => new El(Tag.Div, ConnectForm(labelKey)).Class("cluster");
+
+    private static Form ConnectForm(string labelKey) => new(OutsidePaths.Connect(GoogleProvider.Name), new Button(labelKey, ButtonKind.Primary) { IconName = Ic.Calendar }) { Layout = "" };
 
     /// <summary>At most one notice, whatever is wrong: what is not up to date, since when, and what to do. "Try again" comes back to <paramref name="here"/>.</summary>
     public static IComponent Notice(TextSet set, SyncHealth health, DateOnly today, TimeZoneInfo zone, string here, bool canWrite)
@@ -43,7 +44,7 @@ internal static class SyncWords
         if (health.ConnectionLost)
         {
             lines.Add(new El(Tag.P, new Text(Lost(set, health.LostSince, today, zone))));
-            if (canWrite) lines.Add(Connect("google.again_go"));
+            if (canWrite) buttons.Add(ConnectForm("google.again_go"));
         }
         else
         {

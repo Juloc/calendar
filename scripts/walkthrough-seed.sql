@@ -74,5 +74,7 @@ from rows r join routine t on t.title = r.title, d;
 
 -- A Google connection with a calendar that Google has refused since yesterday (the notice on the calendar and the badge in the settings). The account and the calendar are made up; no token is stored, so nothing is asked anywhere.
 insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', '', 'connected' from users limit 1;
+-- the calendar list counts as just read and the calendar is not due, so no token is asked for (without one the connection would count as lost)
+insert into google_state (user_id, calendars_synced_at) select id, now() from users limit 1;
 insert into google_calendar (id, user_id, google_id, summary, access_role, chosen, sync_state, synced_at, next_sync_at)
 select gen_random_uuid(), id, 'family@example.com', 'Familie', 'reader', true, 'error', now() - interval '1 day', now() + interval '1 day' from users limit 1;
