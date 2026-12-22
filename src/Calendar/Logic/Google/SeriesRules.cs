@@ -69,13 +69,13 @@ public static class SeriesRules
         return body;
     }
 
-    /// <summary>What the master holds now for the fields of <paramref name="body"/>, as a PATCH that puts it back.</summary>
-    private static JsonObject Before(SeriesMaster m, JsonObject body)
+    /// <summary>What the event holds now for the fields of <paramref name="body"/>, as a PATCH that puts it back: as Google has it, also what the app does not show (a long note, an e-mail reminder).</summary>
+    public static JsonObject Before(JsonElement current, JsonObject body)
     {
         var back = new JsonObject();
         foreach (var (key, value) in body)
         {
-            var has = m.Json.TryGetProperty(key, out var now);
+            var has = current.TryGetProperty(key, out var now);
             var old = has ? JsonNode.Parse(now.GetRawText()) : key switch
             {
                 "summary" or "location" or "description" => "",
@@ -114,7 +114,7 @@ public static class SeriesRules
             body["end"] = EventBody.Moment(end, allDay, m.Zone, allDay ? null : m.ZoneName, patch: true);
             body["recurrence"] = Lines(rule, m.Exdates.Select(d => d.AddDays(shift)), start, allDay, m.ZoneName);
         }
-        return (null, new SeriesPlan(body, Before(m, body), null, fields));
+        return (null, new SeriesPlan(body, Before(m.Json, body), null, fields));
     }
 
     /// <summary>
@@ -125,7 +125,7 @@ public static class SeriesRules
     {
         if (m.Rule is null || Recurrence.Split(m.Rule, m.Start, m.AllDay, m.ZoneName, at) is not { } cut) return ("cannot_split", null);
         var body = new JsonObject { ["recurrence"] = Lines(cut.Old, m.Exdates.Where(d => d < at), m.Start, m.AllDay, m.ZoneName) };
-        var back = Before(m, body);
+        var back = Before(m.Json, body);
         if (next is null) return (null, new SeriesPlan(body, back, null, [EventBody.Recur]));
         var was = TimeZoneInfo.ConvertTime(old.Start, m.Zone).DateTime;
         var now = TimeZoneInfo.ConvertTime(next.Start, m.Zone).DateTime;

@@ -6,7 +6,10 @@ using Calendar.Google;
 
 namespace Calendar.Entries;
 
-/// <summary>"This and all following" of a series of the app's own calendars (rule F): the series ends the day before, and for a change a new one begins. Both go to Google in one queued step.</summary>
+/// <summary>
+/// "This and all following" of a series of the app's own calendars (rule F): the series ends the day before, and for a change a new one begins. The end of the old one is queued as any change of it, so nothing done to the new one can drop
+/// it; the new one waits until that is at Google (<c>GoogleWrite.Old</c>).
+/// </summary>
 public static partial class EntryWrites
 {
     /// <summary>Why a series of the app cannot be cut at a date; null when it can.</summary>
@@ -26,7 +29,7 @@ public static partial class EntryWrites
         var cut = Recurrence.Split(before.Recur!, before.StartsAt, before.AllDay, before.Zone, at)!.Value;
         await tx.ExecAsync("update entry set recur = $3, exdates = $4, pinned = true, updated_at = now() where user_id = $1 and id = $2", ct, by.UserId, id, Recurrence.Check(cut.Old, fromGoogle: true), (before.Exdates ?? []).Where(d => d < at).ToArray());
         await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        await TellAsync(tx, by, id, notify, ct);
+        await TellAsync(tx, by, id, notify, fresh: false, ct);
         // listed as a delete (of this date and all following): the toast's Undo and "take back" put the old series back whole
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, await FirstAsync(tx, by.UserId, id, ct), ct);
         return true;
@@ -49,14 +52,15 @@ public static partial class EntryWrites
         if (keepRepeat && rule is null) return null;
         var exdates = before.Exdates ?? [];
         await tx.ExecAsync("update entry set recur = $3, exdates = $4, pinned = true, updated_at = now() where user_id = $1 and id = $2", ct, by.UserId, id, Recurrence.Check(cut.Old, fromGoogle: true), exdates.Where(d => d < at).ToArray());
-        await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, by.UserId, id);          // the old one is sent in the step of the new one, as it is by then
+        await EnqueueAsync(tx, id, by.UserId, "update", ct);
+        await TellAsync(tx, by, id, null, fresh: false, ct);
         var newId = Ids.New();
         await tx.ExecAsync("""
             insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, location, notes, color, recur, reminders, exdates)
             values ($1, $2, $3, $16, $4, $5, $6, $7, $8, $9, $10, true, $11, $12, $13, $14, $15, $17)
             """, ct, newId, by.UserId, before.CalendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, before.Zone, e.Busy, e.Location, e.Notes, e.Color, rule, EntryStore.Smallints(e.Reminders),
             before.Origin == "google" ? "hand" : before.Origin, exdates.Where(d => d >= at).Select(d => d.AddDays(shift)).ToArray());
-        await tx.ExecAsync("insert into outbox (entry_id, user_id, op, google) values ($1, $2, 'insert', $3::jsonb)", ct, newId, by.UserId, new GoogleWrite { Kind = GoogleWrite.SplitOwn, By = by.Who, Old = id }.ToJson());
+        await tx.ExecAsync("insert into outbox (entry_id, user_id, op, google) values ($1, $2, 'insert', $3::jsonb)", ct, newId, by.UserId, new GoogleWrite { Kind = GoogleWrite.Own, By = by.Who, Old = id }.ToJson());
         var row = (await FirstAsync(tx, by.UserId, newId, ct))!;
         var cutRow = (await FirstAsync(tx, by.UserId, id, ct))!;
         var main = await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, cutRow, ct, google: new JsonObject { ["kind"] = "split-own", ["other"] = newId.ToString("D") }.ToJsonString());

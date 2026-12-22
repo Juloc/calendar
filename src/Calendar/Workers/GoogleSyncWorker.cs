@@ -72,19 +72,18 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
         {
             if (gone.Count > 0 && (await entries.FindAsync(userId, row.EntryId, ct))?.CalendarId is { } of && gone.Contains(of)) continue;
             var (result, code) = await writer.SendAsync(row, ct);
-            // into a calendar of the person's own nothing is forced and nothing is lost in silence: what was not taken is said, and the entry is Google's again (rule I)
-            if (result is WriteResult.Conflict or WriteResult.Refused && row.Google is not null && (await entries.FindAsync(userId, row.EntryId, ct)) is { Readonly: true })
+            // nothing is forced and nothing is lost in silence: what was not taken is said, and the entry is Google's again (rule I)
+            if (result is WriteResult.Conflict or WriteResult.Refused && code != "entry_gone")
             {
-                var notice = result == WriteResult.Conflict ? "google_won" : code is "ask_guests" or "has_guests" ? "guests" : "refused";
-                await entries.GiveUpAsync(row, notice, ct);
-                if (result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
+                var notice = result == WriteResult.Conflict ? code == "NotFound" ? "deleted_in_google" : "google_won" : code is "ask_guests" or "has_guests" ? "guests" : "refused";
+                // false: a newer change was merged into the row meanwhile; it is tried as it is then
+                if (await entries.GiveUpAsync(row, notice, ct) && result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
                 continue;
             }
             switch (result)
             {
                 case WriteResult.Done or WriteResult.Refused:
                     await entries.CompleteOutboxAsync(row, ct);          // only the version that was sent: a change made meanwhile stays queued
-                    if (result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
                     break;
                 case WriteResult.OwnGone:
                     // the calendar itself is gone: every other row of it would fail the same way, and the read of the calendar has its own (longer) wait, which must stay (F6). The person's button makes the calendar again.
@@ -92,10 +91,8 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
                     if ((await entries.FindAsync(userId, row.EntryId, ct))?.CalendarId is not { } lost) return;
                     gone.Add(lost);
                     break;
-                case WriteResult.Conflict:
-                    // Google's version changed or one event is gone: read the calendar now; the sync decides (Google wins) and drops this row
-                    await entries.FailOutboxAsync(row, code ?? "conflict", TimeSpan.FromSeconds(30), ct);
-                    if ((await entries.FindAsync(userId, row.EntryId, ct))?.CalendarId is { } changed) await store.RescheduleAsync(changed, clock.GetUtcNow(), ct);
+                case WriteResult.Retry when code == GoogleWriter.Waits:
+                    await entries.DeferOutboxAsync(row, code, TimeSpan.Zero, ct);          // not tried: it changed since it was read, or another write goes first
                     break;
                 case WriteResult.Retry when code == "no_token":
                     await entries.DeferOutboxAsync(row, code, TimeSpan.FromMinutes(1), ct);          // no token is not a failed try: it is not counted

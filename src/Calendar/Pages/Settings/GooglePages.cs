@@ -33,9 +33,11 @@ public sealed class GoogleFinishPage(FinishGoogle finish) : Page
 /// also deletes that calendar at Google (<c>delete=1</c>).
 /// </summary>
 [Page("/settings/google/disconnect", "plans.write")]
-public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect) : Page
+public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect, ReadWaitingWrites readWaiting) : Page
 {
-    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+    private int _waiting;
+
+    public override async ValueTask Load(PageContext c) => _waiting = (await c.Run(readWaiting, new None())) is { Ok: true } read ? read.Value.Count : 0;
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
@@ -43,11 +45,14 @@ public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect) : Page
         return result.Ok ? PageResult.Redirect("/settings", "google.disconnected") : PageResult.Fail(result.Error!);
     }
 
-    public override void Define(PageBody page) =>
-        page.Title("google.disconnect_title").AddDialog(new ConfirmDialog("google.disconnect_title",
-            [new Muted("google.disconnect_text"), new Muted("google.delete_own_hint"),
-             new PostButton("/settings/google/disconnect", "google.disconnect_delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, Fields = [("delete", "1")] }],
-            "google.disconnect", "/settings/google/disconnect", "/settings", danger: true, icon: Ic.Logout));
+    public override void Define(PageBody page)
+    {
+        List<IComponent> body = [new Muted("google.disconnect_text"), new Muted("google.delete_own_hint")];
+        // what has not arrived at Google yet is said before the person decides
+        if (_waiting > 0) body.Add(new Notice("warn", new Say("google.disconnect_waiting", ("n", _waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)))));
+        body.Add(new PostButton("/settings/google/disconnect", "google.disconnect_delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, Fields = [("delete", "1")] });
+        page.Title("google.disconnect_title").AddDialog(new ConfirmDialog("google.disconnect_title", [.. body], "google.disconnect", "/settings/google/disconnect", "/settings", danger: true, icon: Ic.Logout));
+    }
 }
 
 /// <summary>"Sync now" on the Settings page and "Try again" on the calendar's notice (which sends <c>next</c> to come back): the person's round once, and whether it worked; a second press within ten seconds is told to wait.</summary>

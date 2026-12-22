@@ -85,7 +85,8 @@ public static class EventBody
                     if ((lines.Length == 0) != (wanted.Length == 0) || wanted.Length > 0 && (rule is null || rule != ruleWanted || !taken.SequenceEqual(takenWanted))) return false;
                     break;
                 case "reminders":
-                    if (!has || !JsonNode.DeepEquals(JsonNode.Parse(now.GetRawText()), value)) return false;
+                    // the same reminders, in whatever order Google lists them
+                    if (!has || EventState.Reminders(JsonNode.Parse(now.GetRawText())) != EventState.Reminders(value)) return false;
                     break;
                 case "transparency":
                     if ((has ? now.GetString() : "opaque") != value!.GetValue<string>()) return false;

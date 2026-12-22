@@ -27,46 +27,54 @@ internal static class SeriesUndo
         var keep = JsonNode.Parse(row.Google!)!.AsObject();
         var kind = (string?)keep["kind"];
         if (!Is(kind)) return Error.NotFound();
-        if (row.Undone) return Already;
+        if (row.Undone || keep.ContainsKey("undoing")) return Already;
         var entry = await EntryWrites.LockedAsync(tx, by.UserId, row.Entry, ct);
         if (entry is null) return Error.Conflict("entry.not_restorable", "This entry cannot be put back.");
         // the AI takes back only a series it added itself, where the person still allows it
         if (by.Who == Author.Ai && (kind != "series-insert" || entry.CalendarId is not { } calendar || !await EntryWrites.AiMayAsync(tx, by.UserId, calendar, ct))) return WriteGate.NotFreed;
-        var waiting = (await tx.QueryAsync("select google::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, by.UserId, row.Entry)).Select(GoogleWrite.From).FirstOrDefault();
-        var notSent = waiting is { Change: var of } && of == changeId;
-        if (!notSent && await WriteGate.SeriesWaitsAsync(tx, by.UserId, row.Entry, ct)) return WriteGate.Pending;
+        var waiting = (await tx.QueryAsync("select google::text, sent is not null from outbox where user_id = $1 and entry_id = $2 for update", r => (Google: r.TextOrNull(0), Begun: r.GetBoolean(1)), ct, by.UserId, row.Entry)).FirstOrDefault();
+        var forward = GoogleWrite.From(waiting.Google) is { Change: var of } && of == changeId;
+        // only a step that was never begun may simply be dropped: one that was begun may be at Google, whole or in part, and is answered by the opposite step
+        var notBegun = forward && !waiting.Begun;
+        if (!forward && await WriteGate.SeriesWaitsAsync(tx, by.UserId, row.Entry, ct)) return WriteGate.Pending;
         var guests = (int?)keep["guests"] ?? 0;
-        if (guests > 0 && notify is null && !notSent) return WriteGate.AskGuests;
+        if (guests > 0 && notify is null && !notBegun) return WriteGate.AskGuests;
 
         var action = kind switch { GoogleWrite.SeriesDelete => EntryJournal.Restore, "series-insert" => EntryJournal.Delete, _ => EntryJournal.Change };
         var undo = await tx.QueryAsync("""
-            insert into entry_change (user_id, who, client, action, entry_id, before_json, after_json, undoes, google) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, '{"kind":"undo"}') returning id
-            """, r => r.GetInt64(0), ct, by.UserId, by.Who, by.Client, action, row.Entry, row.After, row.Before, changeId);
-        await tx.ExecAsync("update entry_change set undone_at = now() where user_id = $1 and id = $2", ct, by.UserId, changeId);
-
-        if (notSent && kind != "series-insert")
+            insert into entry_change (user_id, who, client, action, entry_id, before_json, after_json, undoes, google) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9::jsonb) returning id
+            """, r => r.GetInt64(0), ct, by.UserId, by.Who, by.Client, action, row.Entry, row.After, row.Before, changeId, notBegun ? """{"kind":"undo"}""" : """{"kind":"undo","pending":true}""");
+        // the row that stood for the series until Google's dates came goes too
+        if (kind == "series-insert") await EntryWrites.DropSeriesStandInAsync(tx, by.UserId, row.Entry, ct);
+        if (notBegun)
         {
-            await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, by.UserId, row.Entry);          // never sent: nothing to take back at Google
+            await tx.ExecAsync("update entry_change set undone_at = now() where user_id = $1 and id = $2", ct, by.UserId, changeId);
+            await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2 and sent is null", ct, by.UserId, row.Entry);          // never begun: nothing to take back at Google
             return null;
         }
+        // the journal says "taken back" only once the step arrived (EntryStore.ArrivedAsync); until then the change is being taken back
+        await tx.ExecAsync("update entry_change set google = google || jsonb_build_object('undoing', $3::bigint) where user_id = $1 and id = $2", ct, by.UserId, changeId, undo[0]);
         var target = (string?)keep["target"];
         var etag = (string?)keep["etag"];
-        if (kind == "series-insert")
-        {
-            // the row that stood for the series until Google's dates came goes too
-            await EntryWrites.DropSeriesStandInAsync(tx, by.UserId, row.Entry, ct);
-            await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, by.UserId, row.Entry);
-        }
-        else if (etag is null && kind != GoogleWrite.SeriesDelete) return ChangedSince;          // it was not made at Google (given up): there is nothing to take back
+        var read = (string?)keep["read"];
+        var forwardBody = keep["body"]?.DeepClone().AsObject();
         var write = kind switch
         {
             GoogleWrite.SeriesDelete => new GoogleWrite { Kind = GoogleWrite.SeriesRestore, Target = target, New = keep["copy"]?.DeepClone().AsObject() },
-            "series-insert" => new GoogleWrite { Kind = GoogleWrite.SeriesDelete, Target = target, Etag = etag ?? "" },
-            GoogleWrite.Split when keep["newId"] is not null => new GoogleWrite { Kind = GoogleWrite.Unsplit, Target = target, Etag = etag, Back = keep["back"]!.DeepClone().AsObject(), NewId = (string?)keep["newId"], NewEtag = (string?)keep["newEtag"] },
-            _ => new GoogleWrite { Kind = GoogleWrite.Series, Target = target, Etag = etag, Body = keep["back"]!.DeepClone().AsObject(), Fields = keep["fields"] is JsonArray f ? [.. f.Select(x => (string)x!)] : [] },
+            // a series that was never confirmed made (its insert still waits, or its answer was lost) is looked for under the entry's id
+            "series-insert" when etag is null => new GoogleWrite { Kind = GoogleWrite.Delete },
+            "series-insert" => new GoogleWrite { Kind = GoogleWrite.SeriesDelete, Target = target, Etag = etag },
+            GoogleWrite.Split when keep["newId"] is not null => new GoogleWrite
+            {
+                Kind = GoogleWrite.Unsplit, Target = target, Etag = etag, Was = read, Back = keep["back"]!.DeepClone().AsObject(), Forward = forwardBody,
+                NewId = (string?)keep["newId"], New = keep["new"]?.DeepClone().AsObject(), NewEtag = (string?)keep["newEtag"],
+            },
+            _ => new GoogleWrite
+            {
+                Kind = GoogleWrite.Series, Target = target, Etag = etag, Was = read, Body = keep["back"]!.DeepClone().AsObject(), Forward = forwardBody,
+                Fields = keep["fields"] is JsonArray f ? [.. f.Select(x => (string)x!)] : [],
+            },
         };
-        // a series that was never confirmed made (its insert still waits, or was given up) is deleted when Google has it, whatever its version
-        if (kind == "series-insert" && etag is null) write = write with { Kind = GoogleWrite.Delete, Target = null, Etag = null };
         await EntryWrites.EnqueueGoogleAsync(tx, by.UserId, row.Entry, write with { By = by.Who, Notify = notify, Change = undo[0] }, ct);
         return null;
     }

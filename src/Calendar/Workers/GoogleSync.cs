@@ -108,20 +108,21 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         // outside the window nothing is stored or looked up (only a cancellation may touch what is there); a series is in while it has not ended
         if (!ev.Cancelled && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value, ev.Extras?.Recur)) return false;
         var local = await entries.FindByGoogleAsync(cal.UserId, cal.Id, ev.Id, ct);
-        // an event the app sent into a calendar of the person's own whose answer was lost: it is known by the id the app gave it
+        // an event the app sent whose answer was lost: it is known by the id (in a calendar of the person's own) or the mark the app gave it. Only the id is kept: whether its version is the app's is judged below like any other
         if (local is null && !cal.IsOwn && cal.Owned && Guid.TryParseExact(ev.Id, "N", out var sent) && await entries.FindAsync(cal.UserId, sent, ct) is { GoogleEventId: null, CalendarId: { } into } unsure && into == cal.Id)
         {
-            await entries.SetSentAsync(unsure.Id, ev.Id, ev.Etag, ev.Updated, ct);
+            await entries.AttachAsync(cal.UserId, unsure.Id, ev.Id, ct);
             local = await entries.FindAsync(cal.UserId, sent, ct);
         }
         if (local is null && cal.IsOwn && Guid.TryParse(ev.CalEntry, out var mine) && await entries.FindAsync(cal.UserId, mine, ct) is { GoogleEventId: null, CalendarId: { } c } lost && c == cal.Id)
         {
-            await entries.SetSentAsync(lost.Id, ev.Id, ev.Etag, ev.Updated, ct);       // we made it, the answer was lost: re-attach
+            await entries.AttachAsync(cal.UserId, lost.Id, ev.Id, ct);
             local = await entries.FindAsync(cal.UserId, mine, ct);
         }
 
-        // a step about a whole series or a restore waits: this read neither drops it nor counts it as a lost edit
-        var pending = local is { Pending: true } && !await entries.WaitsProtectedAsync(cal.UserId, local.Id, ct);
+        var waiting = local is { Pending: true } ? await entries.WaitingAsync(cal.UserId, local.Id, ct) : null;
+        // a step about a whole series waits: this read neither drops it nor counts it as a lost edit
+        var pending = waiting is not null && !(GoogleWrite.From(waiting.Google) is { } step && GoogleWrite.Protected.Contains(step.Kind));
         var state = local is null ? null : new LocalState(local.Id, local.Title, local.StartsAt, local.EndsAt, local.AllDay, local.Busy, local.GoogleEtag, pending, local.DeletedAt is not null, SyncRules.Words(local.Location, local.Notes));
         var d = SyncRules.Decide(cal.IsOwn, state, ev, cal.Owned);
         if (d.Action == SyncAction.Create && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value, ev.Extras?.Recur)) return false;
@@ -130,6 +131,15 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         // the series a date belongs to counts where Google's dates are kept one by one; the app's own calendars hold their series whole
         var facts = new GoogleFacts(cal.IsOwn ? null : ev.RecurringEventId, cal.IsOwn ? null : ev.OriginalStart, ev.Fixed, ev.Guests);
         if (local is not null && !ev.Cancelled) await entries.SetFactsAsync(cal.UserId, local.Id, facts, ct);
+        // Google holds what the app left there (a write that arrived and whose answer was lost, or not there yet): the waiting write stands, nobody else changed anything
+        if (pending && AsLeft(waiting!, local!, cal.Id, ev))
+        {
+            if (!ev.Cancelled && ev.Etag is not null) await entries.SetSeenAsync(cal.UserId, local!.Id, ev.Etag, ev.Updated, ct);
+            return false;
+        }
+        // what the person wanted and Google's version replaces is kept, whichever field it is
+        var kind = d.Lost?.Kind ?? (pending && d.DropPending && !ev.Cancelled && (cal.IsOwn || cal.Owned) && Differs(local!, ev) ? "google_won" : null);
+        object? wanted = kind is null ? null : new { local!.Title, Start = local.StartsAt, End = local.EndsAt, local.AllDay, local.Location, local.Notes, local.Color, local.Reminders, local.Busy, googleTitle = ev.Title };
         if (d.DropPending) await entries.DropPendingAsync(cal.UserId, local!.Id, ct);
         switch (d.Action)
         {
@@ -138,14 +148,28 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
                 return true;
             case SyncAction.Update:
                 await entries.UpdateFromGoogleAsync(local!.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, d.Pin, extras, ct);
-                if (d.Lost is { } l) await entries.AddNoticeAsync(cal.UserId, local.Id, l.Kind, new { l.Title, l.Start, l.End, l.AllDay, googleTitle = ev.Title }, ct);
+                if (wanted is not null) await entries.AddNoticeAsync(cal.UserId, local.Id, kind!, wanted, ct);
                 return true;
             case SyncAction.SoftDelete:
                 await entries.SoftDeleteFromGoogleAsync(local!.Id, ct);
-                if (d.Lost is { } l2) await entries.AddNoticeAsync(cal.UserId, local.Id, l2.Kind, new { l2.Title, l2.Start, l2.End, l2.AllDay }, ct);
+                if (wanted is not null) await entries.AddNoticeAsync(cal.UserId, local.Id, kind!, wanted, ct);
                 return true;
             default:
                 return false;
         }
     }
+
+    /// <summary>Whether the event is in a state the waiting write may have left it in (<see cref="Sent"/>).</summary>
+    private static bool AsLeft(OutboxRow waiting, EntryRow local, Guid calendar, GoogleEvent ev)
+    {
+        var id = local.GoogleEventId ?? ev.Id;
+        var sent = Sent.From(waiting.Sent);
+        if (sent is not null && sent.Tried(calendar, id)) return sent.Left(calendar, id, ev.Raw is { } raw ? EventState.Of(raw) : EventState.Absent);
+        // nothing was tried under this id and no version is known: that it is not there says nothing
+        return local.GoogleEtag is null && ev.Cancelled;
+    }
+
+    private static bool Differs(EntryRow local, GoogleEvent ev) =>
+        local.Title != ev.Title || local.StartsAt != ev.Start || local.EndsAt != ev.End || local.AllDay != ev.AllDay || local.Busy != ev.Busy
+        || ev.Extras is { } x && (local.Location != x.Location || local.Notes != x.Notes || local.Color != x.Color || local.Recur != x.Recur || !(local.Reminders ?? []).SequenceEqual(x.Reminders));
 }

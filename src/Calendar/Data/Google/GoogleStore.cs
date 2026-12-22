@@ -177,6 +177,8 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
                     """, ct, Ids.New(), userId, c.Id, c.Summary, c.AccessRole, Calendar.Entries.EntryStore.Smallints(c.DefaultReminders), c.BackgroundColor, owned);
             }
             var ids = listed.Select(c => c.Id).ToArray();
+            // a change that still waits for a calendar that left the list cannot be sent any more: it is told, never dropped in silence
+            await Calendar.Entries.EntryStore.DroppedAsync(conn, tx, userId, "e.readonly and e.calendar_id in (select id from google_calendar where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own)", [ids], ct);
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and calendar_id in (select id from google_calendar where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own)", ct, userId, ids);
             await conn.ExecAsync(tx, "update google_calendar set hidden_at = $3, sync_token = null, sync_state = 'needs_full', owned = false where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own", ct, userId, ids, clock.GetUtcNow());
         }, ct);
@@ -236,7 +238,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, """
                 insert into outbox (entry_id, user_id, op)
                 select e.id, e.user_id, 'insert' from entry e where e.user_id = $1 and e.calendar_id = $2 and not e.readonly and e.deleted_at is null
-                on conflict (entry_id) do update set op = 'insert', attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+                on conflict (entry_id) do update set op = 'insert', sent = null, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
                 """, ct, userId, ownId);
             return true;
         }, ct);
@@ -279,6 +281,16 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
         db.InTransactionAsync(async (conn, tx) =>
         {
             await conn.ExecAsync(tx, "insert into google_state (user_id, kept_own_calendar_id, kept_ai_calendar_id, calendars_synced_at, kept_extra_calendars) values ($1, $2, $3, null, $4) on conflict (user_id) do update set kept_own_calendar_id = $2, kept_ai_calendar_id = $3, calendars_synced_at = null, kept_extra_calendars = $4", ct, userId, keepOwnCalendarId, keepAiCalendarId, keepExtras);
+            await conn.ExecAsync(tx, "delete from sync_notice where user_id = $1", ct, userId);
+            // what still waits and will not be sent is told: the writes into the person's own Google calendars, and of a calendar that is kept a move that was not finished
+            await Calendar.Entries.EntryStore.DroppedAsync(conn, tx, userId, "(e.readonly or ($2 and o.removals is not null))", [!dropOwnEntries], ct);
+            // a new entry of a kept calendar whose answer is not here keeps the id it is sent under, so it is taken back and sent with the rest
+            if (!dropOwnEntries)
+                await conn.ExecAsync(tx, """
+                    update entry e set google_event_id = replace(e.id::text, '-', '') from outbox o, google_calendar g
+                    where o.entry_id = e.id and o.user_id = $1 and e.user_id = $1 and g.id = e.calendar_id and g.user_id = $1 and g.is_own and not e.readonly and e.google_event_id is null and (e.deleted_at is null or o.sent is not null)
+                      and not exists (select 1 from entry x where x.calendar_id = e.calendar_id and x.google_event_id = replace(e.id::text, '-', ''))
+                    """, ct, userId);
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and fixed_source_id is null", ct, userId);     // fixed dates do not belong to Google
             if (dropOwnEntries) await conn.ExecAsync(tx, "delete from entry where user_id = $1 and calendar_id is not null", ct, userId);
             // kept: the event ids stay, with the mark which calendar they belong to; EntryStore.AdoptKeptAsync takes them back (or ForgetKeptAsync forgets them)
@@ -287,7 +299,6 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
                 from google_calendar g where g.id = e.calendar_id and g.user_id = e.user_id and e.user_id = $1
                 """, ct, userId);
             await conn.ExecAsync(tx, "delete from outbox where user_id = $1", ct, userId);
-            await conn.ExecAsync(tx, "delete from sync_notice where user_id = $1", ct, userId);
             await conn.ExecAsync(tx, "delete from google_calendar where user_id = $1", ct, userId);
         }, ct);
 

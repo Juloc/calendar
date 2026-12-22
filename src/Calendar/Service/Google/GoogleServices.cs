@@ -31,6 +31,18 @@ public sealed class FinishGoogle(OutsideConnect connect, OutsideRegistry registr
     }
 }
 
+/// <summary>How many changes of the person have not arrived at Google yet.</summary>
+public sealed record WaitingWrites(int Count);
+
+/// <summary>The question before a disconnect: what of the person's changes has not arrived at Google (only their rows).</summary>
+[NoTool("the disconnect page's own read")]
+public sealed class ReadWaitingWrites(Calendar.Entries.EntryStore entries) : Service<None, WaitingWrites>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.read");
+
+    protected override async ValueTask<Result<WaitingWrites>> Run(Call<None> c) => new WaitingWrites(await entries.OutboxCountAsync(c.UserId, c.Ct));
+}
+
 /// <summary>Whether the own calendar at Google is deleted too (the person's choice); by default it stays, and a reconnect to the same account finds it again.</summary>
 public sealed record DisconnectGoogleInput(bool DeleteOwnCalendar = false);
 

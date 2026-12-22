@@ -15,14 +15,18 @@ public static partial class EntryWrites
         (await tx.QueryAsync("select 1 from google_calendar g where g.user_id = $1 and g.id = $2 and g.ai_edit and coalesce(g.ai_visibility = 'all', false)", r => r.GetInt32(0), ct, userId, calendarId)).Count > 0;
 
     private static async ValueTask<bool> WritableAsync(SqlTx tx, Author by, EntryRow e, CancellationToken ct) =>
-        e.Editable && e.CalendarId is { } calendar && (by.Who != Author.Ai || e.Guests == 0 && await AiMayAsync(tx, by.UserId, calendar, ct));
+        e.Editable && e.CalendarId is { } calendar && (by.Who != Author.Ai || e.Guests == 0 && await AiMayAsync(tx, by.UserId, calendar, ct))
+        && !await Calendar.Services.WriteGate.SeriesWaitsAsync(tx, by.UserId, e.Id, ct);          // a step of a series that waits on this row is never written over
 
-    /// <summary>The queued write of one entry, merged with what waits (<see cref="GoogleWrite.Merge"/>).</summary>
+    /// <summary>
+    /// The queued write of one entry, merged with what waits (<see cref="GoogleWrite.Merge"/>). Only a row that was never begun may be cancelled out; one that was begun may be at Google and is answered by a further step.
+    /// </summary>
     public static async ValueTask EnqueueGoogleAsync(SqlTx tx, Guid userId, Guid entryId, GoogleWrite next, CancellationToken ct)
     {
-        var waiting = (await tx.QueryAsync("select google::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, userId, entryId)).FirstOrDefault();
-        var write = GoogleWrite.Merge(GoogleWrite.From(waiting), next);
-        if (write is null) { await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, entryId); return; }
+        var row = (await tx.QueryAsync("select google::text, sent is not null from outbox where user_id = $1 and entry_id = $2 for update", r => (Google: r.TextOrNull(0), Begun: r.GetBoolean(1)), ct, userId, entryId)).FirstOrDefault();
+        var waiting = GoogleWrite.From(row.Google);
+        if (waiting is not null && !row.Begun && GoogleWrite.Cancels(waiting, next)) { await tx.ExecAsync(EntryStore.DropUnbegunSql, ct, userId, entryId); return; }
+        var write = GoogleWrite.Merge(waiting, next);
         var op = write.Kind switch { GoogleWrite.Insert => "insert", GoogleWrite.Delete or GoogleWrite.SeriesDelete => "delete", _ => "update" };
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op, google) values ($1, $2, $3, $4::jsonb)
@@ -30,11 +34,21 @@ public static partial class EntryWrites
             """, ct, entryId, userId, op, write.ToJson());
     }
 
-    /// <summary>Says on the queued write of an app calendar's entry what the person chose for its guests (null: nothing was asked, nothing is sent).</summary>
-    private static async ValueTask TellAsync(SqlTx tx, Author by, Guid entryId, string? notify, CancellationToken ct)
+    /// <summary>
+    /// Says on the queued write of an app calendar's entry what the person chose for its guests (null: nothing was asked, nothing is sent) and whether the AI wrote. <paramref name="fresh"/> (a new entry, a delete, a restore): the choice
+    /// is that of this step alone; else what was chosen before for the same change stands (<see cref="GoogleWrite.Tell"/>).
+    /// </summary>
+    private static async ValueTask TellAsync(SqlTx tx, Author by, Guid entryId, string? notify, bool fresh, CancellationToken ct)
     {
-        if (notify is null && by.Who != Author.Ai) return;
-        await tx.ExecAsync("update outbox set google = $3::jsonb where user_id = $1 and entry_id = $2 and coalesce(google->>'kind', 'own') = 'own'", ct, by.UserId, entryId, new GoogleWrite { Kind = GoogleWrite.Own, By = by.Who, Notify = notify }.ToJson());
+        var rows = await tx.QueryAsync("select google::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, by.UserId, entryId);
+        if (rows.Count == 0) return;
+        var waiting = GoogleWrite.From(rows[0]);
+        if (waiting is null && notify is null && by.Who != Author.Ai) return;
+        var write = new GoogleWrite
+        {
+            Kind = GoogleWrite.Own, By = GoogleWrite.Author(waiting?.By, by.Who), Notify = fresh ? notify : GoogleWrite.Tell(waiting?.Notify, notify), Old = waiting?.Old,
+        };
+        await tx.ExecAsync("update outbox set google = $3::jsonb where user_id = $1 and entry_id = $2", ct, by.UserId, entryId, write.ToJson());
     }
 
     /// <summary>The fields in which the values the person gave differ from the entry's (the names of <see cref="EventBody"/>).</summary>
@@ -120,7 +134,7 @@ public static partial class EntryWrites
     /// <summary>A deleted entry comes back: a delete that waits is withdrawn, one that was sent is taken back at Google (<see cref="GoogleWrite.Restore"/>). The guests are told as the person says.</summary>
     private static async ValueTask<bool> RestoreTheirsAsync(SqlTx tx, Author by, EntryRow before, string? notify, CancellationToken ct, long? undoes = null)
     {
-        if (!await WritableAsync(tx, by, before, ct) || before.DeletedAt is null || before.Guests > 0 && notify is null) return false;
+        if (!await WritableAsync(tx, by, before, ct) || before.DeletedAt is null || before.Guests > 0 && notify is null) return false;          // (a series step that waits is left alone)
         await tx.ExecAsync("update entry set deleted_at = null, updated_at = now() where user_id = $1 and id = $2", ct, by.UserId, before.Id);
         await EnqueueGoogleAsync(tx, by.UserId, before.Id, new GoogleWrite { Kind = GoogleWrite.Restore, By = by.Who, Notify = notify }, ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Restore, before.Id, before, await FirstAsync(tx, by.UserId, before.Id, ct), ct,

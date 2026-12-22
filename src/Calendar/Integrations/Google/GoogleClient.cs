@@ -63,6 +63,9 @@ public sealed record GoogleEvent(string Id, string Status, string? Title, DateTi
     Calendar.Entries.EntryExtras? Extras = null, string? RecurringEventId = null, DateOnly? OriginalDate = null, DateTimeOffset? OriginalStart = null, string? Fixed = null, int Guests = 0)
 {
     public bool Cancelled => Status == "cancelled";
+
+    /// <summary>The event as Google sent it (null for one a full read did not list): what tells whether it is as the app left it.</summary>
+    public JsonElement? Raw { get; init; }
 }
 /// <param name="Skipped">The ids of events on the page that could not be read. They exist at Google, so a full read must not take them for deleted.</param>
 /// <param name="SkippedWithoutId">An event could not be read and had no id either: a full read cannot tell what is gone, so it removes nothing.</param>
@@ -336,7 +339,7 @@ public static class EventJson
         if (status == "cancelled")
         {
             var (rid, orig, origStart) = Original(e, zone);
-            return new(id, status, null, null, null, false, true, null, null, null, null, rid, orig, origStart);
+            return new(id, status, null, null, null, false, true, null, null, null, null, rid, orig, origStart) { Raw = e.Clone() };
         }
         var (start, allDay) = Time(e.GetProperty("start"), zone);
         var (end, _) = Time(e.GetProperty("end"), zone);
@@ -348,7 +351,7 @@ public static class EventJson
         return new(id, status, Clean(e.TryGetProperty("summary", out var s) ? s.GetString() : ""), start, end, allDay,
             !(e.TryGetProperty("transparency", out var tr) && tr.GetString() == "transparent"), e.TryGetProperty("etag", out var et) ? et.GetString() : null,
             e.TryGetProperty("updated", out var up) && DateTimeOffset.TryParse(up.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var u) ? u.ToUniversalTime() : null, cal,
-            Extras(e, zone, defaultReminders), recurringId, originalDate, originalStart, notTheirs, guests);
+            Extras(e, zone, defaultReminders), recurringId, originalDate, originalStart, notTheirs, guests) { Raw = e.Clone() };
     }
 
     /// <summary>For one occurrence of a series: the id of the series and the local date the occurrence had; otherwise (null, null).</summary>

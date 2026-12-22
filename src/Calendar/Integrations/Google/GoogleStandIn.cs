@@ -28,7 +28,7 @@ public sealed class GoogleStandIn
     private readonly Dictionary<string, Account> _accounts = new();
     private readonly List<string> _seedOrder = [];            // the made-up accounts in the order they were made: "account-N" of the base's stand-in is the Nth
     private readonly Dictionary<string, List<(string List, string Id, string Title, string Notes, string? Due, bool Completed)>> _tasks = new();
-    private int _failStatus; private string _failReason = ""; private int _failCount; private bool _down; private bool _forgetSyncTokens; private int _loseAnswers;
+    private int _failStatus; private string _failReason = ""; private int _failCount; private bool _down; private bool _forgetSyncTokens; private int _loseAnswers; private int _refuseWrites;
 
     /// <summary>Every request the stand-in saw: "METHOD path" (tests assert that no write went to a calendar the app did not create).</summary>
     public List<string> Requests { get; } = [];
@@ -39,6 +39,12 @@ public sealed class GoogleStandIn
     /// <summary>A write of an event the stand-in was asked for (also one it refused): which calendar, which event, who is told, and what was sent.</summary>
     public sealed record Write(string Method, string Calendar, string? Event, string? SendUpdates, string? IfMatch, JsonObject? Body);
     public List<Write> Writes { get; } = [];
+
+    /// <summary>Called after a write was done, before it is answered (tests stop the app there, between two calls of a step).</summary>
+    public Action? AfterWrite { get; set; }
+
+    /// <summary>The next write (POST, PUT, PATCH, DELETE) is refused (403) and not done.</summary>
+    public void RefuseNextWrite() { lock (_gate) _refuseWrites++; }
 
     /// <summary>A deleted event cannot be confirmed again (403), as Google may answer after a while.</summary>
     public bool RefuseRestore { get; set; }
@@ -184,6 +190,10 @@ public sealed class GoogleStandIn
     public string[] ByAppCalendars(string email) { lock (_gate) return _accounts[email].Calendars.Values.Where(c => c.ByApp).Select(c => c.Id).ToArray(); }
 
     public void FailNext(int status, string reason = "", int times = 1) { lock (_gate) { _failStatus = status; _failReason = reason; _failCount = times; } }
+    /// <summary>Nothing fails any more.</summary>
+    public void ClearFaults() { lock (_gate) { _failCount = 0; _down = false; _loseAnswers = 0; _refuseWrites = 0; ChangeBeforeNextWrite = false; AfterWrite = null; } }
+    /// <summary>Empties a calendar and what was recorded of the writes (a test that runs many sequences in one app).</summary>
+    public void Empty(string email, string calendarId) { lock (_gate) { var cal = _accounts[email].Calendars[calendarId]; cal.Events.Clear(); cal.Reported.Clear(); Writes.Clear(); Requests.Clear(); EventListQueries.Clear(); } }
     public void SetDown(bool down) { lock (_gate) _down = down; }
     /// <summary>The next write (POST, PUT, PATCH, DELETE) is done at Google but its answer never arrives (the app sees a 503): what a timeout after the request left looks like.</summary>
     public void LoseNextWriteAnswer(int times = 1) { lock (_gate) _loseAnswers = times; }
@@ -260,7 +270,9 @@ public sealed class GoogleStandIn
             if (!bearer.StartsWith("Bearer ") || outside.AccountOf(bearer[7..]) is not { } who || Resolve(who) is not { } email || !_accounts.TryGetValue(email, out var account)) return Error(401, "authError");
             var write = c.Request.Method != "GET";
             if (write && WriteLatency > TimeSpan.Zero) Thread.Sleep(WriteLatency);
+            if (write && _refuseWrites > 0) { _refuseWrites--; return Error(403, "forbidden"); }
             var result = run(account, email);
+            if (write) AfterWrite?.Invoke();
             if (write && _loseAnswers > 0) { _loseAnswers--; return Results.StatusCode(503); }
             return result;
         }

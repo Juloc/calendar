@@ -31,6 +31,8 @@ internal static class SeriesReads
     public static readonly Error Gone = Error.Conflict("entry.series_gone", "Google does not have this series any more.");
     public static readonly Error Unreachable = Error.Conflict("google.unreachable", "Google is not reachable.");
     public static readonly Error Inexact = Error.Conflict("entry.series_rule", "The app cannot read the rule of this series exactly, so only one date of it can be changed here.");
+    public static readonly Error TooLong = Error.Conflict("entry.too_long", "Google holds a longer note or place than the app shows, so it is not written over. Change it at Google.");
+    public static readonly Error Reminders = Error.Conflict("entry.reminders", "This series has reminders the app does not show; together with these it would be more than five.");
 
     public static DateOnly? Day(string? text) => text is null ? null : new OccurrenceRef(Guid.Empty, text).Day;
 
@@ -133,7 +135,7 @@ public sealed class ChangeSeries(EntryStore entries, GoogleStore store, GoogleAc
         var fields = EntryWrites.Differences(row, next with { Recur = null }).ToList();
         var person = GoogleWriter.Zone((await settings.GetAsync(c.UserId, c.Ct)).Zone);
 
-        string target; SeriesPlan plan; string? etag; int guests; string? newId = null; JsonObject? copy = null;
+        string target; SeriesPlan plan; string? etag; int guests; string? newId = null; JsonObject? copy = null; JsonElement there;
         if (row.GSeries is { } series)
         {
             var (raw, error) = await SeriesReads.RawAsync(store, access, client, row, series, c.Ct);
@@ -154,7 +156,7 @@ public sealed class ChangeSeries(EntryStore entries, GoogleStore store, GoogleAc
             if (following) newId = GoogleClient.EventId(Ids.New());
             var (why, made) = following ? SeriesRules.Following(master, at, old, next, [.. fields], rule, newId!) : SeriesRules.All(master, old, next, [.. fields], rule);
             if (made is null) return why == "series_day" ? Error.Conflict("entry.series_day", "This rule cannot be moved to other days. Choose a new repeat.") : Error.Conflict("entry.cannot_split", "This and all following cannot be changed here.");
-            (target, plan, etag, guests) = (series, made, master.Etag, count);
+            (target, plan, etag, guests, there) = (series, made, master.Etag, count, raw.Value);
         }
         else
         {
@@ -171,17 +173,18 @@ public sealed class ChangeSeries(EntryStore entries, GoogleStore store, GoogleAc
             body["start"] = EventBody.Moment(next.Start, next.AllDay, person, next.AllDay ? null : row.Zone, patch: true);
             body["end"] = EventBody.Moment(next.End, next.AllDay, person, next.AllDay ? null : row.Zone, patch: true);
             body["recurrence"] = new JsonArray(Recurrence.GoogleLines(next.Recur, [], next.Start, next.AllDay, row.Zone).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
-            var back = new JsonObject { ["recurrence"] = new JsonArray() };
-            var was = EventBody.Changed(row, [.. fields.Where(f => f != EventBody.Recur)], person);
-            foreach (var (key, value) in was) back[key] = value?.DeepClone();
-            (target, plan, etag, guests) = (row.GoogleEventId, new SeriesPlan(body, back, null, [.. fields]), row.GoogleEtag, count);
+            (target, plan, etag, guests, there) = (row.GoogleEventId, new SeriesPlan(body, SeriesRules.Before(raw.Value, body), null, [.. fields]), row.GoogleEtag, count, raw.Value);
         }
         if (guests > 0 && c.In.Notify is null && (plan.New is not null || EventBody.Tells(plan.Fields))) return WriteGate.AskGuests;
+        // what the app does not show is not written over, also not by a change of a series
+        if (!EventBody.SeenWhole(there, plan.Fields)) return SeriesReads.TooLong;
+        if (plan.Fields.Contains(EventBody.Reminders) && !EventBody.KeepOtherReminders(plan.New ?? plan.Body, there)) return SeriesReads.Reminders;
 
         var keep = new JsonObject
         {
             ["kind"] = plan.New is null ? GoogleWrite.Series : GoogleWrite.Split, ["scope"] = plan.New is null && c.In.Scope == "following" ? "following" : c.In.Scope, ["target"] = target,
             ["back"] = plan.Back.DeepClone(), ["newId"] = newId, ["guests"] = guests, ["fields"] = new JsonArray(plan.Fields.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray()), ["copy"] = copy,
+            ["body"] = plan.Body.DeepClone(), ["new"] = plan.New?.DeepClone(), ["read"] = etag,          // the way back tells by these whether the step arrived
         };
         var write = new GoogleWrite { Kind = plan.New is null ? GoogleWrite.Series : GoogleWrite.Split, Target = target, Etag = etag, Body = plan.Body, Back = plan.Back, New = plan.New, NewId = newId, Fields = plan.Fields, Notify = c.In.Notify };
         return await SeriesQueue.AddAsync(db, c, row, EntryJournal.Change,
@@ -277,7 +280,11 @@ public sealed class DeleteSeries(EntryStore entries, GoogleStore store, GoogleAc
         }
         var (why, plan) = SeriesRules.Following(master, at, new SeriesRules.Dates(row.StartsAt, row.EndsAt, row.AllDay), null, [], null, "");
         if (plan is null) return Error.Conflict("entry.cannot_split", "This and all following cannot be deleted here.");
-        var back = new JsonObject { ["kind"] = GoogleWrite.Series, ["scope"] = "following", ["target"] = series, ["back"] = plan.Back.DeepClone(), ["guests"] = guests, ["fields"] = new JsonArray(EventBody.Recur) };
+        var back = new JsonObject
+        {
+            ["kind"] = GoogleWrite.Series, ["scope"] = "following", ["target"] = series, ["back"] = plan.Back.DeepClone(), ["guests"] = guests, ["fields"] = new JsonArray(EventBody.Recur),
+            ["body"] = plan.Body.DeepClone(), ["read"] = master.Etag,
+        };
         return await SeriesQueue.AddAsync(db, c, row, EntryJournal.Delete, row with { DeletedAt = clock.GetUtcNow() }, back,
             new GoogleWrite { Kind = GoogleWrite.Series, Target = series, Etag = master.Etag, Body = plan.Body, Fields = plan.Fields, Notify = c.In.Notify });
     }

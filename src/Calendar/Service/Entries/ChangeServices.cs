@@ -37,6 +37,12 @@ public sealed record ChangeLine(long Id, bool Planner, Guid EntryId, string Acti
 
     /// <summary>A row that took back a series step: it is not taken back itself; for the pages only.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Final { get; init; }
+
+    /// <summary>The change is being taken back: the step that does it has not arrived at Google yet.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] public bool Undoing { get; init; }
+
+    /// <summary>A step of a series of a Google calendar: taking it back is sent first; for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Step { get; init; }
 }
 
 /// <summary>One change of the person or the AI, or one run of the planner with its changes. <c>By</c>: person, ai, morning or event. <c>RunId</c> is set for a run (<c>undo_run</c> takes it). <c>InBin</c>: a deleted entry that can be brought back.</summary>
@@ -134,6 +140,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
             select at, k, key from (
               select c.at as at, 'c' as k, lpad(c.id::text, 19, '0') as key from entry_change c
                 where c.user_id = $1 and $8::uuid is null and $2 in ('all', c.who) and (not $3 or not {Hidden("c.entry_id", SnapshotCalendar, "= 'none'")})
+                  and (c.google is null or not jsonb_exists(c.google, 'pending'))          -- a taking back that has not arrived is not listed yet
               union all
               select p.created_at, 'r', p.id::text from plan_run p
                 where p.user_id = $1 and ($2 = 'all' or ($2 = 'ai' and p.by = 'ai') or ($2 = 'planner' and p.by <> 'ai')) and ($8::uuid is null or p.id = $8)
@@ -152,7 +159,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var details = c.Sql.Batch();
         var rows = ids.Length == 0 ? null : details.Add($"""
             select c.id, c.at, c.who, c.client, c.action, c.entry_id, c.before_json::text, c.after_json::text, c.undone_at is not null, $3 and {Hidden("c.entry_id", SnapshotCalendar, "<> 'all'")}, c.kind,
-                   c.google->>'kind', c.google->>'scope'
+                   c.google->>'kind', c.google->>'scope', coalesce(jsonb_exists(c.google, 'undoing'), false)
             from entry_change c where c.user_id = $1 and c.id = any($2)
             """, r => (Id: r.GetInt64(0), Item: ReadChange(r)), c.UserId, ids, ai);
         var lineRows = runIds.Length == 0 ? null : details.Add($"""
@@ -194,7 +201,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var line = new ChangeLine(r.GetInt64(0), false, r.GetGuid(5), action, hidden ? null : (string?)shown["title"], At(shown, "start"), At(shown, "end"), (bool)shown["allDay"]!,
             moved ? At(old, "start") : null, moved ? At(old, "end") : null, !hidden && changed.Contains("title") ? (string?)old!["title"] : null, null, r.GetBoolean(8), changed)
         {
-            Scope = r.TextOrNull(12), Final = r.TextOrNull(11) == "undo",
+            Scope = r.TextOrNull(12), Final = r.TextOrNull(11) == "undo", Undoing = r.GetBoolean(13), Step = SeriesUndo.Is(r.TextOrNull(11)),
         };
         return new ChangeItem(r.Time(1), r.GetString(2), r.TextOrNull(3), null, false, false, [line]);
     }
@@ -304,7 +311,8 @@ public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService date
     {
         if (before is null) return true;
         var now = EntryJournal.Snapshot(current);
-        return new[] { "title", "start", "end", "allDay", "location", "recur", "exdates", "deleted" }.Any(k => before[k] is { } old && !JsonNode.DeepEquals(old, now[k]));
+        // a value that was empty before is empty again: that is heard of too (the key is there, its value is null)
+        return new[] { "title", "start", "end", "allDay", "location", "recur", "exdates", "deleted" }.Any(k => before.ContainsKey(k) && !JsonNode.DeepEquals(before[k], now[k]));
     }
 
     /// <summary>"This and all following" of the app's calendars taken back: the old series is whole again and the new one goes, only while both are as the step left them.</summary>

@@ -69,7 +69,9 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
             if (!long.TryParse(form.Get("id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return PageResult.Redirect(next);
             var done = await c.Run(undo, new UndoChangeInput(id, form.Get("planner") == "1") { Notify = notify });
             error = done.Error;
-            asked = [("do", "undo"), ("id", id.ToString(CultureInfo.InvariantCulture)), ("next", next)];
+            asked = [("do", "undo"), ("id", id.ToString(CultureInfo.InvariantCulture)), ("step", form.Get("step") == "1" ? "1" : "0"), ("next", next)];
+            // a step of a series is sent to Google first: nothing is said to be taken back before it arrived
+            if (error is null && form.Get("step") == "1") return PageResult.Redirect(next, "change.hint.undoing");
         }
         // taking back an entry with guests asks as a change does: the question stands over the list, and its two answers send the same again
         if (error is { Code: "entry.ask_guests" }) { _ask = asked; await Load(c); return PageResult.Render(); }
@@ -172,11 +174,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     private IComponent[] RowEnd(ChangeItem item, ChangeLine line)
     {
         if (line.Undone) return [new Badge("change.undone", BadgeKind.Wait)];
+        if (line.Undoing) return [new Badge("change.undoing", BadgeKind.Wait)];
         if (!_canWrite || line.Final) return [];          // the taking back of a series step is not taken back itself
         return [item.InBin
             ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true, IconName = Ic.Reply, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
             : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true,          // a symbol: on a phone the words took a line of their own under every row
-                IconName = Ic.Reply, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("next", _here)] }];
+                IconName = Ic.Reply, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("step", line.Step ? "1" : "0"), ("next", _here)] }];
     }
 
     private ListRow BirthdayLine(ChangeItem item, ChangeLine line, string name, string born)
