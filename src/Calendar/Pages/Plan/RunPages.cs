@@ -81,7 +81,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     public override void Define(PageBody page)
     {
         page.Title("change.title").HeadUnseen().Layout("narrow stack");
-        page.Add(new Notice("info", new T("change.ai_may"), new El(Tag.Div, new LinkButton("/settings", "change.sharing", ButtonKind.Outline) { Mini = true }).Class("cluster")));
+        page.Add(new Muted("change.intro"));
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
             new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
@@ -132,8 +132,8 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     {
         var standing = !item.Undone && item.Standing > 0;
         IComponent[] end = item.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
-            : standing && _canPlan ? [new PostButton("/plan/runs/" + run.ToString("D") + "/undo", "change.undo_run") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("next", _here)] }] : [];
-        return new ListRow(new Lead(Ic.Refresh), new Text(EntryForm.Clock(item.At, _zone) + " · " + By(item)), new Text(Say("change.n_changes", ("n", RunWords.N(item.Total)))), end);
+            : standing && _canPlan ? [new PostButton("/plan/runs/" + run.ToString("D") + "/undo", "change.undo_run") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("next", _here)] }] : [];
+        return new ListRow(new Lead(Ic.Spark), new Text(EntryForm.Clock(item.At, _zone) + " · " + By(item)), new Text(Say("change.n_changes", ("n", RunWords.N(item.Total)))), end);
     }
 
     private ListRow Line(ChangeItem item, ChangeLine line)
@@ -142,7 +142,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         var parts = new List<string>();
         if (item.InBin) parts.Add(Say("change.deleted_at", ("when", When(item.At))));
         else if (item.RunId is null) { parts.Add(EntryForm.Clock(item.At, _zone)); parts.Add(By(item)); }
-        if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", Moment(to, line.AllDay))));
+        if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", !line.AllDay && Day(from) == Day(to) ? EntryForm.Clock(to, _zone) : Moment(to, line.AllDay))));
         else if (line.Start is { } start && line.End is { } end) parts.Add(Span(start, end, line.AllDay));
         if (line.OldTitle is { } old) parts.Add(Say("change.was_called", ("title", old)));
         var fields = line.Changed.Where(f => f is not ("start" or "end" or "title")).Select(f => Say("change.field." + f.ToLowerInvariant())).ToList();
@@ -153,8 +153,9 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         if (line.Undone) end2 = [new Badge("change.undone", BadgeKind.Wait)];
         else if (_canWrite)
             end2 = [item.InBin
-                ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
-                : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("next", _here)] }];
+                ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true, IconName = Ic.Reply, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
+                : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true,          // a symbol: on a phone the words took a line of their own under every row
+                    IconName = Ic.Reply, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("next", _here)] }];
         var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };
         var head = item.InBin ? title : Say("change.t." + (line.Action == "change" && line.OldStart is not null ? "move" : line.Action), ("title", title));
         return new ListRow(new Lead(icon), new Text(head), new Text(string.Join(" · ", parts)), end2);
