@@ -16,7 +16,7 @@ namespace Calendar.Tests;
 /// Writing into a person's own Google calendars (ARCHITECTURE.md 2.2, rules A to I). Persons Anna and Ben at the stand-in for Google, which records every write and who was told. Anna's "work" calendar is her own (role owner, she is the data owner);
 /// the others are not. Made-up names only.
 /// </summary>
-public class GoogleWriteTests
+public partial class GoogleWriteTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
     private const string Anna = "anna@example.com", Work = "work-anna@example.com";
