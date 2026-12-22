@@ -70,7 +70,7 @@ public class EntrySheetPageTests
         // open it again and save the sheet as it is shown: the end date is filled and nothing is cut
         var edit = "/entries/" + id.ToString("D");
         var html = (await SettingsPageTests.GetAsync(anna, edit)).Html;
-        Assert.Contains("value=\"" + DateTime.Parse(last).ToString("dd.MM.yyyy") + "\"", html);          // the page is German: the date has its own pattern
+        Assert.Contains("value=\"" + last + "\"", html);          // the date field is the base's (ControlKind.Date): its value is ISO in every language; the page's language is the picker's
         (status, _) = await SettingsPageTests.PostAsync(anna, edit, edit, ("title", "Trip (example)"), ("date", day), ("endDate", last), ("allDay", "1"), ("start", "09:00"), ("end", "10:00"), ("busy", "1"), ("kind", "event"), ("repeat", "none"), ("every", "2"), ("unit", "week"));
         Assert.True(Saved(status), "save answered " + status);
         Assert.Equal(before, await db.Data.ScalarAsync<double>("select extract(epoch from ends_at - starts_at)::float8 from entry where id = $1", Ct, id));

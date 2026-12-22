@@ -2,7 +2,13 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (13 Dec, 22:30)
+## Now (22 Dec, branch `build/lift-67`, not merged)
+
+- On base 2.0.1-dev.67. Four stopgaps are gone because base has the part: `AnchoredCard` -> `Card.Id`, `MiniIconLink` -> `LinkButton.Mini`, `FamilyToggle` -> `ToggleChip`, `DateText` -> base's date field (`ControlKind.Date`, ISO value, the page's language with script). Kept until base has the part: `AllDayChips`, `ScheduleList`, `MonthChips`, `Cats`, `WeekPage.css`, the block-height rule. The app's colour is blue (`--accent-hue: 255` and `AccentHue = 255`; graphite and `AccentColor` removed).
+- The red test (`The_entry_links_and_the_plus_of_every_view_carry_the_view_as_from`) asserted `pill-add`; base now writes the page's main action as `top-act top-main` in the page head, so the assertion names that.
+- Not looked at in a browser yet: the date field with script at 375 and wide; the fixed dates page.
+
+## Earlier (13 Dec, 22:30)
 
 - `build/bundle-1213` is merged into `dev` (b6071e3): base v2.0.1-dev.3, the seven review slices of 13 Dec (Google sync, quick entry, end date on the sheet, AI context, fixed feeds, planner fixes, keys and Changes page), migrations 018 and 019. Tests green on GitHub (518 tests, run 49165070148).
 - Fixed on the way: migration 019 lets the planner write the `rename` action of `plan_change` (the CHECK allowed only create/move/remove); a missing using in PlanTests; two test expectations (Berlin weekday window; the German sheet's date and error text).

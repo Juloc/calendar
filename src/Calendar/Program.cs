@@ -25,8 +25,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Description = new Localized("The plan of the day: reads the family's calendars and writes realistic blocks into a calendar of its own.",
         "Der Plan des Tages: liest die Kalender der Familie und schreibt realistische Blöcke in einen eigenen Kalender."),
     Icon = "clock",
-    AccentHue = 28,                                  // the hue for /api/about and the hub tile; the colour is AccentColor
-    AccentColor = "#1f1f1f",                          // the same colour as --accent-color in Assets/app.css (COLOR-01): graphite like Caddy
+    AccentHue = 255,                                 // blue; the same value as --accent-hue in Assets/app.css (COLOR-01)
     Start = "/",
     // the places (SHELL-01): the base's phone pill shows the first four and "More" (Plan, Changes); the settings are the foot place (the ⋮ menu of a phone)
     Places =

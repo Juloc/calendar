@@ -42,10 +42,9 @@ internal static class RoutineForm
         new FieldPair(
             new FormControl("minGapMinutes", "routine.field.gap", state, ControlKind.Number, start: N(r.MinGapMinutes)).Range("0", "240").Hints(null, "numeric"),
             new FormSelect("priority", "routine.field.priority", state, Priorities, N(r.Priority ?? 2))),
-        // STOPGAP until base fixes: the date field follows the browser's language (see Pages/Shared/DateText.cs)
         new FieldPair(
-            new FormControl("startsOn", "routine.field.starts", state, ControlKind.Text, 10, Date(set, r.StartsOn)).Placeholder("date.placeholder").Hints("off", "numeric"),
-            new FormControl("endsOn", "routine.field.ends", state, ControlKind.Text, 10, Date(set, r.EndsOn)).Placeholder("date.placeholder").Hints("off", "numeric")),
+            new FormControl("startsOn", "routine.field.starts", state, ControlKind.Date, start: IsoOrEmpty(r.StartsOn)),
+            new FormControl("endsOn", "routine.field.ends", state, ControlKind.Date, start: IsoOrEmpty(r.EndsOn))),
         new FormSwitch("active", "routine.field.active", state, r.Active ?? true),
     ];
 
@@ -81,12 +80,12 @@ internal static class RoutineForm
     {
         var text = form.Get(field).Trim();
         if (text.Length == 0) return null;
-        if (DateText.Parse(text) is { } d) return Days.Iso(d);
+        if (Days.Parse(text) is { } d) return Days.Iso(d);
         v.Fail(field, Validator.NotValid);
         return null;
     }
 
-    private static string Date(TextSet set, string? iso) => Days.Parse(iso) is { } d ? DateText.Format(set, d) : "";
+    private static string IsoOrEmpty(string? iso) => Days.Parse(iso) is { } d ? Days.Iso(d) : "";
 
     private static string N(int? n) => n?.ToString(CultureInfo.InvariantCulture) ?? "";
 
