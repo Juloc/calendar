@@ -38,7 +38,7 @@ public sealed class GoogleStandIn
     private sealed class Account { public string Email = ""; public Dictionary<string, Cal> Calendars = new(); }
     private sealed class Cal
     {
-        public string Id = "", Summary = "", Description = "", Role = "owner"; public bool Primary, ByApp; public int Rev; public int? DefaultRemind;
+        public string Id = "", Summary = "", Description = "", Role = "owner", Background = "#9fe1e7"; public bool Primary, ByApp; public int Rev; public int? DefaultRemind;
         public List<Ev> Events = [];
     }
     private sealed class Ev { public string Id = ""; public string Status = "confirmed"; public JsonObject Body = new(); public int Rev; public DateTimeOffset Updated; }
@@ -65,8 +65,8 @@ public sealed class GoogleStandIn
             ("Random", "t4", "something odd 3 h (example)", "", null, false),
             ("Random", "t5", "Already finished (example)", "", null, true),
         ];
-        a.Calendars["family-dates@example.com"] = new Cal { Id = "family-dates@example.com", Summary = "Family dates", Role = "reader" };
-        a.Calendars["work-" + who.ToLowerInvariant() + "@example.com"] = new Cal { Id = "work-" + who.ToLowerInvariant() + "@example.com", Summary = who + "'s work", Role = "owner" };
+        a.Calendars["family-dates@example.com"] = new Cal { Id = "family-dates@example.com", Summary = "Family dates", Role = "reader", Background = "#16a765" };
+        a.Calendars["work-" + who.ToLowerInvariant() + "@example.com"] = new Cal { Id = "work-" + who.ToLowerInvariant() + "@example.com", Summary = who + "'s work", Role = "owner", Background = "#d50000" };
         _accounts[email] = a;
         _seedOrder.Add(email);
         var day = time.GetUtcNow().UtcDateTime.Date.AddHours(9);
@@ -139,6 +139,8 @@ public sealed class GoogleStandIn
     public void AddRawEvent(string email, string calendarId, JsonObject body) { lock (_gate) { var cal = _accounts[email].Calendars[calendarId]; var ev = new Ev { Id = "ev" + Guid.NewGuid().ToString("N")[..12], Body = body }; Touch(cal, ev); cal.Events.Add(ev); } }
     /// <summary>The calendar's default reminder (a popup this many minutes before; null: none), as the calendar list reports it; an event with <c>reminders.useDefault</c> true gets it.</summary>
     public void SetDefaultReminder(string email, string calendarId, int? minutes) { lock (_gate) _accounts[email].Calendars[calendarId].DefaultRemind = minutes; }
+    /// <summary>The colour the calendar list reports for a calendar.</summary>
+    public void SetBackground(string email, string calendarId, string hex) { lock (_gate) _accounts[email].Calendars[calendarId].Background = hex; }
     public void RemoveCalendarFromList(string email, string id) { lock (_gate) _accounts[email].Calendars.Remove(id); }
     /// <summary>How many writes to Google Tasks were attempted (always refused).</summary>
     public int TaskWrites { get; private set; }
@@ -241,7 +243,7 @@ public sealed class GoogleStandIn
     private IResult ListCalendars(Account a) =>
         Results.Json(new JsonObject { ["items"] = new JsonArray(a.Calendars.Values.Select(c => (JsonNode)new JsonObject
         {
-            ["id"] = c.Id, ["summary"] = c.Summary, ["accessRole"] = c.Role, ["description"] = c.Description, ["primary"] = c.Primary,
+            ["id"] = c.Id, ["summary"] = c.Summary, ["backgroundColor"] = c.Background, ["accessRole"] = c.Role, ["description"] = c.Description, ["primary"] = c.Primary,
             ["defaultReminders"] = c.DefaultRemind is { } dm ? new JsonArray(new JsonObject { ["method"] = "popup", ["minutes"] = dm }) : new JsonArray(),
         }).ToArray()) });
 

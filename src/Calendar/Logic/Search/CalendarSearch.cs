@@ -16,6 +16,9 @@ namespace Calendar.Search;
 public sealed record CalendarHits(IReadOnlyList<SearchHit> Routines, IReadOnlyList<SearchHit> Birthdays, IReadOnlyList<SearchHit> Entries)
 {
     public static readonly CalendarHits None = new([], [], []);
+
+    /// <summary>The colour of each of <see cref="Entries"/> (0 to 9), in their order; the search page shows it (base's search panel has no colour).</summary>
+    public IReadOnlyList<int> EntryCats { get; init; } = [];
 }
 
 /// <summary>
@@ -40,18 +43,20 @@ public static class CalendarSearchHits
         foreach (var (b, next) in birthdays.Where(b => Matches(b.Name, words)).Select(b => (b, Next(b, today))).OrderBy(x => x.Item2).Take(limit))
             born.Add(new SearchHit(b.Name, Day(next)) { Icon = Ic.Calendar, Sub = DateWords.Plain(set, "search.birthday") + " · " + When(set, next, today) });
         var rest = new List<SearchHit>();
+        var cats = new List<int>();
         // what comes next stands first, then what is over, the latest first
         var midnight = Days.Start(today, zone);
         var ordered = entries.Where(e => e.Kind != "birthday").Select(e => (Entry: e, Start: Upcoming(e, today, zone)))
             .OrderBy(x => x.Start < midnight).ThenBy(x => x.Start < midnight ? -x.Start.UtcTicks : x.Start.UtcTicks).Take(limit);
         foreach (var (e, start) in ordered)
         {
+            cats.Add(Rail.Cat(e));
             var local = TimeZoneInfo.ConvertTime(start, zone);
             var day = DateOnly.FromDateTime(local.DateTime);
             var sub = When(set, day, today) + (e.AllDay ? "" : " · " + local.ToString("HH:mm", CultureInfo.InvariantCulture)) + (string.IsNullOrWhiteSpace(e.Location) ? "" : " · " + e.Location.Trim());
             rest.Add(new SearchHit(string.IsNullOrWhiteSpace(e.Title) ? "-" : e.Title!, Day(day)) { Icon = Ic.Calendar, Sub = sub });
         }
-        return new CalendarHits(found, born, rest);
+        return new CalendarHits(found, born, rest) { EntryCats = cats };
     }
 
     private static string Day(DateOnly day) => "/?view=day&date=" + Days.Iso(day);

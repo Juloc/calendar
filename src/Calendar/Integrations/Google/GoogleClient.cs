@@ -46,7 +46,7 @@ public sealed class GoogleException(GoogleFailure failure, string code) : Except
     public GoogleFailure Failure { get; } = failure;
 }
 
-public sealed record GoogleCalendarInfo(string Id, string Summary, string AccessRole, bool Primary, string? Description = null, int? DefaultRemind = null);
+public sealed record GoogleCalendarInfo(string Id, string Summary, string AccessRole, bool Primary, string? Description = null, int? DefaultRemind = null, string? BackgroundColor = null);
 /// <param name="Extras">Place, note, colour, repeat and reminder (only the own calendar is read as series, see <see cref="GoogleClient.ListEventsAsync"/>).</param>
 /// <param name="RecurringEventId">Set on one occurrence of a series that was changed or cancelled at Google (read as series): the id of the series, with <paramref name="OriginalDate"/>, the local date the occurrence had.</param>
 public sealed record GoogleEvent(string Id, string Status, string? Title, DateTimeOffset? Start, DateTimeOffset? End, bool AllDay, bool Busy, string? Etag, DateTimeOffset? Updated, string? CalEntry,
@@ -80,13 +80,13 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
         var pages = 0;
         do
         {
-            var body = await GetAsync(token, "/users/me/calendarList?minAccessRole=freeBusyReader&maxResults=250&fields=" + Uri.EscapeDataString("items(id,summary,summaryOverride,accessRole,primary,description,defaultReminders),nextPageToken") + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page)), ct);
+            var body = await GetAsync(token, "/users/me/calendarList?minAccessRole=freeBusyReader&maxResults=250&fields=" + Uri.EscapeDataString("items(id,summary,summaryOverride,accessRole,primary,description,defaultReminders,backgroundColor),nextPageToken") + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page)), ct);
             if (++pages > MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_calendars");
             if (body.TryGetProperty("items", out var items))
                 foreach (var i in items.EnumerateArray())
                     list.Add(new(i.GetProperty("id").GetString()!, EventJson.Clean((i.TryGetProperty("summaryOverride", out var so) ? so.GetString() : null) ?? (i.TryGetProperty("summary", out var sm) ? sm.GetString() : null), 200),
                         i.TryGetProperty("accessRole", out var ar) ? ar.GetString()! : "reader", i.TryGetProperty("primary", out var p) && p.GetBoolean(),
-                        i.TryGetProperty("description", out var ds) ? ds.GetString() : null, EventJson.DefaultRemind(i)));
+                        i.TryGetProperty("description", out var ds) ? ds.GetString() : null, EventJson.DefaultRemind(i), Calendar.Views.CalendarColours.Clean(i.TryGetProperty("backgroundColor", out var bg) && bg.ValueKind == JsonValueKind.String ? bg.GetString() : null)));
             page = body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null;
         } while (page is not null);
         return list;

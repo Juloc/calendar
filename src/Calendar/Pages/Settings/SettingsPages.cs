@@ -15,6 +15,22 @@ namespace Calendar.Pages;
 /// <summary>What a calendar's choices say in words, for the list and for the detail page. Which share choice a calendar has is stored as two columns (shared or not, and what the family sees); the page has one choice of three.</summary>
 internal static class CalendarWords
 {
+    /// <summary>The colour a calendar has on the pages: its own, else what the views use without one (the app's calendars blue, a read one purple).</summary>
+    public static int Dot(CalendarDto c) => c.Colour ?? (c.IsOwn ? 0 : 6);
+
+    /// <summary>The choices of a colour: as in Google, then the ten category colours.</summary>
+    public static readonly Choice[] Colours = [new("", "cal.colour.google"), .. Enumerable.Range(0, Calendar.Views.CalendarColours.Count).Select(i => new Choice(i.ToString(CultureInfo.InvariantCulture), "cal.colour." + i))];
+
+    /// <summary>A choice of <see cref="Colours"/> from the form; false for anything else.</summary>
+    public static bool TryColour(string text, out int? colour)
+    {
+        colour = null;
+        if (text.Length == 0) return true;
+        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var i) || i >= Calendar.Views.CalendarColours.Count) return false;
+        colour = i;
+        return true;
+    }
+
     /// <summary>"off", "busy" or "all": what the family sees of the calendar. Not shared, or shared with nothing, is "off".</summary>
     public static string Share(CalendarDto c) => !c.SharedWithFamily ? "off" : c.FamilyVisibility is "busy" or "all" ? c.FamilyVisibility : "off";
 
@@ -157,7 +173,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
                 tags.Add(new Badge("cal.badge_unread", "danger"));
                 line = (problem.Since is { } at ? DateWords.Say(_texts, "cal.unread_since", ("since", SyncWords.Since(_texts, at, Today, Zone))) : DateWords.Plain(_texts, "cal.unread_never")) + " · " + line;
             }
-            rows.Add(new ListRow(new TintDot(cal.IsAi ? 4 : cal.IsOwn ? 0 : 1 + i % 7), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
+            rows.Add(new ListRow(new TintDot(CalendarWords.Dot(cal)), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
         }
         var body = new List<IComponent>(3) { new Muted("settings.calendars_intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows) };
         // giving the AI a calendar is the person's act: offered until it is made, then it stands in the list above like the own one
@@ -180,7 +196,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
 // BUDGET (PERF-02): one read (the person's calendars, from which this one is taken) through the store of the Google package, which opens a connection of its own (package 7).
 [Page("/settings/calendars/{id:guid}", "plans.read")]
 [Budget(Calls = 1, Trips = 4)]
-public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, TextCatalog texts) : Page
+public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetCalendarColour colour, TextCatalog texts) : Page
 {
     private const string FormId = "calendar-choices";
     private static readonly Choice[] Ai = [new("none", "cal.ai.none"), new("busy", "cal.ai.busy"), new("all", "cal.ai.all")];
@@ -210,7 +226,10 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, Text
         var v = new Validator();
         var share = form.Get("share");
         if (share is not ("off" or "busy" or "all")) v.Fail("share", Validator.NotValid);
+        if (!CalendarWords.TryColour(form.Get("colour"), out var picked)) v.Fail("colour", Validator.NotValid);
         if (v.Error is { } bad) return PageResult.From(bad);
+        var painted = await c.Run(colour, new CalendarColourInput(id, picked));
+        if (!painted.Ok) return PageResult.From(painted.Error!);
         var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
         var result = await c.Run(update, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
@@ -223,6 +242,7 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, Text
         page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
         var fields = new List<IComponent>(4);
         if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); fields.Add(new Muted("cal.read_hint")); }       // the hint under the switch is cut to one line on a phone
+        fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours, cal.ColourChoice?.ToString(CultureInfo.InvariantCulture) ?? ""));
         fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
         if (_canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });

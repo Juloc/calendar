@@ -14,7 +14,11 @@ public sealed record EntryRow(Guid Id, Guid UserId, Guid? CalendarId, string? Go
 /// occurrence's, <c>OccurrenceDate</c> is its local date (in <c>Zone</c>); a link to one occurrence is <c>/entries/{id}?on={date}</c>. A single entry has no series id and no date.
 /// </summary>
 public sealed record EntryDto(Guid Id, string? Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string Origin, string Kind, bool Readonly, bool Own, bool Mine, bool Pending, bool Pinned, string State, Guid? CalendarId,
-    Guid? SeriesId = null, DateOnly? OccurrenceDate = null, string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null, string? Zone = null, DateOnly[]? Exdates = null);
+    Guid? SeriesId = null, DateOnly? OccurrenceDate = null, string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null, string? Zone = null, DateOnly[]? Exdates = null)
+{
+    /// <summary>The colour of the entry's calendar (0 to 9), for the pages; not part of what a tool reads.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int? CalendarCat { get; init; }
+}
 
 public static class EntryDtos
 {
@@ -57,16 +61,19 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- the views ----------
 
+    /// <summary>What a read of entries joins from the calendar <c>g</c>: whether the app made it, and its colour (<see cref="ReadMine"/>).</summary>
+    internal const string CalCols = "coalesce(g.is_own, false), g.color_choice, g.google_color_hex";
+
     /// <summary>The person's own entries of a range ($1 owner, $2 from, $3 to, $4 limit); the statement of <see cref="ListMineAsync"/> and of the service that reads it on the request's connection.</summary>
     internal static readonly string MineSql = $"""
-        select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {Cols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
         order by e.starts_at, e.id limit $4
         """;
 
     /// <summary>One of the person's own entries ($1 owner, $2 id): the columns and the filters of <see cref="MineSql"/>, for the page of one entry.</summary>
     internal static readonly string OneSql = $"""
-        select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {Cols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
         """;
 
@@ -86,14 +93,14 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         .Replace("e.color,", $"case when {AiOpen} then e.color end,");
 
     internal static readonly string MineAiSql = $"""
-        select {AiCols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {AiCols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
           and {AiThere}
         order by e.starts_at, e.id limit $4
         """;
 
     internal static readonly string OneAiSql = $"""
-        select {AiCols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        select {AiCols}, {CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
           and {AiThere}
         """;
@@ -102,7 +109,10 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     {
         var e = Read(r);
         return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Readonly, r.GetBoolean(27), true, e.Pending, e.Pinned, e.State, e.CalendarId,
-            null, null, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Zone, e.Exdates);
+            null, null, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Zone, e.Exdates)
+        {
+            CalendarCat = Calendar.Views.CalendarColours.Of(r.IsDBNull(28) ? null : r.GetInt16(28), r.TextOrNull(29)),
+        };
     }
 
     /// <summary>

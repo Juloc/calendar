@@ -44,8 +44,12 @@ public sealed class UpdatePlanSettings : Service<PlanSettingsInput, PlanSettings
 /// <summary>A calendar of the person as they see it: name, their role in it, whether it is read, what the AI may see of it and what the family may see.</summary>
 public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOwn, bool Chosen, string AiVisibility, bool SharedWithFamily, string FamilyVisibility, DateTimeOffset? SyncedAt, string SyncState, bool IsAi = false)
 {
+    /// <summary>The colour in the views (0 to 9, null: none known) and the person's own choice of it (null: as in Google); for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public int? Colour { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public int? ColourChoice { get; init; }
+
     /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; the own calendar keeps its name.</summary>
-    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi);
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice };
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
@@ -114,5 +118,24 @@ public sealed class ChooseCalendar(GoogleStore store) : Service<CalendarChooseIn
         if (!c.In.Chosen) { await store.ForgetCalendarContentAsync(me, c.In.Id, c.Ct); await store.SetCalendarFlagsAsync(me, c.In.Id, null, "none", false, null, c.Ct); }
         c.Wrote();
         return CalendarDto.From((await store.FindCalendarAsync(me, c.In.Id, c.Ct))!, c.Caller.SeesAsAi());
+    }
+}
+
+/// <summary>The colour of one calendar in the views: one of the ten category colours, or none (as in Google).</summary>
+public sealed record CalendarColourInput(Guid Id, int? Colour);
+
+/// <summary>Picks the colour of one of the person's calendars. Kept by the app only: nothing changes at Google (the scopes do not allow it). Another person's calendar is not found.</summary>
+[NoTool("how the person's calendar looks on their own screen")]
+public sealed class SetCalendarColour(GoogleStore store) : Service<CalendarColourInput, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override Error? Validate(CalendarColourInput input) => input.Colour is null or >= 0 and < Calendar.Views.CalendarColours.Count ? null : Error.Invalid("calendar.colour", "Unknown colour.");
+
+    protected override async ValueTask<Result<None>> Run(Call<CalendarColourInput> c)
+    {
+        if (await store.SetColourAsync(c.UserId, c.In.Id, c.In.Colour, c.Ct) == 0) return Error.NotFound();
+        c.Wrote();
+        return new None();
     }
 }

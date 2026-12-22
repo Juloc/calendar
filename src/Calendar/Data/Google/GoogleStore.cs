@@ -11,7 +11,11 @@ namespace Calendar.Google;
 public sealed record ConnectionRow(Guid UserId, string AccountLabel, string Scopes, string Status, string? StatusReason, DateTimeOffset? CalendarsSyncedAt, DateTimeOffset? ActiveUntil);
 
 public sealed record CalendarRow(Guid Id, Guid UserId, string GoogleId, string Summary, string AccessRole, bool IsOwn, bool Chosen, string AiVisibility,
-    bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState, int? DefaultRemind = null, bool IsAi = false);
+    bool SharedWithFamily, string FamilyVisibility, string? SyncToken, DateTimeOffset? SyncedAt, DateTimeOffset NextSyncAt, int IdleStreak, string SyncState, int? DefaultRemind = null, bool IsAi = false, string? ColorHex = null, int? ColorChoice = null)
+{
+    /// <summary>The colour the calendar has in the views (0 to 9); null when neither the person nor Google gave one.</summary>
+    public int? Colour => Calendar.Views.CalendarColours.Of(ColorChoice, ColorHex);
+}
 
 /// <summary>
 /// A person's Google lock (a session-level advisory lock on a connection of its own, kept until it is disposed). It lives with the connection, so it also holds across instances and is let go when the process dies.
@@ -42,7 +46,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>Whether a calendar the person reads is one the AI may see nothing of ($1 owner): its busy times are then missing from what the AI is told.</summary>
     internal const string HiddenFromAiSql = "select exists (select 1 from google_calendar where user_id = $1 and chosen and hidden_at is null and not is_own and ai_visibility = 'none')";
 
-    private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_remind_minutes, is_ai";
+    private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_remind_minutes, is_ai, google_color_hex, color_choice";
 
     // ---------- the person's lock ----------
 
@@ -123,7 +127,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     // ---------- calendars ----------
 
     private static CalendarRow ReadCal(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetBoolean(6), r.GetString(7),
-        r.GetBoolean(8), r.GetString(9), r.TextOrNull(10), r.IsDBNull(11) ? null : r.Time(11), r.Time(12), r.GetInt32(13), r.GetString(14), r.IsDBNull(15) ? null : r.GetInt16(15), r.GetBoolean(16));
+        r.GetBoolean(8), r.GetString(9), r.TextOrNull(10), r.IsDBNull(11) ? null : r.Time(11), r.Time(12), r.GetInt32(13), r.GetString(14), r.IsDBNull(15) ? null : r.GetInt16(15), r.GetBoolean(16), r.TextOrNull(17), r.IsDBNull(18) ? null : r.GetInt16(18));
 
     public Task<List<CalendarRow>> ListCalendarsAsync(Guid userId, CancellationToken ct = default) =>
         db.QueryAsync($"select {CalColumns} from google_calendar where user_id = $1 and hidden_at is null order by is_own desc, is_ai, lower(summary)", ReadCal, ct, userId);
@@ -149,9 +153,9 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
         {
             foreach (var c in listed)
                 await conn.ExecAsync(tx, """
-                    insert into google_calendar (id, user_id, google_id, summary, access_role, default_remind_minutes) values ($1, $2, $3, $4, $5, $6)
-                    on conflict (user_id, google_id) do update set summary = $4, access_role = $5, default_remind_minutes = $6, hidden_at = null
-                    """, ct, Ids.New(), userId, c.Id, c.Summary, c.AccessRole, (short?)c.DefaultRemind);
+                    insert into google_calendar (id, user_id, google_id, summary, access_role, default_remind_minutes, google_color_hex) values ($1, $2, $3, $4, $5, $6, $7)
+                    on conflict (user_id, google_id) do update set summary = $4, access_role = $5, default_remind_minutes = $6, google_color_hex = coalesce($7, google_calendar.google_color_hex), hidden_at = null
+                    """, ct, Ids.New(), userId, c.Id, c.Summary, c.AccessRole, (short?)c.DefaultRemind, c.BackgroundColor);
             var ids = listed.Select(c => c.Id).ToArray();
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and calendar_id in (select id from google_calendar where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own)", ct, userId, ids);
             await conn.ExecAsync(tx, "update google_calendar set hidden_at = $3, sync_token = null, sync_state = 'needs_full' where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own", ct, userId, ids, clock.GetUtcNow());
@@ -203,6 +207,10 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
               next_sync_at = case when coalesce($3, chosen) and not chosen then now() else next_sync_at end
             where user_id = $1 and id = $2
             """, ct, userId, id, chosen, aiVisibility, shared, familyVisibility);
+
+    /// <summary>The person's own colour for one calendar (0 to 9), null: as in Google. Returns 0 for a calendar that is not theirs.</summary>
+    public Task<int> SetColourAsync(Guid userId, Guid id, int? choice, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set color_choice = $3 where user_id = $1 and id = $2", ct, userId, id, (short?)choice);
 
     /// <summary>Un-ticking a calendar deletes what was read from it (ARCHITECTURE.md 11, point 6).</summary>
     public Task ForgetCalendarContentAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>

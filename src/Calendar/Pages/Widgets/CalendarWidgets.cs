@@ -82,7 +82,7 @@ public sealed class TodayWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAc
         // two rows when the line about the lost connection needs its place
         var shown = open.Take(Disconnected ? 2 : 3).ToList();
         IComponent body = shown.Count == 0 ? Empty(Entries.Count == 0 ? "widget.nothing" : "widget.done")
-            : new RowList(shown.Select(x => (IComponent)new ListRow(null, new Text(Title(x)), null, new Text(x.AllDay ? DateWords.Plain(Words, "day.all_day") : Clock(x.Start))))) { Variant = ListVariant.Dense };
+            : new RowList(shown.Select(x => (IComponent)new ListRow(new TintDot(Rail.Cat(x)), new Text(Title(x)), null, new Text(x.AllDay ? DateWords.Plain(Words, "day.all_day") : Clock(x.Start))))) { Variant = ListVariant.Dense };
         return Box(Head(), Lost(), body);
     }
 }
@@ -134,7 +134,7 @@ public sealed class PlanWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAcc
         var first = all.FindIndex(x => !x.AllDay && x.State != "done" && x.End > Now);
         var from = all.Count <= rows ? 0 : Math.Clamp((first < 0 ? all.Count : first) - 1, 0, all.Count - rows);
         var shown = all.Skip(from).Take(rows).ToList();
-        var list = new RowList(shown.Select(x => (IComponent)new ListRow(null, new Text((x.State == "done" ? "✓ " : "") + Title(x)), null,
+        var list = new RowList(shown.Select(x => (IComponent)new ListRow(new TintDot(Rail.Cat(x)), new Text((x.State == "done" ? "✓ " : "") + Title(x)), null,
             Running(x) ? new Badge("widget.running", "ok") : new Text(x.AllDay ? DateWords.Plain(Words, "day.all_day") : Clock(x.Start))))) { Variant = ListVariant.Dense };
         var more = all.Count - shown.Count;
         return Box(Head(), Lost(), list, more > 0 ? new Muted(new Say("widget.more", ("n", more.ToString(CultureInfo.InvariantCulture)))) : null);

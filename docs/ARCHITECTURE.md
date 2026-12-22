@@ -490,6 +490,10 @@ Settings, card Calendars: one row "Calendar for the AI" with a button while a co
 `ReadSyncHealth` (no tool; one statement, the person's own rows) is the one answer for the calendar page (one notice above the view) and the settings (a badge on the calendar's row, the lost connection on the Google card). Causes: the connection is lost (`needs_reconnect`; then nothing else is listed); a ticked calendar in `sync_state='error'` whose last good read is older than 90 minutes (the longest normal pause plus the 30 minutes after a failure); any ticked calendar not read for 24 hours; a write that failed three times and waits for 15 minutes. So one failed round that the normal retry repairs says nothing. `synced_at` moves only with a good read. Only fixed codes and the calendar's own name leave the service (empty for the AI where the calendar is hidden from it); never Google's words or ids. The notice goes away by itself. "Try again" is `SyncGoogleNow` (throttled): every ticked calendar is due at once and the answer says whether the round worked.
 
 
+### 3.9 The person's calendars in the views (`024_calendar_colour.sql`)
+
+Colour: the calendar list's `backgroundColor` is kept (`google_calendar.google_color_hex`); the person may pick one of the ten category colours in the calendar's settings (`color_choice`, "as in Google" is the default; `SetCalendarColour`, `[NoTool]`, kept by the app only, the scopes allow no write of the list). `CalendarColours` (pure) puts a Google colour on the nearest category colour in OKLab with lightness counting half. Views, search page, agenda and widgets colour an entry by the colour chosen for the entry, else its calendar's; routines, tasks, fixed dates (birthdays, feeds) and the family's busy times keep theirs. The year view shows dots only, without colour.
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.
