@@ -185,23 +185,3 @@ public sealed class RoutineDeletePage(ReadRoutines read, DeleteRoutine delete) :
         page.Title("routine.delete_title").AddDialog(new Confirm("routine.delete_named", "routine.delete_text", "title", _routine.Title, "common.delete", here + "/delete", here) { IconName = Ic.Trash, TitleValues = [("title", _routine.Title)] });
     }
 }
-
-/// <summary>Pauses a routine or takes it up again (the button in its row): the routine's other values stay as they are. Goes back to the Plan page.</summary>
-[Page("/routines/{id:guid}/active", "plans.write", PostOnly = true, MaxBody = 4096)]
-public sealed class RoutineActivePage(ReadRoutines read, UpdateRoutine update) : Page
-{
-    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
-
-    public override void Define(PageBody page) { }
-
-    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
-    {
-        var routines = await c.Run(read, new None());
-        if (!routines.Ok) return PageResult.Fail(routines.Error!);
-        var id = c.RouteGuid("id") ?? Guid.Empty;
-        var found = routines.Value.FirstOrDefault(r => r.Routine.Id == id);
-        if (found is null) return PageResult.Fail(Error.NotFound());
-        var result = await c.Run(update, new UpdateRoutineInput(id, RoutineForm.Of(found.Routine, active: !found.Routine.Active)));
-        return result.Ok ? PageResult.Redirect("/plan", "routine.saved") : PageResult.From(result.Error!);
-    }
-}

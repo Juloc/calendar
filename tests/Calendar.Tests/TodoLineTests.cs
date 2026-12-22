@@ -216,7 +216,7 @@ public class TodoLineTests
         app.Todo.Respond = _ => (HttpStatusCode.OK, $$"""{"cursor":"c","full":true,"people":[{{People(("sub-anna", Item(ida, "Annas task (example)", dueOn: iso)), ("sub-ben", Item(idb, "Bens task (example)", dueOn: iso)))}}],"gone":[]}""");
         Assert.Equal("ok", await app.Services.GetRequiredService<TodoSyncWorker>().RunOnceAsync(Ct));
 
-        foreach (var url in new[] { "/day?day=" + iso, "/week?day=" + iso, "/?from=" + iso, "/month?m=" + iso[..7], "/day?day=" + iso + "&family=1", "/week?day=" + iso + "&family=1" })
+        foreach (var url in new[] { "/?view=day&date=" + iso, "/?view=week&date=" + iso, "/?view=agenda&date=" + iso, "/?view=month&date=" + iso, "/?view=day&date=" + iso + "&family=1", "/?view=week&date=" + iso + "&family=1" })
         {
             var mine = await PageAsync(anna, url);
             Assert.Contains("Annas task (example)", mine);
@@ -226,12 +226,12 @@ public class TodoLineTests
             Assert.DoesNotContain("Annas task", his);
         }
         // read only, and the tap opens the item in To-Do (built on the origin of the connection)
-        var schedule = await PageAsync(anna, "/?from=" + iso);
+        var schedule = await PageAsync(anna, "/?view=agenda&date=" + iso);
         Assert.Contains($"href=\"{Origin}/items/{ida:D}\"", schedule);
         Assert.Contains("☐ Annas task (example)", schedule);
-        Assert.Contains($"href=\"{Origin}/items/{ida:D}\"", await PageAsync(anna, "/day?day=" + iso));
+        Assert.Contains($"href=\"{Origin}/items/{ida:D}\"", await PageAsync(anna, "/?view=day&date=" + iso));
         // a person who does not sign in through the hub has no match and gets nothing
         var carl = await TestPeople.PersonAsync(app, "carl", "member");
-        Assert.DoesNotContain("task (example)", await PageAsync(carl, "/?from=" + iso));
+        Assert.DoesNotContain("task (example)", await PageAsync(carl, "/?view=agenda&date=" + iso));
     }
 }

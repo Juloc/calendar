@@ -2,33 +2,37 @@ using System.Globalization;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
-using Calendar.Components;
-using Calendar.Entries;
 using Calendar.Plans;
 using Calendar.Services;
 
 namespace Calendar.Pages;
 
 /// <summary>
-/// The Plan page (the approved mock <c>live/calendar/plan.html</c>): what did not fit in the last plan, the routines with how each did lately (pause or resume, open to change, add one). "Time and day" (time zone, the day, the limit, the buffers, how far ahead) is on the Settings page again (UI-12, base dev.71). "Plan now" is the action of the page (<see cref="PlanNowPage"/> brings the toast with its undo). Tasks are not here: they come from the todo app (docs/DECISIONS.md), so the mock's tabs for tasks
-/// and Google Tasks are left out. The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
+/// The routines (place "Routines"; the mockup approved on 22 Dec): each routine with how it went this week and its state, as a list or as tiles (<c>?view=tiles</c>), narrowed by <c>?filter=</c> (all, active, does not fit, paused). A
+/// row or tile leads to the routine's page, where it is changed or paused; there is no button per row. What did not fit and is not a routine (a to-do item) stands above. "New routine" and "Plan again" are the page's actions (the toast
+/// with the undo comes from <see cref="PlanNowPage"/>). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
 // BUDGET (PERF-02): two reads (routines with their numbers, the plan's state); each is a service of its own with its own trip.
 [Page("/plan", "plans.read")]
 [Budget(Calls = 2, Trips = 4)]
 public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState, TextCatalog texts) : Page
 {
+    private const string PlanForm = "plan-now";
+    private static readonly string[] Filters = ["all", "active", "nofit", "paused"];
+
     private TextSet _texts = TextSet.Empty;
     private IReadOnlyList<RoutineView> _routines = [];
     private PlanStateView _state = new([], null, false);
-    private bool _canWrite;
-    private string _here = "/plan";
+    private bool _canWrite, _tiles;
+    private string _filter = "all", _here = "/plan";
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
         _here = c.Here;
+        _tiles = c.Query("view") == "tiles";
+        _filter = c.Query("filter") is { } f && Filters.Contains(f) ? f : "all";
         var routines = await c.Run(readRoutines, new None());
         if (!routines.Ok) { c.Fail(routines.Error!); return; }
         _routines = routines.Value;
@@ -37,20 +41,51 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
         _state = state.Value;
     }
 
+    private static string Url(string filter, bool tiles)
+    {
+        var query = new List<string>(2);
+        if (tiles) query.Add("view=tiles");
+        if (filter != "all") query.Add("filter=" + filter);
+        return query.Count == 0 ? "/plan" : "/plan?" + string.Join('&', query);
+    }
+
+    private bool NoFit(RoutineRow r) => r.Active && _state.Unplaced.Any(u => u.RoutineId == r.Id);
+
+    private bool In(string filter, RoutineRow r) => filter switch { "active" => r.Active, "nofit" => NoFit(r), "paused" => !r.Active, _ => true };
+
     public override void Define(PageBody page)
     {
-        page.Title("plan.title").Layout("columns");
-        if (_canWrite) page.Action(new PostButton("/plan/now", "plan.run") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Refresh, Fields = [("next", _here)] });
+        page.Title("nav.routines").HeadUnseen();
+        if (_canWrite)
+        {
+            page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
+            page.Add(new ActionBar(null, null,
+                new LinkButton("/routines/new", "routine.new", ButtonKind.Primary) { IconName = Ic.Plus, Dialog = true },
+                new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh }));
+        }
 
         if (_state.Waiting) page.Add(new Notice("info", new T("plan.waiting")));
-        if (_state.Unplaced.Count > 0) page.Add(Unplaced());
+        if (_routines.Count > 0) page.Add(Head());
+        var others = _state.Unplaced.Where(u => _routines.All(v => v.Routine.Id != u.RoutineId)).ToList();
+        if (others.Count > 0) page.Add(Unplaced(others));
         page.Add(Routines());
     }
 
-    private IComponent Unplaced()
+    /// <summary>The filters with their counts, and the switch between list and tiles.</summary>
+    private IComponent Head()
     {
-        var rows = new List<IComponent>(_state.Unplaced.Count);
-        foreach (var u in _state.Unplaced)
+        var chips = new List<Chip>(Filters.Length);
+        foreach (var filter in Filters)
+            chips.Add(new Chip(Url(filter, _tiles), "routine.filter." + filter, On: filter == _filter, Count: _routines.Count(v => In(filter, v.Routine))));
+        return new El(Tag.Div,
+            new Chips("routine.filter", [.. chips]),
+            new Capsule("routine.view", new NavLink(Url(_filter, false), "routine.view.list", !_tiles, Ic.List), new NavLink(Url(_filter, true), "routine.view.tiles", _tiles, Ic.Grid))).Class("cluster").Class("between");
+    }
+
+    private IComponent Unplaced(List<UnplacedLine> lines)
+    {
+        var rows = new List<IComponent>(lines.Count);
+        foreach (var u in lines)
         {
             var when = Days.Parse(u.Day) is { } day ? (u.Week ? DateWords.Say(_texts, "plan.week_of", ("d", DateWords.Short(_texts, day))) : DateWords.WeekdayShort(_texts, day)) : u.Day;
             var why = _texts.Has("plan.why." + u.Reason) ? DateWords.Plain(_texts, "plan.why." + u.Reason) : u.Reason;
@@ -59,22 +94,33 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
         return new Card("plan.unplaced", new Muted("plan.unplaced_hint"), new RowList(rows));
     }
 
-    private IComponent Routines()
+    /// <summary>One word for how a routine does: paused, does not fit, often skipped, going well (everything due this week is done) or running.</summary>
+    private Badge State(RoutineView view)
     {
-        var rows = new List<IComponent>(_routines.Count + 1);
-        foreach (var view in _routines)
-        {
-            var r = view.Routine;
-            var title = r.Active ? r.Title : DateWords.Say(_texts, "routine.paused_title", ("title", r.Title));
-            var notes = new List<IComponent> { new RowNote(new Text(RoutineLines.Stats(_texts, view.Stats))) };
-            if (RoutineLines.OftenSkipped(view.Stats)) notes.Add(new RowNote(new T("routine.often_skipped")));
-            IComponent[] end = _canWrite
-                ? [new PostButton("/routines/" + r.Id.ToString("D") + "/active", r.Active ? "routine.pause" : "routine.resume") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = r.Active ? "power" : Ic.CheckCircle, Fields = [("next", _here)] }]
-                : [];
-            rows.Add(new ListRow(new Lead(Ic.Clock), _canWrite ? new TitleLink("/routines/" + r.Id.ToString("D"), title) : new Text(title), new Text(RoutineLines.Details(_texts, r)), end) { Extra = notes });
-        }
-        if (_canWrite) rows.Add(new AddRow("/routines/new", "routine.add"));
-        return new Card("routine.title", new Muted("routine.intro"), rows.Count == 0 ? new EmptyState(Ic.Clock, "routine.empty_title", "routine.empty_text") : new RowList(rows));
+        var s = view.Stats;
+        if (!view.Routine.Active) return Badge.Neutral("routine.paused");
+        if (NoFit(view.Routine)) return Badge.Danger("routine.nofit");
+        if (RoutineLines.OftenSkipped(s)) return Badge.OfText(DateWords.Say(_texts, "routine.skipped_n", ("n", s.MonthSkipped.ToString(CultureInfo.InvariantCulture))), BadgeKind.Wait);
+        return s.WeekTotal > 0 && s.WeekDone >= s.WeekTotal ? Badge.Ok("routine.good") : Badge.Neutral("routine.running");
     }
 
+    private IComponent Routines()
+    {
+        var shown = _routines.Where(v => In(_filter, v.Routine)).ToList();
+        var rows = new List<IComponent>(shown.Count + 1);
+        foreach (var view in shown)
+        {
+            var (r, s) = (view.Routine, view.Stats);
+            var week = DateWords.Say(_texts, "routine.week_done", ("d", s.WeekDone.ToString(CultureInfo.InvariantCulture)), ("t", s.WeekTotal.ToString(CultureInfo.InvariantCulture)));
+            var sub = RoutineLines.Details(_texts, r) + (s.WeekTotal > 0 ? " · " + week : "");
+            List<IComponent> extra = [];
+            if (s.WeekTotal > 0) extra.Add(new Meter(s.WeekDone, s.WeekTotal) { Bare = true, LabelKey = "routine.week", Tone = s.WeekDone >= s.WeekTotal ? "ok" : "" });
+            rows.Add(new ListRow(new Lead(r.Kind == "break" ? Ic.Pause : Ic.Clock, r.Active ? "c" : null), new Text(r.Title), new Text(sub), State(view))
+            { Href = _canWrite ? "/routines/" + r.Id.ToString("D") : null, Extra = extra.Count == 0 ? null : extra });
+        }
+        if (_canWrite) rows.Add(new AddRow("/routines/new", "routine.new"));
+        if (_routines.Count == 0) return new Card(null, new EmptyState(Ic.Clock, "routine.empty_title", "routine.empty_text"), new RowList(rows));
+        if (rows.Count == 0) return new Muted("routine.none_here");
+        return _tiles ? new RowList(rows) { Variant = ListVariant.Tiles } : new Card(null, new RowList(rows));
+    }
 }

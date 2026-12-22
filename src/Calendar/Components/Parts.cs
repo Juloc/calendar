@@ -1,10 +1,11 @@
 using System.Globalization;
 using Base.Ui;
+using Calendar.Pages;
 using Calendar.Services;
 
 namespace Calendar.Components;
 
-// The small parts the Day and Week pages share (base 1.4.0, GUIDE "A component of your own"). Each writes into the buffer; every value is encoded by the writer (SEC-02).
+// The small parts the pages share (base 1.4.0, GUIDE "A component of your own"). Each writes into the buffer; every value is encoded by the writer (SEC-02).
 
 /// <summary>A whole number.</summary>
 public sealed class Num(int value) : IComponent
@@ -34,29 +35,6 @@ public sealed class Duration(int minutes) : IComponent
     }
 }
 
-/// <summary>The line above the numbers of the day: "Planned 3 h 20 min of 5 h".</summary>
-public sealed class PlannedLine(int planned, int limit) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        var a = Duration.Words(ref h, planned);
-        var b = Duration.Words(ref h, limit);
-        h.T("day.planned", ("planned", a), ("limit", b));
-    }
-}
-
-/// <summary>The things of a line of the overview, one per line (left-aligned), with "+3 more" as a line of its own when some were left out. The things are words of the data and are encoded.</summary>
-public sealed class ItemList(IReadOnlyList<string> items, int more) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.Div); h.Class("stack"u8); h.Class("s"u8);
-        foreach (var item in items) { h.Open(Tag.Div); h.Text(item); h.Close(Tag.Div); }
-        if (more > 0) { h.Open(Tag.Div); h.Class("muted"u8); h.T("overview.more", ("n", more)); h.Close(Tag.Div); }
-        h.Close(Tag.Div);
-    }
-}
-
 /// <summary>How long ago a moment was ("4 hours ago"), in the person's language, as old as the page.</summary>
 public sealed class Ago(DateTimeOffset at) : IComponent
 {
@@ -81,27 +59,16 @@ public sealed class RowNote(IComponent words) : IComponent
     }
 }
 
-/// <summary>The sentence for one hint about the plan (what the 0.x page wrote in <c>hintText</c>): a busy time without a title has no name.</summary>
-public sealed class HintLine(HintDto w) : IComponent
+/// <summary>The sentence for one hint about the plan (what the 0.x page wrote in <c>hintText</c>), as plain words for a chip: a busy time without a title has no name.</summary>
+public static class HintWords
 {
-    public void Write(ref Html h)
+    public static string Of(TextSet set, HintDto w)
     {
         var title = w.Title ?? "";
+        var other = w.Other ?? "";
         var anon = string.IsNullOrEmpty(w.Other);
-        var min = w.Minutes.ToString(CultureInfo.InvariantCulture);
-        var buf = w.Buffer.ToString(CultureInfo.InvariantCulture);
-        switch (w.Kind)
-        {
-            case "overlap":
-                if (anon) h.T("hint.overlap.anon", ("a", title)); else h.T("hint.overlap", ("a", title), ("b", w.Other!));
-                break;
-            case "buffer":
-                if (anon) h.T("hint.buffer.anon", ("a", title), ("min", min), ("buf", buf)); else h.T("hint.buffer", ("a", title), ("b", w.Other!), ("min", min), ("buf", buf));
-                break;
-            default:
-                var why = w.Other is { } o && h.Texts.Has("plan.why." + o) ? h.Plain("plan.why." + o) : w.Other ?? "";
-                h.T("hint.unplaced", ("a", title), ("why", why));
-                break;
-        }
+        var key = w.Kind switch { "overlap" => anon ? "hint.overlap.anon" : "hint.overlap", "buffer" => anon ? "hint.buffer.anon" : "hint.buffer", _ => "hint.unplaced" };
+        var why = w.Kind is "overlap" or "buffer" ? "" : set.Has("plan.why." + other) ? DateWords.Plain(set, "plan.why." + other) : other;
+        return DateWords.Say(set, key, ("a", title), ("b", other), ("min", w.Minutes.ToString(CultureInfo.InvariantCulture)), ("buf", w.Buffer.ToString(CultureInfo.InvariantCulture)), ("why", why));
     }
 }

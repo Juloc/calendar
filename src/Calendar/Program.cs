@@ -27,14 +27,11 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Icon = "clock",
     AccentHue = 255,                                 // blue; the same value as --accent-hue in Assets/app.css (COLOR-01)
     Start = "/",
-    // the places (SHELL-01): the base's phone pill shows the first four and "More" (Plan, Changes); the settings are the foot place (the ⋮ menu of a phone)
+    // the places (SHELL-01): the calendar (all its views), the routines and the changes; the settings are the foot place (the ⋮ menu of a phone)
     Places =
     [
-        new("/", "nav.schedule_short", "list", "entries.read"),
-        new("/day", "nav.day", "calendar", "entries.read", Also: ["/entries", "/words"]),      // the pages of one entry and of the quick words belong to the day
-        new("/week", "nav.week", "sidebar", "entries.read"),
-        new("/month", "nav.month", "grid", "entries.read"),
-        new("/plan", "nav.plan", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Plan" marked
+        new("/", "nav.calendar", "calendar", "entries.read", Also: ["/entries", "/words", "/date"]),      // the pages of one entry, of the quick words and of the date belong to the calendar
+        new("/plan", "nav.routines", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Routines" marked
         new("/changes", "nav.changes", "activity", "plans.read"),
         new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
     ],

@@ -2,6 +2,7 @@ using System.Globalization;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Microsoft.AspNetCore.WebUtilities;
 using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
@@ -9,7 +10,7 @@ using Calendar.Services;
 
 namespace Calendar.Pages;
 
-// The pages of one entry of the person's own calendar: add one, open one (and change it, tick a block off), delete one. Dialog pages (DIALOG-01) in the frame of the Day. The person is the caller and the services name the owner
+// The pages of one entry of the person's own calendar: add one, open one (and change it, tick a block off), delete one. Dialog pages (DIALOG-01) in the frame of the calendar. The person is the caller and the services name the owner
 // in every statement (DATA-03), so another person's id is "not found". The sheet is the one of screen 4 of the mockup of 2026-12-11: title (also the quick entry), time, repeat, place, reminder, colour, note; all of it works without script.
 
 /// <summary>What the sheet holds, as text the way the fields have it (so a wrong value comes back as it was typed).</summary>
@@ -20,25 +21,20 @@ internal sealed record Sheet(string Title, string Date, string EndDate, string S
 }
 
 /// <summary>
-/// The view a sheet was opened from, so a save, an add or a delete goes back to it: <c>/</c>, <c>/day</c>, <c>/week</c> or <c>/month</c>, with a day (<c>?day=yyyy-MM-dd</c>) or without. Nothing else is accepted (no open redirect, no other page, no other
-/// query); what is not one of these is null and the caller falls back to today's <c>/</c>. It comes as <c>from</c> (a query value or a hidden form field) or, when the view did not say, from the Referer of the request (only its path and day are looked at).
+/// The view a sheet was opened from, so a save, an add or a delete goes back to it: the calendar (<c>/</c>, or <c>/?view=week&amp;date=yyyy-MM-dd</c> as <see cref="CalendarViews.Url"/> writes it, with the family choice). Nothing else is accepted
+/// (no open redirect, no other page, no other query); what is not one of these is null and the caller falls back to the calendar. It comes as <c>from</c> (a query value or a hidden form field) or, when the view did not say, from the Referer
+/// of the request (only its path and query are looked at).
 /// </summary>
 public static class FromView
 {
-    private static readonly string[] Paths = ["/", "/day", "/week", "/month"];
-
     public static string? Parse(string? raw)
     {
-        if (string.IsNullOrEmpty(raw) || raw.Length > 40) return null;
-        var q = raw.IndexOf('?');
-        var path = q < 0 ? raw : raw[..q];
-        if (Array.IndexOf(Paths, path) < 0) return null;
-        if (q < 0) return path;
-        var rest = raw[(q + 1)..];
-        if (!rest.StartsWith("day=", StringComparison.Ordinal)) return null;
-        var family = rest.EndsWith("&family=1", StringComparison.Ordinal);          // the choice "show the family" travels with the view
-        var text = family ? rest[4..^9] : rest[4..];
-        return Days.Parse(text) is { } d && text == Days.Iso(d) ? path + "?day=" + text + (family ? "&family=1" : "") : null;
+        if (raw == "/") return raw;
+        if (string.IsNullOrEmpty(raw) || raw.Length > 60 || !raw.StartsWith("/?", StringComparison.Ordinal)) return null;
+        var q = QueryHelpers.ParseQuery(raw[1..]);
+        if (Days.Parse(q.TryGetValue("date", out var d) ? d.ToString() : null) is not { } date) return null;
+        var url = CalendarViews.Url(CalendarViews.Parse(q.TryGetValue("view", out var v) ? v.ToString() : null), date, q.ContainsKey("family"), CalendarViews.Days(q.TryGetValue("n", out var n) ? n.ToString() : null));
+        return url == raw ? url : null;          // only the address the app itself writes
     }
 
     /// <summary>The view of a request: <c>from</c> of the form, else of the address, else the page the person came from.</summary>
@@ -284,7 +280,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, AddEntry add, 
 
     public override void Define(PageBody page)
     {
-        var close = _from ?? "/?day=" + Days.Iso(_day);
+        var close = _from ?? CalendarViews.Url(CalView.Day, _day);
         var s = EntryForm.New(_texts, _day);
         var full = FromView.Add("/entries/new?day=" + Days.Iso(_day), _from);
         // "More options" is a quiet button at the start of the foot: base dev.74 keeps a foot with start buttons in one row at 375 (decision 527); on a phone it shows as its icon.
@@ -371,7 +367,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, AddEntry add, Se
 
     public override void Define(PageBody page)
     {
-        var close = _from ?? "/?day=" + Days.Iso(_day);
+        var close = _from ?? CalendarViews.Url(CalView.Day, _day);
         var sheet = _sheet ?? EntryForm.New(_texts, _day);
         page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, "entry.add",
             [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: false, series: false, isNew: true, _recognised, sendRef: _sendRef), .. FromView.Hidden(_from)], [], []));
@@ -445,7 +441,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
     public override void Define(PageBody page)
     {
         var e = _entry;
-        var close = _from ?? "/?day=" + Days.Iso(_day);
+        var close = _from ?? CalendarViews.Url(CalView.Day, _day);
         var here = "/entries/" + e.Id.ToString("D");
         var query = EntryForm.OnQuery(e);
         var before = new List<IComponent>();

@@ -27,6 +27,8 @@ public partial class PageBudgetTests
             .Select(t => t.GetCustomAttribute<PageAttribute>())
             .Where(a => a is not null && !a.Route.Contains('{') && !a.IsPublic)
             .Select(a => a!.Route).Distinct().Order().ToList();
+        // every view of the calendar and both views of the routines: one page each, its budget holds for all of them
+        routes.AddRange(["/?view=3day", "/?view=week&family=1", "/?view=month&family=1", "/?view=year&family=1", "/?view=agenda&family=1", "/?view=day&family=1", "/plan?view=tiles"]);
         Assert.NotEmpty(routes);
 
         await using var db = await TestDb.CreateAsync();
@@ -59,6 +61,6 @@ public partial class PageBudgetTests
         }
         Assert.True(asked > 0, "no page answered 200: the test asked nothing");
         // the daily-use views must be among the pages that were asked (a route that moved or a page that answered otherwise must not slip through)
-        foreach (var view in new[] { "/", "/day", "/week", "/month" }) Assert.Contains(view, answered);
+        foreach (var view in new[] { "/", "/?view=week&family=1", "/?view=month&family=1", "/?view=year&family=1", "/?view=agenda&family=1", "/plan" }) Assert.Contains(view, answered);
     }
 }
