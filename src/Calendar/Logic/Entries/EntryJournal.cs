@@ -27,7 +27,7 @@ public static class EntryJournal
         ["calendarId"] = e.CalendarId?.ToString("D"), ["origin"] = e.Origin, ["kind"] = e.Kind, ["title"] = e.Title,
         ["start"] = e.StartsAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture), ["end"] = e.EndsAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
         ["allDay"] = e.AllDay, ["zone"] = e.Zone, ["busy"] = e.Busy, ["pinned"] = e.Pinned, ["state"] = e.State,
-        ["location"] = e.Location, ["notes"] = e.Notes, ["color"] = e.Color, ["recur"] = e.Recur, ["remindMinutes"] = e.RemindMinutes,
+        ["location"] = e.Location, ["notes"] = e.Notes, ["color"] = e.Color, ["recur"] = e.Recur, ["reminders"] = new JsonArray((e.Reminders ?? []).Select(m => (JsonNode)m).ToArray()),
         ["exdates"] = new JsonArray((e.Exdates ?? []).Select(d => (JsonNode)d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray()),
         ["googleColor"] = e.GoogleColor, ["remindDefault"] = e.RemindDefault, ["deleted"] = e.DeletedAt is not null,
     };

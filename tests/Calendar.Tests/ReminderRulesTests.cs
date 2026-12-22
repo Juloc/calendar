@@ -9,7 +9,7 @@ public class ReminderRulesTests
     private static readonly DateTimeOffset Now = new(2026, 12, 14, 7, 0, 0, TimeSpan.Zero);
 
     private static EntryRow Row(DateTimeOffset start, int? remind, string? recur = null, DateOnly[]? ex = null, string state = "planned") =>
-        new(Guid.NewGuid(), Guid.NewGuid(), null, null, null, null, "hand", "event", "x (example)", start, start.AddHours(1), false, "Europe/Berlin", true, true, false, state, null, false, null, null, null, recur, ex, remind);
+        new(Guid.NewGuid(), Guid.NewGuid(), null, null, null, null, "hand", "event", "x (example)", start, start.AddHours(1), false, "Europe/Berlin", true, true, false, state, null, false, null, null, null, recur, ex, remind is { } m ? [m] : []);
 
     [Fact]
     public void A_single_entry_is_due_at_its_start_minus_the_minutes_for_15_minutes_only()

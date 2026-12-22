@@ -87,7 +87,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             // a full read starts at the window's start (F7), so the calendar's whole history is not paged through; MaxPages is only a guard: a stranger's shared calendar with endless events must not load everything into memory
             if (++pages > GoogleClient.MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_events");
             var pageToken = page;
-            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultRemind, SyncRules.WindowStart(now)), ct);
+            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultReminders, SyncRules.WindowStart(now)), ct);
             all.AddRange(p.Events);
             if (p.Skipped is not null) skipped.AddRange(p.Skipped);
             withoutId |= p.SkippedWithoutId;

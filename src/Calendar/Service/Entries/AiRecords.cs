@@ -35,7 +35,7 @@ internal static class AiRecords
         ["id"] = e.Id.ToString("D"), ["calendarId"] = e.CalendarId?.ToString("D"), ["origin"] = e.Origin, ["kind"] = e.Kind, ["title"] = e.Title,
         ["start"] = e.StartsAt.ToString("o"), ["end"] = e.EndsAt.ToString("o"), ["allDay"] = e.AllDay, ["zone"] = e.Zone, ["busy"] = e.Busy,
         ["pinned"] = e.Pinned, ["state"] = e.State,
-        ["location"] = e.Location, ["notes"] = e.Notes, ["color"] = e.Color, ["recur"] = e.Recur, ["remindMinutes"] = e.RemindMinutes,
+        ["location"] = e.Location, ["notes"] = e.Notes, ["color"] = e.Color, ["recur"] = e.Recur, ["reminders"] = new JsonArray((e.Reminders ?? []).Select(m => (JsonNode)m).ToArray()),
         ["exdates"] = new JsonArray((e.Exdates ?? []).Select(d => (JsonNode)d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).ToArray()),
     };
 }

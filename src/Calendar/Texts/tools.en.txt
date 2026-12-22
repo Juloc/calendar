@@ -59,12 +59,14 @@ add_entry.location = The place of the entry, at most 200 characters. Optional.
 add_entry.notes = A note, at most 2000 characters. Optional.
 add_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Optional.
 add_entry.recur = A repeat rule in the form FREQ=WEEKLY;BYDAY=MO,WE. Optional; leave it out for a single entry.
-add_entry.remindMinutes = A reminder this many minutes before the start, from 0 to 10080. Optional.
+add_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). Leave it out for none.
+add_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
 move_entry.location = The place the entry has afterwards, at most 200 characters. Empty for none.
 move_entry.notes = The note the entry has afterwards, at most 2000 characters. Empty for none.
 move_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Empty for none.
 move_entry.recur = The repeat rule the entry has afterwards, in the form FREQ=WEEKLY;BYDAY=MO,WE. Empty for no repeat.
-move_entry.remindMinutes = The reminder the entry has afterwards, minutes before the start, from 0 to 10080.
+move_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). They replace all the entry has; leave them out and it has none.
+move_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
 read_entry = Shows one entry of the person with all its fields: place, note, colour, repeat rule, reminder and calendar. Use it after read_entries or search_entries when the person asks about one entry. An entry that is gone, or that is not the person's, is not found. An entry of a calendar you may see nothing of is not found; of an "only busy" one only the times are given.
 read_entry.id = The id of the entry, from read_entries or search_entries.
 search_entries = Finds the person's entries (their own calendar and the calendars they read) by words in the title, the place or the note, newest first, in pages. All words must be found. A repeating entry is one hit, at its first date. What other people share is only a busy time without a title and is not searched. Only entries whose words you may see are searched: a calendar set to "only busy" or "nothing" is never searched, so no hit does not mean there is no such date.
@@ -152,7 +154,8 @@ add_plan_entry.location = The place of the entry, at most 200 characters. Option
 add_plan_entry.notes = A note, at most 2000 characters. Optional.
 add_plan_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Optional.
 add_plan_entry.recur = A repeat rule in the form FREQ=WEEKLY;BYDAY=MO,WE. Optional; leave it out for a single entry.
-add_plan_entry.remindMinutes = A reminder this many minutes before the start, from 0 to 10080. Optional.
+add_plan_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). Leave it out for none.
+add_plan_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
 move_plan_entry = Changes or moves an entry of the calendar for the AI (a whole series when it repeats). Pass all values the entry should have afterwards, not only the changed ones. An entry of any other calendar is not found: use move_entry for those. This changes data.
 move_plan_entry.id = The id of the entry, from read_entries or add_plan_entry.
 move_plan_entry.title = The title the entry has afterwards, at most 200 characters.
@@ -165,7 +168,8 @@ move_plan_entry.location = The place the entry has afterwards, at most 200 chara
 move_plan_entry.notes = The note the entry has afterwards, at most 2000 characters. Empty for none.
 move_plan_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Empty for none.
 move_plan_entry.recur = The repeat rule the entry has afterwards, in the form FREQ=WEEKLY;BYDAY=MO,WE. Empty for no repeat.
-move_plan_entry.remindMinutes = The reminder the entry has afterwards, minutes before the start, from 0 to 10080.
+move_plan_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). They replace all the entry has; leave them out and it has none.
+move_plan_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
 delete_plan_entry = Deletes an entry of the calendar for the AI (a whole series when it repeats). undo_delete_plan_entry brings it back. An entry of any other calendar is not found. This changes data.
 delete_plan_entry.id = The id of the entry, from read_entries or add_plan_entry.
 undo_move_plan_entry = Takes back the last move_plan_entry of an entry, by its id: every value is as before. Refused when the entry was changed since. This changes data.

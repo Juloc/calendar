@@ -103,7 +103,7 @@ public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, Pla
 
 /// <summary>An entry with its new values. Only the id, the title and the two moments are needed.</summary>
 public sealed record MoveEntryInput(Guid Id, string Title, string Start, string End, bool? AllDay = null, bool? Busy = null, string? Kind = null,
-    string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null)
+    string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null, int[]? Reminders = null)
 {
     /// <summary>The rule the entry has stays as it is (the sheet could not show it: a rule of Google's own app); <c>Recur</c> is ignored then.</summary>
     public bool KeepRepeat { get; init; }
@@ -111,7 +111,7 @@ public sealed record MoveEntryInput(Guid Id, string Title, string Start, string 
     /// <summary>Another of the person's calendars of the app to move it into (the sheet's choice). Never part of a tool's input.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Guid? CalendarId { get; init; }
 
-    public EntryInput Entry => new(Title, Start, End, AllDay, Busy, Kind, Location, Notes, Color, Recur, RemindMinutes);
+    public EntryInput Entry => new(Title, Start, End, AllDay, Busy, Kind, Location, Notes, Color, Recur, RemindMinutes, Reminders);
 }
 
 /// <summary>One occurrence of a series: the series' id and the local date of the occurrence (2000 to 2100).</summary>

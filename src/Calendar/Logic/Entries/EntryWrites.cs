@@ -17,9 +17,9 @@ public static class EntryWrites
     {
         var id = Ids.New();
         await tx.ExecAsync("""
-            insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, location, notes, color, recur, remind_minutes)
+            insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, location, notes, color, recur, reminders)
             values ($1, $2, $3, $16, $4, $5, $6, $7, $8, $9, $10, true, $11, $12, $13, $14, $15)
-            """, ct, id, by.UserId, calendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes, origin);
+            """, ct, id, by.UserId, calendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, EntryStore.Smallints(e.Reminders), origin);
         await EnqueueAsync(tx, id, by.UserId, "insert", ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct);
@@ -32,11 +32,11 @@ public static class EntryWrites
         var before = await LockedAsync(tx, by.UserId, id, ct);
         var n = await tx.ExecAsync("""
             update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = true, updated_at = now(),
-              location = $9, notes = $10, color = $11, recur = $12, remind_minutes = $13,
+              location = $9, notes = $10, color = $11, recur = $12, reminders = $13,
               google_color = case when $11 is not distinct from color then google_color end,
-              remind_default = remind_default and $13 is not distinct from remind_minutes
+              remind_default = remind_default and $13 = reminders
             where user_id = $1 and id = $2 and not readonly and deleted_at is null
-            """, ct, by.UserId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
+            """, ct, by.UserId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, EntryStore.Smallints(e.Reminders));
         if (n == 0) return null;
         var moved = calendarId is { } target && before!.CalendarId is { } from && target != from;
         if (moved) await RehomeAsync(tx, by.UserId, before!, calendarId!.Value, ct);
@@ -177,16 +177,18 @@ public static class EntryWrites
         var values = existing is null ? target : Merge(EntryJournal.Snapshot(existing), target);
         static DateTimeOffset At(JsonNode n) => DateTimeOffset.Parse((string)n!, CultureInfo.InvariantCulture).ToUniversalTime();
         var exdates = values["exdates"] is JsonArray ex ? ex.Select(d => DateOnly.ParseExact((string)d!, "yyyy-MM-dd", CultureInfo.InvariantCulture)).Distinct().Order().ToArray() : [];
-        var remind = values["remindMinutes"] is { } r ? (short?)(int)r : null;
+        // an archive made before there were several says it with one value
+        if (!target.ContainsKey("reminders") && target.ContainsKey("remindMinutes")) values["reminders"] = target["remindMinutes"] is { } one ? new JsonArray((int)one) : new JsonArray();
+        var reminders = values["reminders"] is JsonArray rs ? EntryStore.Smallints(rs.Select(m => (int)m!)) : [];
         var state = (string?)values["state"] ?? "planned";
         object?[] args = [by.UserId, id, (string)values["title"]!, At(values["start"]!), At(values["end"]!), (bool)values["allDay"]!, (bool)values["busy"]!, (string)values["kind"]!, (bool)values["pinned"]!,
-            (string?)values["location"], (string?)values["notes"], (string?)values["color"], (string?)values["recur"], exdates, remind, (string?)values["googleColor"], (bool?)values["remindDefault"] ?? false];
+            (string?)values["location"], (string?)values["notes"], (string?)values["color"], (string?)values["recur"], exdates, reminders, (string?)values["googleColor"], (bool?)values["remindDefault"] ?? false];
         if (existing is null)
         {
             var calendar = Guid.TryParse((string?)values["calendarId"], out var cal) ? cal : (Guid?)null;
             if (calendar is not null && (await tx.QueryAsync("select id from google_calendar where id = $1 and user_id = $2 and is_own", x => x.GetGuid(0), ct, calendar, by.UserId)).Count == 0) return null;
             await tx.ExecAsync("""
-                insert into entry (user_id, id, title, starts_at, ends_at, all_day, busy, kind, pinned, location, notes, color, recur, exdates, remind_minutes, google_color, remind_default, calendar_id, origin, zone, state, deleted_at)
+                insert into entry (user_id, id, title, starts_at, ends_at, all_day, busy, kind, pinned, location, notes, color, recur, exdates, reminders, google_color, remind_default, calendar_id, origin, zone, state, deleted_at)
                 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
                 """, ct, [.. args, calendar, (string)values["origin"]!, (string)values["zone"]!, state, deleted ? now : null]);
             if (calendar is not null && !deleted) await EnqueueAsync(tx, id, by.UserId, "insert", ct);
@@ -196,7 +198,7 @@ public static class EntryWrites
             // a block's state moves the minutes of its task with it
             if (!deleted && existing.DeletedAt is null && state != existing.State && existing.Origin is "routine" or "task") await Calendar.Tasks.TaskBlocks.SetStateAsync(tx, by.UserId, id, state, ct);
             await tx.ExecAsync("""
-                update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = $9, location = $10, notes = $11, color = $12, recur = $13, exdates = $14, remind_minutes = $15,
+                update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = $9, location = $10, notes = $11, color = $12, recur = $13, exdates = $14, reminders = $15,
                   google_color = $16, remind_default = $17, state = $18, deleted_at = case when $19 then coalesce(deleted_at, $20) end, updated_at = now() where user_id = $1 and id = $2
                 """, ct, [.. args, state, deleted, now]);
             // a move taken back: the entry returns to the calendar it left, when that is still one of the person's the app made

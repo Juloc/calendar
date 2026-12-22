@@ -39,7 +39,7 @@ public class AiSightTests
         var store = w.App.Services.GetRequiredService<EntryStore>();
         var gid = Guid.NewGuid().ToString("N");
         await store.InsertFromGoogleAsync(p.Id, calendar, false, "Europe/Berlin", gid, word + " title (example)", PlanWorld.At(2, hour), PlanWorld.At(2, hour + 1), false, busy, null, null,
-            new EntryExtras(word + " place (example)", word + " note (example)", "tomato", null, [], null), Ct);
+            new EntryExtras(word + " place (example)", word + " note (example)", "tomato", null, [], []), Ct);
         return (await store.FindByGoogleAsync(p.Id, calendar, gid, Ct))!.Id;
     }
 

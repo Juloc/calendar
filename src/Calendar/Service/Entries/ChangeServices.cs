@@ -171,7 +171,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var shown = action == EntryJournal.Delete ? before ?? after! : after ?? before!;
         var old = action == EntryJournal.Change ? before : null;
         var movedCalendar = old is not null && (string?)old["calendarId"] is { } was && (string?)after!["calendarId"] is { } now_ && was != now_;
-        var changed = old is null ? [] : new[] { "title", "start", "end", "allDay", "location", "notes", "color", "recur", "remindMinutes", "exdates", "busy", "kind", "state" }.Where(k => !JsonNode.DeepEquals(old[k], after![k])).Concat(movedCalendar ? ["calendarId"] : []).ToArray();
+        var changed = old is null ? [] : new[] { "title", "start", "end", "allDay", "location", "notes", "color", "recur", "reminders", "exdates", "busy", "kind", "state" }.Where(k => !JsonNode.DeepEquals(old[k], after![k])).Concat(movedCalendar ? ["calendarId"] : []).ToArray();
         static DateTimeOffset? At(JsonObject? o, string key) => o is null ? null : DateTimeOffset.Parse((string)o[key]!, CultureInfo.InvariantCulture);
         var moved = changed.Contains("start") || changed.Contains("end");
         var line = new ChangeLine(r.GetInt64(0), false, r.GetGuid(5), action, hidden ? null : (string?)shown["title"], At(shown, "start"), At(shown, "end"), (bool)shown["allDay"]!,

@@ -44,11 +44,11 @@ public class EntryFieldTests
     {
         await using var w = await StartAsync();
         var made = Ok(await w.Add(w.Anna, Input("Dentist (example)", Day(1, 10), location: "Dental practice (example)", notes: "bring the card", color: "tomato", remind: 30)));
-        Assert.Equal(("Dental practice (example)", "bring the card", "tomato", 30, null), (made.Location, made.Notes, made.Color, made.RemindMinutes, made.Recur));
+        Assert.Equal(("Dental practice (example)", "bring the card", "tomato", 30, null), (made.Location, made.Notes, made.Color, made.Reminders![0], made.Recur));
         var read = Ok(await w.Anna.Run(w.Svc<ReadEntry>(), made.Id));
-        Assert.Equal(("Dental practice (example)", "tomato", 30), (read.Location, read.Color, read.RemindMinutes));
+        Assert.Equal(("Dental practice (example)", "tomato", 30), (read.Location, read.Color, read.Reminders![0]));
         var moved = Ok(await w.Anna.Run(w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Dentist (example)", Day(1, 10).ToString("o"), Day(1, 11).ToString("o"), Location: "", Color: "", RemindMinutes: null)));
-        Assert.Equal((null, null, null), (moved.Location, moved.Color, moved.RemindMinutes));          // taken away
+        Assert.Equal((null, null, 0), (moved.Location, moved.Color, moved.Reminders!.Length));          // taken away
     }
 
     [Theory]
@@ -87,7 +87,7 @@ public class EntryFieldTests
         await using var w = await StartAsync();
         var e = Ok(await w.Add(w.Anna, Input("Row (example)", Day(1, 10))));
         await Assert.ThrowsAnyAsync<Exception>(() => w.Db.Data.ExecAsync("update entry set color = 'pink' where id = $1", Ct, e.Id));
-        await Assert.ThrowsAnyAsync<Exception>(() => w.Db.Data.ExecAsync("update entry set remind_minutes = 20000 where id = $1", Ct, e.Id));
+        await Assert.ThrowsAnyAsync<Exception>(() => w.Db.Data.ExecAsync("update entry set reminders = '{20000}' where id = $1", Ct, e.Id));
         await Assert.ThrowsAnyAsync<Exception>(() => w.Db.Data.ExecAsync("update entry set location = repeat('x', 201) where id = $1", Ct, e.Id));
     }
 

@@ -38,7 +38,7 @@ public sealed class GoogleStandIn
     private sealed class Account { public string Email = ""; public Dictionary<string, Cal> Calendars = new(); }
     private sealed class Cal
     {
-        public string Id = "", Summary = "", Description = "", Role = "owner", Background = "#9fe1e7"; public bool Primary, ByApp; public int Rev; public int? DefaultRemind;
+        public string Id = "", Summary = "", Description = "", Role = "owner", Background = "#9fe1e7"; public bool Primary, ByApp; public int Rev; public int[] DefaultReminders = [];
         public List<Ev> Events = [];
     }
     private sealed class Ev { public string Id = ""; public string Status = "confirmed"; public JsonObject Body = new(); public int Rev; public DateTimeOffset Updated; }
@@ -137,8 +137,8 @@ public sealed class GoogleStandIn
     public void AddSharedOwnerCalendar(string email, string id, string summary, string description) { lock (_gate) _accounts[email].Calendars[id] = new Cal { Id = id, Summary = summary, Description = description, Role = "owner" }; }
     /// <summary>An event with any JSON body (to test that a malformed or hostile one does not stop the calendar).</summary>
     public void AddRawEvent(string email, string calendarId, JsonObject body) { lock (_gate) { var cal = _accounts[email].Calendars[calendarId]; var ev = new Ev { Id = "ev" + Guid.NewGuid().ToString("N")[..12], Body = body }; Touch(cal, ev); cal.Events.Add(ev); } }
-    /// <summary>The calendar's default reminder (a popup this many minutes before; null: none), as the calendar list reports it; an event with <c>reminders.useDefault</c> true gets it.</summary>
-    public void SetDefaultReminder(string email, string calendarId, int? minutes) { lock (_gate) _accounts[email].Calendars[calendarId].DefaultRemind = minutes; }
+    /// <summary>The calendar's default reminders (popups this many minutes before), as the calendar list reports them; an event with <c>reminders.useDefault</c> true gets them.</summary>
+    public void SetDefaultReminder(string email, string calendarId, params int[] minutes) { lock (_gate) _accounts[email].Calendars[calendarId].DefaultReminders = minutes; }
     /// <summary>The colour the calendar list reports for a calendar.</summary>
     public void SetBackground(string email, string calendarId, string hex) { lock (_gate) _accounts[email].Calendars[calendarId].Background = hex; }
     public void RemoveCalendarFromList(string email, string id) { lock (_gate) _accounts[email].Calendars.Remove(id); }
@@ -246,7 +246,7 @@ public sealed class GoogleStandIn
         Results.Json(new JsonObject { ["items"] = new JsonArray(a.Calendars.Values.Select(c => (JsonNode)new JsonObject
         {
             ["id"] = c.Id, ["summary"] = c.Summary, ["backgroundColor"] = c.Background, ["accessRole"] = c.Role, ["description"] = c.Description, ["primary"] = c.Primary,
-            ["defaultReminders"] = c.DefaultRemind is { } dm ? new JsonArray(new JsonObject { ["method"] = "popup", ["minutes"] = dm }) : new JsonArray(),
+            ["defaultReminders"] = new JsonArray(c.DefaultReminders.Select(m => (JsonNode)new JsonObject { ["method"] = "popup", ["minutes"] = m }).ToArray()),
         }).ToArray()) });
 
     private IResult InsertCalendar(Account a, JsonObject body)
@@ -320,6 +320,7 @@ public sealed class GoogleStandIn
         }
         // Google knows the event colours 1 to 11 only
         if (body["colorId"] is { } ci && (ci.GetValueKind() != JsonValueKind.String || !int.TryParse(ci.GetValue<string>(), out var cid) || cid is < 1 or > 11)) return Error(400, "invalid");
+        if (body["reminders"]?["overrides"] is JsonArray { Count: > 5 }) return Error(400, "invalid");
         body.Remove("id"); body.Remove("status");
         if (merge && eventId is not null) { if (ev.Status == "cancelled") ev.Body = new JsonObject(); Merge(ev.Body, body); }
         else ev.Body = body;

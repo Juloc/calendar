@@ -84,7 +84,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         }
     }
 
-    private static System.Text.Json.Nodes.JsonObject Body(EntryRow e, TimeZoneInfo zone, bool patch = false) => EventJson.Body(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, zone, e.Zone, new EntryExtras(e.Location, e.Notes, e.Color, e.Recur, e.Exdates ?? [], e.RemindMinutes, e.GoogleColor, e.RemindDefault), patch);
+    private static System.Text.Json.Nodes.JsonObject Body(EntryRow e, TimeZoneInfo zone, bool patch = false) => EventJson.Body(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, zone, e.Zone, new EntryExtras(e.Location, e.Notes, e.Color, e.Recur, e.Exdates ?? [], e.Reminders ?? [], e.GoogleColor, e.RemindDefault), patch);
 
     public static TimeZoneInfo Zone(string id) => TimeZoneInfo.TryFindSystemTimeZoneById(id, out var z) ? z : TimeZoneInfo.Utc;
 

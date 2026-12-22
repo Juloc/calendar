@@ -728,10 +728,10 @@ public class IntegrationTests
         await w.RefreshCalendars(w.Anna);
         await w.Sync(w.Anna);
         var shown = (await w.Mine(w.Anna)).Single(e => e.Id == made.Id);
-        Assert.Equal(("grape", 10), (shown.Color, shown.RemindMinutes));                                       // shown as the nearest colour and the default
+        Assert.Equal(("grape", 10), (shown.Color, shown.Reminders!.Single()));                                       // shown as the nearest colour and the default
 
         // a save that changes the title only (the form sends back what it showed)
-        var saved = await w.Anna.Run(w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Colour v2 (example)", Tomorrow(12).ToString("o"), Tomorrow(13).ToString("o"), Color: shown.Color, RemindMinutes: shown.RemindMinutes));
+        var saved = await w.Anna.Run(w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Colour v2 (example)", Tomorrow(12).ToString("o"), Tomorrow(13).ToString("o"), Color: shown.Color, Reminders: shown.Reminders));
         Assert.True(saved.Ok, saved.Error?.Code);
         await w.Round();
         var body = w.Google.BodyOf("anna@example.com", own, gid)!;
