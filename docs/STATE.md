@@ -11,7 +11,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 - On `build/sync-visible` (not merged): a sync that stopped reading or writing is said on the calendar (one notice with "Try again" or "Connect again") and in the settings (ARCHITECTURE 3.8); a failed read no longer counts as "last read". Not checked against the real Google.
 
 - The calendar is one page like Google Calendar (approved mockup of 22 Dec): `/?view=day|3day|week|month|year|agenda&date=...`, bar with Today, back/forward, date and view menu; places Calendar, Routines, Changes; routines as list and tiles. All views are base parts; `Components/Stopgaps.cs`, `ViewKit.cs`, the page CSS files and the block-height rule are gone. See ARCHITECTURE section 8.
-- The bar is base's `CalendarBar` (one line on a phone, long and short date chosen by the width); the unseen heading is base's `PageBody.HeadUnseen` (decision 893).
+- The bar is base's `CalendarBar` (one line on a phone, long and short date chosen by the width); the unseen heading is base's `PageBody.HeadUnseen` (decision 893). On a PC every other page shows its name as a heading again (the owner, 22 Dec afternoon).
 - Seen in the walkthrough (375, 820, 1440, light and dark): every view and both routine views.
 - Base gaps: no single-date picker that goes there on choosing (a small dialog with a "Show" button); no legend part under the grid; no row of week dots for routine tiles (a `Meter` stands instead); no "Ask AI" in the actions (base offers it only with an AI page, which this app has not).
 - Not done: ticking To-Do items in the all-day row, search, stored last view.
