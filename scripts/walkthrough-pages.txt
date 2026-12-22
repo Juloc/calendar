@@ -8,3 +8,6 @@
 /?view=day&family=1
 /plan
 /plan?view=tiles
+# the date of the bar, and the entry sheet with its date field
+/date?view=day
+/entries/quick

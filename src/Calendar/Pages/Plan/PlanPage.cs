@@ -78,7 +78,7 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
         foreach (var filter in Filters)
             chips.Add(new Chip(Url(filter, _tiles), "routine.filter." + filter, On: filter == _filter, Count: _routines.Count(v => In(filter, v.Routine))));
         return new El(Tag.Div,
-            new Chips("routine.filter", [.. chips]) { Wrap = true },
+            new Chips("routine.filter", [.. chips]),
             new Capsule("routine.view", new NavLink(Url(_filter, false), "routine.view.list", !_tiles, Ic.List), new NavLink(Url(_filter, true), "routine.view.tiles", _tiles, Ic.Grid))).Class("cluster").Class("between");
     }
 
@@ -112,10 +112,9 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
         {
             var (r, s) = (view.Routine, view.Stats);
             var week = DateWords.Say(_texts, "routine.week_done", ("d", s.WeekDone.ToString(CultureInfo.InvariantCulture)), ("t", s.WeekTotal.ToString(CultureInfo.InvariantCulture)));
-            var sub = _tiles ? RoutineLines.Details(_texts, r) : RoutineLines.Details(_texts, r) + (s.WeekTotal > 0 ? " · " + week : "");
+            var sub = RoutineLines.Details(_texts, r) + (s.WeekTotal > 0 ? " · " + week : "");
             List<IComponent> extra = [];
             if (s.WeekTotal > 0) extra.Add(new Meter(s.WeekDone, s.WeekTotal) { Bare = true, LabelKey = "routine.week", Tone = s.WeekDone >= s.WeekTotal ? "ok" : "" });
-            if (_tiles && s.WeekTotal > 0) extra.Add(new Muted(new Text(week)));
             rows.Add(new ListRow(new Lead(r.Kind == "break" ? Ic.Pause : Ic.Clock, r.Active ? "c" : null), new Text(r.Title), new Text(sub), State(view))
             { Href = _canWrite ? "/routines/" + r.Id.ToString("D") : null, Extra = extra.Count == 0 ? null : extra });
         }

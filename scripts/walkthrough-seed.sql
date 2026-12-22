@@ -58,15 +58,16 @@ with d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::times
 rows(title, day_off, h, m, state) as (values
   ('Stretching', 0,  7,  0, 'done'),
   ('Walk',       0, 14,  0, 'skipped'),
-  ('Training',   0, 17,  0, 'planned'),
+  ('Training',   0, 15, 30, 'planned'),
   ('Stretching', -1, 7,  0, 'done'),
   ('Walk',       -1, 13, 0, 'done'),
   ('Walk',       1, 12, 30, 'planned'),
   ('Training',   2, 17,  0, 'planned')
 )
-insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, state, routine_id, plan_key)
+-- the block of today's afternoon is pinned by hand over the dentist, so the day has a hint
+insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, state, pinned, routine_id, plan_key)
 select gen_random_uuid(), t.user_id, 'routine', 'routine', t.title,
        ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m)) at time zone 'Europe/Berlin'),
        ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m + t.minutes)) at time zone 'Europe/Berlin'),
-       'Europe/Berlin', r.state, t.id, t.id::text || '|' || (d.today + make_interval(days => r.day_off))::date::text || '|1'
+       'Europe/Berlin', r.state, r.title = 'Training' and r.day_off = 0, t.id, t.id::text || '|' || (d.today + make_interval(days => r.day_off))::date::text || '|1'
 from rows r join routine t on t.title = r.title, d;

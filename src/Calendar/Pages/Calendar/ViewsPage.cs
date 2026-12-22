@@ -134,10 +134,10 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
     {
         var move = new El(Tag.Div,
             new LinkButton(Url(_view, _today), "day.today", ButtonKind.Outline) { Mini = true },
-            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), "cal.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true },
-            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, 1), days: _days), "cal.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true },
+            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), "cal.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true, Mini = _phone },
+            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, 1), days: _days), "cal.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true, Mini = _phone },
             new LinkButton("/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""), "cal.date_label", ButtonKind.Quiet)
-            { Words = [("d", CalendarViews.Label(_texts, _view, _date, _phone))], Dialog = true, Mini = _phone }).Class("line");
+            { Words = [("d", CalendarViews.Label(_texts, _view, _date, _phone))], Dialog = true, Mini = _phone }).Class("cluster");
 
         var views = new List<MenuItem>();
         foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link("cal.view." + CalendarViews.Name(v), Url(v, _date), current: v == _view));
