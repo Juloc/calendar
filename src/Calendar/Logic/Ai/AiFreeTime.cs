@@ -18,4 +18,29 @@ public static class AiFreeTime
         if (close > at && (close - at).TotalMinutes >= minMinutes) gaps.Add((at, close));
         return gaps;
     }
+
+    /// <summary>
+    /// The free slots of the local days <paramref name="firstDay"/> to <paramref name="lastDay"/> (both included): inside the day window of each day, with every busy block made longer by the buffer of its kind (an appointment has its own),
+    /// nothing before <paramref name="now"/>, and only slots of at least <paramref name="minMinutes"/>. Pure: the busy blocks are the planner's own (<c>BusySpan</c>), so the answer agrees with where the planner would put a block.
+    /// </summary>
+    public static List<(DateTimeOffset Start, DateTimeOffset End)> Slots(DateOnly firstDay, DateOnly lastDay, TimeZoneInfo zone, TimeOnly dayStart, TimeOnly dayEnd, IReadOnlyList<Calendar.Planner.BusySpan> busy,
+        int bufferEventBefore, int bufferEventAfter, int bufferAppointmentBefore, int bufferAppointmentAfter, int minMinutes, DateTimeOffset now)
+    {
+        var widened = busy.Select(b =>
+        {
+            var (before, after) = b.Kind == "appointment" ? (bufferAppointmentBefore, bufferAppointmentAfter) : (bufferEventBefore, bufferEventAfter);
+            return (Start: b.Start.AddMinutes(-before), End: b.End.AddMinutes(after));
+        }).ToList();
+        var slots = new List<(DateTimeOffset, DateTimeOffset)>();
+        if (dayEnd <= dayStart) return slots;
+        for (var day = firstDay; day <= lastDay; day = day.AddDays(1))
+        {
+            var open = Calendar.Planner.DayPlanner.ToInstant(day, dayStart, zone);
+            var close = Calendar.Planner.DayPlanner.ToInstant(day, dayEnd, zone);
+            if (open < now) open = now;
+            if (close <= open) continue;
+            slots.AddRange(Gaps(open, close, widened, minMinutes));
+        }
+        return slots;
+    }
 }

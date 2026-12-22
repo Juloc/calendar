@@ -22,7 +22,7 @@ public sealed record ParseInput(string? Text, string? Day, string? Lang);
 /// like input from a stranger. Errors: <c>ai_off</c> (switch off or no hub key: nothing is asked and nothing counted), <c>ai_unavailable</c>, <c>ai_used_up</c>, <c>ai_limit</c>, <c>ai_failed</c> (not the strict shape), <c>ai_refused</c> (a value or label that may not be used).
 /// Execute: it calls the hub through the base's client (PERF-01); the only thing it writes is the base's count of the AI calls.
 /// </summary>
-[NoTool("it is the AI's own use; the ai app calls add_entry (and the other tools) itself")]
+[NoTool("the AI's own use")]
 public sealed class ParseWords(HubAi ai, AiContext context, PlanSettingsStore plan, EntryStore entries, TaskStore tasks, TimeProvider clock) : Service<ParseInput, ParsePreview>
 {
     public override ServiceInfo Info => new(Op.Execute, "entries.write");

@@ -146,14 +146,17 @@ public class SettingsTests
     }
 
     [Fact]
-    public async Task The_settings_services_are_no_tools_and_need_the_rights_of_a_member()
+    public async Task The_settings_are_tools_but_what_the_ai_may_see_is_not_and_they_need_the_rights_of_a_member()
     {
         await using var w = await StartAsync();
-        foreach (var t in new[] { typeof(ReadPlanSettings), typeof(UpdatePlanSettings), typeof(ReadCalendars), typeof(UpdateCalendar) })
+        foreach (var t in new[] { typeof(ReadPlanSettings), typeof(UpdatePlanSettings), typeof(ReadCalendars), typeof(ChooseCalendar) })
         {
-            Assert.NotNull(t.GetCustomAttributes(typeof(NoToolAttribute), false).SingleOrDefault());
-            Assert.Empty(t.GetCustomAttributes(typeof(ToolAttribute), false));
+            Assert.NotNull(t.GetCustomAttributes(typeof(ToolAttribute), false).SingleOrDefault());
+            Assert.Empty(t.GetCustomAttributes(typeof(NoToolAttribute), false));
         }
+        Assert.NotNull(typeof(UpdateCalendar).GetCustomAttributes(typeof(NoToolAttribute), false).SingleOrDefault());          // the one that sets "what the AI may see" is never a tool
+        Assert.Empty(typeof(UpdateCalendar).GetCustomAttributes(typeof(ToolAttribute), false));
+        Assert.DoesNotContain(typeof(CalendarChooseInput).GetProperties(), p => p.Name.Contains("Visibility") || p.Name.Contains("Family"));          // and the tool's input has no field for it
         Assert.False((await new Person(w.App, "nobody", Guid.NewGuid(), "x=y").Run(w.Svc<ReadPlanSettings>(), new None())).Ok);      // behind the guard
     }
 }

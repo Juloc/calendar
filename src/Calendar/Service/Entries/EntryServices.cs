@@ -43,8 +43,9 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         var (_, from, to) = EntryRules.Range(c.In.From, c.In.To);
         await google.TouchActiveAsync(c.UserId, ActiveFor, c.Ct);
         var batch = c.Sql.Batch();
-        var mine = batch.Add(EntryStore.MineSql, EntryStore.ReadMine, c.UserId, from, to, EntryRules.MaxRows);
-        var family = c.In.Scope == "family" ? batch.Add(EntryStore.FamilySql, EntryStore.ReadFamily, c.UserId, from, to, EntryRules.MaxRows) : null;
+        var ai = c.Caller.SeesAsAi();
+        var mine = batch.Add(ai ? EntryStore.MineAiSql : EntryStore.MineSql, EntryStore.ReadMine, c.UserId, from, to, EntryRules.MaxRows);
+        var family = c.In.Scope == "family" ? batch.Add(ai ? EntryStore.FamilyAiSql : EntryStore.FamilySql, EntryStore.ReadFamily, c.UserId, from, to, EntryRules.MaxRows) : null;
         // To-Do's due items of the person (DATA-03: by their id), in the same trip
         var due = c.In.Todo is { } span ? batch.Add(Calendar.TodoLine.TodoStore.DueSql, Calendar.TodoLine.TodoStore.ReadDue, c.UserId, span.From, span.To) : null;
         var origin = due is null ? null : batch.Add(Calendar.TodoLine.TodoStore.OriginSql, r => r.GetString(0));
@@ -59,14 +60,14 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
 /// One of the person's own entries by its id, as the day shows it (for the page of an entry). One of another person, one that is gone or one that does not exist is not found. Added with the Day page: a small read in the pattern of
 /// <see cref="ReadEntries"/> (the same columns and the same filters, one more condition: the id).
 /// </summary>
-[NoTool("the page of one entry; the AI reads a day or a week through read_entries")]
+[Tool]
 public sealed class ReadEntry : Service<Guid, EntryDto>
 {
     public override ServiceInfo Info => new(Op.Read, "entries.read");
 
     protected override async ValueTask<Result<EntryDto>> Run(Call<Guid> c)
     {
-        var rows = await c.Sql.QueryAsync(EntryStore.OneSql, EntryStore.ReadMine, c.Ct, c.UserId, c.In);
+        var rows = await c.Sql.QueryAsync(c.Caller.SeesAsAi() ? EntryStore.OneAiSql : EntryStore.OneSql, EntryStore.ReadMine, c.Ct, c.UserId, c.In);
         return rows.Count == 0 ? Error.NotFound() : rows[0];
     }
 }
@@ -144,7 +145,7 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
 /// Changes one occurrence of a series only: the date is taken out of the series and the values the person gave are made a single entry in the same calendar, in one transaction (both are queued for Google). The date must be an occurrence of
 /// the series; a series of another person, a read only one or one that does not repeat is not found or a conflict, like <see cref="MoveEntry"/>.
 /// </summary>
-[NoTool("the entry sheet's 'this one only'; the AI moves an entry through move_entry")]
+[Tool(Main = true)]
 public sealed class MoveOccurrence(PlanStore plans) : Service<MoveOccurrenceInput, EntryDto>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");
@@ -172,10 +173,10 @@ public sealed class MoveOccurrence(PlanStore plans) : Service<MoveOccurrenceInpu
 }
 
 /// <summary>"This one only" of a delete: the date is taken out of the series (queued for Google as an EXDATE).</summary>
-[NoTool("the entry sheet's 'delete this one'; the AI deletes through delete_entry")]
+[Tool]
 public sealed class DeleteOccurrence(PlanStore plans) : Service<OccurrenceRef, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, Restore = typeof(RestoreOccurrence) };
 
     protected override Error? Validate(OccurrenceRef input) { var v = new Validator(); if (input.Day is null) v.Fail("date", Validator.NotValid); return v.Error; }
 
@@ -186,6 +187,29 @@ public sealed class DeleteOccurrence(PlanStore plans) : Service<OccurrenceRef, N
         if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
         if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.Day!.Value) is null) return Error.NotFound();
         if (!await EntryWrites.AddExdateAsync(c.Tx, c.UserId, series.Id, c.In.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        c.Archive(AiRecords.OccurrenceEntity, AiRecords.OccurrenceId(series.Id, c.In.Day!.Value), AiRecords.ArchivedOccurrence(series.Id, series.Title, c.In.Day!.Value));          // TOOL-06: the AI's delete is never final; RestoreOccurrence puts the date back
+        return new None();
+    }
+}
+
+/// <summary>
+/// Puts back a date that the AI took out of a series (TOOL-06), for the person who asks: the date leaves the dates taken out again and the change is queued for Google like any edit. A series that is gone, a read only one or one of another person is not found
+/// (nothing of it is told); a date that is back already is <c>entry.exists</c>.
+/// </summary>
+[NoTool("the base puts back what the AI deleted: the button on 'what my AI did'")]
+public sealed class RestoreOccurrence(PlanStore plans) : Service<AiArchived, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "entries.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<AiArchived> c)
+    {
+        if (c.In.Entity != AiRecords.OccurrenceEntity || JsonNode.Parse(c.In.Json) is not JsonObject row || !Guid.TryParse((string?)row["seriesId"], out var id)
+            || new OccurrenceRef(id, (string?)row["date"] ?? "").Day is not { } day) return Error.Conflict("entry.not_restorable", "This date cannot be put back.");
+        var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, id, c.Ct);
+        if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
+        if (series.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        if (!await EntryWrites.RemoveExdateAsync(c.Tx, c.UserId, id, day, c.Ct)) return Error.Conflict("entry.exists", "This date is back already.");
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();
     }
@@ -213,7 +237,7 @@ public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<G
 }
 
 /// <summary>The notices of edits Google replaced (both sides changed an entry, Google's version won, the values lost are kept in the notice): the ones the person has not seen yet.</summary>
-[NoTool("a screen notice for the person, no use for the AI")]
+[Tool]
 public sealed class ReadNotices : Service<None, IReadOnlyList<NoticeRow>>
 {
     public override ServiceInfo Info => new(Op.Read, "entries.read");
@@ -223,7 +247,7 @@ public sealed class ReadNotices : Service<None, IReadOnlyList<NoticeRow>>
 }
 
 /// <summary>The person has seen a notice: it is not shown again. Another person's notice, one seen already, or one that does not exist is not found.</summary>
-[NoTool("clears a screen notice")]
+[Tool]
 public sealed class WriteNoticeSeen : Service<Guid, None>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");
@@ -347,7 +371,7 @@ public sealed record UndoDeleteInput(Guid Id, string? Date)
 /// "Undo" in the toast after a delete from the sheet: clears <c>deleted_at</c> of the person's own entry (or puts the date of "delete this one" back into the series) and queues the write to Google again. Another person's entry, one that is not
 /// deleted, or a read-only one is not found: nothing changes (DATA-03, the owner is in every statement).
 /// </summary>
-[NoTool("the toast after a delete on the entry sheet; the AI's delete is taken back through the archive")]
+[Tool]
 public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");

@@ -14,6 +14,8 @@ Every session updates this page at the end of its work. Short on purpose (about 
 - Fixed on the way: migration 019 lets the planner write the `rename` action of `plan_change` (the CHECK allowed only create/move/remove); a missing using in PlanTests; two test expectations (Berlin weekday window; the German sheet's date and error text).
 - CI: the `build` workflow now runs base's quick check (build, budgets, all tests) and can be started by hand; `base/tools/check-gh.sh` is the full test run before a merge into `dev`.
 - Looked at (23:00, probe of dev): the sheet's new "End date (optional)" field at 375 light and 1440 dark, in place under Date. Not clicked yet: the other review slices with Google connected.
+- MCP (build/mcp): every person action is a base tool with its danger, undo or restore (`docs/ARCHITECTURE.md` 6.6), plus `search_entries` and `find_free_time`; page file changes for `UpdateCalendar` are none, the tool is `choose_calendar`.
+- MCP: the tool door keeps "What the AI may see" (ARCHITECTURE 6.6, `AiSightTests`); a new reading tool must be added to the reviewed list there.
 - Next: click the review slices; then the entry-storage slice (`docs/reviews/2026-12-13-FIXES.md`, "Still open"). Builder worktrees `../calendar-wt-*` exist only on the old PC.
 
 ## Where it stands

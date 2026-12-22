@@ -76,7 +76,7 @@ public sealed class UndoAddRoutine(RoutineStore routines, PlanStore plans, PlanS
 }
 
 /// <summary>Changes a routine: all the values it has afterwards. One of another person, or one that does not exist, is not found. The plan is made again.</summary>
-[NoTool("editing a routine is done on the page; the AI adds, never changes")]
+[Tool]
 public sealed class UpdateRoutine : Service<UpdateRoutineInput, RoutineRow>
 {
     public override ServiceInfo Info => new(Op.Write, "plans.write");
@@ -96,10 +96,10 @@ public sealed class UpdateRoutine : Service<UpdateRoutineInput, RoutineRow>
 /// Deletes a routine: its blocks that are still ahead and were not placed or decided by the person are removed first, as a run that can be taken back; what is done, skipped or placed by hand stays. stopgap: Execute, because that run is
 /// written by <see cref="PlanService.RemoveOwnersAsync"/> in a transaction of its own (see the note at the top of this file).
 /// </summary>
-[NoTool("delete: left to the person")]
+[Tool]
 public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanService service) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous };
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true };          // the routine is gone for good: the tool door always asks and shows no undo
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
@@ -119,7 +119,7 @@ public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanSe
 [Tool(Main = true)]
 public sealed class PlanNow(PlanService service, Throttle throttle) : Service<None, RunResult>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");          // the planner loads its input and writes the run through connections of its own (the note at the top of this file)
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");          // no Undo: an Execute service gets no journal from the tool door, so no change would be recorded and the history could not offer undo_run; the planner loads its input and writes the run through connections of its own (the note at the top of this file)
 
     protected override async ValueTask<Result<RunResult>> Run(Call<None> c)
     {
@@ -135,7 +135,7 @@ public sealed record UnplacedLine(Guid RoutineId, string Title, string Day, stri
 public sealed record PlanStateView(IReadOnlyList<UnplacedLine> Unplaced, DateTimeOffset? PlannedAt, bool Waiting);
 
 /// <summary>The progress of the plan for the page: what did not fit (at most 200 lines) and whether a run is due.</summary>
-[NoTool("progress for the page")]
+[Tool]
 public sealed class ReadPlanState : Service<None, PlanStateView>
 {
     public override ServiceInfo Info => new(Op.Read, "plans.read");
@@ -178,7 +178,7 @@ public sealed class ReadHints(OverviewService overview) : Service<HintRange, Hin
     protected override async ValueTask<Result<HintsView>> Run(Call<HintRange> c)
     {
         var (_, from, to) = RoutineRules.Hints(c.In);
-        var warnings = await overview.HintsAsync(c.UserId, from, to, c.Ct);
+        var warnings = await overview.HintsAsync(c.UserId, from, to, c.Ct, c.Caller.SeesAsAi());
         return new HintsView(warnings.Select(w => new HintDto(w.Kind, w.Day.ToString("yyyy-MM-dd"), w.Title, w.Other, w.Minutes, w.Buffer)).ToList());
     }
 }
@@ -197,13 +197,13 @@ public sealed class ReadOverview(OverviewService overview) : Service<DayInput, O
     protected override async ValueTask<Result<OverviewView>> Run(Call<DayInput> c)
     {
         var (_, day) = RoutineRules.Day(c.In);
-        var (madeBy, lines, text, stored) = await overview.GetAsync(c.UserId, day, c.Ct);
+        var (madeBy, lines, text, stored) = await overview.GetAsync(c.UserId, day, c.Ct, c.Caller.SeesAsAi());
         return new OverviewView(day.ToString("yyyy-MM-dd"), madeBy, stored, lines, text);
     }
 }
 
 /// <summary>The last thirty runs of the planner (who started each, what it made, moved and removed, whether it was taken back), newest first.</summary>
-[NoTool("history list for the Changes page")]
+[Tool]
 public sealed class ReadPlanRuns : Service<None, IReadOnlyList<RunRow>>
 {
     public override ServiceInfo Info => new(Op.Read, "plans.read");
@@ -215,7 +215,7 @@ public sealed class ReadPlanRuns : Service<None, IReadOnlyList<RunRow>>
 public sealed record PlanRunView(RunRow Run, IReadOnlyList<ChangeRow> Changes);
 
 /// <summary>One run with every change it made. One of another person, or one that does not exist, is not found.</summary>
-[NoTool("detail for the run page")]
+[Tool]
 public sealed class ReadPlanRun : Service<Guid, PlanRunView>
 {
     public override ServiceInfo Info => new(Op.Read, "plans.read");
