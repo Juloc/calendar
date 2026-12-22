@@ -3,7 +3,7 @@ namespace Base.Ui;
 /// <summary>
 /// A learning card (lifted from Kata's learn page, shaped by the approved screen of School Notes): the front in a card; below it, when there is a <see cref="Back"/>, a dashed cut and the back once it is
 /// <see cref="Revealed"/>; then the <see cref="Rate"/> form. It works without script (PAGE-01): the page decides what is shown, and until the back is revealed the card offers a link (<see cref="RevealHref"/>, a GET
-/// to the same page with a flag the page reads) with the text <c>learn.reveal</c>. A card without a back (a question to type an answer to, whose page shows the answer itself) shows the rating form at once when there is one.
+/// to the same page with a flag the page reads) with the text <c>learncard.reveal</c>. A card without a back (a question to type an answer to, whose page shows the answer itself) shows the rating form at once when there is one.
 /// </summary>
 /// <param name="front">The front: the question, a word, a picture.</param>
 public sealed class LearnCard(IComponent front) : IComponent
@@ -30,7 +30,7 @@ public sealed class LearnCard(IComponent front) : IComponent
         {
             h.Open(Tag.Div); h.Class("learn-cut"u8); h.Set(Attr.AriaHidden, "true"); h.Close(Tag.Div);
             if (Revealed) { h.Open(Tag.Div); h.Class("learn-back"u8); Back.Write(ref h); h.Close(Tag.Div); }
-            else new LinkButton(RevealHref!, "learn.reveal", ButtonKind.Tonal).Write(ref h);
+            else new LinkButton(RevealHref!, "learncard.reveal", ButtonKind.Tonal).Write(ref h);
         }
         h.Close(Tag.Section);
         if (Rate is not null && (Back is null || Revealed)) Rate.Write(ref h);

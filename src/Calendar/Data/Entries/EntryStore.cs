@@ -235,6 +235,11 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public async Task<bool> OwnCalendarMissingAsync(Guid userId, CancellationToken ct = default) =>
         (await db.QueryAsync(FailingSql, r => (Count: r.GetInt64(0), Error: r.IsDBNull(1) ? null : r.GetString(1)), ct, userId)) is [{ Count: > 0, Error: "NotFound" }];
 
+    /// <summary>The calendars whose writes keep failing because they are gone at Google. Only this person's rows (DATA-03).</summary>
+    public Task<List<Guid>> MissingCalendarsAsync(Guid userId, CancellationToken ct = default) =>
+        db.QueryAsync($"select distinct e.calendar_id from outbox o join entry e on e.id = o.entry_id and e.user_id = o.user_id where o.user_id = $1 and o.attempts >= {FailingAttempts} and o.last_error = 'NotFound' and e.calendar_id is not null",
+            r => r.GetGuid(0), ct, userId);
+
     /// <summary>Whether this one entry of the person keeps failing to be written to Google.</summary>
     public static readonly string EntryFailingSql = $"select exists (select 1 from outbox o where o.user_id = $1 and o.entry_id = $2 and o.attempts >= {FailingAttempts})";
 
@@ -326,12 +331,16 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task AdoptLocalPlanAsync(Guid userId, Guid ownCalendarId, CancellationToken ct = default) =>
         db.ExecAsync("update entry set calendar_id = $2 where user_id = $1 and origin in ('routine', 'task') and calendar_id is null and deleted_at is null and state in ('planned', 'done')", ct, userId, ownCalendarId);
 
+    /// <summary>The same for the AI's calendar and the entries the AI made (origin 'ai'), which were kept at a disconnect.</summary>
+    public Task AdoptAiEntriesAsync(Guid userId, Guid aiCalendarId, CancellationToken ct = default) =>
+        db.ExecAsync("update entry set calendar_id = $2 where user_id = $1 and origin = 'ai' and calendar_id is null and deleted_at is null", ct, userId, aiCalendarId);
+
     /// <summary>Entries of the own calendar that Google does not have (no event id after the first full read) are queued for sending, once.</summary>
     public Task EnqueueUnsentAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
             var ids = new List<Guid>();
-            await using (var cmd = conn.Cmd(tx, "select id from entry e where e.user_id = $1 and e.calendar_id = $2 and e.google_event_id is null and e.origin in ('routine', 'task') and e.deleted_at is null and e.state in ('planned', 'done') and not exists (select 1 from outbox o where o.entry_id = e.id)", userId, calendarId))
+            await using (var cmd = conn.Cmd(tx, "select id from entry e where e.user_id = $1 and e.calendar_id = $2 and e.google_event_id is null and e.origin in ('routine', 'task', 'ai') and e.deleted_at is null and e.state in ('planned', 'done') and not exists (select 1 from outbox o where o.entry_id = e.id)", userId, calendarId))
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) ids.Add(r.GetGuid(0));
             foreach (var id in ids) await EnqueueAsync(conn, tx, id, userId, "insert", ct);

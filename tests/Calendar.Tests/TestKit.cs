@@ -183,6 +183,22 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         return (await rs.Run(service, input, default), journal);
     }
 
+    /// <summary>The call of a caller that did not come in a browser (it sees with the AI's eyes). A write needs Platform here: the others need a token row.</summary>
+    public async Task<Result<TOut>> RunVia<TIn, TOut>(Via via, Service<TIn, TOut> service, TIn input)
+    {
+        await using var probe = app.Services.CreateAsyncScope();
+        var first = probe.ServiceProvider.GetRequiredService<RequestScope>();
+        first.Enter();
+        first.SetClient(new ClientInfo("127.0.0.1", "test agent"));
+        var caller = await first.ResolveCallerAsync(Cookie[(Cookie.IndexOf('=') + 1)..], default);
+        await using var scope = app.Services.CreateAsyncScope();
+        var rs = scope.ServiceProvider.GetRequiredService<RequestScope>();
+        rs.Enter();
+        rs.SetClient(new ClientInfo("127.0.0.1", "test agent"));
+        rs.UseCaller(caller! with { Via = via });
+        return await rs.Run(service, input, default);
+    }
+
     public Task<(HttpStatusCode Status, JsonElement Body)> Get(string url) => SendAsync(HttpMethod.Get, url);
     public Task<(HttpStatusCode Status, JsonElement Body)> Post(string url, object? body = null) => SendAsync(HttpMethod.Post, url, body ?? new { });
     public Task<(HttpStatusCode Status, JsonElement Body)> Put(string url, object body) => SendAsync(HttpMethod.Put, url, body);
