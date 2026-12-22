@@ -36,7 +36,7 @@ public sealed class DayNoticeTests
     {
         await using var w = await PlanWorld.StartAsync();
         var day = new DateOnly(2027, 1, 12);
-        await Entry(w, w.Anna.Id, "Dentist Alex", day, 9);
+        await Entry(w, w.Anna.Id, "Dentist\tAlex", day, 9);          // a tab, as a feed may send it
 
         await Run(w, At(day, 4, 59));
         Assert.Empty(await Notices(w, w.Anna.Id));

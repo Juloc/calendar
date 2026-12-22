@@ -63,7 +63,7 @@ public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore 
             if (!await store.MarkAsync(user, "day", key, ct)) return;
         }
         if (left.Count > 0 && !await store.MarkAsync(user, "unfit", key, ct)) left = [];
-        var notFit = left.Count == 0 ? "" : DateWords.Say(set, "notify.unfit.line", ("what", Cut(string.Join(", ", left), 120)));
+        var notFit = left.Count == 0 ? "" : DateWords.Say(set, "notify.unfit.line", ("what", Cut(string.Join(", ", left.Select(Plain)), 120)));
         if (line.Length > 0)
             await notifier.SendAsync(user, new NotificationDraft("day", DateWords.Say(set, "notify.day.title", ("day", DateWords.WeekdayShort(set, day))),
                 Cut(notFit.Length > 0 ? line + "\n" + notFit : line, NotificationRules.MaxBody), "/?view=day&date=" + key, "info", "day-" + key), ct);
@@ -83,7 +83,7 @@ public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore 
     public static string Line(TextSet set, IReadOnlyList<EntryDto> today, TimeZoneInfo zone)
     {
         if (today.Count == 0) return "";
-        var items = today.Take(ShownItems).Select(e => (e.AllDay ? "" : TimeZoneInfo.ConvertTime(e.Start, zone).ToString("HH:mm", CultureInfo.InvariantCulture) + " ") + Cut(e.Title ?? "", 40));
+        var items = today.Take(ShownItems).Select(e => (e.AllDay ? "" : TimeZoneInfo.ConvertTime(e.Start, zone).ToString("HH:mm", CultureInfo.InvariantCulture) + " ") + Cut(Plain(e.Title), 40));
         var more = today.Count - ShownItems;
         return DateWords.Say(set, today.Count == 1 ? "notify.day.one" : "notify.day.many", ("n", today.Count.ToString(CultureInfo.InvariantCulture)))
             + " " + string.Join(" · ", items) + (more > 0 ? " · +" + more.ToString(CultureInfo.InvariantCulture) : "");
@@ -100,6 +100,9 @@ public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore 
                 && titles.TryGetValue(u.GetProperty("routineId").GetGuid(), out var title) && !left.Contains(title)) left.Add(title);
         return left;
     }
+
+    /// <summary>A title of a feed or of Google may hold a line break or a tab, which a notification refuses.</summary>
+    private static string Plain(string? s) => string.Concat((s ?? "").Select(c => char.IsControl(c) ? ' ' : c));
 
     private static string Cut(string s, int max) => s.Length <= max ? s : s[..(max - 1)].TrimEnd() + "…";
 }
