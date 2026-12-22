@@ -2,7 +2,11 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (22 Dec, branch `build/views`, not merged)
+## Now (22 Dec, branch `build/julos`, not merged)
+
+- JulOS: the calendar has a search (`/search`), three widgets (Today, Next appointment, Day plan), day notices (morning, does not fit, Google disconnected; migration 021) and a card on the person page (ARCHITECTURE 8.1 to 8.3). Base gaps: no search panel without a desk and no cross-app search, no per-kind notice switch, no search icon in the phone's top bar without a list search on the page. Not looked at yet: search and widgets in the walkthrough (375, wide, light and dark, tile sizes); the lines are in scripts/walkthrough-pages.txt.
+
+## Before (22 Dec, branch `build/views`, not merged)
 
 - On `build/sync-visible` (not merged): a sync that stopped reading or writing is said on the calendar (one notice with "Try again" or "Connect again") and in the settings (ARCHITECTURE 3.8); a failed read no longer counts as "last read". Not checked against the real Google.
 

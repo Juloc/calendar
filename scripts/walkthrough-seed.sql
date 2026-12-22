@@ -72,6 +72,20 @@ select gen_random_uuid(), t.user_id, 'routine', 'routine', t.title,
        'Europe/Berlin', r.state, r.title = 'Training' and r.day_off = 0, t.id, t.id::text || '|' || (d.today + make_interval(days => r.day_off))::date::text || '|1'
 from rows r join routine t on t.title = r.title, d;
 
+-- A birthday (for the search) and an appointment with a place and a note.
+with p as (select id from users limit 1)
+insert into birthday (id, user_id, name, month, day)
+select gen_random_uuid(), p.id, 'Paul Example', 3, 4 from p;
+
+with p as (select id from users limit 1),
+d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today)
+insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, location, notes)
+select gen_random_uuid(), p.id, 'hand', 'appointment', 'Dentist check for Alex and Sam with a long title that has to be cut somewhere',
+       ((d.today + make_interval(days => 5, hours => 11)) at time zone 'Europe/Berlin'),
+       ((d.today + make_interval(days => 5, hours => 12)) at time zone 'Europe/Berlin'),
+       'Europe/Berlin', 'Example Street 1', 'Bring the card'
+from p, d;
+
 -- A Google connection with a calendar that Google has refused since yesterday (the notice on the calendar and the badge in the settings). The account and the calendar are made up; no token is stored, so nothing is asked anywhere.
 insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', '', 'connected' from users limit 1;
 -- the calendar list counts as just read and the calendar is not due, so no token is asked for (without one the connection would count as lost)

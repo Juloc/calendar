@@ -30,7 +30,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     // the places (SHELL-01): the calendar (all its views), the routines and the changes; the settings are the foot place (the ⋮ menu of a phone)
     Places =
     [
-        new("/", "nav.calendar", "calendar", "entries.read", Also: ["/entries", "/words", "/date"]),      // the pages of one entry, of the quick words and of the date belong to the calendar
+        new("/", "nav.calendar", "calendar", "entries.read", Also: ["/entries", "/words", "/date", "/search"]),      // the pages of one entry, of the quick words and of the date belong to the calendar
         new("/plan", "nav.routines", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Routines" marked
         new("/changes", "nav.changes", "activity", "plans.read"),
         new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
@@ -40,6 +40,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new AppRole("admin", new Localized("Administrator", "Administration")),
         new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write", "keys.read", "keys.write"]),
     ],
+    Widgets = Calendar.Pages.CalendarWidgetList.All,
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
     Doors = [new ApiDoor("/api/v1", ctx => ctx.RequestServices.GetRequiredService<AppKeys>().CheckAsync(ctx), 64 << 10)],
@@ -47,6 +48,8 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Outside = new OutsideOptions([GoogleProvider.Of(urls)]),
 });
 
+builder.Services.AddSingleton<Calendar.Search.CalendarSearchSource>();          // the calendar in base's search (decision 398) and on /search
+builder.Services.AddSingleton<Base.Web.Desk.ISearchSource>(sp => sp.GetRequiredService<Calendar.Search.CalendarSearchSource>());
 builder.Services.AddSingleton(urls);
 builder.Services.AddSingleton(GoogleHttp.Create());
 builder.Services.AddSingleton(sp => new GoogleClient(sp.GetRequiredService<GoogleHttp>().Client, sp.GetRequiredService<GoogleUrls>()));
@@ -73,6 +76,9 @@ builder.Services.AddSingleton<Calendar.TodoLine.TodoLink>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoStore>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.TodoLine.TodoSyncWorker>());
+builder.Services.AddSingleton<Calendar.Notices.NoticeStore>();
+builder.Services.AddSingleton<Calendar.Notices.DayNotices>();
+builder.Services.AddSingleton<Base.Web.IPersonCard, Calendar.Pages.CalendarPersonCard>();          // base's person page (decision 866)
 builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
