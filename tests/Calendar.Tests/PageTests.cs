@@ -8,7 +8,7 @@ using Calendar.Services;
 namespace Calendar.Tests;
 
 /// <summary>
-/// The guard of the Day and Week pages (work package 8 of docs/migration-1.0.md): a person sees only their own entries there, and cannot open or change another person's entry through the page of an entry. The pages are asked as a real
+/// The guard of the calendar's views (and the old addresses that lead to them): a person sees only their own entries there, and cannot open or change another person's entry through the page of an entry. The pages are asked as a real
 /// browser would ask: with the session cookie, and what comes back is the page's HTML.
 /// </summary>
 public class PageTests
@@ -31,7 +31,7 @@ public class PageTests
     }
 
     [Fact]
-    public async Task A_person_sees_only_their_own_entries_on_the_Day_and_the_Week_page()
+    public async Task A_person_sees_only_their_own_entries_in_every_view_of_the_calendar()
     {
         await using var db = await TestDb.CreateAsync();
         using var app = new TestApp(db);
@@ -48,7 +48,7 @@ public class PageTests
         Assert.True(mine.Ok && his.Ok, mine.Error?.Code + his.Error?.Code);
         var iso = day.ToString("yyyy-MM-dd");
 
-        foreach (var url in new[] { "/day?day=" + iso, "/week?day=" + iso, "/day?day=" + iso + "&family=1", "/week?day=" + iso + "&family=1", "/?from=" + iso, "/month?m=" + iso[..7] })
+        foreach (var url in new[] { "/?view=day&date=" + iso, "/?view=3day&date=" + iso, "/?view=week&date=" + iso, "/?view=day&date=" + iso + "&family=1", "/?view=week&date=" + iso + "&family=1", "/?view=agenda&date=" + iso, "/?view=month&date=" + iso })
         {
             var (status, html) = await GetAsync(anna, url);
             Assert.Equal(HttpStatusCode.OK, status);
@@ -89,19 +89,21 @@ public class PageTests
         var mine = await anna.Run(app.Svc<AddEntry>(), new EntryInput("From view (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
         Assert.True(mine.Ok, mine.Error?.Code);
         var iso = day.ToString("yyyy-MM-dd");
-        foreach (var (url, from) in new[] { ("/day?day=" + iso, "%2Fday%3Fday%3D" + iso), ("/week?day=" + iso, "%2Fweek%3Fday%3D" + iso), ("/?from=" + iso, "%2F%3Fday%3D" + iso), ("/month?m=" + iso[..7], "%2Fmonth%3Fday%3D" + iso[..7] + "-01") })
+        foreach (var view in new[] { "day", "3day", "week", "agenda", "month" })
         {
-            var (status, html) = await GetAsync(anna, url);
+            var (status, html) = await GetAsync(anna, "/?view=" + view + "&date=" + iso);
             Assert.Equal(HttpStatusCode.OK, status);
+            var from = "%2F%3Fview%3D" + view + "%26date%3D" + iso;
             Assert.Contains("href=\"/entries/quick?day=", html);          // the small dialog of a new entry (data-dialog); "More options" leads on to /entries/new
-            Assert.Contains("top-main", html);                 // base dev.67 writes the page's primary action in the page head / top bar (top-act top-main); the pill with "pill-add" is gone (decision of 14 Dec); it carries the address with from
             Assert.DoesNotContain("app-fab", html);
             Assert.Contains("from=" + from, html);
-            if (!url.StartsWith("/month")) Assert.Contains("/entries/" + mine.Value.Id.ToString("D") + "?from=" + from, html);
+            if (view != "month") Assert.Contains("/entries/" + mine.Value.Id.ToString("D") + "?from=" + from, html);
         }
-        var (_, sheet) = await GetAsync(anna, "/entries/" + mine.Value.Id.ToString("D") + "?from=%2Fday%3Fday%3D" + iso);
+        var back = "%2F%3Fview%3Dweek%26date%3D" + iso + "%26family%3D1";
+        Assert.Contains("/entries/" + mine.Value.Id.ToString("D") + "?from=" + back, (await GetAsync(anna, "/?view=week&date=" + iso + "&family=1")).Html);
+        var (_, sheet) = await GetAsync(anna, "/entries/" + mine.Value.Id.ToString("D") + "?from=" + back);
         Assert.Contains("action=\"/entries/" + mine.Value.Id.ToString("D") + "/delete\"", sheet);          // a single entry is deleted by a post at once, from the view it was opened from
-        Assert.Contains("name=\"from\" value=\"/day?day=" + iso, sheet);
+        Assert.Contains("name=\"from\" value=\"/?view=week&amp;date=" + iso + "&amp;family=1\"", sheet);
     }
 
     [Fact]

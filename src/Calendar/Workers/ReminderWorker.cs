@@ -55,6 +55,6 @@ public sealed class ReminderWorker(ReminderStore store, Notifier notifier, TextC
         var body = DateWords.Say(set, "entry.reminder.body", ("time", time), ("place", place));
         if (body.Length > NotificationRules.MaxBody) body = body[..NotificationRules.MaxBody];
         var key = "entry-" + e.Id.ToString("N") + "-" + due.OccurrenceStart.UtcDateTime.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
-        return new NotificationDraft("reminder", string.IsNullOrWhiteSpace(title) ? "-" : title, body, "/?day=" + due.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "info", key);
+        return new NotificationDraft("reminder", string.IsNullOrWhiteSpace(title) ? "-" : title, body, "/?date=" + due.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "info", key);
     }
 }

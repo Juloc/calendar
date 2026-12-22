@@ -63,16 +63,6 @@ internal static class DateWords
     /// <summary>"Mo. 7. Dez." / "Mon Dec 7": the weekday and the short date, for a line that names a day among others.</summary>
     public static string WeekdayShort(TextSet set, DateOnly d) => Plain(set, "fmt.weekday." + Days.Weekday(d)) + " " + Short(set, d);
 
-    /// <summary>"Woche 50 · 7. bis 13. Dezember" / "Week 50 · December 7 to 13".</summary>
-    public static string WeekRange(TextSet set, DateOnly monday)
-    {
-        var sunday = monday.AddDays(6);
-        var n = ISOWeek.GetWeekOfYear(monday.ToDateTime(TimeOnly.MinValue)).ToString(CultureInfo.InvariantCulture);
-        if (monday.Month == sunday.Month)
-            return Say(set, "week.range_same", ("n", n), ("a", monday.Day.ToString(CultureInfo.InvariantCulture) + (set.Language == "de" ? "." : "")), ("b", sunday.Day.ToString(CultureInfo.InvariantCulture) + (set.Language == "de" ? "." : "")), ("month", Plain(set, "date.month." + sunday.Month)));
-        return Say(set, "week.range_cross", ("n", n), ("a", Short(set, monday)), ("b", Short(set, sunday)));
-    }
-
     public static int WeekNumber(DateOnly monday) => ISOWeek.GetWeekOfYear(monday.ToDateTime(TimeOnly.MinValue));
 }
 
@@ -94,17 +84,20 @@ internal static class Rail
 
     private static int OriginCat(EntryDto e) => e.Origin switch
     {
-        "family" => 2,
-        "fixed" => e.Kind == "birthday" ? 7 : 1,
-        "routine" => e.Kind == "break" ? 9 : 8,
+        "family" => 3,
+        "fixed" => e.Kind == "birthday" ? 8 : 1,
+        "routine" => 2,
         "task" => 5,
-        _ => e.Readonly ? 6 : 3,
+        _ => e.Readonly ? 6 : 0,
     };
 
-    /// <summary>The words on a block: the title (a busy time of the family has none), marked when a block is done or skipped.</summary>
+    /// <summary>The title of an entry; a busy time of the family has none.</summary>
+    public static string Plain(TextSet set, EntryDto e) => string.IsNullOrEmpty(e.Title) ? DateWords.Plain(set, "entry.busy.short") : e.Title;
+
+    /// <summary>The words on the sheet: the title (a busy time of the family has none), marked when a block is done or skipped.</summary>
     public static string Title(TextSet set, EntryDto e)
     {
-        var title = string.IsNullOrEmpty(e.Title) ? DateWords.Plain(set, "entry.busy.short") : e.Title;
+        var title = Plain(set, e);
         if (!IsBlock(e)) return title;
         return e.State switch
         {
@@ -149,8 +142,19 @@ internal static class Rail
 
     public static string Href(EntryDto e, string? from = null) => FromView.Add("/entries/" + e.Id.ToString("D") + (e.OccurrenceDate is { } on ? "?on=" + on.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : ""), from);          // an occurrence of a repeat names its date
 
-    /// <summary>The block of the rail for a placed entry; one the person may open links to its page, what the family shares does not.</summary>
-    public static TimeBlock Block(TextSet set, Placed p, string? from = null) => new(Title(set, p.Entry), p.Start, p.Minutes, Cat(p.Entry), p.Entry.Mine ? Href(p.Entry, from) : null);
+    /// <summary>
+    /// The block of the grid for a placed entry. One the person may open links to its page; what the family shares is busy time (striped). A block of a routine or task carries the spark of the planner and its state (done, skipped);
+    /// after the time stands what it is, or the place of a date.
+    /// </summary>
+    public static TimeBlock Block(TextSet set, Placed p, string? from = null)
+    {
+        var e = p.Entry;
+        var state = !e.Mine ? BlockState.Busy : e.State switch { "done" => BlockState.Done, "skipped" => BlockState.Skipped, _ => BlockState.Normal };
+        var sub = !e.Mine ? string.IsNullOrEmpty(e.Title) ? null : DateWords.Plain(set, "entry.busy.short")
+            : IsBlock(e) ? DateWords.Plain(set, e.Origin == "task" ? "cal.todo" : "cal.routine")
+            : string.IsNullOrEmpty(e.Location) ? null : e.Location;
+        return new TimeBlock(Plain(set, e), p.Start, p.Minutes, Cat(e), e.Mine ? Href(e, from) : null, state, IsBlock(e) ? Ic.Spark : null, sub);
+    }
 
     /// <summary>The window of the rail in whole hours: the person's day, widened to hold every block.</summary>
     public static (int From, int To) Window(string dayStart, string dayEnd, IEnumerable<Placed> placed)
