@@ -80,7 +80,7 @@ public sealed class CalendarSearchTests
         await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, title, starts_at, ends_at, zone) values ($1, $2, 'hand', 'Picnic Alex', $3, $4, 'Europe/Berlin')", Ct, Guid.CreateVersion7(), w.Ben.Id, PlanWorld.At(2, 9), PlanWorld.At(2, 10));
         var ben = await w.Ben.GetPageAsync("/search?q=picnic");
         Assert.Contains("Picnic Alex", ben);
-        Assert.Contains("Nothing found", await w.Ben.GetPageAsync("/search?q=nowhere"));
+        Assert.Matches("Nothing found|Nichts gefunden", await w.Ben.GetPageAsync("/search?q=nowhere"));          // in the language of the page
         Assert.DoesNotContain("Picnic Alex", await w.Anna.GetPageAsync("/search?q=picnic"));
         Assert.Contains("href=\"/search\"", await w.Ben.GetPageAsync("/"));
     }
