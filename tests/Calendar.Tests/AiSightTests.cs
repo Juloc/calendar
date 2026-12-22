@@ -135,6 +135,11 @@ public class AiSightTests
             Assert.Equal(ErrorKind.NotFound, (await As(w, w.Anna, Via.Platform, w.Svc<DeleteEntry>(), id)).Error!.Kind);
         Assert.Equal(0L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and deleted_at is not null", Ct, w.Anna.Id));
         Assert.True((await As(w, w.Anna, Via.Platform, w.Svc<DeleteEntry>(), open)).Ok);
+        await w.Db.Data.ExecAsync("update entry set deleted_at = now() where id = any($1)", Ct, new[] { closed, planned, kept });          // the bin tells no more than the calendar did
+        var bin = Ok(await As(w, w.Anna, Via.Hub, w.Svc<ReadChanges>(), new ChangesInput(Deleted: true)));
+        Assert.Equal([open, planned], bin.Items.Select(i => i.Lines[0].EntryId).OrderBy(id => id == planned));
+        Assert.All(Secrets, s => Assert.DoesNotContain(s, Json(bin)));
+        await w.Db.Data.ExecAsync("update entry set deleted_at = null where id = $1", Ct, closed);
         Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), closed)).Ok);          // the person on the page may
     }
 

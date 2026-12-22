@@ -47,7 +47,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     internal const string HiddenFromAiSql = "select exists (select 1 from google_calendar where user_id = $1 and chosen and hidden_at is null and not is_ai and ai_visibility = 'none')";
 
     /// <summary>The one rule of what the AI may see of a calendar <c>g</c> (ARCHITECTURE.md 6.6): the person's choice, on every calendar, also on those the app made; only the AI's own calendar is always open to it.</summary>
-    internal const string AiAll = "(g.is_ai or g.ai_visibility = 'all')", AiAny = "(g.is_ai or g.ai_visibility <> 'none')";
+    internal const string AiAll = "coalesce(g.is_ai or g.ai_visibility = 'all', false)", AiAny = "coalesce(g.is_ai or g.ai_visibility <> 'none', false)";          // never null: an entry without a calendar joins none
 
     /// <summary>An entry <c>e</c> that is in no calendar: the person's own here. One that waits for a calendar of their own kept at a disconnect stays closed, as that calendar may have been.</summary>
     internal const string AiLoose = "(g.id is null and e.kept_calendar is distinct from 'extra')";
