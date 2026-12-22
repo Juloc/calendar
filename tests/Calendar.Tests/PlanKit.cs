@@ -69,3 +69,16 @@ internal sealed record PlanWorld(TestDb Db, TestApp App, Person Anna, Person Ben
 
     public Task SetSettings(Person p, Func<PlanSettings, PlanSettings> change) => App.Services.GetRequiredService<PlanSettingsStore>().GetAsync(p.Id, Ct).ContinueWith(t => App.Services.GetRequiredService<PlanSettingsStore>().SetAsync(p.Id, change(t.Result), Ct)).Unwrap();
 }
+
+internal static class PageGets
+{
+    /// <summary>A page or widget as this person sees it, which must answer 200.</summary>
+    public static async Task<string> GetPageAsync(this Person p, string url)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Add("Cookie", p.Cookie);
+        var res = await p.Http.SendAsync(req);
+        Assert.Equal(System.Net.HttpStatusCode.OK, res.StatusCode);
+        return await res.Content.ReadAsStringAsync();
+    }
+}

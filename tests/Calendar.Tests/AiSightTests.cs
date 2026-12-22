@@ -176,7 +176,7 @@ public class AiSightTests
             // filtered by AiSight
             "find_free_time", "read_calendars", "read_entries", "read_entry", "read_hints", "read_overview", "search_entries",
             // nothing of a calendar that is read: the own calendar, the person's own routines, feeds, birthdays and settings
-            "read_fixed_birthdays", "read_fixed_sources", "read_notices", "read_plan_run", "read_plan_runs", "read_plan_settings", "read_plan_state", "read_routines",
+            "read_changes", "read_fixed_birthdays", "read_fixed_sources", "read_notices", "read_plan_run", "read_plan_runs", "read_plan_settings", "read_plan_state", "read_routines",
         ];
         var reading = typeof(ReadEntries).Assembly.GetTypes()
             .Where(t => !t.IsAbstract && typeof(IService).IsAssignableFrom(t) && ToolMarks.IsTool(t) && ((IService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t)).Info.Op == Op.Read)

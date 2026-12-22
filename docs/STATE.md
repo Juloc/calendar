@@ -2,7 +2,11 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (22 Dec, branch `build/views`, not merged)
+## Now (22 Dec, branch `build/julos`, not merged)
+
+- JulOS: the calendar has a search (`/search`), three widgets (Today, Next appointment, Day plan), day notices (morning, does not fit, Google disconnected; migration 021) and a card on the person page (ARCHITECTURE 8.1 to 8.3). Base gaps: no search panel without a desk and no cross-app search, no per-kind notice switch, no search icon in the phone's top bar without a list search on the page. Not looked at yet: search and widgets in the walkthrough (375, wide, light and dark, tile sizes); the lines are in scripts/walkthrough-pages.txt.
+
+## Before (22 Dec, branch `build/views`, not merged)
 
 - On `build/sync-visible` (not merged): a sync that stopped reading or writing is said on the calendar (one notice with "Try again" or "Connect again") and in the settings (ARCHITECTURE 3.8); a failed read no longer counts as "last read". Not checked against the real Google.
 
@@ -14,7 +18,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Earlier (22 Dec, `build/lift-67`)
 
-- AI calendar (build/ai-calendar, ARCHITECTURE 3.7): a person can give the AI a calendar of its own, three tools with undos; migration 020. Not clicked in a browser; no change journal or Changes page yet.
+- AI calendar (build/ai-calendar, ARCHITECTURE 3.7): a person can give the AI a calendar of its own, three tools with undos; migration 020. Changes: journal of every write of the person and the AI, `read_changes`, `undo_change`, the Changes page (3.8; migrations 022, 023; branch `build/changes`).
 - On base 2.0.1-dev.67. Four stopgaps are gone because base has the part: `AnchoredCard` -> `Card.Id`, `MiniIconLink` -> `LinkButton.Mini`, `FamilyToggle` -> `ToggleChip`, `DateText` -> base's date field (`ControlKind.Date`, ISO value, the page's language with script). Kept until base has the part: `AllDayChips`, `ScheduleList`, `MonthChips`, `Cats`, `WeekPage.css`, the block-height rule. The app's colour is blue (`--accent-hue: 255` and `AccentHue = 255`; graphite and `AccentColor` removed).
 - The red test (`The_entry_links_and_the_plus_of_every_view_carry_the_view_as_from`) asserted `pill-add`; base now writes the page's main action as `top-act top-main` in the page head, so the assertion names that.
 - Not looked at in a browser yet: the date field with script at 375 and wide; the fixed dates page.

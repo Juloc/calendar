@@ -41,20 +41,17 @@ public sealed class AddPlanEntry(GoogleStore google, PlanSettingsStore settings,
         var (_, entry) = EntryRules.Check(c.In);
         if (await google.AiCalendarAsync(c.UserId, c.Ct) is not { } calendar) return AiCalendar.Missing;
         var zone = (await settings.GetAsync(c.UserId, c.Ct)).Zone;
-        var row = await EntryWrites.CreateHandAsync(c.Tx, c.UserId, calendar.Id, entry, zone, c.Ct, origin: "ai");
+        var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), calendar.Id, entry, zone, c.Ct, origin: "ai");
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("create", AiRecords.EntryEntity, row.Id.ToString("D"), null, AiRecords.Shown(row));
         return EntryDtos.Own(row);
     }
 }
 
-/// <summary>Changes or moves an entry of the AI's calendar, like <see cref="MoveEntry"/>. The values it replaces are kept on the entry, so <see cref="UndoMovePlanEntry"/> puts them back.</summary>
+/// <summary>Changes or moves an entry of the AI's calendar, like <see cref="MoveEntry"/>. The journal keeps what it replaced, so <see cref="UndoMovePlanEntry"/> puts it back.</summary>
 [Tool(Main = true)]
 public sealed class MovePlanEntry(GoogleStore google, PlanStore plans) : Service<MoveEntryInput, EntryDto>
 {
-    /// <summary>How many moves of one entry can be taken back.</summary>
-    public const int Kept = 20;
-
     public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoMovePlanEntry) };
 
     protected override Error? Validate(MoveEntryInput input) => EntryRules.Check(input.Entry).V.Error;
@@ -65,21 +62,17 @@ public sealed class MovePlanEntry(GoogleStore google, PlanStore plans) : Service
         if (await google.AiCalendarAsync(c.UserId, c.Ct) is null) return AiCalendar.Missing;
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
-        var row = await EntryWrites.MoveAsync(c.Tx, c.UserId, existing, entry, c.In.KeepRepeat, c.Ct);
+        var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct);
         if (row is null) return Error.NotFound();
-        var history = await UndoHistory.ReadAsync(c.Tx, c.UserId, row.Id, c.Ct);
-        history.Add(new JsonObject { ["before"] = UndoHistory.State(existing), ["after"] = UndoHistory.State(row) });
-        while (history.Count > Kept) history.RemoveAt(0);
-        await UndoHistory.WriteAsync(c.Tx, c.UserId, row.Id, history, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));
         return EntryDtos.Own(row);
     }
 }
 
-/// <summary>Takes back the last move of an entry of the AI's calendar: every value as it was before. Only while the entry is still as the move left it (else somebody changed it since: <c>calendar.changed_since</c>, nothing is touched). No move left is not found.</summary>
+/// <summary>Takes back the AI's last move of an entry of its calendar: every value as it was before. Only while the entry is still as the move left it (else somebody changed it since: <c>calendar.changed_since</c>, nothing is touched). No move left is not found.</summary>
 [Tool]
-public sealed class UndoMovePlanEntry(PlanStore plans) : Service<Guid, EntryDto>
+public sealed class UndoMovePlanEntry(PlanStore plans, TimeProvider clock) : Service<Guid, EntryDto>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");
 
@@ -87,21 +80,14 @@ public sealed class UndoMovePlanEntry(PlanStore plans) : Service<Guid, EntryDto>
     {
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
-        var history = await UndoHistory.ReadAsync(c.Tx, c.UserId, c.In, c.Ct);
-        if (history.Count == 0 || history[^1] is not JsonObject last) return Error.NotFound();
-        if (!JsonNode.DeepEquals(JsonNode.Parse(UndoHistory.State(existing).ToJsonString()), last["after"])) return Error.Conflict("calendar.changed_since", "The entry was changed since that move, so nothing was undone.");
-        var b = last["before"]!;
-        await c.Tx.ExecAsync("""
-            update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = $9, location = $10, notes = $11, color = $12, recur = $13, remind_minutes = $14,
-              google_color = $15, remind_default = $16, updated_at = now() where user_id = $1 and id = $2
-            """, c.Ct, c.UserId, c.In, (string)b["title"]!, DateTimeOffset.Parse((string)b["start"]!, System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse((string)b["end"]!, System.Globalization.CultureInfo.InvariantCulture),
-            (bool)b["allDay"]!, (bool)b["busy"]!, (string)b["kind"]!, (bool)b["pinned"]!, (string?)b["location"], (string?)b["notes"], (string?)b["color"], (string?)b["recur"],
-            b["remindMinutes"] is { } r ? (short?)(int)r : null, (string?)b["googleColor"], (bool)b["remindDefault"]!);
-        history.RemoveAt(history.Count - 1);
-        await UndoHistory.WriteAsync(c.Tx, c.UserId, c.In, history, c.Ct);
-        await EntryWrites.EnqueueAsync(c.Tx, c.In, c.UserId, "update", c.Ct);
+        var moves = await c.Tx.QueryAsync("""
+            select id, before_json::text, after_json::text from entry_change where user_id = $1 and entry_id = $2 and who = 'ai' and action = 'change' and undoes is null and undone_at is null order by id desc limit 1
+            """, r => (Id: r.GetInt64(0), Before: r.GetString(1), After: r.GetString(2)), c.Ct, c.UserId, c.In);
+        if (moves.Count == 0) return Error.NotFound();
+        if (!EntryJournal.Same(EntryJournal.Snapshot(existing), JsonNode.Parse(moves[0].After)!.AsObject())) return Error.Conflict("calendar.changed_since", "The entry was changed since that move, so nothing was undone.");
+        var row = await EntryWrites.PutAsync(c.Tx, Writers.By(c), c.In, JsonNode.Parse(moves[0].Before)!.AsObject(), clock.GetUtcNow(), c.Ct, undoes: moves[0].Id);
+        if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
-        var row = (await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct))!;
         if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));
         return EntryDtos.Own(row);
     }
@@ -118,7 +104,7 @@ public sealed class DeletePlanEntry(GoogleStore google, PlanStore plans, TimePro
         if (await google.AiCalendarAsync(c.UserId, c.Ct) is null) return AiCalendar.Missing;
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
-        if (!await EntryWrites.DeleteAsync(c.Tx, c.UserId, c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
+        if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("delete", AiRecords.EntryEntity, existing.Id.ToString("D"), AiRecords.Shown(existing), null);
         return new None();
@@ -135,31 +121,9 @@ public sealed class UndoDeletePlanEntry(PlanStore plans) : Service<Guid, None>
     {
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is null) return Error.NotFound();
-        var queued = (await c.Tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), c.Ct, c.UserId, c.In)).FirstOrDefault();
-        if (!await EntryWrites.RestoreAsync(c.Tx, c.UserId, c.In, c.Ct)) return Error.NotFound();
-        // a delete that was still waiting may have swallowed a change that waited before it: the event is written once more, as the entry is now
-        if (queued == "delete" && existing.GoogleEventId is not null) await EntryWrites.EnqueueAsync(c.Tx, c.In, c.UserId, "update", c.Ct);
+        if (!await EntryWrites.RestoreAsync(c.Tx, Writers.By(c), c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("create", AiRecords.EntryEntity, existing.Id.ToString("D"), null, AiRecords.Shown(existing));
         return new None();
     }
-}
-
-/// <summary>What the moves of an entry replaced (<c>entry.ai_undo</c>): a list of before and after, newest last.</summary>
-internal static class UndoHistory
-{
-    /// <summary>Every value a move changes, and what goes to Google with it.</summary>
-    public static JsonObject State(EntryRow e)
-    {
-        var state = AiRecords.Archived(e);
-        state["googleColor"] = e.GoogleColor;
-        state["remindDefault"] = e.RemindDefault;
-        return state;
-    }
-
-    public static async ValueTask<JsonArray> ReadAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct) =>
-        (await tx.QueryAsync("select ai_undo::text from entry where user_id = $1 and id = $2 for update", r => r.IsDBNull(0) ? null : r.GetString(0), ct, userId, id)).FirstOrDefault() is { } json ? JsonNode.Parse(json)!.AsArray() : [];
-
-    public static async ValueTask WriteAsync(SqlTx tx, Guid userId, Guid id, JsonArray history, CancellationToken ct) =>
-        await tx.ExecAsync("update entry set ai_undo = $3::jsonb where user_id = $1 and id = $2", ct, userId, id, history.ToJsonString());
 }

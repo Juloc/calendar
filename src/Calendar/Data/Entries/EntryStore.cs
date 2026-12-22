@@ -335,12 +335,34 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task AdoptAiEntriesAsync(Guid userId, Guid aiCalendarId, CancellationToken ct = default) =>
         db.ExecAsync("update entry set calendar_id = $2 where user_id = $1 and origin = 'ai' and calendar_id is null and deleted_at is null", ct, userId, aiCalendarId);
 
+    /// <summary>
+    /// The calendar kept at a disconnect (<paramref name="which"/>: "own" or "ai") is the one connected again: its entries go back into it under their event ids, so the first read finds them and nothing comes twice. What was
+    /// changed or deleted here meanwhile (or still waited to be sent) is queued for Google.
+    /// </summary>
+    public Task AdoptKeptAsync(Guid userId, Guid calendarId, string which, CancellationToken ct = default) =>
+        db.InTransactionAsync(async (conn, tx) =>
+        {
+            var send = new List<(Guid Id, string Op)>();
+            await using (var cmd = conn.Cmd(tx, """
+                select id, deleted_at is not null from entry where user_id = $1 and kept_calendar = $2 and calendar_id is null and google_event_id is not null
+                  and (kept_at is null or updated_at > kept_at) for update
+                """, userId, which))
+            await using (var r = await cmd.ExecuteReaderAsync(ct))
+                while (await r.ReadAsync(ct)) send.Add((r.GetGuid(0), r.GetBoolean(1) ? "delete" : "update"));
+            await conn.ExecAsync(tx, "update entry set calendar_id = $3, kept_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2 and calendar_id is null", ct, userId, which, calendarId);
+            foreach (var (id, op) in send) await EnqueueAsync(conn, tx, id, userId, op, ct);
+        }, ct);
+
+    /// <summary>The kept calendar is not there any more, or another account is connected: its event ids mean nothing. The entries stay here (the blocks and the AI's own are attached to the new calendar by the adopt methods).</summary>
+    public Task ForgetKeptAsync(Guid userId, string which, CancellationToken ct = default) =>
+        db.ExecAsync("update entry set google_event_id = null, google_etag = null, google_updated = null, kept_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2", ct, userId, which);
+
     /// <summary>Entries of the own calendar that Google does not have (no event id after the first full read) are queued for sending, once.</summary>
     public Task EnqueueUnsentAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
             var ids = new List<Guid>();
-            await using (var cmd = conn.Cmd(tx, "select id from entry e where e.user_id = $1 and e.calendar_id = $2 and e.google_event_id is null and e.origin in ('routine', 'task', 'ai') and e.deleted_at is null and e.state in ('planned', 'done') and not exists (select 1 from outbox o where o.entry_id = e.id)", userId, calendarId))
+            await using (var cmd = conn.Cmd(tx, "select id from entry e where e.user_id = $1 and e.calendar_id = $2 and e.google_event_id is null and e.origin in ('hand', 'routine', 'task', 'ai') and e.deleted_at is null and e.state in ('planned', 'done') and not exists (select 1 from outbox o where o.entry_id = e.id)", userId, calendarId))
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) ids.Add(r.GetGuid(0));
             foreach (var id in ids) await EnqueueAsync(conn, tx, id, userId, "insert", ct);

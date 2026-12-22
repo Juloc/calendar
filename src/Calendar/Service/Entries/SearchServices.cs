@@ -5,8 +5,8 @@ using Calendar.Entries;
 
 namespace Calendar.Services;
 
-/// <summary>Words to look for (at most five, each at most 50 characters, all must be found), the page size (1 to 50, default 20) and the cursor of the page before (<c>NextCursor</c> of the last answer).</summary>
-public sealed record EntrySearch(string Words, int? Limit = null, string? Cursor = null);
+/// <summary>Words to look for (at most five, each at most 50 characters, all must be found), the page size (1 to 50, default 20) the cursor of the page before (<c>NextCursor</c> of the last answer), and whether the planner's blocks are left out (one hit for each day of a routine otherwise).</summary>
+public sealed record EntrySearch(string Words, int? Limit = null, string? Cursor = null, bool WithoutBlocks = false);
 
 /// <summary>A page of hits, newest first, and the cursor of the next page (null at the end).</summary>
 public sealed record EntrySearchView(IReadOnlyList<EntryDto> Items, string? NextCursor);
@@ -48,13 +48,14 @@ public sealed class SearchEntries : Service<EntrySearch, EntrySearchView>
           and not exists (select 1 from unnest($2::text[]) w where not (e.title ilike w or coalesce(e.location, '') ilike w or coalesce(e.notes, '') ilike w))
           and ($3::timestamptz is null or (e.starts_at, e.id) < ($3::timestamptz, $4::uuid))
           and (not $6 or {EntryStore.AiOpen})
+          and (not $7 or e.origin not in ('routine', 'task'))
         order by e.starts_at desc, e.id desc limit $5
         """;
 
     protected override async ValueTask<Result<EntrySearchView>> Run(Call<EntrySearch> c)
     {
         var (_, patterns, limit, cursorStart, cursorId) = Check(c.In);
-        var rows = await c.Sql.QueryAsync(Sql, EntryStore.ReadMine, c.Ct, c.UserId, patterns, cursorStart, cursorId, limit + 1, c.Caller.SeesAsAi());          // the AI searches only the words it may read, so an "only busy" entry is never found by them
+        var rows = await c.Sql.QueryAsync(Sql, EntryStore.ReadMine, c.Ct, c.UserId, patterns, cursorStart, cursorId, limit + 1, c.Caller.SeesAsAi(), c.In.WithoutBlocks);          // the AI searches only the words it may read, so an "only busy" entry is never found by them
         var page = rows.Take(limit).ToList();
         var next = rows.Count > limit ? page[^1].Start.UtcTicks.ToString(CultureInfo.InvariantCulture) + "|" + page[^1].Id.ToString("D") : null;
         return new EntrySearchView(page, next);

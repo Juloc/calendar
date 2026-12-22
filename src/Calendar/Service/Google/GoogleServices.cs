@@ -104,7 +104,7 @@ public sealed class RecreateOwnCalendar(GoogleService google, PlanSettingsStore 
     protected override async ValueTask<Result<None>> Run(Call<None> c)
     {
         if (throttle.Check(c.UserId, "google-own", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
-        var done = await google.RecreateOwnCalendarAsync(c.UserId, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
+        var done = await google.RecreateOwnCalendarAsync(c.UserId, (await plan.GetAsync(c.UserId, c.Ct)).Zone, !c.Caller.SeesAsAi(), c.Ct);
         if (!done.Ok) return done.Error!;
         c.Wrote();
         return new None();

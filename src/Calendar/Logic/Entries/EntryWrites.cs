@@ -1,90 +1,186 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
 using Base.Core;
 using Base.Data;
 
 namespace Calendar.Entries;
 
 /// <summary>
-/// What a person changes in their own entries, in the transaction of the service that calls it (SVC-01: a method takes the transaction and never opens one). The statements are those of the 0.x store; where a statement
-/// named the entry only, the owner is named now too (DATA-03). Every change that reaches the own calendar queues a write to Google in the same transaction (ARCHITECTURE.md 3.2).
+/// What a person or a tool changes in entries, in the transaction of the service that calls it (SVC-01: a method takes the transaction and never opens one). Every write of an entry by a person or a tool goes through here
+/// and needs an <see cref="Author"/>: each leaves its row in the journal (<see cref="EntryJournal"/>). The one other place is the planner (PlanStore), with its own runs. Every statement names the owner (DATA-03).
+/// Every change that reaches a calendar of the app queues a write to Google in the same transaction (ARCHITECTURE.md 3.2).
 /// </summary>
 public static class EntryWrites
 {
-    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Guid userId, Guid calendarId, CheckedEntry e, string zone, CancellationToken ct, string origin = "hand")
+    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Author by, Guid calendarId, CheckedEntry e, string zone, CancellationToken ct, string origin = "hand")
     {
         var id = Ids.New();
         await tx.ExecAsync("""
             insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, location, notes, color, recur, remind_minutes)
             values ($1, $2, $3, $16, $4, $5, $6, $7, $8, $9, $10, true, $11, $12, $13, $14, $15)
-            """, ct, id, userId, calendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes, origin);
-        await EnqueueAsync(tx, id, userId, "insert", ct);
-        return (await FirstAsync(tx, userId, id, ct))!;
+            """, ct, id, by.UserId, calendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes, origin);
+        await EnqueueAsync(tx, id, by.UserId, "insert", ct);
+        var row = (await FirstAsync(tx, by.UserId, id, ct))!;
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct);
+        return row;
     }
 
     /// <summary>Edits an entry that is not read only. Pins it (the person has placed it) and queues the write. Null when no row changed.</summary>
-    public static async ValueTask<EntryRow?> UpdateAsync(SqlTx tx, Guid userId, Guid id, CheckedEntry e, CancellationToken ct)
+    public static async ValueTask<EntryRow?> UpdateAsync(SqlTx tx, Author by, Guid id, CheckedEntry e, CancellationToken ct)
     {
+        var before = await LockedAsync(tx, by.UserId, id, ct);
         var n = await tx.ExecAsync("""
             update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = true, updated_at = now(),
               location = $9, notes = $10, color = $11, recur = $12, remind_minutes = $13,
               google_color = case when $11 is not distinct from color then google_color end,
               remind_default = remind_default and $13 is not distinct from remind_minutes
             where user_id = $1 and id = $2 and not readonly and deleted_at is null
-            """, ct, userId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
+            """, ct, by.UserId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
         if (n == 0) return null;
-        var row = await FirstAsync(tx, userId, id, ct);
-        if (row!.CalendarId is not null) await EnqueueAsync(tx, id, userId, "update", ct);
+        var row = (await FirstAsync(tx, by.UserId, id, ct))!;
+        if (row.CalendarId is not null) await EnqueueAsync(tx, id, by.UserId, "update", ct);
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, row, ct);
         return row;
     }
 
     /// <summary>The new values of an existing entry, for move_entry and move_plan_entry: a block of a routine or task keeps its kind, and a kept repeat stays the entry's own rule.</summary>
-    public static ValueTask<EntryRow?> MoveAsync(SqlTx tx, Guid userId, EntryRow existing, CheckedEntry e, bool keepRepeat, CancellationToken ct) =>
-        UpdateAsync(tx, userId, existing.Id, e with { Kind = existing.Origin is "routine" or "task" ? existing.Kind : e.Kind, Recur = keepRepeat ? existing.Recur : e.Recur }, ct);
+    public static ValueTask<EntryRow?> MoveAsync(SqlTx tx, Author by, EntryRow existing, CheckedEntry e, bool keepRepeat, CancellationToken ct) =>
+        UpdateAsync(tx, by, existing.Id, e with { Kind = existing.Origin is "routine" or "task" ? existing.Kind : e.Kind, Recur = keepRepeat ? existing.Recur : e.Recur }, ct);
 
-    public static async ValueTask<bool> DeleteAsync(SqlTx tx, Guid userId, Guid id, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Marks an entry deleted. <paramref name="undoes"/>: the journal row this delete takes back (an undo of an add).</summary>
+    public static async ValueTask<bool> DeleteAsync(SqlTx tx, Author by, Guid id, DateTimeOffset now, CancellationToken ct, long? undoes = null)
     {
+        var before = await LockedAsync(tx, by.UserId, id, ct);
         // a block the planner made is not laid again that day when the person deletes it: it becomes "cancelled" (the planner counts it)
-        var n = await tx.ExecAsync("update entry set deleted_at = $3, updated_at = $3, state = case when origin in ('routine', 'task') then 'cancelled' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is null", ct, userId, id, now);
+        var n = await tx.ExecAsync("update entry set deleted_at = $3, updated_at = $3, state = case when origin in ('routine', 'task') then 'cancelled' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is null", ct, by.UserId, id, now);
         if (n == 0) return false;
-        if ((await FirstAsync(tx, userId, id, ct))!.CalendarId is not null) await EnqueueAsync(tx, id, userId, "delete", ct);
+        var row = (await FirstAsync(tx, by.UserId, id, ct))!;
+        if (row.CalendarId is not null) await EnqueueAsync(tx, id, by.UserId, "delete", ct);
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, row, ct, undoes);
         return true;
     }
 
     /// <summary>Takes one local date out of a series and queues the write (an EXDATE at Google). False when the series already has the most dates (500) taken out.</summary>
-    public static async ValueTask<bool> AddExdateAsync(SqlTx tx, Guid userId, Guid id, DateOnly date, CancellationToken ct)
+    public static async ValueTask<bool> AddExdateAsync(SqlTx tx, Author by, Guid id, DateOnly date, CancellationToken ct)
     {
+        var before = await LockedAsync(tx, by.UserId, id, ct);
         var n = await tx.ExecAsync("""
             update entry set exdates = (select array_agg(distinct d order by d) from unnest(exdates || $3::date) d), pinned = true, updated_at = now()
             where user_id = $1 and id = $2 and not readonly and deleted_at is null and recur is not null and cardinality(exdates) < 500
-            """, ct, userId, id, date);
+            """, ct, by.UserId, id, date);
         if (n == 0) return false;
-        await EnqueueAsync(tx, id, userId, "update", ct);
+        await EnqueueAsync(tx, id, by.UserId, "update", ct);
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, await FirstAsync(tx, by.UserId, id, ct), ct);
         return true;
     }
 
-    /// <summary>Takes a deleted entry back (the toast's Undo): not deleted any more, a block the planner made is planned again, and Google hears of it (a delete not sent yet is dropped, one sent makes the event new). False when it is not the person's, not deleted, or read only.</summary>
-    public static async ValueTask<bool> RestoreAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    /// <summary>Takes a deleted entry back (the toast's Undo): not deleted any more, a block the planner made is planned again, and Google hears of it (<see cref="RequeueRestoredAsync"/>). False when it is not the person's, not deleted, or read only.</summary>
+    public static async ValueTask<bool> RestoreAsync(SqlTx tx, Author by, Guid id, CancellationToken ct)
     {
-        var n = await tx.ExecAsync("update entry set deleted_at = null, updated_at = now(), state = case when origin in ('routine', 'task') and state = 'cancelled' then 'planned' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is not null", ct, userId, id);
+        var before = await LockedAsync(tx, by.UserId, id, ct);
+        var n = await tx.ExecAsync("update entry set deleted_at = null, updated_at = now(), state = case when origin in ('routine', 'task') and state = 'cancelled' then 'planned' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is not null", ct, by.UserId, id);
         if (n == 0) return false;
-        if ((await FirstAsync(tx, userId, id, ct))!.CalendarId is null) return true;
+        var row = (await FirstAsync(tx, by.UserId, id, ct))!;
+        if (row.CalendarId is not null) await RequeueRestoredAsync(tx, by.UserId, id, ct);
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Restore, id, before, row, ct, await EntryJournal.ReversedAsync(tx, by.UserId, id, EntryJournal.Delete, ct));
+        return true;
+    }
+
+    /// <summary>
+    /// Google's side of an entry that is alive again. A delete that was not sent yet is withdrawn, and as it may have swallowed a change that waited before it, an event Google has is written once more as the entry is now.
+    /// A delete that was sent is answered by a new event.
+    /// </summary>
+    public static async ValueTask RequeueRestoredAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    {
         var pending = (await tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), ct, userId, id)).FirstOrDefault();
-        if (pending == "delete") await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, id);          // not sent yet: the event is still there, unchanged
+        if (pending == "delete")
+        {
+            await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, id);
+            if ((await FirstAsync(tx, userId, id, ct))!.GoogleEventId is not null) await EnqueueAsync(tx, id, userId, "update", ct);
+        }
         else
         {
             await tx.ExecAsync("update entry set google_event_id = null, google_etag = null where user_id = $1 and id = $2", ct, userId, id);          // sent already: the event is gone, a new one is made
             await EnqueueAsync(tx, id, userId, "insert", ct);
         }
-        return true;
     }
 
     /// <summary>Puts a date back into a series ("delete this one only" taken back) and queues the write. False when it is not the person's series, is deleted, read only, or the date was not taken out.</summary>
-    public static async ValueTask<bool> RemoveExdateAsync(SqlTx tx, Guid userId, Guid id, DateOnly date, CancellationToken ct)
+    public static async ValueTask<bool> RemoveExdateAsync(SqlTx tx, Author by, Guid id, DateOnly date, CancellationToken ct)
     {
-        var n = await tx.ExecAsync("update entry set exdates = array_remove(exdates, $3::date), updated_at = now() where user_id = $1 and id = $2 and not readonly and deleted_at is null and recur is not null and $3::date = any(exdates)", ct, userId, id, date);
+        var before = await LockedAsync(tx, by.UserId, id, ct);
+        var n = await tx.ExecAsync("update entry set exdates = array_remove(exdates, $3::date), updated_at = now() where user_id = $1 and id = $2 and not readonly and deleted_at is null and recur is not null and $3::date = any(exdates)", ct, by.UserId, id, date);
         if (n == 0) return false;
-        await EnqueueAsync(tx, id, userId, "update", ct);
+        await EnqueueAsync(tx, id, by.UserId, "update", ct);
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Restore, id, before, await FirstAsync(tx, by.UserId, id, ct), ct, await EntryJournal.TookOutAsync(tx, by.UserId, id, date, ct));
         return true;
     }
+
+    /// <summary>Done, skipped or open again for a block, with the task's minutes (<see cref="Calendar.Tasks.TaskBlocks.SetStateAsync"/>).</summary>
+    public static async ValueTask<bool> SetStateAsync(SqlTx tx, Author by, Guid id, string state, CancellationToken ct)
+    {
+        var before = await LockedAsync(tx, by.UserId, id, ct);
+        if (!await Calendar.Tasks.TaskBlocks.SetStateAsync(tx, by.UserId, id, state, ct)) return false;
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, await FirstAsync(tx, by.UserId, id, ct), ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Writes an entry as a snapshot of the journal (or the archive of an AI delete) has it: values the snapshot does not name stay as they are. An entry the bin removed is made again with the same id, but only into a calendar of the app
+    /// that is still the person's. A read only entry is never touched. Null when nothing could be written.
+    /// </summary>
+    public static async ValueTask<EntryRow?> PutAsync(SqlTx tx, Author by, Guid id, JsonObject target, DateTimeOffset now, CancellationToken ct, string? action = null, long? undoes = null)
+    {
+        var existing = await LockedAsync(tx, by.UserId, id, ct);
+        if (existing is { Readonly: true }) return null;
+        var deleted = (bool?)target["deleted"] ?? false;
+        var values = existing is null ? target : Merge(EntryJournal.Snapshot(existing), target);
+        static DateTimeOffset At(JsonNode n) => DateTimeOffset.Parse((string)n!, CultureInfo.InvariantCulture).ToUniversalTime();
+        var exdates = values["exdates"] is JsonArray ex ? ex.Select(d => DateOnly.ParseExact((string)d!, "yyyy-MM-dd", CultureInfo.InvariantCulture)).Distinct().Order().ToArray() : [];
+        var remind = values["remindMinutes"] is { } r ? (short?)(int)r : null;
+        var state = (string?)values["state"] ?? "planned";
+        object?[] args = [by.UserId, id, (string)values["title"]!, At(values["start"]!), At(values["end"]!), (bool)values["allDay"]!, (bool)values["busy"]!, (string)values["kind"]!, (bool)values["pinned"]!,
+            (string?)values["location"], (string?)values["notes"], (string?)values["color"], (string?)values["recur"], exdates, remind, (string?)values["googleColor"], (bool?)values["remindDefault"] ?? false];
+        if (existing is null)
+        {
+            var calendar = Guid.TryParse((string?)values["calendarId"], out var cal) ? cal : (Guid?)null;
+            if (calendar is not null && (await tx.QueryAsync("select id from google_calendar where id = $1 and user_id = $2 and is_own", x => x.GetGuid(0), ct, calendar, by.UserId)).Count == 0) return null;
+            await tx.ExecAsync("""
+                insert into entry (user_id, id, title, starts_at, ends_at, all_day, busy, kind, pinned, location, notes, color, recur, exdates, remind_minutes, google_color, remind_default, calendar_id, origin, zone, state, deleted_at)
+                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+                """, ct, [.. args, calendar, (string)values["origin"]!, (string)values["zone"]!, state, deleted ? now : null]);
+            if (calendar is not null && !deleted) await EnqueueAsync(tx, id, by.UserId, "insert", ct);
+        }
+        else
+        {
+            // a block's state moves the minutes of its task with it
+            if (!deleted && existing.DeletedAt is null && state != existing.State && existing.Origin is "routine" or "task") await Calendar.Tasks.TaskBlocks.SetStateAsync(tx, by.UserId, id, state, ct);
+            await tx.ExecAsync("""
+                update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = $9, location = $10, notes = $11, color = $12, recur = $13, exdates = $14, remind_minutes = $15,
+                  google_color = $16, remind_default = $17, state = $18, deleted_at = case when $19 then coalesce(deleted_at, $20) end, updated_at = now() where user_id = $1 and id = $2
+                """, ct, [.. args, state, deleted, now]);
+            if (existing.CalendarId is not null)
+            {
+                if (deleted) { if (existing.DeletedAt is null) await EnqueueAsync(tx, id, by.UserId, "delete", ct); }
+                else if (existing.DeletedAt is not null) await RequeueRestoredAsync(tx, by.UserId, id, ct);
+                else await EnqueueAsync(tx, id, by.UserId, "update", ct);
+            }
+        }
+        var row = (await FirstAsync(tx, by.UserId, id, ct))!;
+        action ??= deleted ? EntryJournal.Delete : existing is null || existing.DeletedAt is not null ? EntryJournal.Restore : EntryJournal.Change;
+        await EntryJournal.WriteAsync(tx, by, action, id, existing, row, ct, undoes);
+        return row;
+    }
+
+    private static JsonObject Merge(JsonObject into, JsonObject from)
+    {
+        foreach (var (key, value) in from) into[key] = value?.DeepClone();
+        return into;
+    }
+
+    /// <summary>The row as it is, held until the transaction ends.</summary>
+    public static async ValueTask<EntryRow?> LockedAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct) =>
+        (await tx.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = $2 for update of e", EntryStore.Read, ct, userId, id)).FirstOrDefault();
 
     public static async ValueTask<EntryRow?> FirstAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct) =>
         (await tx.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = $2", EntryStore.Read, ct, userId, id)).FirstOrDefault();

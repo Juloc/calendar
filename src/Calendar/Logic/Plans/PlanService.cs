@@ -75,24 +75,24 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
     /// Routines or tasks are deleted: their blocks that are still ahead and were not placed or decided by the person are removed in one run that can be taken back (one read, one run). What is done,
     /// skipped or placed by hand stays as an entry of its own.
     /// </summary>
-    public async Task RemoveOwnersAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    public async Task RemoveOwnersAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct, string by = "person")
     {
         if (ids.Count == 0) return;
         var now = clock.GetUtcNow();
         var existing = await plans.ExistingAsync(userId, now, now.AddYears(1), ct);
         var removed = existing.Where(e => ids.Contains(e.RoutineId) && e.State == "planned" && !e.Pinned && e.Start >= now).Select(e => new PlanStore.Removed(e, "routine_gone")).ToList();
         if (removed.Count == 0) return;
-        await plans.ApplyAsync(userId, "person", "UTC", null, [], [], removed, null, now, ct);
+        await plans.ApplyAsync(userId, by, "UTC", null, [], [], removed, null, now, ct);
         worker.Nudge();
     }
 
     /// <summary>One owner: <see cref="RemoveOwnersAsync"/> with one id (kept for the task services).</summary>
-    public Task RemoveRoutineAsync(Guid userId, Guid id, CancellationToken ct) => RemoveOwnersAsync(userId, [id], ct);
+    public Task RemoveRoutineAsync(Guid userId, Guid id, CancellationToken ct, string by = "person") => RemoveOwnersAsync(userId, [id], ct, by);
 
     /// <summary>Takes a run back (see <see cref="PlanStore.UndoAsync"/>); the writes to Google follow through the queue.</summary>
-    public async Task<(int Undone, int Kept)?> UndoAsync(Guid userId, Guid runId, CancellationToken ct)
+    public async Task<(int Undone, int Kept)?> UndoAsync(Calendar.Entries.Author by, Guid runId, CancellationToken ct)
     {
-        var result = await plans.UndoAsync(userId, runId, ct);
+        var result = await plans.UndoAsync(by, runId, ct);
         worker.Nudge();
         return result;
     }

@@ -129,6 +129,8 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
             actions.Add(new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh });
             page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
         }
+        // the search on a phone: behind the ⋮ of the top bar (base's calendar bar shows its button from 900 px only, and the top bar's search icon needs a list search on the page)
+        actions.Add(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, InMenu = true });
         page.Add(new ActionBar(null, null, [.. actions]));
     }
 
@@ -140,7 +142,8 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         views.Add(MenuItem.Link("week.family", Url(_view, _date, !_family, _days), Ic.User, current: _family));
         return new CalendarBar(Url(_view, _today), Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1), days: _days),
             CalendarViews.Label(_texts, _view, _date, false), CalendarViews.Label(_texts, _view, _date, true), "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""),
-            "cal.view." + CalendarViews.Name(_view), [.. views]) { DateDialog = true };
+            "cal.view." + CalendarViews.Name(_view), [.. views])
+        { DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true } };
     }
 
     /// <summary>The hints of the day as small chips; what did not fit and what is too close lead to the routines.</summary>

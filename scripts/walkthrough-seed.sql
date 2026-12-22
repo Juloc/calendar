@@ -72,9 +72,53 @@ select gen_random_uuid(), t.user_id, 'routine', 'routine', t.title,
        'Europe/Berlin', r.state, r.title = 'Training' and r.day_off = 0, t.id, t.id::text || '|' || (d.today + make_interval(days => r.day_off))::date::text || '|1'
 from rows r join routine t on t.title = r.title, d;
 
+-- A birthday (for the search) and an appointment with a place and a note.
+with p as (select id from users limit 1)
+insert into birthday (id, user_id, name, month, day)
+select gen_random_uuid(), p.id, 'Paul Example', 3, 4 from p;
+
+with p as (select id from users limit 1),
+d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today)
+insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, location, notes)
+select gen_random_uuid(), p.id, 'hand', 'appointment', 'Dentist check for Alex and Sam with a long title that has to be cut somewhere',
+       ((d.today + make_interval(days => 5, hours => 11)) at time zone 'Europe/Berlin'),
+       ((d.today + make_interval(days => 5, hours => 12)) at time zone 'Europe/Berlin'),
+       'Europe/Berlin', 'Example Street 1', 'Bring the card'
+from p, d;
+
 -- A Google connection with a calendar that Google has refused since yesterday (the notice on the calendar and the badge in the settings). The account and the calendar are made up; no token is stored, so nothing is asked anywhere.
 insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', '', 'connected' from users limit 1;
 -- the calendar list counts as just read and the calendar is not due, so no token is asked for (without one the connection would count as lost)
 insert into google_state (user_id, calendars_synced_at) select id, now() from users limit 1;
 insert into google_calendar (id, user_id, google_id, summary, access_role, chosen, sync_state, synced_at, next_sync_at)
 select gen_random_uuid(), id, 'family@example.com', 'Familie', 'reader', true, 'error', now() - interval '1 day', now() + interval '1 day' from users limit 1;
+
+-- The Changes page: a deleted entry, changes of the person and the AI, and a run of the planner (made up like the rest).
+insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, deleted_at)
+select gen_random_uuid(), id, 'hand', 'event', 'Cinema (example)', now() + interval '2 days', now() + interval '2 days 2 hours', 'Europe/Berlin', now() - interval '1 day' from users limit 1;
+
+with p as (select id from users limit 1),
+c(ago, who, client, action, title, shift, place, undone) as (values
+  (interval '1 day',     'person', null,     'delete', 'Cinema (example)', interval '0',       null, false),
+  (interval '3 hours',   'ai',     'Claude', 'create', 'Dentist',          interval '0',       null, false),
+  (interval '1 hour',    'person', null,     'change', 'Run in the park',  interval '1 hour',  'City park', false),
+  (interval '2 hours',   'ai',     'Claude', 'change', 'Car service',      interval '2 hours', null, true),
+  (interval '20 minutes','ai',     'Claude', 'change', 'Team call',        interval '30 minutes', null, false)
+)
+insert into entry_change (user_id, at, who, client, action, entry_id, before_json, after_json, undone_at)
+select p.id, now() - c.ago, c.who, c.client, c.action, e.id,
+  case when c.action = 'create' then null else v.s || jsonb_build_object('start', e.starts_at - c.shift, 'end', e.ends_at - c.shift, 'location', null, 'deleted', false) end,
+  v.s || jsonb_build_object('location', c.place, 'deleted', c.action = 'delete'),
+  case when c.undone then now() - interval '10 minutes' end
+from c, p, lateral (select * from entry where user_id = p.id and title = c.title limit 1) e,
+  lateral (select jsonb_build_object('title', e.title, 'start', e.starts_at, 'end', e.ends_at, 'allDay', e.all_day, 'zone', e.zone, 'busy', e.busy, 'kind', e.kind, 'state', e.state) as s) v;
+
+insert into plan_run (id, user_id, by, summary, created_at)
+select '0198c000-0000-7000-8000-000000000001', id, 'morning', '{"created":1,"moved":2,"removed":0}', date_trunc('day', now()) + interval '5 hours' from users limit 1;
+
+insert into plan_change (run_id, user_id, entry_id, action, before_json, after_json, reason, undone)
+select '0198c000-0000-7000-8000-000000000001', e.user_id, e.id, x.action,
+  case when x.action = 'move' then jsonb_build_object('title', e.title, 'start', e.starts_at - interval '1 hour', 'end', e.ends_at - interval '1 hour') end,
+  jsonb_build_object('title', e.title, 'start', e.starts_at, 'end', e.ends_at), x.reason, x.undone
+from (values ('Lunch with Sam', 'move', 'pushed_by_date', false), ('Choir rehearsal', 'create', 'new', false), ('Book club', 'move', 'rearranged', true)) x(title, action, reason, undone)
+join entry e on e.title = x.title and e.user_id = (select id from users limit 1);

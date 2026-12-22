@@ -174,7 +174,7 @@ public class AiChangeTests
         await w.Db.Data.ExecAsync("update entry set google_event_id = 'ev2' where id = $1", Ct, made.Id);
         var (_, journal) = await w.Anna.RunRecorded(w.Svc<DeleteEntry>(), made.Id);
         Assert.True((await w.Anna.Run(w.Svc<RestoreEntry>(), journal.Archives[0])).Ok);
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from outbox", Ct));                                          // the event is still at Google, unchanged
+        Assert.Equal("update", await w.Db.Data.ScalarAsync<string>("select op from outbox", Ct));          // the event is still at Google: it is written once more, in case the delete had swallowed a change
         Assert.Equal("ev2", await w.Db.Data.ScalarAsync<string>("select google_event_id from entry where id = $1", Ct, made.Id));
     }
 

@@ -1,3 +1,4 @@
+using Calendar.Services;
 using Base.Core;
 using Base.Service;
 using Calendar.Entries;
@@ -167,7 +168,7 @@ public sealed class DeleteTask(TaskStore tasks, PlanStore plans, PlanService ser
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (await tasks.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
-        await service.RemoveRoutineAsync(c.UserId, c.In, c.Ct);                  // its blocks that are still ahead go, as a run that can be taken back
+        await service.RemoveRoutineAsync(c.UserId, c.In, c.Ct, c.Caller.SeesAsAi() ? "ai" : "person");                  // its blocks that are still ahead go, as a run that can be taken back
         if (!await tasks.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();
