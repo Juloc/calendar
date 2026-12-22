@@ -621,6 +621,7 @@ entry.repeat.unit.year = years
 entry.repeat.until = Repeat until (optional)
 entry.location = Place
 entry.remind = Reminder
+entry.duplicate = Duplicate
 entry.remind.more = Another reminder
 entry.remind.add = Add reminder
 entry.remind.minutes = {n} minutes before

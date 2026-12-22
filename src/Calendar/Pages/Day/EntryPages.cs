@@ -14,11 +14,12 @@ namespace Calendar.Pages;
 // in every statement (DATA-03), so another person's id is "not found". The sheet is the one of screen 4 of the mockup of 2026-12-11: title (also the quick entry), time, repeat, place, reminder, colour, note; all of it works without script.
 
 /// <summary>What the sheet holds, as text the way the fields have it (so a wrong value comes back as it was typed).</summary>
-internal sealed record Sheet(string Title, string Date, string EndDate, string Start, string End, bool AllDay, bool Busy, string Kind, string Repeat, string Every, string Unit, string Until, string Place, string Remind, string Color, string Notes, string Scope, string Calendar = "", int RemindRows = 1)
+internal sealed record Sheet(string Title, string Date, string EndDate, string Start, string End, bool AllDay, bool Busy, string Kind, string Repeat, string Every, string Unit, string Until, string Place, string Remind, string Color, string Notes, string Scope, string Calendar = "", int RemindRows = 1, int Span = 0)
 {
     public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("endDate"), f.Get("start"), f.Get("end"), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
         f.Get("place"), string.Join(',', Enumerable.Range(0, EntryRules.MaxReminders).Select(i => f.Get("remind" + i)).Where(x => x.Length > 0)), f.Get("color"), f.Get("notes"), f.Get("scope"), f.Get("calendar"),
-        int.TryParse(f.Get("remindRows"), NumberStyles.None, CultureInfo.InvariantCulture, out var rows) ? Math.Clamp(rows, 1, EntryRules.MaxReminders) : 1);
+        int.TryParse(f.Get("remindRows"), NumberStyles.None, CultureInfo.InvariantCulture, out var rows) ? Math.Clamp(rows, 1, EntryRules.MaxReminders) : 1,
+        int.TryParse(f.Get("span"), NumberStyles.None, CultureInfo.InvariantCulture, out var span) ? Math.Clamp(span, 0, EntryRules.MaxEntryDays) : 0);
 }
 
 /// <summary>
@@ -75,7 +76,7 @@ internal static class EntryForm
     /// <summary>A new entry: the day asked for, 09:00 to 10:00, not repeating.</summary>
     public static Sheet New(TextSet set, DateOnly day) => new("", Days.Iso(day), "", "09:00", "10:00", false, true, "event", "none", "2", "week", "", "", "", "", "", "this");
 
-    public static IComponent[] Fields(FormState state, TextSet set, Sheet s, bool kindChoice, bool keepRepeat, bool series, bool isNew, string? recognised, string? sendRef = null, IReadOnlyList<CalendarDto>? calendars = null)
+    public static IComponent[] Fields(FormState state, TextSet set, Sheet s, bool kindChoice, bool keepRepeat, bool series, bool isNew, string? recognised, string? sendRef = null, IReadOnlyList<CalendarDto>? calendars = null, bool focusDate = false)
     {
         var repeats = keepRepeat ? [.. Repeats, new Choice("keep", "entry.repeat.keep")] : Repeats;
         var list = new List<IComponent>();
@@ -90,7 +91,7 @@ internal static class EntryForm
         list.AddRange(
         [
             .. CalendarChoice(state, calendars ?? [], s.Calendar),
-            new FormControl("date", "entry.date", state, ControlKind.Date, start: s.Date).Required(),
+            focusDate ? new FormControl("date", "entry.date", state, ControlKind.Date, start: s.Date).Required().Autofocus() : new FormControl("date", "entry.date", state, ControlKind.Date, start: s.Date).Required(),
             new FormControl("endDate", "entry.end_date", state, ControlKind.Date, start: s.EndDate),          // empty = the day of the date
             new FieldPair(
                 new FormControl("start", "entry.start", state, ControlKind.Time, start: s.Start),
@@ -144,8 +145,8 @@ internal static class EntryForm
         var v = new Validator();
         var date = Days.Parse(s.Date);
         if (date is null) v.Fail("date", string.IsNullOrWhiteSpace(s.Date) ? Validator.Required : Validator.NotValid);
-        var last = string.IsNullOrWhiteSpace(s.EndDate) ? date : Days.Parse(s.EndDate);          // the last day; empty is the day of the date
-        if (last is null) v.Fail("endDate", Validator.NotValid);
+        var last = string.IsNullOrWhiteSpace(s.EndDate) ? date?.AddDays(s.Span) : Days.Parse(s.EndDate);          // the last day; empty is the day of the date (of a copy: as many days as the original)
+        if (last is null) { if (date is not null || !string.IsNullOrWhiteSpace(s.EndDate)) v.Fail("endDate", Validator.NotValid); }
         else if (date is { } first && last < first) v.Fail("endDate", EntryRules.EndBeforeStart);
         DateTimeOffset start = default, end = default;
         if (date is { } d && last is { } e)
@@ -340,17 +341,22 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, ReadCalendars 
     }
 }
 
-/// <summary>"New entry" as a dialog page: the title line (it can be read as a quick entry), time, repeat, place, reminder, colour, note. It is written into the own calendar (a person without Google gets the error "Connect Google first" at the top of the form).</summary>
+/// <summary>
+/// "New entry" as a dialog page, also the copy of an entry (<c>?copy={id}</c>, the sheet's "Duplicate"): filled with the same values, only the date is to be chosen, and nothing is saved before the person says so. A repeat is copied, guests never
+/// (the app keeps none). The title line (it can be read as a quick entry), time, repeat, place, reminder, colour, note. It is written into the own calendar (a person without Google gets the error "Connect Google first" at the top of the form).</summary>
 [Page("/entries/new", "entries.write")]
-[Budget(Calls = 4, Trips = 8)]          // can a task be sent, the plan settings, the calendars (the store of the Google package opens a connection of its own)
-public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadCalendars readCalendars, AddEntry add, SendAsTask sendTask, CanSendTask canSend, TextCatalog texts, TimeProvider clock) : Page
+[Budget(Calls = 5, Trips = 10)]          // can a task be sent, the plan settings, the entry to copy, the calendars (the store of the Google package opens a connection of its own)
+public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, ReadCalendars readCalendars, AddEntry add, SendAsTask sendTask, CanSendTask canSend, TextCatalog texts, TimeProvider clock) : Page
 {
     private List<CalendarDto> _calendars = [];
     private TextSet _texts = TextSet.Empty;
     private DateOnly _day;
+    private IReadOnlyList<CalendarDto> _all = [];
     private Sheet? _sheet;                  // set by "Read the line": the form shows the values the line gave
     private string? _recognised;
     private string? _from;                  // the view the sheet was opened from (FromView)
+    private Guid? _copy;                    // the entry this sheet is a copy of
+    private int _span;                      // of a copy: how many days it goes on after its first
     private string? _sendRef;               // the sheet's own id for "As a task to To-Do" (null: the button is not offered); a repeat of the same press answers the same item
 
     private async ValueTask OfferTaskAsync(PageContext c, string? keep = null)
@@ -358,9 +364,26 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadCalendars re
         if (c.Allows("entries.write") && (await c.Run(canSend, new None())) is { Ok: true, Value: true }) _sendRef = keep is { Length: > 0 } && Guid.TryParseExact(keep, "D", out _) ? keep : Guid.NewGuid().ToString("D");
     }
 
+    /// <summary>The sheet of a new entry with the values of one of the person's own (another person's is not found): all but the date.</summary>
+    private async ValueTask LoadCopyAsync(PageContext c, Guid id, TimeZoneInfo zone)
+    {
+        var read_ = await c.Run(read, id);
+        if (!read_.Ok) { c.Fail(read_.Error!); return; }
+        if (read_.Value.Readonly || EntryForm.Occurrence(read_.Value, c.Query("on"), zone) is not { } e) { c.Fail(Error.NotFound()); return; }
+        var first = EntryForm.LocalDay(e.Start, zone);
+        var last = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, zone);
+        var (repeat, every, unit, until) = EntryForm.Describe(_texts, e.Recur, first);
+        var writable = e.CalendarId is { } current ? [.. _calendars.Concat(_all.Where(x => x.Id == current && x.IsOwn)).DistinctBy(x => x.Id)] : _calendars;
+        _calendars = writable;
+        _copy = id;
+        _span = Math.Clamp(last.DayNumber - first.DayNumber, 0, EntryRules.MaxEntryDays);
+        _sheet = new Sheet(e.Title ?? "", "", "", EntryForm.Clock(e.Start, zone), EntryForm.Clock(e.End, zone), e.AllDay, e.Busy, Rail.IsBlock(e) ? "event" : e.Kind, repeat, every, unit, until, e.Location ?? "",
+            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "this", EntryForm.StartCalendar(writable, e.CalendarId), Span: _span);
+    }
+
     private async ValueTask LoadCalendarsAsync(PageContext c)
     {
-        if ((await c.Run(readCalendars, new None())) is { Ok: true } calendars) _calendars = EntryForm.Writable(calendars.Value);
+        if ((await c.Run(readCalendars, new None())) is { Ok: true } calendars) (_all, _calendars) = (calendars.Value, EntryForm.Writable(calendars.Value));
     }
 
     public override async ValueTask Load(PageContext c)
@@ -372,6 +395,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadCalendars re
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
         await LoadCalendarsAsync(c);
+        if (Guid.TryParse(c.Query("copy"), out var of)) { await LoadCopyAsync(c, of, Days.Zone(settings.Value.Zone)); return; }
         if (c.Query("title") is { Length: > 0 } typed) _sheet = EntryForm.New(_texts, _day) with { Title = typed.Length > 200 ? typed[..200] : typed };          // what was typed in the words field, when there is no AI
     }
 
@@ -388,6 +412,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadCalendars re
         var fresh = EntryForm.New(_texts, Days.Parse(sheet.Date) ?? today);
         await OfferTaskAsync(c, form.Get("ref"));
         await LoadCalendarsAsync(c);
+        if (Guid.TryParse(form.Get("copy"), out var of)) { _copy = of; _span = sheet.Span; }
         if (form.Get("act") == "remind")
         {
             _sheet = EntryForm.MoreReminders(sheet);
@@ -403,7 +428,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadCalendars re
             return PageResult.Render();
         }
         // saved straight from the line: when the fields were not touched, the line is read now (so "Dentist Fri 3 pm" and Save is enough)
-        if (quick.Recognised && sheet with { Title = "", Scope = "", Calendar = "", RemindRows = 1 } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
+        if (_copy is null && quick.Recognised && sheet with { Title = "", Scope = "", Calendar = "", RemindRows = 1 } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
         if (form.Get("act") == "todo")
         {
             // no time: the line goes to To-Do as a task on the day of the sheet, never with a time, whatever the time fields hold; nothing is made here
@@ -417,18 +442,29 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadCalendars re
         }
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
         if (input is null) return PageResult.From(error!);
+        if (_copy is { } source && sheet.Repeat == "keep")
+        {
+            // a rule the sheet cannot show is read from the original again; an end that is before the new date is left out
+            var original = await c.Run(read, source);
+            if (!original.Ok) return PageResult.Fail(original.Error!);
+            input = input with { Recur = CopyRule(original.Value.Recur, Days.Parse(sheet.Date)!.Value) };
+        }
         var result = await c.Run(add, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
         return PageResult.Redirect(_from ?? "/", "entry.added");
     }
+
+    private static string? CopyRule(string? rule, DateOnly date) => rule is null ? null : string.Join(';', rule.Split(';')
+        .Where(p => !(p.StartsWith("UNTIL=", StringComparison.Ordinal) && DateOnly.TryParseExact(p[6..Math.Min(p.Length, 14)], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var u) && u < date)));
 
     public override void Define(PageBody page)
     {
         var close = _from ?? CalendarViews.Url(CalView.Day, _day);
         var sheet = _sheet ?? EntryForm.New(_texts, _day);
         if (sheet.Calendar.Length == 0) sheet = sheet with { Calendar = EntryForm.StartCalendar(_calendars) };
-        page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, "entry.add",
-            [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: false, series: false, isNew: true, _recognised, sendRef: _sendRef, calendars: _calendars), .. FromView.Hidden(_from)], [], []));
+        IComponent[] copy = _copy is { } of ? [new HiddenField("copy", of.ToString("D")), new HiddenField("span", _span.ToString(CultureInfo.InvariantCulture))] : [];
+        page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, _copy is null ? "entry.add" : "common.save",
+            [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: sheet.Repeat == "keep", series: false, isNew: true, _recognised, sendRef: _copy is null ? _sendRef : null, calendars: _calendars, focusDate: _copy is not null), .. copy, .. FromView.Hidden(_from)], [], []));
     }
 }
 
@@ -542,8 +578,12 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         sheet = _sheet ?? sheet;
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", series: IsSeries, isNew: false, null, calendars: _calendars), .. FromView.Hidden(_from)],
-            [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from)]));
+            [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]]));
     }
+
+    /// <summary>Opens the sheet of a new entry with these values; nothing is made here.</summary>
+    private static IComponent DuplicateButton(EntryDto e, string? from) => new LinkButton(
+        FromView.Add("/entries/new?copy=" + e.Id.ToString("D") + (e.OccurrenceDate is { } on ? "&on=" + Days.Iso(on) : ""), from), "entry.duplicate", ButtonKind.Quiet) { IconName = Ic.Copy, IconOnly = true, Dialog = true };
 
     /// <summary>A single entry is deleted at once (a post, the toast has Undo, the bin keeps it 30 days: P4); one that repeats opens the small choice "only this / all" as a dialog.</summary>
     private IComponent DeleteButton(string here, string query, string? from) => IsSeries

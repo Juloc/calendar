@@ -621,6 +621,7 @@ entry.repeat.unit.year = Jahre
 entry.repeat.until = Wiederholen bis (freiwillig)
 entry.location = Ort
 entry.remind = Erinnerung
+entry.duplicate = Duplizieren
 entry.remind.more = Weitere Erinnerung
 entry.remind.add = Erinnerung hinzufügen
 entry.remind.minutes = {n} Minuten vorher
