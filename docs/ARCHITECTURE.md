@@ -649,6 +649,10 @@ The places (SHELL-01) are **Calendar**, **Routines** and **Changes**; Settings i
 
 The calendar is a source of base's search (`Logic/Search/CalendarSearch.cs`, `ISearchSource` id `calendar`) and has a page `/search?q=`, reached by base's list search on the calendar (a phone: the icon in the top bar; a computer: the field under the bar). Hits: routines, birthdays (once, at the next date), and the entries of `SearchEntries` (the person's own and the calendars they read; title, place, note; `%` and `_` are letters). A hit leads to the day (a repeat: its next date) or the routine. Everything is read through the app's services as the person, so nothing of another person is found; the family's shared times have no words. The app has no desk, so base's search panel does not exist here and a hub does not ask an app for hits (base gap).
 
+### 8.2 Widgets (SHELL-04)
+
+`Pages/Widgets/CalendarWidgets.cs`, declared in `BaseAppOptions.Widgets` (so `/api/about` tells a hub): "Today" 2x1 (the date and the next entries of today), "Next appointment" 1x1 (the next timed entry of 14 days that is not a planner block: time, title, in how long), "Day plan" 2x2 (today, done marked, running marked, "+n more"). Each reads the person's own entries through the services as the person who looks; a lost Google connection is said in the tile.
+
 ## 9. What is tested, and what only the owner can check
 
 **Automated** (TEST-01: what protects, pure logic; DB tests against a real PostgreSQL, each in its own schema):

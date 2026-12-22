@@ -40,6 +40,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new AppRole("admin", new Localized("Administrator", "Administration")),
         new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write", "keys.read", "keys.write"]),
     ],
+    Widgets = Calendar.Pages.CalendarWidgetList.All,
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
     Doors = [new ApiDoor("/api/v1", ctx => ctx.RequestServices.GetRequiredService<AppKeys>().CheckAsync(ctx), 64 << 10)],

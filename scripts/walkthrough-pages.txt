@@ -11,3 +11,7 @@
 # the date of the bar, and the entry sheet with its date field
 /date?view=day
 /entries/quick
+# the three widgets
+/widgets/today?size=2x1
+/widgets/next?size=1x1
+/widgets/plan?size=2x2

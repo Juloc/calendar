@@ -746,3 +746,16 @@ search.calendar_placeholder = Kalender durchsuchen
 search.placeholder = Kalender durchsuchen
 #! override
 search.hint = Suche in Einträgen, Routinen und Geburtstagen.
+widget.today = Heute
+widget.next = Nächster Termin
+widget.plan = Tagesplan
+widget.nothing = Heute nichts
+widget.done = Für heute fertig
+widget.no_next = Kein Termin in Sicht
+widget.google_lost = Google ist getrennt
+widget.running = Läuft
+widget.more = +{n} weitere
+widget.in_min = in {n} Min
+widget.in_hours = in {h} Std. {m} Min
+widget.tomorrow = morgen
+widget.in_days = in {n} Tagen
