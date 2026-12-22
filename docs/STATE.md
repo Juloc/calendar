@@ -12,7 +12,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Earlier (22 Dec, `build/lift-67`)
 
-- AI calendar (build/ai-calendar, ARCHITECTURE 3.7): a person can give the AI a calendar of its own, three tools with undos; migration 020. Changes: journal of every write of the person and the AI, `read_changes`, `undo_change`, the Changes page (3.8; migrations 021, 022; branch `build/changes`).
+- AI calendar (build/ai-calendar, ARCHITECTURE 3.7): a person can give the AI a calendar of its own, three tools with undos; migration 020. Changes: journal of every write of the person and the AI, `read_changes`, `undo_change`, the Changes page (3.8; migrations 022, 023; branch `build/changes`).
 - On base 2.0.1-dev.67. Four stopgaps are gone because base has the part: `AnchoredCard` -> `Card.Id`, `MiniIconLink` -> `LinkButton.Mini`, `FamilyToggle` -> `ToggleChip`, `DateText` -> base's date field (`ControlKind.Date`, ISO value, the page's language with script). Kept until base has the part: `AllDayChips`, `ScheduleList`, `MonthChips`, `Cats`, `WeekPage.css`, the block-height rule. The app's colour is blue (`--accent-hue: 255` and `AccentHue = 255`; graphite and `AccentColor` removed).
 - The red test (`The_entry_links_and_the_plus_of_every_view_carry_the_view_as_from`) asserted `pill-add`; base now writes the page's main action as `top-act top-main` in the page head, so the assertion names that.
 - Not looked at in a browser yet: the date field with script at 375 and wide; the fixed dates page.
