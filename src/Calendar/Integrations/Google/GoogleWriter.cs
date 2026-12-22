@@ -6,8 +6,8 @@ namespace Calendar.Google;
 public enum WriteResult { Done, Retry, Conflict, Refused, OwnGone }
 
 /// <summary>
-/// THE write path to Google (ARCHITECTURE.md 2.2). It takes an outbox row, finds the person's own calendar in the database and writes the entry there.
-/// There is no parameter for a calendar id: an entry of a read calendar (or of any calendar but the own one) is refused here and cannot reach Google.
+/// THE write path to Google (ARCHITECTURE.md 2.2). It takes an outbox row, finds the entry's calendar among the person's rows and writes the entry there, only when the app made that calendar (the own one or the AI's).
+/// There is no parameter for a calendar id: an entry of a read calendar (or of any calendar the app did not make) is refused here and cannot reach Google.
 /// </summary>
 public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleClient client, EntryStore entries)
 {
@@ -15,9 +15,8 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     {
         var entry = await entries.FindAsync(row.UserId, row.EntryId, ct);
         if (entry is null) return (WriteResult.Refused, "entry_gone");
-        var own = await store.OwnCalendarAsync(row.UserId, ct);
-        if (own is null) return (WriteResult.Retry, "no_own_calendar");
-        if (entry.Readonly || entry.CalendarId != own.Id) return (WriteResult.Refused, "not_own_calendar");
+        var own = entry.CalendarId is { } calendarId ? await store.FindCalendarAsync(row.UserId, calendarId, ct) : null;          // this person's row (DATA-03)
+        if (entry.Readonly || own is not { IsOwn: true }) return (WriteResult.Refused, "not_own_calendar");
 
         // the token is the base's (GoogleAccess): fresh, refreshed when due, and a 401 is told to the base, which may end the connection (needs_reconnect)
         var zone = Zone(entry.Zone);

@@ -39,7 +39,7 @@ public sealed class LineEditor(string prefix, string labelKey, FormState state, 
     public string? SumColumn { get; init; }
 
     /// <summary>The text key of the label of the foot (<c>Sum</c>).</summary>
-    public string SumLabelKey { get; init; } = "lines.sum";
+    public string SumLabelKey { get; init; } = "lineeditor.sum";
 
     /// <summary>The sum as the app formats it (its number format), shown until the script takes over; with the script the figure follows the amounts in the page language with two decimals.</summary>
     public string SumText { get; init; } = "";
@@ -99,7 +99,7 @@ public sealed class LineEditor(string prefix, string labelKey, FormState state, 
         var total = Math.Min(max, filled + Math.Max(Spares, 1));
         if (total < filled) total = filled;
 
-        h.Open(Tag.BLines); h.AttrT(DataMoved, "lines.moved");
+        h.Open(Tag.BLines); h.AttrT(DataMoved, "lineeditor.moved");
         if (SumColumn is not null) h.Flag(DataHasSum);
         h.Set(Attr.Role, "group"); h.AttrT(Attr.AriaLabel, labelKey);
         h.Open(Tag.Div); h.Class("lines-head"u8); h.Set(Attr.AriaHidden, "true");
@@ -116,7 +116,7 @@ public sealed class LineEditor(string prefix, string labelKey, FormState state, 
         h.Close(Tag.Div);
 
         h.Open(Tag.Button); h.Class("btn"u8); h.Class("ghost"u8); h.Class("sm"u8); h.Class("lines-add"u8); h.Set(Attr.Type, "button"); h.Flag(DataAdd); h.Flag(Attr.Hidden);
-        Icon.Write(ref h, Ic.Plus); h.T("lines.add");
+        Icon.Write(ref h, Ic.Plus); h.T("lineeditor.add");
         h.Close(Tag.Button);
 
         if (SumColumn is not null)
@@ -196,13 +196,13 @@ public sealed class LineEditor(string prefix, string labelKey, FormState state, 
         // the controls: without script the tick "remove"; with script the x and the two moves (the script shows them, and hides the tick)
         h.Open(Tag.Div); h.Class("line-ctl"u8);
         h.Open(Tag.Span); h.Class("line-move"u8); h.Flag(Attr.Hidden);
-        WriteSmall(ref h, "lines.up", "up", Ic.Down);
-        WriteSmall(ref h, "lines.down", "down", Ic.Down);
+        WriteSmall(ref h, "lineeditor.up", "up", Ic.Down);
+        WriteSmall(ref h, "lineeditor.down", "down", Ic.Down);
         h.Close(Tag.Span);
-        WriteSmall(ref h, "lines.remove", "x", Ic.X, remove: true);
+        WriteSmall(ref h, "lineeditor.remove", "x", Ic.X, remove: true);
         h.Open(Tag.Label); h.Class("check"u8); h.Class("line-tick"u8);
         h.Open(Tag.Input); h.Set(Attr.Type, "checkbox"); h.Set(Attr.NameOf, removedName); h.Set(Attr.Value, "1"); if (removed) h.Flag(Attr.Checked); h.Close(Tag.Input);
-        h.Open(Tag.Span); h.T("lines.remove_tick"); h.Close(Tag.Span);
+        h.Open(Tag.Span); h.T("lineeditor.remove_tick"); h.Close(Tag.Span);
         h.Close(Tag.Label);
         h.Close(Tag.Div);
         if (firstError is not null)

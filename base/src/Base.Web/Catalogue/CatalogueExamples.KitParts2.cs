@@ -156,6 +156,34 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Lists", "File lines", "Files and folders as the lines of one list, for a window that opens or saves: a picture (folder, thumbnail, the ending of the name on its kind's colour, or an icon), a name, a second line (words, a size and a moment) and one end: a link, a check box, a radio, a radio with a field (a new folder) or nothing. A tap anywhere on a line chooses it. Under a field label with LabelKey. The list is in the rows look in every app.", typeof(FileLines), typeof(FileLine))]
+    private static IComponent KitFileLinesExample()
+    {
+        // show
+        var at = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        return new El(Tag.Div,
+            new Card(null, new FileLines(
+                new FileLine(LinePicture.Folder, new Text("Photos"), LineEnd.Link("/base/catalog")),
+                new FileLine(LinePicture.File("report-2026.pdf"), new Text("report-2026.pdf"), LineEnd.Check("p", "/report-2026.pdf", true)) { Size = 2_400_000, At = at },
+                new FileLine(LinePicture.File("notes.txt"), new Text("notes.txt")) { Sub = new Say("catalog.kp2.from", ("name", "Notes")), Size = 3_000 })),
+            new Card(null, new FileLines(
+                new FileLine(LinePicture.Of(Ic.Folder), new T("catalog.kp2.this_folder"), LineEnd.Radio("dest", "here", true)) { Sub = new Text("/Documents") },
+                new FileLine(LinePicture.Of(Ic.Plus), new T("catalog.kp2.new_folder"), LineEnd.Radio("dest", "new", false, new LineField("newdir", "catalog.kp2.new_folder_name"))))
+                { LabelKey = "catalog.kp2.folder" })).Class("stack");
+        // end
+    }
+
+    [Example("Frame", "Page inside another app's dialog", "The frame of a page that another app shows inside a dialog: the body scrolls, the foot stays at the bottom with its buttons at the right, and no shell or padding of the door stands around it (page.Door().Add). Post makes body and foot one form; Data gives the page's script its data attributes, encoded.", typeof(EmbeddedPage))]
+    private static IComponent KitEmbeddedPageExample()
+    {
+        // show
+        return new EmbeddedPage(
+            [new FileLines(new FileLine(LinePicture.File("floor-plan.pdf"), new Text("floor-plan.pdf"), LineEnd.Check("f", "1")) { Size = 812_000 })],
+            new Button("catalog.kp2.cancel"), new Button("catalog.kp2.choose", ButtonKind.Primary))
+        { Data = new Dictionary<string, string> { ["pick"] = "demo" } };
+        // end
+    }
+
     [Example("Lists", "Attachments", "The files that belong to something of an app (decision 407): a dense list of the files of one owner key, each with a menu (open for a picture or a PDF, download, share by link, delete), and under it the upload field. It is links and forms of the file part, so it works without script; with script the field takes dropped files. A page passes it what the service ListFiles gave (one call) and the page to come back to; put it in a Card. The links here lead nowhere: the catalogue has no files.", typeof(Attachments), typeof(AttachmentEntry), typeof(AttachmentMeta), typeof(FileMenu))]
     private static IComponent KitAttachmentsExample()
     {

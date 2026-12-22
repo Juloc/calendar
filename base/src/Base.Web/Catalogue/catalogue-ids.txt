@@ -70,6 +70,7 @@ explorer-table-that-keeps-its-title
 facts
 field--help-and-button-in-one-line
 file-drop
+file-lines
 file-rows-and-file-tiles
 filter-bar
 filter-chips-with-counts
@@ -135,6 +136,7 @@ notifications
 number-boxes
 page-head
 page-head-with-two-actions
+page-inside-another-app-s-dialog
 pager
 pager-that-loads-in-place
 part-that-arrives-later

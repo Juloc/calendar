@@ -9,13 +9,13 @@ namespace Calendar.Entries;
 /// </summary>
 public static class EntryWrites
 {
-    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Guid userId, Guid ownCalendarId, CheckedEntry e, string zone, CancellationToken ct)
+    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Guid userId, Guid calendarId, CheckedEntry e, string zone, CancellationToken ct, string origin = "hand")
     {
         var id = Ids.New();
         await tx.ExecAsync("""
             insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, location, notes, color, recur, remind_minutes)
-            values ($1, $2, $3, 'hand', $4, $5, $6, $7, $8, $9, $10, true, $11, $12, $13, $14, $15)
-            """, ct, id, userId, ownCalendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
+            values ($1, $2, $3, $16, $4, $5, $6, $7, $8, $9, $10, true, $11, $12, $13, $14, $15)
+            """, ct, id, userId, calendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes, origin);
         await EnqueueAsync(tx, id, userId, "insert", ct);
         return (await FirstAsync(tx, userId, id, ct))!;
     }
@@ -35,6 +35,10 @@ public static class EntryWrites
         if (row!.CalendarId is not null) await EnqueueAsync(tx, id, userId, "update", ct);
         return row;
     }
+
+    /// <summary>The new values of an existing entry, for move_entry and move_plan_entry: a block of a routine or task keeps its kind, and a kept repeat stays the entry's own rule.</summary>
+    public static ValueTask<EntryRow?> MoveAsync(SqlTx tx, Guid userId, EntryRow existing, CheckedEntry e, bool keepRepeat, CancellationToken ct) =>
+        UpdateAsync(tx, userId, existing.Id, e with { Kind = existing.Origin is "routine" or "task" ? existing.Kind : e.Kind, Recur = keepRepeat ? existing.Recur : e.Recur }, ct);
 
     public static async ValueTask<bool> DeleteAsync(SqlTx tx, Guid userId, Guid id, DateTimeOffset now, CancellationToken ct)
     {

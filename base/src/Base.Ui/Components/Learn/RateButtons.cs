@@ -9,7 +9,7 @@ public readonly record struct RateChoice(Rating Rating, TimeSpan In);
 /// The rating form of a learning card (lifted from Kata's learn page): a POST form with the session's token whose buttons each post <c>rating=again|hard|good|easy</c> and show their words and the time until the
 /// card comes back ("Good, in 5 days"). Kata offers Hard, Good and Easy; School Notes also Again. Good is the main button (<c>go</c>, autofocus), so Enter rates it, with or without script (PAGE-01). The buttons stand in a grid of as
 /// many columns as there are buttons (2 to 4: a class, never a style, SEC-02); on a phone (600 px and below) four buttons stand two by two. <see cref="Fields"/> travel with the post as hidden fields (which card, which session).
-/// The labels are the texts <c>learn.again</c>, <c>learn.hard</c>, <c>learn.good</c> and <c>learn.easy</c>.
+/// The labels are the texts <c>learncard.again</c>, <c>learncard.hard</c>, <c>learncard.good</c> and <c>learncard.easy</c>.
 /// </summary>
 public sealed class RateButtons(string action, params RateChoice[] choices) : IComponent
 {
@@ -48,7 +48,7 @@ public sealed class RateButtons(string action, params RateChoice[] choices) : IC
         h.Class("lg"u8);                        // the tall size of the kit, so the word and its interval fit as two lines (the look stays in Button/)
         h.Set(Attr.Type, "submit"); h.Set(Attr.NameOf, "rating"); h.Set(Attr.Value, value);
         if (main) h.Flag(Attr.Autofocus);       // Good has the focus, so Enter rates it, with or without script
-        h.Open(Tag.B); h.T("learn." + value); h.Close(Tag.B);
+        h.Open(Tag.B); h.T("learncard." + value); h.Close(Tag.B);
         h.Open(Tag.Span); h.Class("learn-in"u8); h.T(key, "n", n.ToString(System.Globalization.CultureInfo.InvariantCulture)); h.Close(Tag.Span);
         h.Close(Tag.Button);
     }

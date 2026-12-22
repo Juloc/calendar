@@ -26,7 +26,7 @@ internal static class CalendarWords
 
     /// <summary>"Owner · AI: only busy · Family: not shared" (the own calendar says what it is instead of the role).</summary>
     public static string Line(TextSet set, CalendarDto c) =>
-        DateWords.Say(set, c.IsOwn ? "cal.own_line" : "cal.line", ("role", Role(set, c)), ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility)), ("family", DateWords.Plain(set, "cal.share." + Share(c))));
+        DateWords.Say(set, c.IsAi ? "cal.ai_line" : c.IsOwn ? "cal.own_line" : "cal.line", ("role", Role(set, c)), ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility)), ("family", DateWords.Plain(set, "cal.share." + Share(c))));
 }
 
 /// <summary>
@@ -148,7 +148,8 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         {
             var cal = _calendars[i];
             var tags = new List<IComponent>(1);
-            if (cal.IsOwn) tags.Add(new Badge("cal.badge_own", "ok"));
+            if (cal.IsAi) tags.Add(new Badge("cal.badge_ai", "ok"));
+            else if (cal.IsOwn) tags.Add(new Badge("cal.badge_own", "ok"));
             else if (!cal.Chosen) tags.Add(new Badge("cal.badge_off", "no"));
             var line = CalendarWords.Line(_texts, cal);
             if (_sync.Calendars.FirstOrDefault(x => x.Id == cal.Id) is { } problem)          // the same words as the notice on the calendar; first, a phone cuts the end of the line
@@ -156,10 +157,13 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
                 tags.Add(new Badge("cal.badge_unread", "danger"));
                 line = (problem.Since is { } at ? DateWords.Say(_texts, "cal.unread_since", ("since", SyncWords.Since(_texts, at, Today, Zone))) : DateWords.Plain(_texts, "cal.unread_never")) + " · " + line;
             }
-            rows.Add(new ListRow(new TintDot(cal.IsOwn ? 0 : 1 + i % 7), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
+            rows.Add(new ListRow(new TintDot(cal.IsAi ? 4 : cal.IsOwn ? 0 : 1 + i % 7), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
         }
-        return new Card("settings.calendars_title", new Muted("settings.calendars_intro"),
-            rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows));
+        var body = new List<IComponent>(3) { new Muted("settings.calendars_intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows) };
+        // giving the AI a calendar is the person's act: offered until it is made, then it stands in the list above like the own one
+        if (_canWrite && _google.State == "connected" && !_calendars.Any(x => x.IsAi))
+            body.Add(new RowList(new ListRow(new Lead(Ic.Calendar), new T("cal.ai_make_title"), new T("cal.ai_make_text"), new PostButton("/settings/google/ai-calendar", "cal.ai_make") { IconName = Ic.Plus })));
+        return new Card("settings.calendars_title", [.. body]);
     }
 
     private IComponent Fixed() =>
@@ -170,7 +174,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
 }
 
 /// <summary>
-/// One calendar of the person (the approved mock <c>live/calendar/calendar.html</c>): read it or not (the own calendar is always read and the app writes into it), what the AI may see of it and what the family sees. Another person's calendar, or one
+/// One calendar of the person (the approved mock <c>live/calendar/calendar.html</c>): read it or not (the own calendar and the AI's are always read and the app writes into them), what the AI may see of it and what the family sees. Another person's calendar, or one
 /// that does not exist, is "not found". Nothing here changes a calendar at Google: the choices are the app's own.
 /// </summary>
 // BUDGET (PERF-02): one read (the person's calendars, from which this one is taken) through the store of the Google package, which opens a connection of its own (package 7).
@@ -216,7 +220,7 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, Text
     public override void Define(PageBody page)
     {
         var cal = _calendar;
-        page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
+        page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
         var fields = new List<IComponent>(4);
         if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); fields.Add(new Muted("cal.read_hint")); }       // the hint under the switch is cut to one line on a phone
         fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));

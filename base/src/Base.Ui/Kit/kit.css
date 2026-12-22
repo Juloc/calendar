@@ -476,6 +476,8 @@ b-speak { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(-
 /* a row of a settings card: its text wraps instead of being cut, and where the button leaves too little room it moves to a line of its own */
 .row.wrap:not(:has(> .row-end)) { flex-wrap: wrap; }     /* a row with an end (an amount) stays in one line: its text shrinks and wraps instead */
 .row.wrap:not(:has(> .row-end)) .g { flex-basis: 10rem; }
+.row.wrap:where(:has(> .row-end .btn)) { flex-wrap: wrap; }     /* buttons at the end are no amount: they go to a line of their own when the text would have less than 10rem */
+.row.wrap:where(:has(> .row-end .btn)) .g { flex-basis: 10rem; }
 .row.wrap .rn, .row.wrap .rm { white-space: normal; overflow-wrap: break-word; }
 .row.wrap > .btn { margin-left: auto; }
 .row.wrap > .row-end { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-left: auto; }     /* its buttons wrap too when there are more than the row holds (0.5.1) */
@@ -1685,6 +1687,7 @@ a.day-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 
 /* dense on a wide screen (DayList.Dense): from 1100 px the days are ONE card, a day head is slim and a row is one line: mark, title, sub, the extra columns (fixed widths, so they line up), the amount at the end.
  * Below that the extra cells are not shown. The columns are fixed classes (dc-n, dc-m, dc-w), no style attribute. */
 .day-dense .day-col { display: none; }
+.day-sub.wraps { white-space: normal; overflow: visible; overflow-wrap: anywhere; }     /* DayList.SubWraps: a second line that is a sentence is read whole */
 @media (min-width: 1100px) {
   .day-dense .day-days { gap: 0; background: var(--surface); border-radius: var(--r-card); box-shadow: var(--sh); overflow: clip; }
   .day-dense .day { background: none; box-shadow: none; border-radius: 0; }
@@ -1698,6 +1701,7 @@ a.day-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 
   .day-dense .day-text { display: contents; }
   .day-dense .day-title { flex: 1.1 1 0; min-width: 0; }
   .day-dense .day-sub { flex: 1.6 1 0; min-width: 0; }
+  .day-dense .day-sub.wraps { white-space: nowrap; overflow: hidden; }
   .day-dense .day-sub-low { display: none; }
   .day-dense .day-col { display: flex; align-items: center; flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--text-s); }
   .day-dense .day-col > .badge { display: block; min-width: 0; max-width: 100%; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }     /* a long name ends in an ellipsis, the pill stays whole */
@@ -3453,6 +3457,7 @@ body:has(.sheet.as-page) .shell-main { padding-bottom: var(--s6); }
 .cat-demo .action-bar { position: static; inset: auto; margin: 0; width: auto; }
 @media (max-width: 599px) { .cat-demo .action-bar { flex-wrap: wrap; } .cat-demo .action-bar .action-bar-text { flex: 1 1 12rem; } }     /* in the small box of a phone the buttons go to a second row; the text keeps its line (it was squeezed to one letter per line) */
 .cat-demo .sheet.as-page .sheet-foot { position: static; }
+.cat-demo .embed-col { min-height: 14rem; }     /* in the catalogue the frame of an embedded page is a small box, not the whole screen */
 .cat-demo .sheet.as-page { min-height: 0; margin: 0 auto; border-radius: var(--r-xl); padding-bottom: 0; }
 .cat-demo .auth-card { margin: 0; width: 100%; }
 .cat-item { min-width: 0; }
@@ -6611,6 +6616,21 @@ b-lines.armed .line-tick { display: none; }
 /* MediaPlayer (decision 884): the browser's own video and sound player. The video sits on the dark stage of a screen (the terminal's token), in both themes; the sound is the browser's bar at the width of its box. */
 .media-video { display: block; max-width: 100%; height: auto; background: var(--screen-bg); border-radius: var(--r-s); }
 .media-audio { display: block; width: 100%; max-width: 100%; }
+/* ---- part: Components/FileLines/FileLines.css ---- */
+/* FileLines: a line is one row at every width, its text shrinks and wraps; the picture is the file tile's (ft-pic) at the size of a row */
+.file-lines .row.wrap { flex-wrap: nowrap; }
+.file-lines .row .g { flex: 1 1 0; min-width: 0; }
+.file-lines .ft-pic { flex: none; width: 38px; border-radius: 10px; }
+.file-lines .ft-pic .icon { width: 20px; height: 20px; }
+.file-lines .ft-pic > b { font-size: 10px; }
+/* ---- part: Components/EmbeddedPage/EmbeddedPage.css ---- */
+/* EmbeddedPage: the inner part of another app's dialog: the door's card page gives up its padding and centring, body and foot fill the frame */
+.auth:has(> .embed-page) { min-height: 0; padding: 0; place-items: stretch; }
+.embed-page { width: 100%; }
+.embed-col { display: flex; flex-direction: column; min-height: 100dvh; }
+.embed-body { flex: 1 1 auto; padding: var(--s3) var(--s4); }
+.embed-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s4); border-top: 1px solid var(--hair); background: var(--surface); }
+.embed-foot .btn { flex: 0 1 auto; min-width: 0; }
 /* ---- part: Components/CalendarBar/CalendarBar.css ---- */
 /* The one-line bar of a calendar (CalendarBar, decision 893; mockup plan-kalender): Today, back and forward, the date, the menu of views. Everything on one line at 360 px: the date alone shrinks and is cut (below 900 px the arrows are 32 px wide and nothing stands between the parts,
    so the longest short wording of the mockup stands whole). Tap

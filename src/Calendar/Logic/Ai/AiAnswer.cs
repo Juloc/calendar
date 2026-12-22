@@ -93,5 +93,5 @@ public static class AiRefs
     /// </summary>
     public static Guid? Resolve(IReadOnlyDictionary<string, LabelRef> labels, string? label, bool allowHand = false) =>
         label is not null && labels.TryGetValue(label.Trim(), out var r) && r is { Kind: LabelKind.Own, State: "planned" } && r.Id != Guid.Empty
-            && ((r.Origin is "routine" or "task" && !r.Pinned) || (allowHand && r.Origin == "hand")) ? r.Id : null;
+            && ((r.Origin is "routine" or "task" && !r.Pinned) || (allowHand && r.Origin is "hand" or "ai")) ? r.Id : null;
 }
