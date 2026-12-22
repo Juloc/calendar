@@ -4,6 +4,8 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Now (22 Dec, branch `build/views`, not merged)
 
+- On `build/sync-visible` (not merged): a sync that stopped reading or writing is said on the calendar (one notice with "Try again" or "Connect again") and in the settings (ARCHITECTURE 3.7); a failed read no longer counts as "last read". Not checked against the real Google.
+
 - The calendar is one page like Google Calendar (approved mockup of 22 Dec): `/?view=day|3day|week|month|year|agenda&date=...`, bar with Today, back/forward, date and view menu; places Calendar, Routines, Changes; routines as list and tiles. All views are base parts; `Components/Stopgaps.cs`, `ViewKit.cs`, the page CSS files and the block-height rule are gone. See ARCHITECTURE section 8.
 - The bar is base's `CalendarBar` (one line on a phone, long and short date chosen by the width); the unseen heading is base's `PageBody.HeadUnseen` (decision 893).
 - Seen in the walkthrough (375, 820, 1440, light and dark): every view and both routine views.

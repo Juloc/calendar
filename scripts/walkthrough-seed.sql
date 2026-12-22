@@ -71,3 +71,8 @@ select gen_random_uuid(), t.user_id, 'routine', 'routine', t.title,
        ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m + t.minutes)) at time zone 'Europe/Berlin'),
        'Europe/Berlin', r.state, r.title = 'Training' and r.day_off = 0, t.id, t.id::text || '|' || (d.today + make_interval(days => r.day_off))::date::text || '|1'
 from rows r join routine t on t.title = r.title, d;
+
+-- A Google connection with a calendar that Google has refused since yesterday (the notice on the calendar and the badge in the settings). The account and the calendar are made up; no token is stored, so nothing is asked anywhere.
+insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', '', 'connected' from users limit 1;
+insert into google_calendar (id, user_id, google_id, summary, access_role, chosen, sync_state, synced_at, next_sync_at)
+select gen_random_uuid(), id, 'family@example.com', 'Familie', 'reader', true, 'error', now() - interval '1 day', now() + interval '1 day' from users limit 1;

@@ -475,6 +475,10 @@ A change in a **read** calendar, in a person's own calendar, a new routine or ta
 - `GET /api/health` is **never** `degraded` because Google is down (CONTRACT-01 forbids calling other services for it); `degraded` is set only by named signals of this app: `outbox_stuck` (oldest row older than 1 hour) and `needs_reconnect` for any person.
 - Google down for a day then back: the worker catches up in the order it was queued; a flood of 400 outbox rows is rate-limited to 5 per second.
 
+### 3.7 What the person is told
+
+`ReadSyncHealth` (no tool; one statement, the person's own rows) is the one answer for the calendar page (one notice above the view) and the settings (a badge on the calendar's row, the lost connection on the Google card). Causes: the connection is lost (`needs_reconnect`; then nothing else is listed); a ticked calendar in `sync_state='error'` whose last good read is older than 90 minutes (the longest normal pause plus the 30 minutes after a failure); any ticked calendar not read for 24 hours; a write that failed three times and waits for 15 minutes. So one failed round that the normal retry repairs says nothing. `synced_at` moves only with a good read. Only fixed codes and the calendar's own name leave the service (empty for the AI where the calendar is hidden from it); never Google's words or ids. The notice goes away by itself. "Try again" is `SyncGoogleNow` (throttled): every ticked calendar is due at once and the answer says whether the round worked.
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.
