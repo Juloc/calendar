@@ -95,6 +95,29 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         await store.SetKeptAiCalendarAsync(userId, null, ct);
     }
 
+    /// <summary>
+    /// Makes the AI's calendar at Google, once: a second call finds the row and does nothing. The person's lock keeps two presses from making two. Only for a connected person.
+    /// </summary>
+    public async Task<Result> MakeAiCalendarAsync(Guid userId, string name, string zone, CancellationToken ct)
+    {
+        await using var held = await LockPersonAsync(userId, wait: true, ct);
+        if (held is null) return Busy;
+        if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
+        if (await store.AiCalendarAsync(userId, ct) is not null) return Result.Success;
+        try
+        {
+            var made = await access.RunAsync(userId, token => client.InsertCalendar(token, name, Marker(userId), zone, ct), ct);
+            await store.AddAiCalendarAsync(userId, made.Id, name, ct);
+            await entries.AdoptAiEntriesAsync(userId, (await store.AiCalendarAsync(userId, ct))!.Id, ct);
+            return Result.Success;
+        }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Making the AI's calendar failed: {Failure}", e.Failure);
+            return Failed(e);
+        }
+    }
+
     /// <summary>A failed call as the error the person sees (a fixed code, never Google's text).</summary>
     private static Error Failed(GoogleException e) => e.Failure switch
     {

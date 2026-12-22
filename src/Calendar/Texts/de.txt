@@ -77,6 +77,7 @@ google.refresh = Liste neu lesen
 cal.read = Lesen
 cal.own = Dein eigener Kalender (hier schreibt die App)
 cal.ai = Was die KI sehen darf
+cal.ai_calendar_name = KI-Plan
 cal.ai.all = alles
 cal.ai.busy = nur belegt
 cal.ai.none = nichts

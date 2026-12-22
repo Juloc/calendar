@@ -77,6 +77,7 @@ google.refresh = Read the list again
 cal.read = Read it
 cal.own = Your own calendar (the app writes here)
 cal.ai = What the AI may see
+cal.ai_calendar_name = AI plan
 cal.ai.all = everything
 cal.ai.busy = only busy
 cal.ai.none = nothing

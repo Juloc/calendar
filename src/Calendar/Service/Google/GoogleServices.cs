@@ -1,4 +1,6 @@
 using Base.Core;
+using Base.Ui;
+using Calendar.Pages;
 using Base.Service;
 using Base.Web;
 using Calendar.Google;
@@ -99,6 +101,27 @@ public sealed class RecreateOwnCalendar(GoogleService google, PlanSettingsStore 
     {
         if (throttle.Check(c.UserId, "google-own", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
         var done = await google.RecreateOwnCalendarAsync(c.UserId, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
+        if (!done.Ok) return done.Error!;
+        c.Wrote();
+        return new None();
+    }
+}
+
+/// <summary>
+/// "Calendar for the AI" in the settings: makes a calendar of the AI's own at Google, in which the AI may add, move and delete (and nowhere else). Once: a person who has one gets success and nothing changes. At most one try per ten seconds.
+/// </summary>
+[NoTool("giving the AI a calendar is a right; the person does it")]
+public sealed class MakeAiCalendar(GoogleService google, GoogleStore store, PlanSettingsStore plan, Throttle throttle, TextCatalog texts) : Service<None, None>
+{
+    // Execute: a call to Google must not sit inside an open transaction
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    {
+        if (await store.AiCalendarAsync(c.UserId, c.Ct) is not null) return new None();
+        if (throttle.Check(c.UserId, "google-ai-calendar", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
+        var name = DateWords.Plain(texts.For(c.Caller.Language, null), "cal.ai_calendar_name");
+        var done = await google.MakeAiCalendarAsync(c.UserId, name, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
         if (!done.Ok) return done.Error!;
         c.Wrote();
         return new None();
