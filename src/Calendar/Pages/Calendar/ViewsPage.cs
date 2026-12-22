@@ -92,7 +92,6 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
     public override void Define(PageBody page)
     {
         page.Title("nav.calendar").WithoutHead();
-        page.Add(new El(Tag.H1, new T("nav.calendar")).Class("sr-only"));          // no head to see (22 Dec), but a heading for a screen reader and without script (PAGE-01)
         AddActions(page);
         page.Add(Bar());
 
