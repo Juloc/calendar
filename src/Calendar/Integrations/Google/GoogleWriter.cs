@@ -308,8 +308,8 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             there = revived;
         }
 
-        // an insert that was sent before and changed here since: everything the entry holds is compared, else only what was changed
-        var want = w.Kind == GoogleWrite.Insert ? Without(EventBody.New(entry, id, at.Zone), "id") : EventBody.Changed(entry, w.Fields, at.Zone);
+        // an insert that was sent before and changed here since: everything the entry holds is compared, also what is empty now (a new event's body would leave that out); else only what was changed
+        var want = EventBody.Changed(entry, w.Kind == GoogleWrite.Insert ? EventBody.All : w.Fields, at.Zone);
         var todo = new JsonObject();
         foreach (var (key, value) in want)
             if (!EventBody.Holds(there, new JsonObject { [key] = value?.DeepClone() })) todo[key] = value?.DeepClone();

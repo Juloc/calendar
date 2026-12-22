@@ -53,6 +53,23 @@ public partial class GoogleWriteTests
     }
 
     [Fact]
+    public async Task A_place_taken_away_after_a_lost_insert_is_taken_away_at_Google_too()
+    {
+        await using var w = await StartAsync();
+        var work = await w.Read(Work);
+        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Placed (example)", Iso(At(2, 9)), Iso(At(2, 10)), Location: "Hall (example)", Calendar: work)));
+        w.Google.LoseNextWriteAnswer();
+        await w.Round();
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), Change(made, location: ""))).Ok);
+        await w.Round();
+        await w.Round();
+        var there = Assert.Single(w.Google.Listed(Anna, Work), e => e["summary"]!.GetValue<string>() == "Placed (example)");
+        Assert.True(string.IsNullOrEmpty(there["location"]?.GetValue<string>()));
+        Assert.Null((await w.Entry("Placed (example)")).Location);
+        Assert.Equal(0, await w.Waiting());
+    }
+
+    [Fact]
     public async Task A_change_made_after_a_restore_whose_answer_was_lost_reaches_Google()
     {
         await using var w = await StartAsync();
