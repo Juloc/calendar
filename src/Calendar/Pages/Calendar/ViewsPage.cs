@@ -32,7 +32,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
     private CalView _view;
     private DateOnly _today, _date, _from, _to;
     private int _days = CalendarViews.Step;
-    private bool _family, _nobody, _canAdd, _canPlan, _phone;
+    private bool _family, _nobody, _canAdd, _canPlan;
     private string _here = "/";
     private int? _now;
     private IReadOnlyList<EntryDto> _entries = [];
@@ -47,7 +47,6 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         _canAdd = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
         _here = c.Here;
-        _phone = Phone.Is(c.Request.Headers);
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _settings = settings.Value;
@@ -91,7 +90,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
 
     public override void Define(PageBody page)
     {
-        page.Title("nav.calendar").WithoutHead();
+        page.Title("nav.calendar").HeadUnseen();
         AddActions(page);
         page.Add(Bar());
 
@@ -132,18 +131,13 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
 
     private IComponent Bar()
     {
-        var move = new El(Tag.Div,
-            new LinkButton(Url(_view, _today), "day.today", ButtonKind.Outline) { Mini = true },
-            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), "cal.prev", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true, Mini = _phone },
-            new LinkButton(Url(_view, CalendarViews.Move(_view, _date, 1), days: _days), "cal.next", ButtonKind.Quiet) { IconName = Ic.Right, IconOnly = true, Mini = _phone },
-            new LinkButton("/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""), "cal.date_label", ButtonKind.Quiet)
-            { Words = [("d", CalendarViews.Label(_texts, _view, _date, _phone))], Dialog = true, Mini = _phone }).Class("cluster");
-
         var views = new List<MenuItem>();
         foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link("cal.view." + CalendarViews.Name(v), Url(v, _date), current: v == _view));
         views.Add(MenuItem.Separator());
         views.Add(MenuItem.Link("week.family", Url(_view, _date, !_family, _days), Ic.User, current: _family));
-        return new El(Tag.Div, move, new MediaSwitch(DateWords.Plain(_texts, "cal.view." + CalendarViews.Name(_view)), [.. views])).Class("cluster").Class("between");
+        return new CalendarBar(Url(_view, _today), Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1), days: _days),
+            CalendarViews.Label(_texts, _view, _date, false), CalendarViews.Label(_texts, _view, _date, true), "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""),
+            "cal.view." + CalendarViews.Name(_view), [.. views]) { DateDialog = true };
     }
 
     /// <summary>The hints of the day as small chips; what did not fit and what is too close lead to the routines.</summary>
