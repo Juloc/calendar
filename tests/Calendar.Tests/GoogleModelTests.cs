@@ -46,10 +46,10 @@ public class GoogleModelTests
         await Task.WhenAll(Enumerable.Range(0, Workers).Select(_ => Task.Run(async () =>
         {
             await using var run = await Run.StartAsync(app);
-            while (problems.Count < 4 && seeds.TryDequeue(out var seed))
+            while (problems.Count < 6 && seeds.TryDequeue(out var seed))
                 if (await run.SequenceAsync(seed) is { } problem) problems.Add((seed, problem));
         })));
-        Assert.True(problems.IsEmpty, "failed seeds: " + string.Join(",", problems.Select(p => p.Seed).Order()) + "\n" + string.Join("\n", problems.OrderBy(p => p.Seed).Take(2).Select(p => p.Text)));
+        Assert.True(problems.IsEmpty, "failed seeds: " + string.Join(",", problems.Select(p => p.Seed).Order()) + "\n" + string.Join("\n", problems.OrderBy(p => p.Seed).Take(3).Select(p => p.Text)));
     }
 
     /// <summary>One app with its stand-in, used for one sequence after the other. <c>App</c>: the calendars the app made (own and one more); else the person's own Google calendar.</summary>
@@ -70,6 +70,7 @@ public class GoogleModelTests
         private bool _aiOn;
         private readonly HashSet<string> _told = new(StringComparer.Ordinal);          // events whose guests the person chose to tell
         private readonly Dictionary<Guid, List<string>?> _wanted = [];                 // what the person last made of an entry (null: deleted)
+        private readonly HashSet<Guid> _outside = [];                                  // entries Google's own app changed: what they end as is Google's to decide
         private readonly HashSet<string> _aiWaits = new(StringComparer.Ordinal);       // titles of the AI that waited when its switch went off
         private int _writesAtOff;
         private string? _broken;
@@ -106,7 +107,7 @@ public class GoogleModelTests
         private async Task ResetAsync(int seed)
         {
             _random = new Random(seed);
-            _log.Clear(); _told.Clear(); _wanted.Clear(); _aiWaits.Clear();
+            _log.Clear(); _told.Clear(); _wanted.Clear(); _outside.Clear(); _aiWaits.Clear(); _added.Clear(); _deleted.Clear();
             (_names, _broken, _writesAtOff) = (0, null, 0);
             Google.ClearFaults();
             foreach (var calendar in new[] { _plan, _google }) Google.Empty(Anna, calendar);
@@ -131,8 +132,17 @@ public class GoogleModelTests
                 if (_broken is null) await CompareAsync();
             }
             catch (Exception e) { _broken = e.ToString(); }
-            return _broken is null ? null : $"seed {seed} ({(_app ? "app" : "theirs")}): {_broken}\n  " + string.Join("\n  ", _log);
+            // one line per failed seed: a CI log shows only the first lines of a failure
+            if (_broken is null) return null;
+            var writes = Google.Writes.Select(w => $"{w.Method} {Short(w.Event)} {w.SendUpdates} {Cut(w.Body?.ToJsonString() ?? "", 120)}");
+            return $"seed {seed} ({(_app ? "app" : "theirs")}): {_broken.ReplaceLineEndings(" | ")} STEPS: " + string.Join(" ;; ", _log.Select(l => Cut(l.Trim(), 160))) + " WRITES: " + string.Join(" ;; ", writes);
         }
+
+        private static string Cut(string s, int max) => s.Length <= max ? s : s[..max];
+        private static string Short(string? id) => id is null ? "" : id.Length <= 16 ? id : id[^16..];
+
+        private async Task<string> QueueAsync() => string.Join(", ", await _db.Data.QueryAsync(
+            "select right(entry_id::text, 4) || ':' || op || ':' || coalesce(google->>'kind', '') || ':' || (sent is not null)::text || ':' || coalesce(last_error, '') from outbox where user_id = $1", r => r.GetString(0), Ct, _anna.Id));
 
         // ---------- what is there ----------
 
@@ -183,7 +193,8 @@ public class GoogleModelTests
         private async Task<Result<TOut>> CallAsync<TIn, TOut>(bool ai, Service<TIn, TOut> service, TIn input)
         {
             var result = ai ? await _anna.RunVia(Via.Platform, service, input) : await _anna.Run(service, input);
-            _log.Add($"    {(ai ? "AI " : "")}{typeof(TIn).Name} {System.Text.Json.JsonSerializer.Serialize(input)} -> {(result.Ok ? "ok" : result.Error!.Code)}");
+            var sent = System.Text.Json.JsonSerializer.Serialize(input).Replace(".0000000\\u002B00:00", "", StringComparison.Ordinal).Replace("\"AllDay\":null,", "", StringComparison.Ordinal).Replace(":null", "", StringComparison.Ordinal);
+            _log.Add($"    {(ai ? "AI " : "")}{typeof(TIn).Name} {sent} -> {(result.Ok ? "ok" : result.Error!.Code)}");
             return result;
         }
 
@@ -220,6 +231,7 @@ public class GoogleModelTests
         /// <summary>What the person sees of an entry now is what they made of it. A new series of the person's own Google calendar is one row until its dates are read: not noted.</summary>
         private async Task WantedAsync(Guid id)
         {
+            if (_outside.Contains(id)) { _wanted.Remove(id); return; }
             var dates = (await MineAsync()).Where(e => e.Id == id).ToList();
             if (!_app && dates.Any(e => e.Recur is not null)) { _wanted.Remove(id); return; }
             _wanted[id] = dates.Count == 0 ? null : [.. dates.Select(Line).Order(StringComparer.Ordinal)];
@@ -415,9 +427,8 @@ public class GoogleModelTests
                     break;
             }
             // what the person made of entries that Google's app now changed is Google's to decide
-            var touched = await _db.Data.QueryAsync("select id from entry where user_id = $1 and ($2 = google_event_id or $3 = google_event_id or $3 = g_series or replace(id::text, '-', '') = $3 or recur is not null)", r => r.GetGuid(0), Ct, _anna.Id, id, id.Split('_')[0]);
-            foreach (var entry in touched) _wanted.Remove(entry);
-            foreach (var entry in (await MineAsync()).Where(x => x.GoogleSeries == id.Split('_')[0])) _wanted.Remove(entry.Id);
+            var touched = await _db.Data.QueryAsync("select id from entry where user_id = $1 and ($2 = google_event_id or $3 = google_event_id or $3 = g_series or replace(id::text, '-', '') = $3)", r => r.GetGuid(0), Ct, _anna.Id, id, id.Split('_')[0]);
+            foreach (var entry in touched.Concat((await MineAsync()).Where(x => x.GoogleSeries == id.Split('_')[0]).Select(x => x.Id))) { _wanted.Remove(entry); _outside.Add(entry); }
         }
 
         private void Fault()
@@ -439,7 +450,7 @@ public class GoogleModelTests
 
         private async Task SyncAsync()
         {
-            if (_random.Next(4) > 0) { _log.Add("  round"); await RoundAsync(); }
+            if (_random.Next(4) > 0) { await RoundAsync(); _log.Add($"  round, waiting [{await QueueAsync()}]"); }
             else
             {
                 // the app is stopped right after a write reached Google: nothing after it is done
@@ -449,6 +460,7 @@ public class GoogleModelTests
                 try { await RoundAsync(stop.Token); }
                 catch (OperationCanceledException) { }
                 finally { Google.AfterWrite = null; }
+                _log.Add($"    waiting [{await QueueAsync()}]");
             }
             await CheckWritesAsync();
             if (await WaitingAsync() == 0) _aiWaits.Clear();
