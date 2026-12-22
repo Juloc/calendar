@@ -29,3 +29,10 @@
 # the sheet with three reminders and the calendar choice, and its copy
 /entries/{{select id from entry where title = 'Swimming' limit 1}}
 /entries/new?copy={{select id from entry where title = 'Swimming' limit 1}}
+# Google write: the settings of an own Google calendar (the two switches), its entry with guests in a series, the question of its delete; a series of the app with all three choices and its delete
+/settings/calendars/{{select id from google_calendar where google_id = 'club@example.com'}}
+/entries/{{select id from entry where google_event_id = 'walk-board_0'}}
+/entries/{{select id from entry where google_event_id = 'walk-board_0'}}/delete
+/entries/{{select id from entry where title = 'Yoga' limit 1}}
+/entries/{{select id from entry where title = 'Yoga' limit 1}}/delete
+

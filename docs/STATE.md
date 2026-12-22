@@ -2,7 +2,11 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (22 Dec, branch `build/calendars-2`, not merged)
+## Now (22 Dec, branch `build/google-write`, not merged)
+
+- The person's **own Google calendars are written** (add, change, move, delete, repeats as at Google: this one, this and all following, all; guests asked; each change taken back); calendars of others never; the AI only where allowed per calendar (ARCHITECTURE 2.1, 2.2; migrations 029, 030). **Not checked against the real Google** (stand-in only); no browser pictures yet (lines in scripts/walkthrough-pages.txt). A connected person must connect again for the new scope, and the console needs the scope added (FIRST-RUN).
+
+## Before (22 Dec, branch `build/calendars-2`, not merged)
 
 - Every calendar has its colour, can be hidden, more calendars of the person's own (make, rename, delete, choose in the sheet, move), up to five reminders, "Duplicate", birthdays on the Changes page (ARCHITECTURE 3.8 to 3.10, migrations 024 to 028). Not checked against the real Google; pictures not taken yet (lines in scripts/walkthrough-pages.txt).
 
