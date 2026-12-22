@@ -53,24 +53,28 @@ public sealed class DisconnectGoogle(OutsideConnect connect, OutsideRegistry reg
     }
 }
 
+/// <summary>Whether the round worked: every ticked calendar was read and no write is still failing.</summary>
+public sealed record SyncNowResult(bool Worked);
+
 /// <summary>
-/// "Sync now": the person's own round once, at once (the outbox is sent, every ticked calendar is read, the list when it is old). At most one call per ten seconds (<c>too_many</c>); not connected is <c>google.not_connected</c>.
+/// "Sync now": the person's own round once, at once (the outbox is sent, every ticked calendar is read, also one in error without its wait, the list when it is old). At most one call per ten seconds (<c>too_many</c>); not connected is <c>google.not_connected</c>.
 /// </summary>
 [Tool(Main = true)]
-public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Throttle throttle) : Service<None, None>
+public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Throttle throttle, TimeProvider clock) : Service<None, SyncNowResult>
 {
     // Execute: the round calls Google and writes through connections of its own
     public override ServiceInfo Info => new(Op.Execute, "plans.write");
 
-    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    protected override async ValueTask<Result<SyncNowResult>> Run(Call<None> c)
     {
         if (await store.GetConnectionAsync(c.UserId, c.Ct) is not { Status: "connected" }) return Error.Conflict("google.not_connected", "Google is not connected.");
         if (throttle.Check(c.UserId, "google-sync", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
+        var start = clock.GetUtcNow();
         await store.SyncNowAsync(c.UserId, c.Ct);
         try { if (!await worker.SyncPersonAsync(c.UserId, c.Ct, wait: true)) return Error.TooMany(10); }          // another round of hers runs: waited for it (half a minute), then told to try again
         catch (Exception e) when (e is not OperationCanceledException) { return Error.Conflict("google.unreachable", "Google is not reachable."); }
         c.Wrote();
-        return new None();
+        return new SyncNowResult(await store.RoundWorkedAsync(c.UserId, start, c.Ct));
     }
 }
 

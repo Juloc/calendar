@@ -50,7 +50,7 @@ public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect) : Page
             "google.disconnect", "/settings/google/disconnect", "/settings", danger: true, icon: Ic.Logout));
 }
 
-/// <summary>"Sync now" on the Settings page: the person's round once; a second press within ten seconds is told to wait.</summary>
+/// <summary>"Sync now" on the Settings page and "Try again" on the calendar's notice (which sends <c>next</c> to come back): the person's round once, and whether it worked; a second press within ten seconds is told to wait.</summary>
 [Page("/settings/google/sync", "plans.write", PostOnly = true, MaxBody = 4096)]
 public sealed class GoogleSyncPage(SyncGoogleNow sync) : Page
 {
@@ -60,9 +60,11 @@ public sealed class GoogleSyncPage(SyncGoogleNow sync) : Page
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
+        var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/settings";
         var result = await c.Run(sync, new None());
-        if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect("/settings", "google.hint.wait") : PageResult.From(result.Error);
-        return PageResult.Redirect("/settings", "google.synced");
+        if (result.Ok) return PageResult.Redirect(next, result.Value.Worked ? "google.synced" : "sync.failed_again");
+        return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect(next, "google.hint.wait")
+            : result.Error.Code is "google.not_connected" or "google.unreachable" ? PageResult.Redirect(next, "sync.failed_again") : PageResult.From(result.Error);
     }
 }
 
