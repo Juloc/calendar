@@ -33,6 +33,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     private ChangesView _view = new([], null, 0);
     private bool _canWrite, _canPlan, _deleted;
     private string _who = "all", _here = "/changes";
+    private (string Name, string Value)[]? _ask;          // what was asked to be taken back, when the guests' question is open
 
     public override async ValueTask Load(PageContext c)
     {
@@ -54,18 +55,24 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     {
         var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/changes";
         Error? error;
+        var notify = EntryForm.Notify(form);
+        (string, string)[] asked;
         if (form.Get("do") == "restore")
         {
             if (!Guid.TryParse(form.Get("entry"), out var entry)) return PageResult.Redirect(next);
-            var done = await c.Run(bringBack, new UndoDeleteInput(entry, null));
+            var done = await c.Run(bringBack, new UndoDeleteInput(entry, null) { Notify = notify });
             error = done.Error;
+            asked = [("do", "restore"), ("entry", entry.ToString("D")), ("next", next)];
         }
         else
         {
             if (!long.TryParse(form.Get("id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return PageResult.Redirect(next);
-            var done = await c.Run(undo, new UndoChangeInput(id, form.Get("planner") == "1"));
+            var done = await c.Run(undo, new UndoChangeInput(id, form.Get("planner") == "1") { Notify = notify });
             error = done.Error;
+            asked = [("do", "undo"), ("id", id.ToString(CultureInfo.InvariantCulture)), ("next", next)];
         }
+        // taking back an entry with guests asks as a change does: the question stands over the list, and its two answers send the same again
+        if (error is { Code: "entry.ask_guests" }) { _ask = asked; await Load(c); return PageResult.Render(); }
         return error switch
         {
             null => PageResult.Redirect(next, "change.hint.undone"),
@@ -81,6 +88,10 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     public override void Define(PageBody page)
     {
         page.Title("change.title").Layout("narrow stack");
+        if (_ask is { } asked)
+            page.AddDialog(new DialogCard("entry.restore_title", "/changes",
+                [new Notice("warn", new T("entry.guests_ask")), new Form("/changes", [.. asked.Select(a => (IComponent)new HiddenField(a.Name, a.Value))]) { Id = EntryForm.Id }], [],
+                [new LinkButton("/changes", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, .. EntryForm.GuestButtons(ButtonKind.Primary)]) { Over = true });
         page.Add(new Muted("change.intro"));
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
@@ -146,6 +157,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", !line.AllDay && Day(from) == Day(to) ? EntryForm.Clock(to, _zone) : Moment(to, line.AllDay))));
         else if (line.Start is { } start && line.End is { } end) parts.Add(Span(start, end, line.AllDay));
         if (line.OldTitle is { } old) parts.Add(Say("change.was_called", ("title", old)));
+        if (line.Scope is "all" or "following") parts.Add(Say("change.series_" + line.Scope));
         var fields = line.Changed.Where(f => f is not ("start" or "end" or "title")).Select(f => Say("change.field." + f.ToLowerInvariant())).ToList();
         if (fields.Count > 0) parts.Add(Say("change.also", ("what", string.Join(", ", fields))));
         if (line.Reason is { } reason) parts.Add(_texts.Has("change.reason." + reason) ? Say("change.reason." + reason) : reason);
@@ -160,7 +172,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     private IComponent[] RowEnd(ChangeItem item, ChangeLine line)
     {
         if (line.Undone) return [new Badge("change.undone", BadgeKind.Wait)];
-        if (!_canWrite) return [];
+        if (!_canWrite || line.Final) return [];          // the taking back of a series step is not taken back itself
         return [item.InBin
             ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true, IconName = Ic.Reply, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
             : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true,          // a symbol: on a phone the words took a line of their own under every row

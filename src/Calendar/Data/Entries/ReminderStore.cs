@@ -14,7 +14,7 @@ public sealed class ReminderStore(NpgsqlDataSource db)
     public Task<List<EntryRow>> CandidatesAsync(DateTimeOffset after, DateTimeOffset until, CancellationToken ct) =>
         db.QueryAsync($"""
             select {EntryStore.Cols} from entry e left join google_calendar g on g.id = e.calendar_id
-            where cardinality(e.reminders) > 0 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
+            where cardinality(e.reminders) > 0 and not e.readonly and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
               and (e.recur is not null and e.starts_at <= $2 + interval '7 days 1 minute'
                    or e.recur is null and exists (select 1 from unnest(e.reminders) m where e.starts_at - make_interval(mins => m) > $1 and e.starts_at - make_interval(mins => m) <= $2))
             order by e.starts_at limit {ReminderRules.MaxPerRound}

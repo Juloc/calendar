@@ -25,7 +25,9 @@ public static class GoogleScopes
     public const string CalendarList = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
     public const string EventsRead = "https://www.googleapis.com/auth/calendar.events.readonly";
     public const string AppCreated = "https://www.googleapis.com/auth/calendar.app.created";
-    public static readonly string[] Wanted = [CalendarList, EventsRead, AppCreated];
+    /// <summary>"See, create, change, and delete events on Google calendars you own": the write right for the person's own Google calendars (ARCHITECTURE.md 2.1). Never <c>calendar.events</c> or <c>calendar</c>.</summary>
+    public const string EventsOwned = "https://www.googleapis.com/auth/calendar.events.owned";
+    public static readonly string[] Wanted = [CalendarList, EventsRead, AppCreated, EventsOwned];
     /// <summary>
     /// Not asked for any more: the one-time read-in of Google Tasks waits for the todo app (docs/DECISIONS.md). The base refuses a grant with other scopes than <see cref="Wanted"/>, so a person's grant never holds it;
     /// the name stays for the code of the read-in that is not built into the app.
@@ -46,11 +48,19 @@ public sealed class GoogleException(GoogleFailure failure, string code) : Except
     public GoogleFailure Failure { get; } = failure;
 }
 
-public sealed record GoogleCalendarInfo(string Id, string Summary, string AccessRole, bool Primary, string? Description = null, int[]? DefaultReminders = null, string? BackgroundColor = null);
+/// <param name="DataOwner">The address of the one who owns a secondary calendar (Google sets it for secondary calendars only).</param>
+public sealed record GoogleCalendarInfo(string Id, string Summary, string AccessRole, bool Primary, string? Description = null, int[]? DefaultReminders = null, string? BackgroundColor = null, string? DataOwner = null)
+{
+    /// <summary>
+    /// The calendar is the person's own (rule A): their role is "owner" and they are its data owner, or it is their primary calendar. The role alone is not enough: a calendar of somebody else shared with the right to manage sharing lists as
+    /// "owner" too. A secondary calendar without a named data owner is not taken as their own.
+    /// </summary>
+    public bool OwnedBy(string? account) => AccessRole == "owner" && (Primary || account is { Length: > 0 } && string.Equals(DataOwner, account, StringComparison.OrdinalIgnoreCase));
+}
 /// <param name="Extras">Place, note, colour, repeat and reminder (only the own calendar is read as series, see <see cref="GoogleClient.ListEventsAsync"/>).</param>
 /// <param name="RecurringEventId">Set on one occurrence of a series that was changed or cancelled at Google (read as series): the id of the series, with <paramref name="OriginalDate"/>, the local date the occurrence had.</param>
 public sealed record GoogleEvent(string Id, string Status, string? Title, DateTimeOffset? Start, DateTimeOffset? End, bool AllDay, bool Busy, string? Etag, DateTimeOffset? Updated, string? CalEntry,
-    Calendar.Entries.EntryExtras? Extras = null, string? RecurringEventId = null, DateOnly? OriginalDate = null)
+    Calendar.Entries.EntryExtras? Extras = null, string? RecurringEventId = null, DateOnly? OriginalDate = null, DateTimeOffset? OriginalStart = null, string? Fixed = null, int Guests = 0)
 {
     public bool Cancelled => Status == "cancelled";
 }
@@ -60,7 +70,7 @@ public sealed record EventPage(List<GoogleEvent> Events, string? NextPageToken, 
 
 /// <summary>
 /// The HTTP side of the Google APIs of this app (Calendar, and the reads of Tasks). The sign-in, the tokens and the revoke are the base's (<c>OutsideClient</c>); a token is handed in by the caller (<see cref="GoogleAccess"/>).
-/// This class is the only place that sends anything but a plain read: the write calls <see cref="InsertEvent"/>, <see cref="UpdateEvent"/>, <see cref="DeleteEvent"/>, <see cref="InsertCalendar"/>, <see cref="DeleteCalendar"/>.
+/// This class is the only place that sends anything but a plain read: the write calls <see cref="InsertEvent"/>, <see cref="PatchEvent"/>, <see cref="UpdateEvent"/>, <see cref="DeleteEvent"/>, <see cref="InsertCalendar"/>, <see cref="DeleteCalendar"/>.
 /// The event writes are <c>internal</c> and called from <see cref="GoogleWriter"/> only, which takes the calendar from the person's own-calendar row
 /// (a test scans the sources for both rules).
 /// </summary>
@@ -71,7 +81,8 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
     // ---------- reads ----------
 
     public const int PageSize = 250, MaxPages = 20, MaxBodyBytes = 8 << 20;
-    private const string EventFields = "items(id,status,summary,start,end,transparency,etag,updated,extendedProperties/private/calEntry,location,description,recurrence,colorId,reminders,recurringEventId,originalStartTime),nextPageToken,nextSyncToken";
+    // never a name or an address: of the guests only whether an entry is the account itself, of the organizer only whether it is
+    private const string EventFields = "items(id,status,summary,start,end,transparency,etag,updated,extendedProperties/private/calEntry,location,description,recurrence,colorId,reminders,recurringEventId,originalStartTime,eventType,organizer(self),locked,privateCopy,attendees(self),attendeesOmitted),nextPageToken,nextSyncToken";
 
     public async Task<List<GoogleCalendarInfo>> ListCalendarsAsync(string token, CancellationToken ct)
     {
@@ -80,13 +91,14 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
         var pages = 0;
         do
         {
-            var body = await GetAsync(token, "/users/me/calendarList?minAccessRole=freeBusyReader&maxResults=250&fields=" + Uri.EscapeDataString("items(id,summary,summaryOverride,accessRole,primary,description,defaultReminders,backgroundColor),nextPageToken") + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page)), ct);
+            var body = await GetAsync(token, "/users/me/calendarList?minAccessRole=freeBusyReader&maxResults=250&fields=" + Uri.EscapeDataString("items(id,summary,summaryOverride,accessRole,primary,description,defaultReminders,backgroundColor,dataOwner),nextPageToken") + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page)), ct);
             if (++pages > MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_calendars");
             if (body.TryGetProperty("items", out var items))
                 foreach (var i in items.EnumerateArray())
                     list.Add(new(i.GetProperty("id").GetString()!, EventJson.Clean((i.TryGetProperty("summaryOverride", out var so) ? so.GetString() : null) ?? (i.TryGetProperty("summary", out var sm) ? sm.GetString() : null), 200),
                         i.TryGetProperty("accessRole", out var ar) ? ar.GetString()! : "reader", i.TryGetProperty("primary", out var p) && p.GetBoolean(),
-                        i.TryGetProperty("description", out var ds) ? ds.GetString() : null, EventJson.DefaultReminders(i), Calendar.Views.CalendarColours.Clean(i.TryGetProperty("backgroundColor", out var bg) && bg.ValueKind == JsonValueKind.String ? bg.GetString() : null)));
+                        i.TryGetProperty("description", out var ds) ? ds.GetString() : null, EventJson.DefaultReminders(i), Calendar.Views.CalendarColours.Clean(i.TryGetProperty("backgroundColor", out var bg) && bg.ValueKind == JsonValueKind.String ? bg.GetString() : null),
+                        i.TryGetProperty("dataOwner", out var ow) && ow.ValueKind == JsonValueKind.String ? ow.GetString() : null));
             page = body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null;
         } while (page is not null);
         return list;
@@ -167,16 +179,33 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
     // ---------- writes (see the class remark) ----------
 
     /// <summary>The id is the client's (<see cref="EventId"/>): the same insert sent twice makes one event, the second answer is 409 (<see cref="GoogleFailure.Duplicate"/>).</summary>
-    internal async Task<GoogleEvent> InsertEvent(string token, string calendarId, string eventId, JsonObject body, TimeZoneInfo zone, CancellationToken ct)
+    internal async Task<GoogleEvent> InsertEvent(string token, string calendarId, string eventId, JsonObject body, TimeZoneInfo zone, CancellationToken ct, string sendUpdates = Silent)
     {
         var withId = (JsonObject)body.DeepClone();
         withId["id"] = eventId;
-        return EventJson.Parse(await WriteAsync(HttpMethod.Post, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events", withId, null, ct), zone);
+        return EventJson.Parse(await WriteAsync(HttpMethod.Post, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events?sendUpdates={Updates(sendUpdates)}", withId, null, ct), zone);
     }
 
+    /// <summary>
+    /// Who Google tells of a write (events.insert, patch, delete: <c>sendUpdates</c>). Google's default is not "nobody", so every write of an event names it: <see cref="Silent"/> unless the person chose to inform the guests.
+    /// </summary>
+    public const string Silent = "none", Tell = "all";
+    private static string Updates(string value) => value == Tell ? Tell : Silent;
+
+    /// <summary>One event with every field Google has (a read), or null when there is none any more (404, 410). What the writer checks right before it writes.</summary>
+    public async Task<JsonElement?> GetRawAsync(string token, string calendarId, string eventId, CancellationToken ct)
+    {
+        try { return await GetAsync(token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}", ct) is { ValueKind: JsonValueKind.Object } found ? found : throw new GoogleException(GoogleFailure.Other, "no_event"); }
+        catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { return null; }
+    }
+
+    /// <summary>A PATCH with the fields of <paramref name="body"/> only, on the version <paramref name="etag"/> (412 when it is another by now).</summary>
+    internal async Task<GoogleEvent> PatchEvent(string token, string calendarId, string eventId, JsonObject body, string? etag, string sendUpdates, TimeZoneInfo zone, CancellationToken ct) =>
+        EventJson.Parse(await WriteAsync(HttpMethod.Patch, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}?sendUpdates={Updates(sendUpdates)}", body, etag, ct), zone);
+
     /// <summary>PATCH, not PUT: only the fields in the body change; what Google keeps on the event besides (guests, other private properties, the video call) stays (F4).</summary>
-    internal async Task<GoogleEvent> UpdateEvent(string token, string calendarId, string eventId, JsonObject body, string? etag, TimeZoneInfo zone, CancellationToken ct) =>
-        EventJson.Parse(await WriteAsync(HttpMethod.Patch, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}", body, etag, ct), zone);
+    internal Task<GoogleEvent> UpdateEvent(string token, string calendarId, string eventId, JsonObject body, string? etag, TimeZoneInfo zone, CancellationToken ct, string sendUpdates = Silent) =>
+        PatchEvent(token, calendarId, eventId, body, etag, sendUpdates, zone, ct);
 
     /// <summary>One event as Google holds it (a read; a deleted event comes back with status "cancelled").</summary>
     public async Task<GoogleEvent> GetEventAsync(string token, string calendarId, string eventId, TimeZoneInfo zone, CancellationToken ct) =>
@@ -192,8 +221,8 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
     /// <summary>The id an entry's event gets at Google: the entry's id as 32 lowercase hex characters (valid base32hex, as events.insert demands). The same entry always has the same event id.</summary>
     public static string EventId(Guid entryId) => entryId.ToString("N");
 
-    internal Task DeleteEvent(string token, string calendarId, string eventId, CancellationToken ct) =>
-        WriteAsync(HttpMethod.Delete, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}", null, null, ct);
+    internal Task DeleteEvent(string token, string calendarId, string eventId, CancellationToken ct, string sendUpdates = Silent, string? etag = null) =>
+        WriteAsync(HttpMethod.Delete, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}?sendUpdates={Updates(sendUpdates)}", null, etag, ct);
 
     /// <summary>Creates a secondary calendar. Allowed by the scope calendar.app.created.</summary>
     internal async Task<GoogleCalendarInfo> InsertCalendar(string token, string summary, string description, string timeZone, CancellationToken ct)
@@ -306,32 +335,34 @@ public static class EventJson
         var status = e.TryGetProperty("status", out var st) ? st.GetString() ?? "confirmed" : "confirmed";
         if (status == "cancelled")
         {
-            var (rid, orig) = Original(e, zone);
-            return new(id, status, null, null, null, false, true, null, null, null, null, rid, orig);
+            var (rid, orig, origStart) = Original(e, zone);
+            return new(id, status, null, null, null, false, true, null, null, null, null, rid, orig, origStart);
         }
         var (start, allDay) = Time(e.GetProperty("start"), zone);
         var (end, _) = Time(e.GetProperty("end"), zone);
         if (end <= start) end = allDay ? start.AddDays(1) : start.AddMinutes(1);
         string? cal = null;
         if (e.TryGetProperty("extendedProperties", out var ep) && ep.TryGetProperty("private", out var pr) && pr.TryGetProperty(EntryKey, out var ce)) cal = ce.GetString();
-        var (recurringId, originalDate) = Original(e, zone);
+        var (recurringId, originalDate, originalStart) = Original(e, zone);
+        var (notTheirs, guests) = Calendar.Google.WriteRules.Facts(e);
         return new(id, status, Clean(e.TryGetProperty("summary", out var s) ? s.GetString() : ""), start, end, allDay,
             !(e.TryGetProperty("transparency", out var tr) && tr.GetString() == "transparent"), e.TryGetProperty("etag", out var et) ? et.GetString() : null,
             e.TryGetProperty("updated", out var up) && DateTimeOffset.TryParse(up.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var u) ? u.ToUniversalTime() : null, cal,
-            Extras(e, zone, defaultReminders), recurringId, originalDate);
+            Extras(e, zone, defaultReminders), recurringId, originalDate, originalStart, notTheirs, guests);
     }
 
     /// <summary>For one occurrence of a series: the id of the series and the local date the occurrence had; otherwise (null, null).</summary>
-    private static (string?, DateOnly?) Original(JsonElement e, TimeZoneInfo zone)
+    private static (string?, DateOnly?, DateTimeOffset?) Original(JsonElement e, TimeZoneInfo zone)
     {
-        if (!e.TryGetProperty("recurringEventId", out var r) || r.ValueKind != JsonValueKind.String || r.GetString() is not { Length: > 0 and <= 1024 } rid) return (null, null);
+        if (!e.TryGetProperty("recurringEventId", out var r) || r.ValueKind != JsonValueKind.String || r.GetString() is not { Length: > 0 and <= 1024 } rid) return (null, null, null);
         DateOnly? date = null;
+        DateTimeOffset? start = null;
         if (e.TryGetProperty("originalStartTime", out var o) && o.ValueKind == JsonValueKind.Object)
         {
-            try { var (t, _) = Time(o, zone); date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, zone).DateTime); }
+            try { var (t, _) = Time(o, zone); start = t; date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, zone).DateTime); }
             catch (Exception ex) when (ex is FormatException or KeyNotFoundException or InvalidOperationException) { }
         }
-        return (rid, date);
+        return (rid, date, start);
     }
 
     /// <summary>Place, note, colour, repeat and reminder of an event, bounded like the person's own input (text from outside is cleaned).</summary>

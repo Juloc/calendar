@@ -27,7 +27,7 @@ public class IntegrationTests
         public async Task Sync(Person p) { await Db.Data.ExecAsync("update google_calendar set next_sync_at = now() where user_id = $1", Ct, p.Id); await Round(); }
         public T Svc<T>() where T : class, IService => App.Svc<T>();
 
-        public Task<Result<EntryDto>> Add(Person p, string title, DateTimeOffset start, int minutes = 60) => p.Run(Svc<AddEntry>(), new EntryInput(title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), null, true));
+        public Task<Result<EntryDto>> Add(Person p, string title, DateTimeOffset start, int minutes = 60) => p.Run(Svc<AddEntry>(), new AddEntryInput(title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), null, true));
         public Task<Result<EntryDto>> Move(Person p, Guid id, string title, DateTimeOffset start) => p.Run(Svc<MoveEntry>(), new MoveEntryInput(id, title, start.ToString("o"), start.AddMinutes(60).ToString("o")));
         public async Task<EntryDto> Make(Person p, string title, DateTimeOffset start) { var r = await Add(p, title, start); Assert.True(r.Ok, r.Error?.Code); return r.Value; }
         public async Task<IReadOnlyList<EntryDto>> Mine(Person p) => (await p.Run(Svc<ReadEntries>(), new EntryRange(RangeFrom, RangeTo))).Value.Mine;
@@ -212,9 +212,10 @@ public class IntegrationTests
         foreach (var f in files.Where(f => !f.EndsWith("GoogleWriter.cs") && !f.EndsWith("GoogleClient.cs")))
         {
             var text = File.ReadAllText(f);
-            Assert.DoesNotContain(".InsertEvent(", text);        // event writes are made by GoogleWriter only, which takes the calendar from the person's row of a calendar the app made
+            Assert.DoesNotContain(".InsertEvent(", text);        // event writes are made by GoogleWriter only, which takes the calendar from the person's own row
             Assert.DoesNotContain(".UpdateEvent(", text);
             Assert.DoesNotContain(".DeleteEvent(", text);
+            Assert.DoesNotContain(".PatchEvent(", text);
         }
         foreach (var f in files.Where(f => !f.EndsWith("GoogleService.cs") && !f.EndsWith("GoogleClient.cs")))
         {
@@ -224,7 +225,8 @@ public class IntegrationTests
         }
         var writer = File.ReadAllText(Path.Combine(src, "Integrations", "Google", "GoogleWriter.cs"));
         Assert.Contains("FindCalendarAsync(row.UserId", writer);                     // the calendar of the entry, among this person's rows
-        Assert.Contains("own is not { IsOwn: true }", writer);                          // and only one the app made (the own one or the AI's)
+        Assert.Contains("calendar is not { IsOwn: true }) return (WriteResult.Refused", writer);          // else only one the app made
+        Assert.Contains("calendar is not { Owned: true, AppEdit: true, MayWrite: true, Chosen: true }", writer);       // or the person's own Google calendar, with the right and their switch
         Assert.DoesNotContain("calendarId", writer.Split("SendAsync(OutboxRow")[1].Split('\n')[0]);   // no parameter names a calendar
     }
 
@@ -828,7 +830,9 @@ public class IntegrationTests
         w.Google.SetField("anna@example.com", own, gid, "extendedProperties", kept["extendedProperties"]!.DeepClone());
         await w.Sync(w.Anna);
 
-        Assert.True((await w.Move(w.Anna, made.Id, "Patched v2 (example)", Tomorrow(14))).Ok);
+        // with a guest the person is asked first whether Google tells them
+        Assert.Equal("entry.ask_guests", (await w.Move(w.Anna, made.Id, "Patched v2 (example)", Tomorrow(14))).Error!.Code);
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Patched v2 (example)", Tomorrow(14).ToString("o"), Tomorrow(15).ToString("o")) { Notify = "none" })).Ok);
         var before = w.Google.Requests.Count;
         await w.Round();
         var body = w.Google.BodyOf("anna@example.com", own, gid)!;

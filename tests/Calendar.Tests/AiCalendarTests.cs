@@ -45,7 +45,7 @@ public class AiCalendarTests
 
     private static T Ok<T>(Result<T> r) => PlanWorld.Ok(r);
     private static DateTimeOffset Tomorrow(int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(hour), TimeSpan.Zero);
-    private static EntryInput Input(string title, int hour) => new(title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
+    private static AddEntryInput Input(string title, int hour) => new(title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
     private static MoveEntryInput Move(Guid id, string title, int hour) => new(id, title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
 
     /// <summary>Everything of an entry that is the person's: not what Google answered and not when it was touched.</summary>
@@ -110,7 +110,7 @@ public class AiCalendarTests
         await using var w = await StartAsync();
         await w.Make(w.Anna);
         var ai = await w.GoogleId(w.Anna, true);
-        var made = await w.Plan(w.Anna, new EntryInput("Study (example)", Tomorrow(9).ToString("o"), Tomorrow(10).ToString("o"), Busy: false, Kind: "appointment", Location: "Room (example)", Notes: "Note (example)", Color: "grape", Recur: "FREQ=WEEKLY", RemindMinutes: 30));
+        var made = await w.Plan(w.Anna, new AddEntryInput("Study (example)", Tomorrow(9).ToString("o"), Tomorrow(10).ToString("o"), Busy: false, Kind: "appointment", Location: "Room (example)", Notes: "Note (example)", Color: "grape", Recur: "FREQ=WEEKLY", RemindMinutes: 30));
         Assert.Equal("ai", made.Origin);
         await w.Sync(w.Anna);
         var first = Values(await w.Row(w.Anna, made.Id));

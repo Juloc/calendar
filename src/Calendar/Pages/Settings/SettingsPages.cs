@@ -138,6 +138,8 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
                     }
                     body.Add(new Notice("warn", [.. lines]));
                 }
+                // a connection made before the right to write the own calendars keeps reading; connecting again gives it
+                if (_calendars.Any(x => x.Owned && !x.MayWrite)) { body.Add(new Notice("info", new T("google.edit_again"))); if (_canWrite) body.Add(SyncWords.Connect("google.again_go")); }
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/sync", "google.sync_now") { Mini = false, IconName = Ic.Refresh }, new PostButton("/settings/google/calendars", "google.refresh_calendars") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/disconnect", "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = "/settings/google/disconnect" }).Class("cluster"));
                 break;
@@ -240,11 +242,15 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         if (!painted.Ok) return PageResult.From(painted.Error!);
         var seen = await c.Run(show, new CalendarShownInput(id, form.Get("shown") == "1"));
         if (!seen.Ok) return PageResult.From(seen.Error!);
-        var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", cal.IsAi ? null : form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
+        var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", cal.IsAi ? null : form.Get("aiVisibility"), share != "off", share == "off" ? null : share,
+            cal.Owned && cal.MayWrite ? form.Get("appEdit") == "1" : null, OffersAiEdit(cal) ? form.Get("aiEdit") == "1" : null);          // a switch the page did not show is left as it is
         var result = await c.Run(update, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
         return PageResult.Redirect("/settings", "cal.saved");
     }
+
+    /// <summary>The switch "the AI may change entries here": for calendars the person made and their own Google ones, once the AI may see everything of them.</summary>
+    private static bool OffersAiEdit(CalendarDto c) => (c.IsExtra || c.Editable) && c.AiVisibility == "all";
 
     public override void Define(PageBody page)
     {
@@ -256,7 +262,15 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         fields.Add(new FormSwitch("shown", "cal.shown", Form, cal.Shown));
         fields.Add(new Muted("cal.shown_hint"));
         fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours, cal.ColourChoice?.ToString(CultureInfo.InvariantCulture) ?? ""));
+        if (cal.Owned)
+        {
+            if (cal.MayWrite) { fields.Add(new FormSwitch("appEdit", "cal.app_edit", Form, cal.AppEdit)); fields.Add(new Muted("cal.app_edit_hint")); }
+            else fields.Add(new Muted("cal.reconnect_to_edit"));
+        }
         if (!cal.IsAi) fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));          // its own calendar is always open to the AI
+        // only the person gives this right, and only while the AI may see everything of the calendar
+        if (OffersAiEdit(cal)) { fields.Add(new FormSwitch("aiEdit", "cal.ai_edit", Form, cal.AiMayEdit)); fields.Add(new Muted("cal.ai_edit_hint")); }
+        else if (cal.IsExtra || cal.Owned && cal.MayWrite) fields.Add(new Muted("cal.ai_edit_needs_all"));
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
         if (_canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
         page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId }));

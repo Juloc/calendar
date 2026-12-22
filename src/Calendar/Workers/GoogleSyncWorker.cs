@@ -72,6 +72,14 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
         {
             if (gone.Count > 0 && (await entries.FindAsync(userId, row.EntryId, ct))?.CalendarId is { } of && gone.Contains(of)) continue;
             var (result, code) = await writer.SendAsync(row, ct);
+            // into a calendar of the person's own nothing is forced and nothing is lost in silence: what was not taken is said, and the entry is Google's again (rule I)
+            if (result is WriteResult.Conflict or WriteResult.Refused && row.Google is not null && (await entries.FindAsync(userId, row.EntryId, ct)) is { Readonly: true })
+            {
+                var notice = result == WriteResult.Conflict ? "google_won" : code is "ask_guests" or "has_guests" ? "guests" : "refused";
+                await entries.GiveUpAsync(row, notice, ct);
+                if (result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
+                continue;
+            }
             switch (result)
             {
                 case WriteResult.Done or WriteResult.Refused:

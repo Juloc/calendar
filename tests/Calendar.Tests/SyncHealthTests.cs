@@ -114,7 +114,7 @@ public class SyncHealthTests
         await using var w = await StartAsync();
         var start = DateTimeOffset.UtcNow.AddDays(1);
         w.App.Google.SetDown(true);
-        Assert.True((await w.Anna.Run(w.App.Svc<AddEntry>(), new EntryInput("Swim (example)", start.ToString("o"), start.AddHours(1).ToString("o"), null, true))).Ok);
+        Assert.True((await w.Anna.Run(w.App.Svc<AddEntry>(), new AddEntryInput("Swim (example)", start.ToString("o"), start.AddHours(1).ToString("o"), null, true))).Ok);
         await w.App.Worker.RunOnceAsync(Ct);
         await w.Sql("update outbox set attempts = 5 where user_id = $1", w.Anna.Id);
         Assert.Null((await w.Health(w.Anna)).WritesSince);                            // failing for seconds: the retries are still running

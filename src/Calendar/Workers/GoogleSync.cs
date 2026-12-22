@@ -108,21 +108,33 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         // outside the window nothing is stored or looked up (only a cancellation may touch what is there); a series is in while it has not ended
         if (!ev.Cancelled && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value, ev.Extras?.Recur)) return false;
         var local = await entries.FindByGoogleAsync(cal.UserId, cal.Id, ev.Id, ct);
+        // an event the app sent into a calendar of the person's own whose answer was lost: it is known by the id the app gave it
+        if (local is null && !cal.IsOwn && cal.Owned && Guid.TryParseExact(ev.Id, "N", out var sent) && await entries.FindAsync(cal.UserId, sent, ct) is { GoogleEventId: null, CalendarId: { } into } unsure && into == cal.Id)
+        {
+            await entries.SetSentAsync(unsure.Id, ev.Id, ev.Etag, ev.Updated, ct);
+            local = await entries.FindAsync(cal.UserId, sent, ct);
+        }
         if (local is null && cal.IsOwn && Guid.TryParse(ev.CalEntry, out var mine) && await entries.FindAsync(cal.UserId, mine, ct) is { GoogleEventId: null, CalendarId: { } c } lost && c == cal.Id)
         {
             await entries.SetSentAsync(lost.Id, ev.Id, ev.Etag, ev.Updated, ct);       // we made it, the answer was lost: re-attach
             local = await entries.FindAsync(cal.UserId, mine, ct);
         }
 
-        var state = local is null ? null : new LocalState(local.Id, local.Title, local.StartsAt, local.EndsAt, local.AllDay, local.Busy, local.GoogleEtag, local.Pending, local.DeletedAt is not null);
-        var d = SyncRules.Decide(cal.IsOwn, state, ev);
+        // a step about a whole series or a restore waits: this read neither drops it nor counts it as a lost edit
+        var pending = local is { Pending: true } && !await entries.WaitsProtectedAsync(cal.UserId, local.Id, ct);
+        var state = local is null ? null : new LocalState(local.Id, local.Title, local.StartsAt, local.EndsAt, local.AllDay, local.Busy, local.GoogleEtag, pending, local.DeletedAt is not null, SyncRules.Words(local.Location, local.Notes));
+        var d = SyncRules.Decide(cal.IsOwn, state, ev, cal.Owned);
         if (d.Action == SyncAction.Create && !SyncRules.InWindow(now, ev.Start!.Value, ev.End!.Value, ev.Extras?.Recur)) return false;
-        var extras = cal.IsOwn ? ev.Extras : null;          // place, note, colour, repeat and reminder are of the own calendar; of the others only title and time are kept
+        // place, note, colour, repeat and reminder are kept of the calendars that can be written here (the app's and the person's own); of the others only title and time
+        var extras = cal.IsOwn || cal.Owned ? ev.Extras : null;
+        // the series a date belongs to counts where Google's dates are kept one by one; the app's own calendars hold their series whole
+        var facts = new GoogleFacts(cal.IsOwn ? null : ev.RecurringEventId, cal.IsOwn ? null : ev.OriginalStart, ev.Fixed, ev.Guests);
+        if (local is not null && !ev.Cancelled) await entries.SetFactsAsync(cal.UserId, local.Id, facts, ct);
         if (d.DropPending) await entries.DropPendingAsync(cal.UserId, local!.Id, ct);
         switch (d.Action)
         {
             case SyncAction.Create:
-                await entries.InsertFromGoogleAsync(cal.UserId, cal.Id, cal.IsOwn, zoneId, ev.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, extras, ct);
+                await entries.InsertFromGoogleAsync(cal.UserId, cal.Id, cal.IsOwn, zoneId, ev.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, extras, ct, facts);
                 return true;
             case SyncAction.Update:
                 await entries.UpdateFromGoogleAsync(local!.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, d.Pin, extras, ct);

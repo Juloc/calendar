@@ -44,7 +44,7 @@ public class ChangeTests
     private static T Ok<T>(Result<T> r) => PlanWorld.Ok(r);
     private static DateTimeOffset Tomorrow(int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(hour), TimeSpan.Zero);
     private static string Day(int ahead) => DateOnly.FromDateTime(Tomorrow(9).UtcDateTime).AddDays(ahead).ToString("yyyy-MM-dd");
-    private static EntryInput Input(string title, int hour) => new(title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
+    private static AddEntryInput Input(string title, int hour) => new(title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
     private static MoveEntryInput Move(Guid id, string title, int hour) => new(id, title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
     private static string Values(EntryRow e) => JsonSerializer.Serialize(e with { GoogleEventId = null, GoogleEtag = null, GoogleUpdated = null, Pending = false });
 
@@ -100,7 +100,7 @@ public class ChangeTests
         var p = w.Anna;
         var calendar = (await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where user_id = $1 and is_own and not is_ai", Ct, p.Id))!;
         string[] Titles() => [.. w.App.Google.EventsOf(p.Email, calendar).Select(e => e.Title)];
-        var made = Ok(await p.Run(w.Svc<AddEntry>(), new EntryInput("Full (example)", Tomorrow(9).ToString("o"), Tomorrow(10).ToString("o"), Busy: false, Kind: "appointment",
+        var made = Ok(await p.Run(w.Svc<AddEntry>(), new AddEntryInput("Full (example)", Tomorrow(9).ToString("o"), Tomorrow(10).ToString("o"), Busy: false, Kind: "appointment",
             Location: "Room (example)", Notes: "Note (example)", Color: "grape", Recur: "FREQ=WEEKLY", RemindMinutes: 30)));
         var created = await w.Last(p, made.Id);
         await w.Sync();
@@ -302,6 +302,8 @@ public class ChangeTests
         [
             "EntryStore.cs",   // what Google answered and the planner's housekeeping: not a person's write
             "EntryWrites.cs",  // the person and the tools: journalled
+            "EntryWrites.Google.cs",  // the same, into a Google calendar of the person's own
+            "EntryWrites.Split.cs",   // the same, "this and all following"
             "FixedStore.cs",   // fixed dates (feeds, birthdays, other apps): read only entries of a source
             "GoogleStore.cs",  // connect and disconnect
             "PlanStore.cs",    // the planner's runs (plan_change); taking one back is journalled
