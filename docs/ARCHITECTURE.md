@@ -360,7 +360,7 @@ The app checks, after each consent, the `scope` string Google returns against th
 
 ### 2.2 The one write path
 
-`GoogleWriter` is the only class that sends a `POST/PUT/PATCH/DELETE` to `www.googleapis.com/calendar`. Its calls take an `entry` and resolve the calendar from the person's `is_own` row; there is no parameter for a calendar id. It refuses an entry with `readonly`. Tests: a source scan (as `RuleFileTests` do) that no other class builds a non-GET Google request, and a unit test that an entry of a read calendar cannot reach `outbox`. The AI's tools (section 6) call the same function as the person's pages do, not Google.
+`GoogleWriter` is the only class that sends a `POST/PUT/PATCH/DELETE` to `www.googleapis.com/calendar`. Its calls take an `entry` and resolve its calendar among the person's rows; there is no parameter for a calendar id. It writes only when that calendar is `is_own` (the app made it: the person's own one or the AI's, 3.7) and refuses an entry with `readonly`. Tests: a source scan (as `RuleFileTests` do) that no other class builds a non-GET Google request, and a unit test that an entry of a read calendar cannot reach `outbox`. The AI's tools (section 6) call the same function as the person's pages do, not Google.
 
 Never sent to Google: the person's name, task area names, notes of tasks, AI reasons. An own-calendar event carries title, time, `transparency`, since 2026-12-11 also place (`location`), note (`description`), colour (`colorId`, mapped from eight names), repeat (`recurrence`: one `RRULE:` line and one `EXDATE` line for the dates taken out; UNTIL of a timed event as a UTC time) and reminder (`reminders.overrides`, one `popup`; no reminder is written as `useDefault=false` with none), and two `extendedProperties.private` keys: `calApp=1` and `calEntry=<entry id>` (so a rebuilt database or a second device can match events to entries). Size limits of `extendedProperties` are **unconfirmed**; two short keys are far below any plausible limit. Titles that would reveal an area ("Dentist (health)") are not added; the title is what the person wrote.
 
@@ -474,6 +474,10 @@ A change in a **read** calendar, in a person's own calendar, a new routine or ta
 - Writes: stay in `outbox` with back-off (cap 10 minutes between tries, 7 days kept); the pages show "waiting" marks; the person can still plan, move, mark done. Nothing is lost; the order per calendar is kept.
 - `GET /api/health` is **never** `degraded` because Google is down (CONTRACT-01 forbids calling other services for it); `degraded` is set only by named signals of this app: `outbox_stuck` (oldest row older than 1 hour) and `needs_reconnect` for any person.
 - Google down for a day then back: the worker catches up in the order it was queued; a flood of 400 outbox rows is rate-limited to 5 per second.
+
+### 3.7 The calendar for the AI (`020_ai_calendar.sql`)
+
+A person may give the AI a Google calendar of its own. `google_calendar.is_ai` marks it (at most one per person); it is also `is_own`, so sync, series, writes and the bin treat it like the own one, each entry by its own calendar. Where a query means THE person's own calendar (the planner's blocks, `add_entry`, making the own one) it says `is_own and not is_ai`. A calendar gone at Google is made again by the same button as the own one (each calendar with failing writes). A disconnect keeps or deletes it with the own one; a reconnect to the same account takes it back by the remembered id (`google_state.kept_ai_calendar_id`), and the entries of origin `ai` are attached to it again.
 
 ## 4. How a plan is laid (the planner)
 

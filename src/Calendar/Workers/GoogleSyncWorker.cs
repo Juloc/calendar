@@ -67,8 +67,10 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
     {
         // R3-6: without a connection there is no token; the rows wait (no try, no count) until she is connected, then they are due at once
         if (await store.GetConnectionAsync(userId, ct) is not { Status: "connected" }) return;
+        var gone = new HashSet<Guid>();          // calendars found gone in this round: their other rows wait, those of the other calendar go on
         foreach (var row in await entries.DueOutboxAsync(userId, 25, ct))
         {
+            if (gone.Count > 0 && (await entries.FindAsync(userId, row.EntryId, ct))?.CalendarId is { } of && gone.Contains(of)) continue;
             var (result, code) = await writer.SendAsync(row, ct);
             switch (result)
             {
@@ -77,13 +79,15 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
                     if (result == WriteResult.Refused) log.LogWarning("A write was refused: {Code}", code);
                     break;
                 case WriteResult.OwnGone:
-                    // the own calendar itself is gone: every other row would fail the same way, and the read of the calendar has its own (longer) wait, which must stay (F6). The person's button makes the calendar again.
+                    // the calendar itself is gone: every other row of it would fail the same way, and the read of the calendar has its own (longer) wait, which must stay (F6). The person's button makes the calendar again.
                     await entries.FailOutboxAsync(row, code ?? "NotFound", GoogleWriter.Backoff(row.Attempts), ct);
-                    return;
+                    if ((await entries.FindAsync(userId, row.EntryId, ct))?.CalendarId is not { } lost) return;
+                    gone.Add(lost);
+                    break;
                 case WriteResult.Conflict:
                     // Google's version changed or one event is gone: read the calendar now; the sync decides (Google wins) and drops this row
                     await entries.FailOutboxAsync(row, code ?? "conflict", TimeSpan.FromSeconds(30), ct);
-                    if (await store.OwnCalendarAsync(userId, ct) is { } own) await store.RescheduleAsync(own.Id, clock.GetUtcNow(), ct);
+                    if ((await entries.FindAsync(userId, row.EntryId, ct))?.CalendarId is { } changed) await store.RescheduleAsync(changed, clock.GetUtcNow(), ct);
                     break;
                 case WriteResult.Retry when code == "no_token":
                     await entries.DeferOutboxAsync(row, code, TimeSpan.FromMinutes(1), ct);          // no token is not a failed try: it is not counted
