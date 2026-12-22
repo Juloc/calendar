@@ -1,3 +1,6 @@
+using Calendar.Services;
+using Calendar.Entries;
+using Base.Data;
 using Base.Core;
 using Base.Service;
 using Calendar.Google;
@@ -107,11 +110,27 @@ public sealed class ReadFixedBirthdays : Service<None, IReadOnlyList<BirthdayRow
         await c.Sql.QueryAsync(FixedStore.BirthdaysSql, FixedStore.ReadBirthday, c.Ct, c.UserId);
 }
 
-/// <summary>Adds a birthday (at most <see cref="FixedStore.MaxBirthdays"/> per person, one change a second); the dates of all the birthdays are made again. 29 February is allowed. Execute: the dates are rebuilt by the store in a transaction of its own.</summary>
-[Tool]
-public sealed class AddFixedBirthday(FixedStore store, FixedService service, Throttle throttle) : Service<BirthdayInput, BirthdayRow>
+/// <summary>A birthday of the person, locked until the transaction ends.</summary>
+internal static class Birthdays
 {
-    public override ServiceInfo Info => new(Op.Execute, "fixed.write");
+    public static async ValueTask<BirthdayRow?> LockedAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct) =>
+        (await tx.QueryAsync("select id, name, month, day, year from birthday where user_id = $1 and id = $2 for update", FixedStore.ReadBirthday, ct, userId, id)).FirstOrDefault();
+
+    public static async ValueTask InsertAsync(SqlTx tx, Guid userId, BirthdayRow b, CancellationToken ct) =>
+        await tx.ExecAsync("insert into birthday (id, user_id, name, month, day, year) values ($1, $2, $3, $4, $5, $6)", ct, b.Id, userId, b.Name, (short)b.Month, (short)b.Day, b.Year is null ? null : (short?)b.Year);
+
+    public static async ValueTask<int> UpdateAsync(SqlTx tx, Guid userId, BirthdayRow b, CancellationToken ct) =>
+        await tx.ExecAsync("update birthday set name = $3, month = $4, day = $5, year = $6 where user_id = $1 and id = $2", ct, userId, b.Id, b.Name, (short)b.Month, (short)b.Day, b.Year is null ? null : (short?)b.Year);
+
+    public static async ValueTask<bool> DeleteAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct) =>
+        await tx.ExecAsync("delete from birthday where user_id = $1 and id = $2", ct, userId, id) == 1;
+}
+
+/// <summary>Adds a birthday (at most <see cref="FixedStore.MaxBirthdays"/> per person, one change a second); the dates of all the birthdays are made again and the change stands on the Changes page. 29 February is allowed.</summary>
+[Tool]
+public sealed class AddFixedBirthday(FixedService service, Throttle throttle) : Service<BirthdayInput, BirthdayRow>
+{
+    public override ServiceInfo Info => new(Op.Write, "fixed.write");
 
     protected override Error? Validate(BirthdayInput input) => FixedRules.Birthday(input.Name, input.Month, input.Day, input.Year).V.Error;
 
@@ -119,19 +138,20 @@ public sealed class AddFixedBirthday(FixedStore store, FixedService service, Thr
     {
         if (throttle.Check(c.UserId, "birthday", TimeSpan.FromSeconds(FixedRules.BirthdaySeconds)) is > 0 and var slow) return Error.TooMany(slow);
         var (_, name, month, day, year) = FixedRules.Birthday(c.In.Name, c.In.Month, c.In.Day, c.In.Year);
-        if (await store.BirthdayCountAsync(c.UserId, c.Ct) >= FixedStore.MaxBirthdays) return Error.Conflict("fixed.too_many", "That is enough birthdays.");
-        var id = await store.AddBirthdayAsync(c.UserId, name, month, day, year, c.Ct);
-        await service.RebuildBirthdaysAsync(c.UserId, c.Ct);
-        c.Wrote();
-        return new BirthdayRow(id, name, month, day, year);
+        if ((await c.Tx.QueryAsync("select count(*) from birthday where user_id = $1", r => r.GetInt64(0), c.Ct, c.UserId))[0] >= FixedStore.MaxBirthdays) return Error.Conflict("fixed.too_many", "That is enough birthdays.");
+        var row = new BirthdayRow(Ids.New(), name, month, day, year);
+        await Birthdays.InsertAsync(c.Tx, c.UserId, row, c.Ct);
+        await EntryJournal.WriteBirthdayAsync(c.Tx, Writers.By(c), EntryJournal.Create, row.Id, null, row, c.Ct);
+        await service.RebuildBirthdaysAsync(c.Tx, c.UserId, c.Ct);
+        return row;
     }
 }
 
 /// <summary>Changes a birthday: all the values it has afterwards. One of another person, or one that does not exist, is not found.</summary>
 [Tool]
-public sealed class UpdateFixedBirthday(FixedStore store, FixedService service, Throttle throttle) : Service<UpdateBirthdayInput, BirthdayRow>
+public sealed class UpdateFixedBirthday(FixedService service, Throttle throttle) : Service<UpdateBirthdayInput, BirthdayRow>
 {
-    public override ServiceInfo Info => new(Op.Execute, "fixed.write");
+    public override ServiceInfo Info => new(Op.Write, "fixed.write");
 
     protected override Error? Validate(UpdateBirthdayInput input) => FixedRules.Birthday(input.Name, input.Month, input.Day, input.Year).V.Error;
 
@@ -139,25 +159,28 @@ public sealed class UpdateFixedBirthday(FixedStore store, FixedService service, 
     {
         if (throttle.Check(c.UserId, "birthday", TimeSpan.FromSeconds(FixedRules.BirthdaySeconds)) is > 0 and var slow) return Error.TooMany(slow);
         var (_, name, month, day, year) = FixedRules.Birthday(c.In.Name, c.In.Month, c.In.Day, c.In.Year);
-        if (await store.UpdateBirthdayAsync(c.UserId, c.In.Id, name, month, day, year, c.Ct) == 0) return Error.NotFound();
-        await service.RebuildBirthdaysAsync(c.UserId, c.Ct);
-        c.Wrote();
-        return new BirthdayRow(c.In.Id, name, month, day, year);
+        if (await Birthdays.LockedAsync(c.Tx, c.UserId, c.In.Id, c.Ct) is not { } before) return Error.NotFound();
+        var row = new BirthdayRow(c.In.Id, name, month, day, year);
+        await Birthdays.UpdateAsync(c.Tx, c.UserId, row, c.Ct);
+        await EntryJournal.WriteBirthdayAsync(c.Tx, Writers.By(c), EntryJournal.Change, row.Id, before, row, c.Ct);
+        await service.RebuildBirthdaysAsync(c.Tx, c.UserId, c.Ct);
+        return row;
     }
 }
 
-/// <summary>Deletes a birthday; its dates disappear. One of another person, or one that does not exist, is not found.</summary>
+/// <summary>Deletes a birthday; its dates disappear. It can be taken back on the Changes page. One of another person, or one that does not exist, is not found.</summary>
 [Tool]
-public sealed class DeleteFixedBirthday(FixedStore store, FixedService service, Throttle throttle) : Service<Guid, None>
+public sealed class DeleteFixedBirthday(FixedService service, Throttle throttle) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Execute, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true };
+    public override ServiceInfo Info => new(Op.Write, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (throttle.Check(c.UserId, "birthday", TimeSpan.FromSeconds(FixedRules.BirthdaySeconds)) is > 0 and var slow) return Error.TooMany(slow);
-        if (!await store.DeleteBirthdayAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
-        await service.RebuildBirthdaysAsync(c.UserId, c.Ct);
-        c.Wrote();
+        if (await Birthdays.LockedAsync(c.Tx, c.UserId, c.In, c.Ct) is not { } before) return Error.NotFound();
+        await Birthdays.DeleteAsync(c.Tx, c.UserId, c.In, c.Ct);
+        await EntryJournal.WriteBirthdayAsync(c.Tx, Writers.By(c), EntryJournal.Delete, c.In, before, null, c.Ct);
+        await service.RebuildBirthdaysAsync(c.Tx, c.UserId, c.Ct);
         return new None();
     }
 }
