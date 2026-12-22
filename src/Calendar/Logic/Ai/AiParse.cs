@@ -84,7 +84,7 @@ public static class AiParse
                 var minutes = (int)Math.Round((row.EndsAt - row.StartsAt).TotalMinutes);
                 if (o.TryGetProperty("minutes", out var mv) && mv.ValueKind != JsonValueKind.Null) { if (!Whole(o, "minutes", out minutes)) return AiCodes.FailedError(); }
                 if (minutes is < 5 or > 1440) return AiRefused.Error();
-                var req = new EntryInput(row.Title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), false, row.Busy, row.Origin == "hand" ? row.Kind : "event");     // a planner block keeps its own kind on the server
+                var req = new EntryInput(row.Title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), false, row.Busy, row.Origin is "hand" or "ai" ? row.Kind : "event");     // a planner block keeps its own kind on the server
                 return EntryRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, id, req, row.StartsAt, row.EndsAt, null) : AiRefused.Error();
             }
             case "add_task":
