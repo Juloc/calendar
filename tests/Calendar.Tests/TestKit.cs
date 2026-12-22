@@ -183,7 +183,7 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         return (await rs.Run(service, input, default), journal);
     }
 
-    /// <summary>The call as the tool door makes it: this person's caller with the way in it came by (not a browser: it sees with the AI's eyes).</summary>
+    /// <summary>The call of a caller that did not come in a browser (it sees with the AI's eyes). A write needs Platform here: the others need a token row.</summary>
     public async Task<Result<TOut>> RunVia<TIn, TOut>(Via via, Service<TIn, TOut> service, TIn input)
     {
         await using var probe = app.Services.CreateAsyncScope();
