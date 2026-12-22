@@ -340,6 +340,28 @@ public class GoogleWriteTests
     }
 
     [Fact]
+    public async Task A_change_at_Google_between_the_read_and_the_write_is_answered_412_and_nothing_is_overwritten()
+    {
+        await using var w = await StartAsync();
+        var id = Add(w, Event("Race (example)"));
+        await w.Read(Work);
+        foreach (var delete in new[] { false, true })
+        {
+            var entry = (await w.Entries()).Single(e => e.GoogleSeries is null && (e.Title == "Race (example)" || e.Title == "changed meanwhile (example)"));
+            if (delete) Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), entry.Id)).Ok);
+            else Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), Change(entry, "Here (example)"))).Ok);
+            w.Google.ChangeBeforeNextWrite = true;
+            await w.Round();
+            Assert.Equal("changed meanwhile (example)", w.Google.Raw(Anna, Work, id)!["summary"]!.GetValue<string>());
+            Assert.Equal("confirmed", w.Google.Raw(Anna, Work, id)!["status"]!.GetValue<string>());
+            Assert.NotNull(w.Writes(Work)[^1].IfMatch);
+            Assert.Equal(0, await w.Waiting());
+            Assert.Contains(await w.Entries(), e => e.Title == "changed meanwhile (example)");
+        }
+        Assert.Equal(["google_won", "google_won"], await w.Notices());
+    }
+
+    [Fact]
     public async Task A_delete_is_taken_back_also_when_Google_no_longer_confirms_the_event()
     {
         await using var w = await StartAsync();
@@ -398,7 +420,7 @@ public class GoogleWriteTests
     private static DateTimeOffset Local(int days, int hour) => Calendar.Planner.DayPlanner.ToInstant(DateOnly.FromDateTime(DateTime.UtcNow).AddDays(days), new TimeOnly(hour, 0), Berlin);
     private static string Wall(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Berlin).ToString("HH:mm", CultureInfo.InvariantCulture);
 
-    private static string Series(World w, string title, string rule, bool allDay = false, int guests = 0)
+    private static string Series(World w, string title, string rule, bool allDay = false, int guests = 0, bool attached = false)
     {
         JsonObject Day(int d) => new() { ["date"] = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(d).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
         var body = new JsonObject
@@ -407,6 +429,12 @@ public class GoogleWriteTests
             ["recurrence"] = new JsonArray("RRULE:" + rule),
         };
         if (guests > 0) body["attendees"] = Guests(guests);
+        if (guests > 0 || attached)
+        {
+            body["attachments"] = Rich("x")["attachments"]!.DeepClone();
+            body["conferenceData"] = Rich("x")["conferenceData"]!.DeepClone();
+            body["somethingNew"] = Rich("x")["somethingNew"]!.DeepClone();
+        }
         return Add(w, body);
     }
 
@@ -438,6 +466,24 @@ public class GoogleWriteTests
         Assert.All(w.Writes(Work), p => Assert.Contains("_", p.Event!));          // the instance, not the series
     }
 
+    [Fact]
+    public async Task A_new_repeat_for_all_keeps_the_series_time_also_from_a_date_that_was_moved()
+    {
+        await using var w = await StartAsync();
+        Series(w, "Dance (example)", "FREQ=WEEKLY");
+        await w.Read(Work);
+        var one = (await Dates(w, "Dance (example)"))[1];
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), Change(one, start: one.Start.AddHours(-2)))).Ok);
+        await w.Round();
+        var moved = (await Dates(w, "Dance (example)"))[1];
+        Assert.Equal("16:00", Wall(moved.Start));
+        var facts = Ok(await w.Anna.Run(w.Svc<ReadSeries>(), moved.Id));
+        Assert.True(facts is { Exact: true, Changed: true });          // the sheet says that changed dates can be lost
+
+        Assert.True((await w.Anna.Run(w.Svc<ChangeSeries>(), new SeriesChangeInput(moved.Id, "all", Values(moved, recur: "FREQ=WEEKLY;INTERVAL=2"), KeepRepeat: false))).Ok);
+        Assert.All(Starts(w, "Dance (example)").Where(s => s != moved.Start), s => Assert.Equal("18:00", Wall(s)));
+    }
+
     [Theory]
     [InlineData("FREQ=WEEKLY")]
     [InlineData("FREQ=WEEKLY;COUNT=30")]
@@ -453,7 +499,7 @@ public class GoogleWriteTests
         var after = Starts(w, "Morning run (example)");
         Assert.True(after.Count >= 20);
         Assert.All(after, s => Assert.Equal("07:00", Wall(s)));                  // also after the last Sunday of March
-        Assert.True(after.Select(s => TimeZoneInfo.ConvertTime(s, Berlin).Offset).Distinct().Count() > 1 || after[^1].Month is not (4 or 5 or 6 or 7));
+        Assert.True(after.Select(s => TimeZoneInfo.ConvertTime(s, Berlin).Offset).Distinct().Count() > 1);          // the 200 days listed hold a change of the clocks
         Assert.Empty(Starts(w, "Run (example)"));
         Assert.All(await Dates(w, "Morning run (example)"), d => Assert.Equal("07:00", Wall(d.Start)));
 
@@ -532,7 +578,10 @@ public class GoogleWriteTests
         await using var w = await StartAsync();
         Series(w, "Odd (example)", "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1");
         Series(w, "Guests (example)", "FREQ=WEEKLY", guests: 3);
+        Series(w, "Papers (example)", "FREQ=WEEKLY", attached: true);
         await w.Read(Work);
+        var papers = (await Dates(w, "Papers (example)"))[1];
+        Assert.Equal("entry.series_extras", (await w.Anna.Run(w.Svc<ChangeSeries>(), new SeriesChangeInput(papers.Id, "following", Values(papers, "Without (example)"), true))).Error!.Code);
         var guests = (await Dates(w, "Guests (example)"))[1];
         var writes = w.Writes(Work).Count;
         Assert.Equal("entry.series_guests", (await w.Anna.Run(w.Svc<ChangeSeries>(), new SeriesChangeInput(guests.Id, "following", Values(guests, "Without (example)"), true, Notify: "all"))).Error!.Code);
@@ -543,7 +592,11 @@ public class GoogleWriteTests
         Assert.Equal(writes, w.Writes(Work).Count);
         Assert.True((await w.Anna.Run(w.Svc<ChangeSeries>(), new SeriesChangeInput(guests.Id, "all", Values(guests, "Renamed (example)"), true, Notify: "all"))).Ok);
         Assert.Equal("all", w.Writes(Work)[^1].SendUpdates);
-        Assert.All(w.Google.Listed(Anna, Work).Where(e => e["summary"]!.GetValue<string>() == "Renamed (example)"), e => Assert.Equal(3, e["attendees"]!.AsArray().Count));
+        Assert.All(w.Google.Listed(Anna, Work).Where(e => e["summary"]!.GetValue<string>() == "Renamed (example)"), e =>
+        {
+            Assert.Equal(3, e["attendees"]!.AsArray().Count);
+            foreach (var kept in new[] { "attachments", "conferenceData", "somethingNew" }) Assert.Equal(Rich("x")[kept]!.ToJsonString(), e[kept]!.ToJsonString());
+        });
 
         var odd = (await w.Entries()).FirstOrDefault(e => e.Title == "Odd (example)");
         if (odd is not null)
@@ -691,6 +744,116 @@ public class GoogleWriteTests
         Assert.Single(await Dates(w, "Pilates (example)"));
         Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(from.Id, null))).Ok);
         Assert.Equal(3, (await Dates(w, "Pilates (example)")).Count);
+    }
+
+    // ---------- the pages ----------
+
+    private static async Task<(HttpStatusCode Status, string Html)> Send(World w, string url, params (string Name, string Value)[] fields)
+    {
+        var values = fields.Select(f => new KeyValuePair<string, string>(f.Name, f.Value)).Append(new("_token", await w.Anna.FormTokenAsync())).ToList();
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(values) };
+        request.Headers.Add("Cookie", w.Anna.Cookie);
+        request.Headers.Add("Origin", TestApp.Origin);
+        var response = await w.Anna.Http.SendAsync(request);
+        return (response.StatusCode, System.Net.WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
+    }
+
+    private static async Task<string> Page(World w, string url)
+    {
+        var (status, html) = await SettingsPageTests.GetAsync(w.Anna, url);
+        Assert.Equal(HttpStatusCode.OK, status);
+        return System.Net.WebUtility.HtmlDecode(html);
+    }
+
+    private static (string, string)[] Sheet(EntryDto e, string title, string scope, params (string, string)[] more) =>
+    [
+        ("title", title), ("date", DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(e.Start, Berlin).DateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("start", Wall(e.Start)), ("end", Wall(e.End)),
+        ("busy", "1"), ("kind", "event"), ("repeat", "weekly"), ("every", "2"), ("unit", "week"), ("scope", scope), .. more,
+    ];
+
+    [Fact]
+    public async Task The_pages_offer_the_three_choices_ask_about_guests_and_take_back()
+    {
+        await using var w = await StartAsync();
+        Series(w, "Plain (example)", "FREQ=WEEKLY");
+        Series(w, "Board (example)", "FREQ=WEEKLY", guests: 3);
+        var invited = Event("Invited (example)", 2);
+        invited["organizer"] = new JsonObject { ["email"] = "host@example.com" };
+        Add(w, invited);
+        var work = await w.Read(Work, "all");
+        var plain = (await Dates(w, "Plain (example)"))[1];
+        var board = (await Dates(w, "Board (example)"))[1];
+
+        var sheet = await Page(w, "/entries/" + plain.Id);
+        foreach (var scope in new[] { "this", "following", "all" }) Assert.Contains($"value=\"{scope}\"", sheet);
+        var guests = await Page(w, "/entries/" + board.Id);
+        Assert.DoesNotContain("value=\"following\"", guests);
+        var shown = await Page(w, "/entries/" + (await w.Entry("Invited (example)")).Id);
+        Assert.DoesNotContain("name=\"title\"", shown);
+        Assert.Contains("name=\"calendar\"", await Page(w, "/entries/new"));
+
+        // saving a change of the title of all dates with guests: asked first, then sent as answered
+        var before = w.Writes(Work).Count;
+        var (status, html) = await Send(w, "/entries/" + board.Id, Sheet(board, "Board renamed (example)", "all"));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("name=\"notify\"", html);
+        Assert.Contains("value=\"Board renamed (example)\"", html);
+        Assert.Equal(before, w.Writes(Work).Count);
+        (status, _) = await Send(w, "/entries/" + board.Id, Sheet(board, "Board renamed (example)", "all", ("notify", "none")));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.Equal("none", w.Writes(Work)[^1].SendUpdates);
+
+        // a repeat changed with "only this date" is named at its field
+        (status, html) = await Send(w, "/entries/" + plain.Id, Sheet(plain, "Plain (example)", "this", ("repeat", "daily")));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
+        // only this date, then this and all following
+        (status, _) = await Send(w, "/entries/" + plain.Id, Sheet(plain, "Plain once (example)", "this"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        await w.Round();
+        Assert.Single(await Dates(w, "Plain once (example)"));
+        var third = (await Dates(w, "Plain (example)"))[2];
+        (status, _) = await Send(w, "/entries/" + third.Id, Sheet(third, "Plain later (example)", "following"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.NotEmpty(await Dates(w, "Plain later (example)"));
+
+        // delete: the question, the two answers, and the toast's undo asks again
+        var one = (await Dates(w, "Board renamed (example)"))[2];
+        var question = await Page(w, "/entries/" + one.Id + "/delete");
+        Assert.Contains("name=\"notify\"", question);
+        (status, _) = await Send(w, "/entries/" + one.Id + "/delete", ("scope", "this"), ("notify", "all"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        await w.Round();
+        Assert.Equal(("DELETE", "all"), (w.Writes(Work)[^1].Method, w.Writes(Work)[^1].SendUpdates));
+        (status, html) = await Send(w, "/entries/" + one.Id + "/undo");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("name=\"notify\"", html);
+        var change = Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items[0].Lines[0];
+        (status, html) = await Send(w, "/changes", ("do", "undo"), ("id", change.Id.ToString(CultureInfo.InvariantCulture)), ("planner", "0"), ("next", "/changes"));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("name=\"notify\"", html);
+        (status, _) = await Send(w, "/entries/" + one.Id + "/undo", ("notify", "none"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        await w.Round();
+        Assert.Equal("none", w.Writes(Work)[^1].SendUpdates);
+        Assert.Contains(await Dates(w, "Board renamed (example)"), d => d.Start == one.Start);
+
+        // without guests the delete page has the three buttons
+        var last = (await Dates(w, "Plain (example)"))[1];
+        var three = await Page(w, "/entries/" + last.Id + "/delete");
+        foreach (var scope in new[] { "this", "following", "all" }) Assert.Contains($"value=\"{scope}\"", three);
+        (status, _) = await Send(w, "/entries/" + last.Id + "/delete", ("scope", "following"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.Single(await Dates(w, "Plain (example)"));
+
+        // the calendar's two switches
+        var settings = await Page(w, "/settings/calendars/" + work);
+        Assert.Contains("name=\"appEdit\"", settings);
+        Assert.Contains("name=\"aiEdit\"", settings);
+        (status, _) = await Send(w, "/settings/calendars/" + work, ("read", "1"), ("shown", "1"), ("aiVisibility", "all"), ("share", "off"), ("aiEdit", "1"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.Equal((false, true), (await w.Db.Data.ScalarAsync<bool>("select app_edit from google_calendar where id = $1", Ct, work), await w.Db.Data.ScalarAsync<bool>("select ai_edit from google_calendar where id = $1", Ct, work)));
+        var off = (await w.Entries()).First(e => e.Title == "Board renamed (example)");
+        Assert.True(off.Readonly);
     }
 
     // ---------- pure rules ----------

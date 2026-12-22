@@ -104,12 +104,15 @@ public static class SeriesRules
             var now = TimeZoneInfo.ConvertTime(next.Start, m.Zone).DateTime;
             var shift = DateOnly.FromDateTime(now).DayNumber - DateOnly.FromDateTime(was).DayNumber;
             var date = m.FirstDate.AddDays(shift);
-            var (start, end) = Place(m, date, now.TimeOfDay, next);
+            // a change of the rule only keeps the series' own time, also when the date that was open had been moved by itself
+            var timed = fields.Contains(EventBody.Time);
+            var allDay = timed ? next.AllDay : m.AllDay;
+            var (start, end) = timed ? Place(m, date, now.TimeOfDay, next) : Same(m, date);
             string? rule = fields.Contains(EventBody.Recur) ? newRule : m.Rule is null ? null : Recurrence.Moved(m.Rule, shift, date.DayOfWeek);
             if (rule is null && !fields.Contains(EventBody.Recur) && m.Rule is not null) return ("series_day", null);
-            body["start"] = EventBody.Moment(start, next.AllDay, m.Zone, next.AllDay ? null : m.ZoneName, patch: true);
-            body["end"] = EventBody.Moment(end, next.AllDay, m.Zone, next.AllDay ? null : m.ZoneName, patch: true);
-            body["recurrence"] = Lines(rule, m.Exdates.Select(d => d.AddDays(shift)), start, next.AllDay, m.ZoneName);
+            body["start"] = EventBody.Moment(start, allDay, m.Zone, allDay ? null : m.ZoneName, patch: true);
+            body["end"] = EventBody.Moment(end, allDay, m.Zone, allDay ? null : m.ZoneName, patch: true);
+            body["recurrence"] = Lines(rule, m.Exdates.Select(d => d.AddDays(shift)), start, allDay, m.ZoneName);
         }
         return (null, new SeriesPlan(body, Before(m, body), null, fields));
     }
@@ -128,14 +131,16 @@ public static class SeriesRules
         var now = TimeZoneInfo.ConvertTime(next.Start, m.Zone).DateTime;
         var shift = DateOnly.FromDateTime(now).DayNumber - DateOnly.FromDateTime(was).DayNumber;
         var date = at.AddDays(shift);
-        var (start, end) = Place(m, date, now.TimeOfDay, next);
+        var newTime = fields.Contains(EventBody.Time);
+        var wholeDay = newTime ? next.AllDay : m.AllDay;
+        var (start, end) = newTime ? Place(m, date, now.TimeOfDay, next) : Same(m, date);
         var rule = fields.Contains(EventBody.Recur) ? newRule : Recurrence.Moved(cut.Kept, shift, date.DayOfWeek);
         if (rule is null && !fields.Contains(EventBody.Recur)) return ("series_day", null);
         var copy = Copy(m);
         foreach (var (key, value) in Words(next, fields)) if (value is null) copy.Remove(key); else copy[key] = value.DeepClone();
-        copy["start"] = EventBody.Moment(start, next.AllDay, m.Zone, next.AllDay ? null : m.ZoneName, patch: false);
-        copy["end"] = EventBody.Moment(end, next.AllDay, m.Zone, next.AllDay ? null : m.ZoneName, patch: false);
-        var lines = Lines(rule, m.Exdates.Where(d => d >= at).Select(d => d.AddDays(shift)), start, next.AllDay, m.ZoneName);
+        copy["start"] = EventBody.Moment(start, wholeDay, m.Zone, wholeDay ? null : m.ZoneName, patch: false);
+        copy["end"] = EventBody.Moment(end, wholeDay, m.Zone, wholeDay ? null : m.ZoneName, patch: false);
+        var lines = Lines(rule, m.Exdates.Where(d => d >= at).Select(d => d.AddDays(shift)), start, wholeDay, m.ZoneName);
         if (lines.Count > 0) copy["recurrence"] = lines; else copy.Remove("recurrence");
         copy["id"] = newId;
         return (null, new SeriesPlan(body, back, copy, fields));
@@ -148,6 +153,13 @@ public static class SeriesRules
         foreach (var name in new[] { "summary", "description", "location", "colorId", "reminders", "transparency", "start", "end", "recurrence" })
             if (m.Json.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null) copy[name] = JsonNode.Parse(v.GetRawText());
         return copy;
+    }
+
+    /// <summary>The series' own time and length on another date.</summary>
+    private static (DateTimeOffset, DateTimeOffset) Same(SeriesMaster m, DateOnly date)
+    {
+        var own = TimeZoneInfo.ConvertTime(m.Start, m.Zone).TimeOfDay;
+        return Place(m, date, own, new CheckedEntry("", m.Start, m.End, m.AllDay, true, "event"));
     }
 
     private static (DateTimeOffset, DateTimeOffset) Place(SeriesMaster m, DateOnly date, TimeSpan time, CheckedEntry next)

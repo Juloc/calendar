@@ -77,9 +77,12 @@ public static class EventBody
                     if ((has ? now.GetString() ?? "" : "") != (value?.GetValue<string>() ?? "")) return false;
                     break;
                 case "recurrence":
-                    var lines = has ? now.EnumerateArray().Select(x => x.GetString()).Order(StringComparer.Ordinal).ToArray() : [];
-                    var wanted = value is JsonArray a ? a.Select(x => x!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray() : [];
-                    if (!lines.SequenceEqual(wanted)) return false;
+                    // the rule and the dates taken out, not their spelling
+                    var lines = has ? now.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : [];
+                    var wanted = value is JsonArray a ? a.Select(x => x!.GetValue<string>()).ToArray() : [];
+                    var (rule, taken) = Recurrence.FromGoogleLines(lines, "UTC");
+                    var (ruleWanted, takenWanted) = Recurrence.FromGoogleLines(wanted, "UTC");
+                    if ((lines.Length == 0) != (wanted.Length == 0) || wanted.Length > 0 && (rule is null || rule != ruleWanted || !taken.SequenceEqual(takenWanted))) return false;
                     break;
                 case "reminders":
                     if (!has || !JsonNode.DeepEquals(JsonNode.Parse(now.GetRawText()), value)) return false;

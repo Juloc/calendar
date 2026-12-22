@@ -178,7 +178,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             }
             var ids = listed.Select(c => c.Id).ToArray();
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and calendar_id in (select id from google_calendar where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own)", ct, userId, ids);
-            await conn.ExecAsync(tx, "update google_calendar set hidden_at = $3, sync_token = null, sync_state = 'needs_full' where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own", ct, userId, ids, clock.GetUtcNow());
+            await conn.ExecAsync(tx, "update google_calendar set hidden_at = $3, sync_token = null, sync_state = 'needs_full', owned = false where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own", ct, userId, ids, clock.GetUtcNow());
         }, ct);
     }
 

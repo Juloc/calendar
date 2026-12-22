@@ -190,6 +190,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             return e.Failure switch
             {
                 GoogleFailure.NotConnected => (WriteResult.Retry, "no_token"),
+                GoogleFailure.NotFound when write.Kind == GoogleWrite.Insert => (WriteResult.Refused, "refused"),          // the calendar is not there
                 GoogleFailure.PreconditionFailed or GoogleFailure.Gone or GoogleFailure.NotFound or GoogleFailure.Duplicate => (WriteResult.Conflict, e.Failure.ToString()),
                 GoogleFailure.Forbidden or GoogleFailure.Other => (WriteResult.Refused, "refused"),          // asking again would be answered the same
                 _ => (WriteResult.Retry, e.Failure.ToString()),

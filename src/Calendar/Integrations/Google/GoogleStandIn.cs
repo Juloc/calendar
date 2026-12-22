@@ -43,6 +43,9 @@ public sealed class GoogleStandIn
     /// <summary>A deleted event cannot be confirmed again (403), as Google may answer after a while.</summary>
     public bool RefuseRestore { get; set; }
 
+    /// <summary>The next write of an event meets a newer version: the event is changed at Google between the app's last read and its write (what <c>If-Match</c> answers with 412).</summary>
+    public bool ChangeBeforeNextWrite { get; set; }
+
     private sealed class Account { public string Email = ""; public Dictionary<string, Cal> Calendars = new(); }
     private sealed class Cal
     {
@@ -429,6 +432,7 @@ public sealed class GoogleStandIn
         else
         {
             ev = Find(cal, eventId);
+            Meanwhile(cal, ev);
             var restoring = merge && body["status"] is { } st && st.GetValueKind() == JsonValueKind.String && st.GetValue<string>() == "confirmed";          // a deleted event is made again by an update that confirms it
             if (ev is null || (ev.Status == "cancelled" && !restoring)) return Error(404, "notFound");
             if (restoring && ev.Status == "cancelled" && RefuseRestore) return Error(403, "forbidden");
@@ -464,12 +468,22 @@ public sealed class GoogleStandIn
         }
     }
 
+    private void Meanwhile(Cal cal, Ev? ev)
+    {
+        if (!ChangeBeforeNextWrite || ev is null) return;
+        ChangeBeforeNextWrite = false;
+        Keep(cal, ev);
+        ev.Body["summary"] = "changed meanwhile (example)";
+        Touch(cal, ev);
+    }
+
     private IResult DeleteEvent(Account a, string calId, string eventId, HttpContext c)
     {
         Seen(c, calId, eventId, null);
         if (!a.Calendars.TryGetValue(calId, out var cal)) return Error(404, "notFound");
         if (!Writable(a, cal)) return Error(403, "forbidden");
         var ev = Find(cal, eventId);
+        Meanwhile(cal, ev);
         if (ev is null || ev.Status == "cancelled") return Error(410, "deleted");
         if (c.Request.Headers.TryGetValue("If-Match", out StringValues im) && im.ToString() != $"\"{ev.Rev}\"") return Error(412, "conditionNotMet");
         Keep(cal, ev); ev.Status = "cancelled"; Touch(cal, ev);
