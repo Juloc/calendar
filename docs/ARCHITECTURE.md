@@ -479,6 +479,11 @@ A change in a **read** calendar, in a person's own calendar, a new routine or ta
 
 Settings, card Calendars: one row "Calendar for the AI" with a button while a connected person has none; once made it stands in the list like the own one (badge "AI"). A person may give the AI a Google calendar of its own (`MakeAiCalendar`: `[NoTool]`, a right only the person gives; one per person under the person's Google lock, named from the texts, a second press changes nothing). `google_calendar.is_ai` marks it (at most one per person); it is also `is_own`, so sync, series, writes and the bin treat it like the own one, each entry by its own calendar. Where a query means THE person's own calendar (the planner's blocks, `add_entry`, making the own one) it says `is_own and not is_ai`. A calendar gone at Google is made again by the same button as the own one (each calendar with failing writes). A disconnect keeps or deletes it with the own one; a reconnect to the same account takes it back by the remembered id (`google_state.kept_ai_calendar_id`), and the entries of origin `ai` are attached to it again.
 
+### 3.8 What the person is told
+
+`ReadSyncHealth` (no tool; one statement, the person's own rows) is the one answer for the calendar page (one notice above the view) and the settings (a badge on the calendar's row, the lost connection on the Google card). Causes: the connection is lost (`needs_reconnect`; then nothing else is listed); a ticked calendar in `sync_state='error'` whose last good read is older than 90 minutes (the longest normal pause plus the 30 minutes after a failure); any ticked calendar not read for 24 hours; a write that failed three times and waits for 15 minutes. So one failed round that the normal retry repairs says nothing. `synced_at` moves only with a good read. Only fixed codes and the calendar's own name leave the service (empty for the AI where the calendar is hidden from it); never Google's words or ids. The notice goes away by itself. "Try again" is `SyncGoogleNow` (throttled): every ticked calendar is due at once and the answer says whether the round worked.
+
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.
