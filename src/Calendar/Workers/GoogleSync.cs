@@ -48,7 +48,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             if (full && cal.IsOwn) await entries.EnqueueUnsentAsync(cal.UserId, cal.Id, ct);          // what the calendar does not hold yet is sent now (after the events it already had were found again)
             if (changed) await plans.MarkDirtyAsync(cal.UserId, ct);          // a date came in or changed: the plan is made again after a quiet minute
             var streak = changed ? 0 : cal.IdleStreak + 1;
-            await store.SaveSyncAsync(cal.Id, nextToken, "idle", now + SyncRules.Interval(cal.IsOwn, active, streak, false), streak, ct);
+            await store.SaveSyncAsync(cal.Id, nextToken, "idle", now + SyncRules.Interval(cal.IsOwn, active, streak, false), streak, read: true, ct);
         }
         catch (GoogleException e) when (e.Failure == GoogleFailure.NotConnected)
         {
@@ -63,13 +63,13 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
                 GoogleFailure.Forbidden or GoogleFailure.NotFound or GoogleFailure.Other => TimeSpan.FromMinutes(30),
                 _ => SyncRules.Interval(cal.IsOwn, active, cal.IdleStreak, false),
             };
-            await store.SaveSyncAsync(cal.Id, cal.SyncToken, e.Failure is GoogleFailure.Forbidden or GoogleFailure.NotFound or GoogleFailure.Other ? "error" : cal.SyncState, now + wait, cal.IdleStreak, ct);
+            await store.SaveSyncAsync(cal.Id, cal.SyncToken, e.Failure is GoogleFailure.Forbidden or GoogleFailure.NotFound or GoogleFailure.Other ? "error" : cal.SyncState, now + wait, cal.IdleStreak, read: false, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // anything else (a value the database refuses, a bug) must not stop the person's other calendars: this one is marked and tried again later
             log.LogError("Reading a calendar failed: {Type}", e.GetType().Name);
-            await store.SaveSyncAsync(cal.Id, cal.SyncToken, "error", now.AddMinutes(30), cal.IdleStreak, ct);
+            await store.SaveSyncAsync(cal.Id, cal.SyncToken, "error", now.AddMinutes(30), cal.IdleStreak, read: false, ct);
         }
     }
 

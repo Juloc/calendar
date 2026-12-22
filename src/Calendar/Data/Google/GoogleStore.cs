@@ -210,9 +210,10 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, "delete from google_calendar where user_id = $1", ct, userId);
         }, ct);
 
-    public Task SaveSyncAsync(Guid calendarId, string? syncToken, string state, DateTimeOffset next, int idleStreak, CancellationToken ct = default) =>
-        db.ExecAsync("update google_calendar set sync_token = $2, sync_state = $3, next_sync_at = $4, idle_streak = $5, synced_at = case when $3 = 'error' then synced_at else $6 end where id = $1", ct,
-            calendarId, syncToken, state, next, idleStreak, clock.GetUtcNow());
+    /// <param name="read">The calendar was read: only then "last good read" (<c>synced_at</c>) moves.</param>
+    public Task SaveSyncAsync(Guid calendarId, string? syncToken, string state, DateTimeOffset next, int idleStreak, bool read, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set sync_token = $2, sync_state = $3, next_sync_at = $4, idle_streak = $5, synced_at = case when $7 then $6 else synced_at end where id = $1", ct,
+            calendarId, syncToken, state, next, idleStreak, clock.GetUtcNow(), read);
 
     public Task RescheduleAsync(Guid calendarId, DateTimeOffset next, CancellationToken ct = default) =>
         db.ExecAsync("update google_calendar set next_sync_at = $2 where id = $1", ct, calendarId, next);
