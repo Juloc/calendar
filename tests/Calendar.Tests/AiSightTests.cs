@@ -64,7 +64,7 @@ public class AiSightTests
         var busy = await Calendar(w, w.Anna, "Bravo calendar (example)", "busy");
         var none = await Calendar(w, w.Anna, "Charlie calendar (example)", "none");
         var plain = Guid.CreateVersion7();
-        await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, title, starts_at, ends_at, zone, busy, readonly) values ($1, $2, 'app', 'Echo title (example)', $3, $4, 'Europe/Berlin', true, true)",
+        await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, title, starts_at, ends_at, zone, busy, readonly) values ($1, $2, 'fixed', 'Echo title (example)', $3, $4, 'Europe/Berlin', true, true)",
             Ct, plain, w.Anna.Id, PlanWorld.At(2, 16).ToUniversalTime(), PlanWorld.At(2, 17).ToUniversalTime());
         return (await Event(w, w.Anna, all, "Alpha", 10), await Event(w, w.Anna, busy, "Bravo", 12), await Event(w, w.Anna, busy, "Quiet", 18, busy: false), await Event(w, w.Anna, none, "Charlie", 14), plain);
     }
