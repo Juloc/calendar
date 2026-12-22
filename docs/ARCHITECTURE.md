@@ -485,6 +485,11 @@ Settings, card Calendars: one row "Calendar for the AI" with a button while a co
 
 `read_changes` lists the journal and the runs as one list, newest first, with a cursor, filtered by who (all, ai, planner, person) or as the bin (30 days). A tool sees of a calendar no more than 6.6 allows. `undo_change` takes one change back, a row of the journal or of a run, only while the entry is still as the change left it (`calendar.changed_since`) and once; the taking back is journalled. Through the tool door only entries of the AI's calendar (`calendar.only_ai_calendar`). The page `/changes` shows it by day with "Take back" per change and per run, chips as filters and the bin with "Bring back"; `/plan/runs/{id}` leads there.
 
+### 3.8 What the person is told
+
+`ReadSyncHealth` (no tool; one statement, the person's own rows) is the one answer for the calendar page (one notice above the view) and the settings (a badge on the calendar's row, the lost connection on the Google card). Causes: the connection is lost (`needs_reconnect`; then nothing else is listed); a ticked calendar in `sync_state='error'` whose last good read is older than 90 minutes (the longest normal pause plus the 30 minutes after a failure); any ticked calendar not read for 24 hours; a write that failed three times and waits for 15 minutes. So one failed round that the normal retry repairs says nothing. `synced_at` moves only with a good read. Only fixed codes and the calendar's own name leave the service (empty for the AI where the calendar is hidden from it); never Google's words or ids. The notice goes away by itself. "Try again" is `SyncGoogleNow` (throttled): every ticked calendar is due at once and the answer says whether the round worked.
+
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.

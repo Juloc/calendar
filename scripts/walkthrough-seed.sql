@@ -72,6 +72,13 @@ select gen_random_uuid(), t.user_id, 'routine', 'routine', t.title,
        'Europe/Berlin', r.state, r.title = 'Training' and r.day_off = 0, t.id, t.id::text || '|' || (d.today + make_interval(days => r.day_off))::date::text || '|1'
 from rows r join routine t on t.title = r.title, d;
 
+-- A Google connection with a calendar that Google has refused since yesterday (the notice on the calendar and the badge in the settings). The account and the calendar are made up; no token is stored, so nothing is asked anywhere.
+insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', '', 'connected' from users limit 1;
+-- the calendar list counts as just read and the calendar is not due, so no token is asked for (without one the connection would count as lost)
+insert into google_state (user_id, calendars_synced_at) select id, now() from users limit 1;
+insert into google_calendar (id, user_id, google_id, summary, access_role, chosen, sync_state, synced_at, next_sync_at)
+select gen_random_uuid(), id, 'family@example.com', 'Familie', 'reader', true, 'error', now() - interval '1 day', now() + interval '1 day' from users limit 1;
+
 -- The Changes page: a deleted entry, changes of the person and the AI, and a run of the planner (made up like the rest).
 insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, deleted_at)
 select gen_random_uuid(), id, 'hand', 'event', 'Cinema (example)', now() + interval '2 days', now() + interval '2 days 2 hours', 'Europe/Berlin', now() - interval '1 day' from users limit 1;

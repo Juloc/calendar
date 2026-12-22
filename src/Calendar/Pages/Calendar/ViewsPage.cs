@@ -17,11 +17,11 @@ namespace Calendar.Pages;
 /// <see cref="MonthGrid"/>, <see cref="YearMonths"/>, <see cref="Agenda"/>. There is no heading on a computer and the actions are the page's <see cref="ActionBar"/> (the dock). The person is the caller; every service reads only their
 /// own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
-// BUDGET (PERF-02): the person's day window, one read of the view's range (in one round; the year reads only the days), and for the views of days the hints and the notices of edits that Google replaced. The hints read through the planner's
+// BUDGET (PERF-02): the person's day window, one read of the view's range (in one round; the year reads only the days), what is wrong with the sync (one statement) and for the views of days the hints and the notices of edits that Google replaced. The hints read through the planner's
 // own connections and the entries read marks the Google connection as in use through the store's connection, so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/", "entries.read")]
-[Budget(Calls = 4, Trips = 14)]
-public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadYearDays readYear, ReadHints readHints, ReadNotices readNotices, TextCatalog texts, TimeProvider clock) : Page
+[Budget(Calls = 5, Trips = 15)]
+public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadYearDays readYear, ReadHints readHints, ReadNotices readNotices, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
 {
     private const int MaxNotices = 5, MaxHints = 4, MaxMonthChips = 3;
     private const string PlanForm = "plan-now";
@@ -35,6 +35,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
     private bool _family, _nobody, _canAdd, _canPlan;
     private string _here = "/";
     private int? _now;
+    private SyncHealth _sync = SyncHealth.Fine;
     private IReadOnlyList<EntryDto> _entries = [];
     private IReadOnlyList<TodoDue> _todo = [];
     private IReadOnlySet<DateOnly> _busy = new HashSet<DateOnly>();
@@ -59,6 +60,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         _days = CalendarViews.Days(c.Query("n"));
         (_from, _to) = CalendarViews.Range(_view, _date, _days);
         _now = _today >= _from && _today < _to ? Days.Now(_today, _today, clock.GetUtcNow(), _zone) : null;
+        if ((await c.Run(readSync, new None())) is { Ok: true } sync) _sync = sync.Value;          // a help too: the page shows without it
 
         if (_view == CalView.Year)
         {
@@ -93,6 +95,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         page.Title("nav.calendar").HeadUnseen();
         AddActions(page);
         page.Add(Bar());
+        if (_sync.Any) page.Add(SyncWords.Notice(_texts, _sync, _today, _zone, _here, _canPlan));
 
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
             page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),

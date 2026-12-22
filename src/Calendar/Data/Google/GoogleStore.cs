@@ -232,12 +232,21 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, "delete from google_calendar where user_id = $1", ct, userId);
         }, ct);
 
-    public Task SaveSyncAsync(Guid calendarId, string? syncToken, string state, DateTimeOffset next, int idleStreak, CancellationToken ct = default) =>
-        db.ExecAsync("update google_calendar set sync_token = $2, sync_state = $3, next_sync_at = $4, idle_streak = $5, synced_at = case when $3 = 'error' then synced_at else $6 end where id = $1", ct,
-            calendarId, syncToken, state, next, idleStreak, clock.GetUtcNow());
+    /// <param name="read">The calendar was read: only then "last good read" (<c>synced_at</c>) moves.</param>
+    public Task SaveSyncAsync(Guid calendarId, string? syncToken, string state, DateTimeOffset next, int idleStreak, bool read, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set sync_token = $2, sync_state = $3, next_sync_at = $4, idle_streak = $5, synced_at = case when $7 then $6 else synced_at end where id = $1", ct,
+            calendarId, syncToken, state, next, idleStreak, clock.GetUtcNow(), read);
 
     public Task RescheduleAsync(Guid calendarId, DateTimeOffset next, CancellationToken ct = default) =>
         db.ExecAsync("update google_calendar set next_sync_at = $2 where id = $1", ct, calendarId, next);
+
+    /// <summary>After a round that began at <paramref name="since"/>: whether the person is still connected, every ticked calendar was read in it and no write is still failing (DATA-03: only her rows).</summary>
+    public Task<bool> RoundWorkedAsync(Guid userId, DateTimeOffset since, CancellationToken ct = default) =>
+        db.ScalarAsync<bool>("""
+            select exists (select 1 from outside_accounts where user_id = $1 and provider = 'google' and state = 'connected')
+              and not exists (select 1 from google_calendar where user_id = $1 and chosen and hidden_at is null and (sync_state = 'error' or synced_at is null or synced_at < $2))
+              and not exists (select 1 from outbox where user_id = $1 and attempts > 0)
+            """, ct, userId, since.AddMilliseconds(-1));
 
     /// <summary>"Sync now": the person's calendars are due at once and her waiting outbox rows are tried at once (R3-6; DATA-03: only her rows).</summary>
     public async Task SyncNowAsync(Guid userId, CancellationToken ct = default)
