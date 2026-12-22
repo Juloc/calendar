@@ -340,7 +340,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, """
                 update entry e set google_etag = '-',
                   google_event_id = case when google_event_id is null and $3 and not exists (select 1 from entry x where x.calendar_id = e.calendar_id and x.google_event_id = $4) then $4 else google_event_id end,
-                  exdates = case when readonly then exdates else '{}' end,          -- the dates taken out come again with Google's version
+                  exdates = case when readonly or google_event_id is null and not $3 and $5 then exdates else '{}' end,          -- the dates taken out come again with Google's version
                   deleted_at = case when google_event_id is null and not $3 and $5 then now() when (google_event_id is not null or $3) and ends_at > now() - interval '7 days' then null else deleted_at end,
                   state = case when (google_event_id is not null or $3) and deleted_at is not null and state = 'cancelled' and origin in ('routine', 'task') then 'planned' else state end
                 where user_id = $1 and id = $2
