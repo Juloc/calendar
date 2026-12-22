@@ -4,7 +4,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 
 ## Now (22 Dec, branch `build/julos`, not merged)
 
-- JulOS: the calendar has a search (`/search`, base's list search on the calendar), three widgets (Today, Next appointment, Day plan), day notices (morning, does not fit, Google disconnected; migration 021) (ARCHITECTURE 8.1 to 8.3). Base gaps: no search panel without a desk and no cross-app search, no per-kind notice switch.
+- JulOS: the calendar has a search (`/search`, base's list search on the calendar), three widgets (Today, Next appointment, Day plan), day notices (morning, does not fit, Google disconnected; migration 021) and a card on the person page (ARCHITECTURE 8.1 to 8.3). Base gaps: no search panel without a desk and no cross-app search, no per-kind notice switch.
 
 ## Before (22 Dec, branch `build/views`, not merged)
 

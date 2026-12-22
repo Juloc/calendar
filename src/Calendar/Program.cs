@@ -78,6 +78,7 @@ builder.Services.AddSingleton<Calendar.TodoLine.TodoSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.TodoLine.TodoSyncWorker>());
 builder.Services.AddSingleton<Calendar.Notices.NoticeStore>();
 builder.Services.AddSingleton<Calendar.Notices.DayNotices>();
+builder.Services.AddSingleton<Base.Web.IPersonCard, Calendar.Pages.CalendarPersonCard>();          // base's person page (decision 866)
 builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
