@@ -36,11 +36,11 @@ public sealed record DisconnectGoogleInput(bool DeleteOwnCalendar = false);
 /// Disconnects: what the app kept for the person goes (the read calendars' events, the queue, the notices; the own calendar's entries stay as plain entries unless it is deleted), then the base takes the connection back (the token is queued for revoking and
 /// worked at once, retried until Google answers). The entries and the fixed dates stay as they are.
 /// </summary>
-[NoTool("Disconnecting is the person's own decision.")]
+[Tool]
 public sealed class DisconnectGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google) : Service<DisconnectGoogleInput, None>
 {
     // Execute: a call to Google must not sit inside an open transaction
-    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous };
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true };
 
     protected override async ValueTask<Result<None>> Run(Call<DisconnectGoogleInput> c)
     {
@@ -54,7 +54,7 @@ public sealed class DisconnectGoogle(OutsideConnect connect, OutsideRegistry reg
 /// <summary>
 /// "Sync now": the person's own round once, at once (the outbox is sent, every ticked calendar is read, the list when it is old). At most one call per ten seconds (<c>too_many</c>); not connected is <c>google.not_connected</c>.
 /// </summary>
-[NoTool("The person's own button on the settings page.")]
+[Tool(Main = true)]
 public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Throttle throttle) : Service<None, None>
 {
     // Execute: the round calls Google and writes through connections of its own
@@ -73,7 +73,7 @@ public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Th
 }
 
 /// <summary>"Refresh calendars": reads the person's calendar list at Google again (new calendars show up, gone ones are hidden). At most one call per ten seconds.</summary>
-[NoTool("The person's own button on the settings page.")]
+[Tool]
 public sealed class RefreshGoogleCalendars(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
 {
     public override ServiceInfo Info => new(Op.Execute, "plans.write");
@@ -89,7 +89,7 @@ public sealed class RefreshGoogleCalendars(GoogleService google, PlanSettingsSto
 }
 
 /// <summary>F37: "Make the own calendar again" on the Google card: only for the person whose own writes keep failing with NotFound (her own rows, DATA-03). At most one call per ten seconds.</summary>
-[NoTool("The person's own button on the settings page.")]
+[Tool]
 public sealed class RecreateOwnCalendar(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
 {
     // Execute: a call to Google must not sit inside an open transaction

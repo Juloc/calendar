@@ -6,11 +6,11 @@ using Calendar.Plans;
 
 namespace Calendar.Services;
 
-// The person's own settings of this app (work package 6 of docs/migration-1.0.md): the plan settings and the choices about their calendars. None is a tool: they are privacy and rights (BASE-MOVE 6); the AI never changes what it may see.
+// The person's own settings of this app (work package 6 of docs/migration-1.0.md): the plan settings and the choices about their calendars. The plan settings and reading the calendars are tools; what the AI may see of a calendar, and what the family may see, is the person's alone (UpdateCalendar is no tool, ChooseCalendar is the tool: read or not, nothing of the sharing).
 // The keys for other apps are in Service/Tasks/AppKeyServices.cs (built with package 4). The person is c.UserId, never an input; every statement names the owner (DATA-03).
 
 /// <summary>The person's time zone, day window, the most planned time a day, the buffers around dates and how many days ahead the planner lays blocks (the defaults until they change something).</summary>
-[NoTool("plan settings are the person's own choice (BASE-MOVE 6)")]
+[Tool]
 public sealed class ReadPlanSettings : Service<None, PlanSettings>
 {
     public override ServiceInfo Info => new(Op.Read, "plans.read");
@@ -23,7 +23,7 @@ public sealed class ReadPlanSettings : Service<None, PlanSettings>
 /// Changes the plan settings; what is not sent stays as it is. The zone must be a known one, the day must end after it starts, minutes a day 30 to 960, buffers 0 to 240, the horizon 1 to 42 days (<see cref="PlanSettingsRules"/>). The plan is made
 /// again with the new rules (the plan is marked as out of date in the same step). Answers the settings as they are now.
 /// </summary>
-[NoTool("plan settings are the person's own choice (BASE-MOVE 6)")]
+[Tool(Main = true)]
 public sealed class UpdatePlanSettings : Service<PlanSettingsInput, PlanSettings>
 {
     public override ServiceInfo Info => new(Op.Write, "plans.write");
@@ -50,8 +50,8 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
 public sealed record CalendarChoiceInput(Guid Id, bool? Chosen, string? AiVisibility, bool? SharedWithFamily, string? FamilyVisibility);
 
-/// <summary>The person's calendars (the own one first): which are read, what the AI may see of each and what is shared with the family. Never a token, never an account.</summary>
-[NoTool("what the AI may see is the family's privacy; the person decides")]
+/// <summary>The person's calendars (the own one first): which are read, what the AI may see of each and what is shared with the family. Never a token, never an account, never the Google id.</summary>
+[Tool]
 public sealed class ReadCalendars(GoogleStore store) : Service<None, IReadOnlyList<CalendarDto>>
 {
     public override ServiceInfo Info => new(Op.Read, "plans.read");
@@ -86,6 +86,31 @@ public sealed class UpdateCalendar(GoogleStore store) : Service<CalendarChoiceIn
         await store.SetCalendarFlagsAsync(me, c.In.Id, c.In.Chosen, c.In.AiVisibility, c.In.SharedWithFamily, c.In.FamilyVisibility, c.Ct);
         // un-ticking forgets what was read from the calendar, and the AI loses it too
         if (c.In.Chosen == false && !cal.IsOwn) { await store.ForgetCalendarContentAsync(me, c.In.Id, c.Ct); await store.SetCalendarFlagsAsync(me, c.In.Id, null, "none", false, null, c.Ct); }
+        c.Wrote();
+        return CalendarDto.From((await store.FindCalendarAsync(me, c.In.Id, c.Ct))!);
+    }
+}
+
+/// <summary>Whether one of the person's calendars is read (the tool's own input: it has no field for what the AI may see or what the family may see).</summary>
+public sealed record CalendarChooseInput(Guid Id, bool Chosen);
+
+/// <summary>
+/// The tool's way to choose whether a calendar is read. It changes that and nothing else: never what the AI may see of the calendar and never what is shared with the family (the AI must not give itself more sight, <see cref="UpdateCalendar"/> is no tool).
+/// Un-ticking a calendar that is not the own one forgets what was read from it and takes it from the AI too (as the page does); ticking it reads it again with the next sync. The own calendar is always read (<c>calendar.own</c>); one of another person, or one that
+/// does not exist, is not found. Execute: as <see cref="UpdateCalendar"/>.
+/// </summary>
+[Tool]
+public sealed class ChooseCalendar(GoogleStore store) : Service<CalendarChooseInput, CalendarDto>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<CalendarDto>> Run(Call<CalendarChooseInput> c)
+    {
+        var me = c.UserId;
+        if (await store.FindCalendarAsync(me, c.In.Id, c.Ct) is not { } cal) return Error.NotFound();
+        if (cal.IsOwn) return Error.Conflict("calendar.own", "The own calendar is always read.");
+        await store.SetCalendarFlagsAsync(me, c.In.Id, c.In.Chosen, null, null, null, c.Ct);
+        if (!c.In.Chosen) { await store.ForgetCalendarContentAsync(me, c.In.Id, c.Ct); await store.SetCalendarFlagsAsync(me, c.In.Id, null, "none", false, null, c.Ct); }
         c.Wrote();
         return CalendarDto.From((await store.FindCalendarAsync(me, c.In.Id, c.Ct))!);
     }

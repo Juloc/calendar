@@ -10,7 +10,7 @@ namespace Calendar.Fixed;
 // entries holds the source's lock in a transaction of the store; the Google package does not touch it (fixed dates never go to Google).
 
 /// <summary>The person's subscription links (waste collection, holidays): name, host only, when it was read, its error and how many dates it gives. The address itself is a secret and is never shown.</summary>
-[NoTool("feed addresses are private")]
+[Tool]
 public sealed class ReadFixedSources(FixedStore store) : Service<None, IReadOnlyList<SourceView>>
 {
     public override ServiceInfo Info => new(Op.Read, "fixed.read");
@@ -72,17 +72,17 @@ public sealed class UpdateFixedSource(FixedStore store, FixedService service, Fe
 }
 
 /// <summary>Removes a link; its dates disappear with it (nothing else is changed). One of another person, or one that does not exist, is not found.</summary>
-[NoTool("delete; feeds are the person's setting")]
+[Tool]
 public sealed class DeleteFixedSource : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "fixed.write") { Danger = Danger.Dangerous };
+    public override ServiceInfo Info => new(Op.Write, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c) =>
         await c.Tx.ExecAsync(FixedStore.DeleteSourceSql, c.Ct, c.UserId, c.In) == 1 ? new None() : Error.NotFound();
 }
 
 /// <summary>Reads a link again now (one read per thirty seconds per person). A failure is kept on the link (<c>Error</c>) and answered as the link; one of another person is not found. Execute: it calls an outside address.</summary>
-[NoTool("calls an outside address")]
+[Tool]
 public sealed class RefreshFixedSource(FixedStore store, FixedService service, Throttle throttle) : Service<Guid, SourceView>
 {
     public override ServiceInfo Info => new(Op.Execute, "fixed.write");
@@ -108,7 +108,7 @@ public sealed class ReadFixedBirthdays : Service<None, IReadOnlyList<BirthdayRow
 }
 
 /// <summary>Adds a birthday (at most <see cref="FixedStore.MaxBirthdays"/> per person, one change a second); the dates of all the birthdays are made again. 29 February is allowed. Execute: the dates are rebuilt by the store in a transaction of its own.</summary>
-[NoTool("personal dates of others: the person enters them")]
+[Tool]
 public sealed class AddFixedBirthday(FixedStore store, FixedService service, Throttle throttle) : Service<BirthdayInput, BirthdayRow>
 {
     public override ServiceInfo Info => new(Op.Execute, "fixed.write");
@@ -128,7 +128,7 @@ public sealed class AddFixedBirthday(FixedStore store, FixedService service, Thr
 }
 
 /// <summary>Changes a birthday: all the values it has afterwards. One of another person, or one that does not exist, is not found.</summary>
-[NoTool("personal dates of others: the person enters them")]
+[Tool]
 public sealed class UpdateFixedBirthday(FixedStore store, FixedService service, Throttle throttle) : Service<UpdateBirthdayInput, BirthdayRow>
 {
     public override ServiceInfo Info => new(Op.Execute, "fixed.write");
@@ -147,10 +147,10 @@ public sealed class UpdateFixedBirthday(FixedStore store, FixedService service, 
 }
 
 /// <summary>Deletes a birthday; its dates disappear. One of another person, or one that does not exist, is not found.</summary>
-[NoTool("delete")]
+[Tool]
 public sealed class DeleteFixedBirthday(FixedStore store, FixedService service, Throttle throttle) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Execute, "fixed.write") { Danger = Danger.Dangerous };
+    public override ServiceInfo Info => new(Op.Execute, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
