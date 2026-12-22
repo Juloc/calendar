@@ -80,7 +80,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
 
     public override void Define(PageBody page)
     {
-        page.Title("change.title").HeadUnseen().Layout("narrow stack");
+        page.Title("change.title").Layout("narrow stack");
         page.Add(new Muted("change.intro"));
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),

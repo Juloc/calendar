@@ -14,7 +14,7 @@ namespace Calendar.Pages;
 /// <summary>
 /// The calendar (the app's start page, after Google Calendar; the mockup approved on 22 Dec): one page with the views day, three days, week, month, year and overview, chosen by the address (<see cref="CalendarViews"/>), so it works without
 /// script (PAGE-01). A bar holds Today, back and forward, the date (it opens the date picker, <see cref="CalendarDatePage"/>) and the view menu with "Show the family". All views are base parts: <see cref="WeekGrid"/>,
-/// <see cref="MonthGrid"/>, <see cref="YearMonths"/>, <see cref="Agenda"/>. There is no heading on a computer and the actions are the page's <see cref="ActionBar"/> (the dock). The person is the caller; every service reads only their
+/// <see cref="MonthGrid"/>, <see cref="YearMonths"/>, <see cref="Agenda"/>. The large date of the bar is the heading one sees (as in Google; the page's name is the unseen h1), and the actions are the page's <see cref="ActionBar"/> (the dock). The person is the caller; every service reads only their
 /// own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
 // BUDGET (PERF-02): the person's day window, one read of the view's range (in one round; the year reads only the days), what is wrong with the sync (one statement) and for the views of days the hints and the notices of edits that Google replaced. The hints read through the planner's

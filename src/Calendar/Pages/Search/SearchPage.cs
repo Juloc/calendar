@@ -25,7 +25,7 @@ public sealed class SearchPage(CalendarSearchSource source) : Page
 
     public override void Define(PageBody page)
     {
-        page.Title("search.title").HeadUnseen().Layout("narrow stack");
+        page.Title("search.title").Layout("narrow stack");
         page.Add(new SearchField("/search", _query) { Focus = _query.Length == 0 });
         if (_query.Length == 0) return;
         if (_hits.Entries.Count + _hits.Routines.Count + _hits.Birthdays.Count == 0) { page.Add(new EmptyState(Ic.Search, "search.nothing")); return; }
