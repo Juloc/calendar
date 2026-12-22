@@ -122,3 +122,26 @@ select '0198c000-0000-7000-8000-000000000001', e.user_id, e.id, x.action,
   jsonb_build_object('title', e.title, 'start', e.starts_at, 'end', e.ends_at), x.reason, x.undone
 from (values ('Lunch with Sam', 'move', 'pushed_by_date', false), ('Choir rehearsal', 'create', 'new', false), ('Book club', 'move', 'rearranged', true)) x(title, action, reason, undone)
 join entry e on e.title = x.title and e.user_id = (select id from users limit 1);
+
+-- Calendars of the person's own in different colours (the own one, one made besides it, a read one that is hidden from view) and an entry with three reminders (all made up).
+insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_extra, chosen, google_color_hex, color_choice, shown, sync_state, synced_at, next_sync_at)
+select gen_random_uuid(), u.id, c.gid, c.name, c.role, c.own, c.extra, true, c.hex, c.pick, c.shown, 'idle', now(), now() + interval '1 day'
+from (select id from users limit 1) u,
+  (values ('own@example.com', 'Plan', 'owner', true, false, '#4986e7', null::smallint, true),
+          ('sport@example.com', 'Sport', 'owner', true, true, '#16a765', 5::smallint, true),
+          ('school@example.com', 'Schule', 'reader', false, false, '#d50000', null::smallint, false)) c(gid, name, role, own, extra, hex, pick, shown);
+
+with p as (select id from users limit 1),
+d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today),
+rows(gid, day_off, h, title, readonly) as (values
+  ('own@example.com', 0, 17, 'Pick up the parcel', false),
+  ('sport@example.com', 0, 18, 'Swimming', false),
+  ('sport@example.com', 1, 16, 'Climbing', false),
+  ('school@example.com', 0, 10, 'Hidden school lesson', true)
+)
+insert into entry (id, user_id, calendar_id, google_event_id, origin, title, starts_at, ends_at, zone, readonly, reminders)
+select gen_random_uuid(), p.id, g.id, 'walk-' || r.title, case when r.readonly then 'google' else 'hand' end, r.title,
+       ((d.today + make_interval(days => r.day_off, hours => r.h)) at time zone 'Europe/Berlin'),
+       ((d.today + make_interval(days => r.day_off, hours => r.h + 1)) at time zone 'Europe/Berlin'),
+       'Europe/Berlin', r.readonly, case when r.title = 'Swimming' then '{10,60,1440}'::smallint[] else '{}'::smallint[] end
+from rows r join p on true join google_calendar g on g.user_id = p.id and g.google_id = r.gid, d;

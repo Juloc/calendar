@@ -502,6 +502,10 @@ More calendars (`026_more_calendars.sql`): a person makes (name, colour), rename
 
 An entry has up to five reminders (Google's limit), each the minutes before the start (`entry.reminders`, sorted, each once). Both ways with Google's overrides; `useDefault` stays while the list is unchanged, and the calendar's default popups are kept (`google_calendar.default_reminders`) to show. The sheet has one row per reminder and "add reminder", a post that shows the page again with one row more (no script). The worker sends each reminder of each occurrence once (`entry_reminder` has the minutes in its key). The minutes are a duration before the start, as at Google, also across a change to summer time. The tools `add_entry`, `move_entry`, `add_plan_entry`, `move_plan_entry` take `reminders` and still the old `remindMinutes`. The migration moves the single values over, the sent marks and the journal's snapshots included.
 
+### 3.11 Duplicate
+
+The sheet's "Duplicate" (entries the person may change, not the planner's blocks) is a link to `/entries/new?copy={id}`: the new-entry sheet with the same values, the date empty and focused; nothing is saved before "Save". An entry over several days keeps its length; a repeat is copied (an end before the new date is left out), dates taken out are not, guests never (the app keeps none).
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.

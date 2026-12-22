@@ -21,3 +21,11 @@
 /widgets/next?size=1x1
 /widgets/plan?size=2x2
 /people/{{select id from users limit 1}}
+# the calendars: the list in the settings, one of the person's own, a new one, the question before a delete
+/settings
+/settings/calendars/new
+/settings/calendars/{{select id from google_calendar where google_id = 'sport@example.com'}}
+/settings/calendars/{{select id from google_calendar where google_id = 'sport@example.com'}}/delete
+# the sheet with three reminders and the calendar choice, and its copy
+/entries/{{select id from entry where title = 'Swimming' limit 1}}
+/entries/new?copy={{select id from entry where title = 'Swimming' limit 1}}
