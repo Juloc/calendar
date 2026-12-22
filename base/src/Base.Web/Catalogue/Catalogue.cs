@@ -39,7 +39,7 @@ internal static class Catalogue
     public static IEnumerable<Type> Required(Assembly ui) =>
         ui.GetExportedTypes().Where(t => !t.IsInterface && (!t.IsAbstract || t.IsSealed) && (t.GetInterfaces().Contains(typeof(IComponent)) || Extra.Contains(t.Name)) && !t.IsAssignableTo(typeof(Attribute)));
 
-    private static readonly HashSet<string> Extra = ["RowAction", "Ic", "IconSprite", "IconSet", "Qr", "AccentPresets", "ErrorPages", "ButtonKind", "ColumnFrom", "RowKind", "ControlKind", "Choice", "NavLink", "FormState", "TableSelection", "BulkAction", "TableSort", "TablePanel", "TableMenu", "CardVariant", "ListVariant"];
+    private static readonly HashSet<string> Extra = ["RowAction", "Ic", "IconSprite", "IconSet", "Qr", "AccentPresets", "ErrorPages", "ButtonKind", "ColumnFrom", "RowKind", "ControlKind", "Choice", "NavLink", "FormState", "TableSelection", "BulkAction", "TableSort", "TablePanel", "TableUnder", "TableMenu", "CardVariant", "ListVariant"];
 
     public const string Path = "/base/catalog";
 
@@ -255,6 +255,8 @@ internal sealed class CataloguePage : Page
     public override ValueTask Load(PageContext c)
     {
         _query = k => c.Query(k);
+        // the made-up mail of the locked frame's example (decision 869): answered as locked HTML, the way an app's own endpoint answers its mails; the pictures only with images=1
+        if (c.Query("locked") == "sample") { c.File(Base.Web.Files.LockedHtml.Answer(CatalogueExamples.LockedSample, c.Query(LockedFrame.ImagesParam) == "1")); return ValueTask.CompletedTask; }
         _only = c.Query("only");
         _group = c.Query("group");
         // ?bare=1 with an id that is an example: that example alone, for the frames of the single view; ?scheme= only light or dark, for that answer (anything else is dropped, nothing is echoed)

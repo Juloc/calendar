@@ -51,6 +51,8 @@ internal static partial class CatalogueExamples
         // show
         return new DayRail("catalog.kp2.day", [
             new TimeBlock("Stand-up", 8 * 60 + 30, 30, 0, State: BlockState.Done),
+            new TimeBlock("Mail check", 9 * 60 + 15, 15, 4),
+            new TimeBlock("Send report", 9 * 60 + 30, 15, 1),
             new TimeBlock("Design review", 10 * 60, 90, 6, "/base/catalog", Sub: "Room 2"),
             new TimeBlock("Lunch", 12 * 60 + 30, 45, 2),
             new TimeBlock("Call with Mia", 13 * 60 + 15, 60, 3),
@@ -75,11 +77,31 @@ internal static partial class CatalogueExamples
                 new StripDay(days[3], 3, true, "/base/catalog"), new StripDay(days[4], 5, false, "/base/catalog"), new StripDay(days[5], 0, false, "/base/catalog"), new StripDay(days[6], 1, false, "/base/catalog")]),
             new WeekGrid("catalog.kp2.week", days, [
                 (0, new TimeBlock("Stand-up", 9 * 60, 30, 0)), (1, new TimeBlock("Review", 10 * 60, 90, 6)), (2, new TimeBlock("Lunch", 12 * 60, 60, 2)),
+                (2, new TimeBlock("Mail check", 9 * 60 + 15, 15, 4)), (2, new TimeBlock("Pay rent", 9 * 60 + 30, 15, 1)),
                 (3, new TimeBlock("Planning", 9 * 60 + 30, 120, 4)), (3, new TimeBlock("Call", 10 * 60, 45, 3)), (4, new TimeBlock("Release", 14 * 60, 90, 5)), (5, new TimeBlock("Run", 8 * 60 + 30, 60, 1, State: BlockState.Done))])
             { FromHour = 8, ToHour = 16, Now = 11 * 60, AllDay = [[], [], [new AllDayItem("Holiday", 1)], [new AllDayItem("Pay the invoice", 0) { TickAction = Here, TickFields = [("id", "7")] }], [], [], []] },
             new WeekGrid("catalog.kp2.week", [days[2], days[3], days[4]], [
                 (0, new TimeBlock("Lunch", 12 * 60, 60, 2)), (1, new TimeBlock("Planning", 9 * 60 + 30, 120, 4, Mark: "spark")), (2, new TimeBlock("Release", 14 * 60, 90, 5))])
             { FromHour = 8, ToHour = 16, Now = 11 * 60 }).Class("stack");
+        // end
+    }
+
+    [Example("Calendar", "Calendar bar", "The one-line bar of a calendar: Today, back, forward, the date (which opens a date choice, here as a dialog) and a menu of views. The date has a long wording from 900 px and a short one below; a search button stands before the menu on a wide screen only. Everything stays on one line on a narrow phone, where only the date is cut. Every button is a link, so it works without script.", typeof(CalendarBar))]
+    private static IComponent KitCalendarBarExample()
+    {
+        // show
+        MenuItem[] Views(string current) =>
+        [
+            .. new[] { "day", "three", "week", "month", "year", "overview" }.Select(v => MenuItem.Link("catalog.calbar." + v, "/base/catalog?view=" + v, current: v == current)),
+            MenuItem.Separator(),
+            MenuItem.Link("catalog.calbar.family", "/base/catalog?family=1", Ic.User),
+        ];
+        IComponent Search() => new LinkButton("/base/catalog", "catalog.calbar.search", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true };
+        return new El(Tag.Div,
+            new CalendarBar("/base/catalog?day=2026-12-23", "/base/catalog?day=2026-12-14", "/base/catalog?day=2026-12-28",
+                "21–27 December 2026 · week 52", "Week 52", "/base/catalog?pick=1", "catalog.calbar.week", Views("week")) { DateDialog = true, Trailing = Search() },
+            new CalendarBar("/base/catalog?day=2026-12-23", "/base/catalog?day=2026-12-21", "/base/catalog?day=2027-01-04",
+                "28 December 2026 – 3 January 2027 · week 53", "28 Dec – 3 Jan", "/base/catalog?pick=1", "catalog.calbar.overview", Views("overview")) { Trailing = Search() }).Class("stack");
         // end
     }
 
