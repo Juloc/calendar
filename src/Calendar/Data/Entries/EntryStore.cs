@@ -46,7 +46,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         """;
 
     internal static EntryRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.TextOrNull(3), r.TextOrNull(4), r.IsDBNull(5) ? null : r.Time(5),
-        r.GetString(6), r.GetString(7), r.GetString(8), r.Time(9), r.Time(10), r.GetBoolean(11), r.GetString(12), r.GetBoolean(13), r.GetBoolean(14), r.GetBoolean(15), r.GetString(16),
+        r.GetString(6), r.GetString(7), r.TextOrNull(8)! /* null only in the AI reads, which make an EntryDto at once */, r.Time(9), r.Time(10), r.GetBoolean(11), r.GetString(12), r.GetBoolean(13), r.GetBoolean(14), r.GetBoolean(15), r.GetString(16),
         r.IsDBNull(17) ? null : r.Time(17), r.GetBoolean(18), r.TextOrNull(19), r.TextOrNull(20), r.TextOrNull(21), r.TextOrNull(22), r.GetFieldValue<DateOnly[]>(23), r.IsDBNull(24) ? null : r.GetInt16(24), r.TextOrNull(25), r.GetBoolean(26));
 
     public Task<EntryRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) =>
@@ -68,6 +68,34 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     internal static readonly string OneSql = $"""
         select {Cols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
+        """;
+
+    // ---------- the same reads for a caller that sees with the AI's eyes (ARCHITECTURE.md 6.6) ----------
+
+    /// <summary>The words of an entry (title, place, note, colour) are open to the AI: the person's own calendar, no calendar, or a calendar the person set to "everything".</summary>
+    internal const string AiOpen = "(g.id is null or g.is_own or g.ai_visibility = 'all')";
+
+    /// <summary>The entry is there at all for the AI: open, or a busy one of a calendar set to "only busy". "Nothing" never leaves the database.</summary>
+    private const string AiThere = $"({AiOpen} or (g.ai_visibility = 'busy' and e.busy))";
+
+    /// <summary><see cref="Cols"/> with the words chosen in the database, so a hidden one never leaves it.</summary>
+    private static readonly string AiCols = Cols
+        .Replace("e.title", $"case when {AiOpen} then e.title end")
+        .Replace("e.location", $"case when {AiOpen} then e.location end")
+        .Replace("e.notes", $"case when {AiOpen} then e.notes end")
+        .Replace("e.color,", $"case when {AiOpen} then e.color end,");
+
+    internal static readonly string MineAiSql = $"""
+        select {AiCols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
+          and {AiThere}
+        order by e.starts_at, e.id limit $4
+        """;
+
+    internal static readonly string OneAiSql = $"""
+        select {AiCols}, coalesce(g.is_own, false) from entry e left join google_calendar g on g.id = e.calendar_id
+        where e.user_id = $1 and e.id = $2 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
+          and {AiThere}
         """;
 
     internal static EntryDto ReadMine(NpgsqlDataReader r)
@@ -93,8 +121,8 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         return all.OrderBy(e => e.Start).ThenBy(e => e.Id).Take(limit).ToList();
     }
 
-    public async Task<List<EntryDto>> ListMineAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
-        Occurrences(await db.QueryAsync(MineSql, ReadMine, ct, userId, from, to, limit), from, to, limit);
+    public async Task<List<EntryDto>> ListMineAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default, bool aiEyes = false) =>
+        Occurrences(await db.QueryAsync(aiEyes ? MineAiSql : MineSql, ReadMine, ct, userId, from, to, limit), from, to, limit);
 
     /// <summary>
     /// What the other people share with the viewer: only busy entries of calendars their owner shared, and the title only where the owner chose "everything".
@@ -108,12 +136,21 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         order by e.starts_at, e.id limit $4
         """;
 
+    /// <summary><see cref="FamilySql"/> for the AI: the lower of what the owner lets the AI see and what the owner shares with the family; a title only when both are "everything" (DECISIONS "My visibility").</summary>
+    internal const string FamilyAiSql = """
+        select e.id, case when g.family_visibility = 'all' and g.ai_visibility = 'all' then e.title else null end, e.starts_at, e.ends_at, e.all_day, e.state, e.recur, e.zone, e.exdates
+        from entry e join google_calendar g on g.id = e.calendar_id
+        where e.user_id <> $1 and g.user_id = e.user_id and g.shared_with_family and g.family_visibility <> 'none' and g.ai_visibility <> 'none' and g.chosen and g.hidden_at is null
+          and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
+        order by e.starts_at, e.id limit $4
+        """;
+
     internal static EntryDto ReadFamily(NpgsqlDataReader r) => new(r.GetGuid(0), r.TextOrNull(1), r.Time(2), r.Time(3), r.GetBoolean(4), true, "family", "event", true, false, false, false, false, r.GetString(5), null,
         Recur: r.TextOrNull(6), Zone: r.GetString(7), Exdates: r.GetFieldValue<DateOnly[]>(8));
 
     /// A shared calendar may hold a repeat (the own calendar is read as series), so the family gets its occurrences too; the rule itself stays here.
-    public async Task<List<EntryDto>> ListFamilyAsync(Guid viewerId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default) =>
-        FamilyOccurrences(await db.QueryAsync(FamilySql, ReadFamily, ct, viewerId, from, to, limit), from, to, limit);
+    public async Task<List<EntryDto>> ListFamilyAsync(Guid viewerId, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken ct = default, bool aiEyes = false) =>
+        FamilyOccurrences(await db.QueryAsync(aiEyes ? FamilyAiSql : FamilySql, ReadFamily, ct, viewerId, from, to, limit), from, to, limit);
 
     /// <summary>The family's rows as occurrences, without the rule and the dates taken out (the viewer gets times, not the series).</summary>
     public static List<EntryDto> FamilyOccurrences(IEnumerable<EntryDto> rows, DateTimeOffset from, DateTimeOffset to, int limit) =>

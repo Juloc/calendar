@@ -47,13 +47,14 @@ public sealed class SearchEntries : Service<EntrySearch, EntrySearchView>
         where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
           and not exists (select 1 from unnest($2::text[]) w where not (e.title ilike w or coalesce(e.location, '') ilike w or coalesce(e.notes, '') ilike w))
           and ($3::timestamptz is null or (e.starts_at, e.id) < ($3::timestamptz, $4::uuid))
+          and (not $6 or {EntryStore.AiOpen})
         order by e.starts_at desc, e.id desc limit $5
         """;
 
     protected override async ValueTask<Result<EntrySearchView>> Run(Call<EntrySearch> c)
     {
         var (_, patterns, limit, cursorStart, cursorId) = Check(c.In);
-        var rows = await c.Sql.QueryAsync(Sql, EntryStore.ReadMine, c.Ct, c.UserId, patterns, cursorStart, cursorId, limit + 1);
+        var rows = await c.Sql.QueryAsync(Sql, EntryStore.ReadMine, c.Ct, c.UserId, patterns, cursorStart, cursorId, limit + 1, c.Caller.SeesAsAi());          // the AI searches only the words it may read, so an "only busy" entry is never found by them
         var page = rows.Take(limit).ToList();
         var next = rows.Count > limit ? page[^1].Start.UtcTicks.ToString(CultureInfo.InvariantCulture) + "|" + page[^1].Id.ToString("D") : null;
         return new EntrySearchView(page, next);

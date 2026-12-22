@@ -39,6 +39,9 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>The provider's name in the base's outside accounts.</summary>
     public const string Provider = "google";
 
+    /// <summary>Whether a calendar the person reads is one the AI may see nothing of ($1 owner): its busy times are then missing from what the AI is told.</summary>
+    internal const string HiddenFromAiSql = "select exists (select 1 from google_calendar where user_id = $1 and chosen and hidden_at is null and not is_own and ai_visibility = 'none')";
+
     private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_remind_minutes";
 
     // ---------- the person's lock ----------

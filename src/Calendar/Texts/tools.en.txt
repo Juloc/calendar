@@ -1,7 +1,7 @@
 # What a model reads about the tools of this app (TOOL-01). English only, written for a model: what the tool does and when to use it.
 # One line per tool, the key is the name of the tool (the class name in snake case); "tool.argument = text" describes one argument.
 
-read_entries = Shows the person's entries (dates, appointments, planned blocks) between two moments, and with scope "family" the busy times the other people of the family share (without their titles unless they opened them). Use it to see a day or a week, to find free time or the next block. Moments are in the form 2026-12-31T09:00:00+01:00; the range is at most 42 days.
+read_entries = Shows the person's entries (dates, appointments, planned blocks) between two moments, and with scope "family" the busy times the other people of the family share (without their titles unless they opened them). Use it to see a day or a week, to find free time or the next block. Moments are in the form 2026-12-31T09:00:00+01:00; the range is at most 42 days. The person decides per calendar what you may see: of one set to "only busy" you get busy times without title, place, note or colour, of one set to "nothing" you get no entry at all.
 read_entries.from = The start of the range, in the form 2026-12-31T00:00:00+01:00.
 read_entries.to = The end of the range, after the start and at most 42 days later.
 read_entries.scope = "family" to add the busy times other people share with the person. Leave it out for the person's own entries only.
@@ -65,13 +65,13 @@ move_entry.notes = The note the entry has afterwards, at most 2000 characters. E
 move_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Empty for none.
 move_entry.recur = The repeat rule the entry has afterwards, in the form FREQ=WEEKLY;BYDAY=MO,WE. Empty for no repeat.
 move_entry.remindMinutes = The reminder the entry has afterwards, minutes before the start, from 0 to 10080.
-read_entry = Shows one entry of the person with all its fields: place, note, colour, repeat rule, reminder and calendar. Use it after read_entries or search_entries when the person asks about one entry. An entry that is gone, or that is not the person's, is not found.
+read_entry = Shows one entry of the person with all its fields: place, note, colour, repeat rule, reminder and calendar. Use it after read_entries or search_entries when the person asks about one entry. An entry that is gone, or that is not the person's, is not found. An entry of a calendar you may see nothing of is not found; of an "only busy" one only the times are given.
 read_entry.id = The id of the entry, from read_entries or search_entries.
-search_entries = Finds the person's entries (their own calendar and the calendars they read) by words in the title, the place or the note, newest first, in pages. All words must be found. A repeating entry is one hit, at its first date. What other people share is only a busy time without a title and is not searched.
+search_entries = Finds the person's entries (their own calendar and the calendars they read) by words in the title, the place or the note, newest first, in pages. All words must be found. A repeating entry is one hit, at its first date. What other people share is only a busy time without a title and is not searched. Only entries whose words you may see are searched: a calendar set to "only busy" or "nothing" is never searched, so no hit does not mean there is no such date.
 search_entries.words = The words to look for, separated by spaces: at most five words of at most 50 characters. Letters in any case.
 search_entries.limit = How many entries one page holds, from 1 to 50. Default 20.
 search_entries.cursor = The nextCursor of the page before, to get the next page. Leave it out for the first page.
-find_free_time = Lists the free slots of at least the given minutes between two days, inside the person's day window and keeping their buffers around dates and appointments, with the busy times the planner uses (the person's own dates and what the family shares as busy). Blocks the planner made itself count as free, because it moves them. Nothing before now. At most 100 slots; use it to find a time for an appointment.
+find_free_time = Lists the free slots of at least the given minutes between two days, inside the person's day window and keeping their buffers around dates and appointments, with the busy times the planner uses (the person's own dates and what the family shares as busy). Blocks the planner made itself count as free, because it moves them. Nothing before now. At most 100 slots; use it to find a time for an appointment. Calendars the person lets you see nothing of are not counted: when someCalendarsHidden is true, tell the person that a slot may already be taken in such a calendar.
 find_free_time.from = The first day, in the form 2026-12-31.
 find_free_time.to = The last day, not before the first and at most 14 days after it.
 find_free_time.minutes = The least length of a slot in minutes, from 5 to 480. Default 30.
@@ -80,7 +80,7 @@ read_plan_runs = Lists the last thirty runs of the planner, newest first: who st
 read_plan_run = Shows one run of the planner with every change it made and the reason of each. Use it to explain what the planner did.
 read_plan_run.id = The id of the run, from read_plan_runs or plan_now.
 read_fixed_sources = Lists the person's subscribed feeds (rubbish collection, holidays) with their name, the host they come from (never the address), when they were last read, an error if the last read failed, and how many dates they give.
-read_calendars = Lists the person's Google calendars: whether each is read, the colour and role, what the AI may see of it (all, busy or none) and what is shared with the family. Never an account or a token. Use it to know which calendars the entries come from.
+read_calendars = Lists the person's Google calendars: whether each is read, the colour and role, what the AI may see of it (all, busy or none) and what is shared with the family. Never an account or a token. Use it to know which calendars the entries come from. The name is empty for a calendar you may not see fully.
 read_plan_settings = Shows the person's time zone, day window, most planned minutes a day, buffers around dates and appointments, and how many days ahead the planner plans.
 read_notices = Lists the person's open notices of this app that they have not seen yet, for example a change Google replaced with its own version, with the values that were lost. Clear one with write_notice_seen.
 move_occurrence = Moves or changes one date of a repeating entry and leaves the others: the date is taken out of the series and the values given become a single entry of their own in the same calendar. The date must be one of the series. This changes data and needs the person's approval.

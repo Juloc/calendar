@@ -44,7 +44,8 @@ public sealed class UpdatePlanSettings : Service<PlanSettingsInput, PlanSettings
 /// <summary>A calendar of the person as they see it: name, their role in it, whether it is read, what the AI may see of it and what the family may see.</summary>
 public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOwn, bool Chosen, string AiVisibility, bool SharedWithFamily, string FamilyVisibility, DateTimeOffset? SyncedAt, string SyncState)
 {
-    public static CalendarDto From(CalendarRow c) => new(c.Id, c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState);
+    /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; the own calendar keeps its name.</summary>
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState);
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
@@ -57,7 +58,7 @@ public sealed class ReadCalendars(GoogleStore store) : Service<None, IReadOnlyLi
     public override ServiceInfo Info => new(Op.Read, "plans.read");
 
     protected override async ValueTask<Result<IReadOnlyList<CalendarDto>>> Run(Call<None> c) =>
-        (await store.ListCalendarsAsync(c.UserId, c.Ct)).Select(CalendarDto.From).ToList();
+        (await store.ListCalendarsAsync(c.UserId, c.Ct)).Select(x => CalendarDto.From(x, c.Caller.SeesAsAi())).ToList();
 }
 
 /// <summary>
@@ -87,7 +88,7 @@ public sealed class UpdateCalendar(GoogleStore store) : Service<CalendarChoiceIn
         // un-ticking forgets what was read from the calendar, and the AI loses it too
         if (c.In.Chosen == false && !cal.IsOwn) { await store.ForgetCalendarContentAsync(me, c.In.Id, c.Ct); await store.SetCalendarFlagsAsync(me, c.In.Id, null, "none", false, null, c.Ct); }
         c.Wrote();
-        return CalendarDto.From((await store.FindCalendarAsync(me, c.In.Id, c.Ct))!);
+        return CalendarDto.From((await store.FindCalendarAsync(me, c.In.Id, c.Ct))!, c.Caller.SeesAsAi());
     }
 }
 
@@ -112,6 +113,6 @@ public sealed class ChooseCalendar(GoogleStore store) : Service<CalendarChooseIn
         await store.SetCalendarFlagsAsync(me, c.In.Id, c.In.Chosen, null, null, null, c.Ct);
         if (!c.In.Chosen) { await store.ForgetCalendarContentAsync(me, c.In.Id, c.Ct); await store.SetCalendarFlagsAsync(me, c.In.Id, null, "none", false, null, c.Ct); }
         c.Wrote();
-        return CalendarDto.From((await store.FindCalendarAsync(me, c.In.Id, c.Ct))!);
+        return CalendarDto.From((await store.FindCalendarAsync(me, c.In.Id, c.Ct))!, c.Caller.SeesAsAi());
     }
 }

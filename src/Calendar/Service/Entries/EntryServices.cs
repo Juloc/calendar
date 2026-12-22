@@ -43,8 +43,9 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         var (_, from, to) = EntryRules.Range(c.In.From, c.In.To);
         await google.TouchActiveAsync(c.UserId, ActiveFor, c.Ct);
         var batch = c.Sql.Batch();
-        var mine = batch.Add(EntryStore.MineSql, EntryStore.ReadMine, c.UserId, from, to, EntryRules.MaxRows);
-        var family = c.In.Scope == "family" ? batch.Add(EntryStore.FamilySql, EntryStore.ReadFamily, c.UserId, from, to, EntryRules.MaxRows) : null;
+        var ai = c.Caller.SeesAsAi();
+        var mine = batch.Add(ai ? EntryStore.MineAiSql : EntryStore.MineSql, EntryStore.ReadMine, c.UserId, from, to, EntryRules.MaxRows);
+        var family = c.In.Scope == "family" ? batch.Add(ai ? EntryStore.FamilyAiSql : EntryStore.FamilySql, EntryStore.ReadFamily, c.UserId, from, to, EntryRules.MaxRows) : null;
         // To-Do's due items of the person (DATA-03: by their id), in the same trip
         var due = c.In.Todo is { } span ? batch.Add(Calendar.TodoLine.TodoStore.DueSql, Calendar.TodoLine.TodoStore.ReadDue, c.UserId, span.From, span.To) : null;
         var origin = due is null ? null : batch.Add(Calendar.TodoLine.TodoStore.OriginSql, r => r.GetString(0));
@@ -66,7 +67,7 @@ public sealed class ReadEntry : Service<Guid, EntryDto>
 
     protected override async ValueTask<Result<EntryDto>> Run(Call<Guid> c)
     {
-        var rows = await c.Sql.QueryAsync(EntryStore.OneSql, EntryStore.ReadMine, c.Ct, c.UserId, c.In);
+        var rows = await c.Sql.QueryAsync(c.Caller.SeesAsAi() ? EntryStore.OneAiSql : EntryStore.OneSql, EntryStore.ReadMine, c.Ct, c.UserId, c.In);
         return rows.Count == 0 ? Error.NotFound() : rows[0];
     }
 }

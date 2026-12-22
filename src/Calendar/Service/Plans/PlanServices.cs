@@ -178,7 +178,7 @@ public sealed class ReadHints(OverviewService overview) : Service<HintRange, Hin
     protected override async ValueTask<Result<HintsView>> Run(Call<HintRange> c)
     {
         var (_, from, to) = RoutineRules.Hints(c.In);
-        var warnings = await overview.HintsAsync(c.UserId, from, to, c.Ct);
+        var warnings = await overview.HintsAsync(c.UserId, from, to, c.Ct, c.Caller.SeesAsAi());
         return new HintsView(warnings.Select(w => new HintDto(w.Kind, w.Day.ToString("yyyy-MM-dd"), w.Title, w.Other, w.Minutes, w.Buffer)).ToList());
     }
 }
@@ -197,7 +197,7 @@ public sealed class ReadOverview(OverviewService overview) : Service<DayInput, O
     protected override async ValueTask<Result<OverviewView>> Run(Call<DayInput> c)
     {
         var (_, day) = RoutineRules.Day(c.In);
-        var (madeBy, lines, text, stored) = await overview.GetAsync(c.UserId, day, c.Ct);
+        var (madeBy, lines, text, stored) = await overview.GetAsync(c.UserId, day, c.Ct, c.Caller.SeesAsAi());
         return new OverviewView(day.ToString("yyyy-MM-dd"), madeBy, stored, lines, text);
     }
 }
