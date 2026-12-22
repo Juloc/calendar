@@ -645,6 +645,10 @@ The places (SHELL-01) are **Calendar**, **Routines** and **Changes**; Settings i
 - **Changes.** Newest first: one card per plan run with "who/what started it" (you, the morning run, a new date, the AI, another app), the time, how many changes, the reason lines, and **Take back** for the run; open a card for each block (before and after); AI cards show the reason in words. Runs already taken back are greyed with "taken back" and what could not be.
 - **Settings.** Google (Connect/Disconnect and the plain note that Google lets the app read all calendars of the account but the app reads only the ticked ones; the client id and secret are on the installation settings page, admin only; the list of calendars with **Read** and **AI may see: everything / only busy / nothing** and, for sharing with the family, **Share with Ben as busy / with titles / not**), the own calendar's name, planning (zone, day window, daily limit, buffers per kind of date, horizon), fixed dates (milestone 2: subscription links, birthdays), AI (on, may enter by itself, daily calls, weekly plan, morning overview), access for other apps (keys), hub connection (the base's page), account and devices (the base's pages).
 
+### 8.1 Search (decision 398)
+
+The calendar is a source of base's search (`Logic/Search/CalendarSearch.cs`, `ISearchSource` id `calendar`) and has a page `/search?q=`, reached by base's list search on the calendar (a phone: the icon in the top bar; a computer: the field under the bar). Hits: routines, birthdays (once, at the next date), and the entries of `SearchEntries` (the person's own and the calendars they read; title, place, note; `%` and `_` are letters). A hit leads to the day (a repeat: its next date) or the routine. Everything is read through the app's services as the person, so nothing of another person is found; the family's shared times have no words. The app has no desk, so base's search panel does not exist here and a hub does not ask an app for hits (base gap).
+
 ## 9. What is tested, and what only the owner can check
 
 **Automated** (TEST-01: what protects, pure logic; DB tests against a real PostgreSQL, each in its own schema):

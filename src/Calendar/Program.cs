@@ -30,7 +30,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     // the places (SHELL-01): the calendar (all its views), the routines and the changes; the settings are the foot place (the ⋮ menu of a phone)
     Places =
     [
-        new("/", "nav.calendar", "calendar", "entries.read", Also: ["/entries", "/words", "/date"]),      // the pages of one entry, of the quick words and of the date belong to the calendar
+        new("/", "nav.calendar", "calendar", "entries.read", Also: ["/entries", "/words", "/date", "/search"]),      // the pages of one entry, of the quick words and of the date belong to the calendar
         new("/plan", "nav.routines", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Routines" marked
         new("/changes", "nav.changes", "activity", "plans.read"),
         new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
@@ -47,6 +47,8 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Outside = new OutsideOptions([GoogleProvider.Of(urls)]),
 });
 
+builder.Services.AddSingleton<Calendar.Search.CalendarSearchSource>();          // the calendar in base's search (decision 398) and on /search
+builder.Services.AddSingleton<Base.Web.Desk.ISearchSource>(sp => sp.GetRequiredService<Calendar.Search.CalendarSearchSource>());
 builder.Services.AddSingleton(urls);
 builder.Services.AddSingleton(GoogleHttp.Create());
 builder.Services.AddSingleton(sp => new GoogleClient(sp.GetRequiredService<GoogleHttp>().Client, sp.GetRequiredService<GoogleUrls>()));

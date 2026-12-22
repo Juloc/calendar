@@ -734,3 +734,15 @@ routine.view = Ansicht
 routine.view.list = Liste
 routine.view.tiles = Kacheln
 routine.none_here = Keine Routine passt zu diesem Filter.
+search.source.calendar = Kalender
+search.routine = Routine
+search.birthday = Geburtstag
+search.routines = Routinen
+search.birthdays = Geburtstage
+search.entries = Einträge
+search.calendar_placeholder = Kalender durchsuchen
+# the app has no desk, so base's search field and hint are those of the calendar search page
+#! override
+search.placeholder = Kalender durchsuchen
+#! override
+search.hint = Suche in Einträgen, Routinen und Geburtstagen.

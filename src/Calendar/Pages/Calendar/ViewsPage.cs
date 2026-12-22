@@ -94,6 +94,8 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         page.Title("nav.calendar").WithoutHead();
         AddActions(page);
         page.Add(Bar());
+        // the search of the calendar: base's list search, so a phone has it behind the top bar's icon and a computer in the page
+        page.Add(new Toolbar("search.title", "/search") { SearchPlaceholderKey = "search.calendar_placeholder" });
 
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
             page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),
