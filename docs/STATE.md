@@ -2,7 +2,14 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (22 Dec, branch `build/lift-67`, not merged)
+## Now (22 Dec, branch `build/views`, not merged)
+
+- The calendar is one page like Google Calendar (approved mockup of 22 Dec): `/?view=day|3day|week|month|year|agenda&date=...`, bar with Today, back/forward, date and view menu; places Calendar, Routines, Changes; routines as list and tiles. All views are base parts; `Components/Stopgaps.cs`, `ViewKit.cs`, the page CSS files and the block-height rule are gone. See ARCHITECTURE section 8.
+- The phone's short date is chosen by the server (`Sec-CH-UA-Mobile`, else "Mobi" in the User-Agent): base has no text that changes with the width.
+- Base gaps: no menu button with words (the view menu uses `MediaSwitch` with the view's name); no single-date picker that goes there on choosing (a small dialog with a "Show" button); no legend part under the grid; no row of week dots for routine tiles (a `Meter` stands instead); no "Ask AI" in the actions (base offers it only with an AI page, which this app has not).
+- Not done: ticking To-Do items in the all-day row, search, stored last view.
+
+## Earlier (22 Dec, `build/lift-67`)
 
 - On base 2.0.1-dev.67. Four stopgaps are gone because base has the part: `AnchoredCard` -> `Card.Id`, `MiniIconLink` -> `LinkButton.Mini`, `FamilyToggle` -> `ToggleChip`, `DateText` -> base's date field (`ControlKind.Date`, ISO value, the page's language with script). Kept until base has the part: `AllDayChips`, `ScheduleList`, `MonthChips`, `Cats`, `WeekPage.css`, the block-height rule. The app's colour is blue (`--accent-hue: 255` and `AccentHue = 255`; graphite and `AccentColor` removed).
 - The red test (`The_entry_links_and_the_plus_of_every_view_carry_the_view_as_from`) asserted `pill-add`; base now writes the page's main action as `top-act top-main` in the page head, so the assertion names that.
