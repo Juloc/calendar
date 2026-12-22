@@ -445,7 +445,12 @@ public class GoogleModelTests
             {
                 case 0: _log.Add("  fault: next write refused"); Google.RefuseNextWrite(); break;
                 case 1: _log.Add("  fault: next call 503"); Google.FailNext(503); break;
-                case 2 or 3: _log.Add("  fault: next answer lost"); Google.LoseNextWriteAnswer(); break;
+                case 2: _log.Add("  fault: next answer lost"); Google.LoseNextWriteAnswer(); break;
+                case 3:
+                    // between two calls of a step, also of one a page sends at once: the first arrives, nothing after it
+                    _log.Add("  fault: Google gone after the next write");
+                    Google.AfterWrite = () => { Google.AfterWrite = null; Google.SetDown(true); };
+                    break;
                 case 4: _log.Add("  fault: Google down"); Google.SetDown(true); break;
                 case 5: _log.Add("  fault: Google up"); Google.SetDown(false); break;
                 case 6: _log.Add("  fault: next write meets a newer version"); Google.ChangeBeforeNextWrite = true; break;
