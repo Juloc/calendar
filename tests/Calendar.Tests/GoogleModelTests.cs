@@ -21,7 +21,7 @@ public class GoogleModelTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
     private const string Anna = "anna@example.com", Work = "work-anna@example.com";
-    private const int Steps = 15, Seeds = 150, Workers = 4;
+    private const int Steps = 15, Seeds = 2000, Workers = 4;
 
     /// <summary>Seeds that failed once: they stay.</summary>
     public static TheoryData<bool, int> Failed() => new()
