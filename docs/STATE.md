@@ -5,6 +5,7 @@ Every session updates this page at the end of its work. Short on purpose (about 
 ## Now (22 Dec, branch `build/google-write`, not merged)
 
 - The person's **own Google calendars are written** (add, change, move, delete, repeats as at Google: this one, this and all following, all; guests asked; each change taken back); calendars of others never; the AI only where allowed per calendar (ARCHITECTURE 2.1, 2.2; migrations 029, 030). **Not checked against the real Google** (stand-in only); no browser pictures yet (lines in scripts/walkthrough-pages.txt). A connected person must connect again for the new scope, and the console needs the scope added (FIRST-RUN).
+- A write that waits is never taken for one that was never sent (migration 031; ARCHITECTURE 3.2): `outbox.sent`, every step looks first, given-up writes are notices, the disconnect page says what has not arrived. Proof: `GoogleModelTests` (random sequences; a failing seed is added to its fixed list). Not clicked in a browser: the new notices, the badge "wird zurückgenommen", the disconnect page's count.
 
 ## Before (22 Dec, branch `build/calendars-2`, not merged)
 
