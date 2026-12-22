@@ -108,7 +108,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                 await attempt.BlindAsync(id, EventState.After(null, fresh), ct);
                 try
                 {
-                    var made = await access.RunAsync(row.UserId, t => client.InsertEvent(t, own.GoogleId, id, fresh, zone, ct, send), ct);
+                    var made = await access.RunAsync(row.UserId, t => client.InsertEvent(t, own.GoogleId, id, fresh, zone, ct), ct);
                     await entries.SetSentAsync(entry.Id, made.Id, made.Etag, made.Updated, ct, own.Id);
                     return true;
                 }
@@ -336,13 +336,13 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         await SentAsync(at, entry, await PatchRawAsync(at, id, todo, Etag(there)));
     }
 
-    /// <summary>A new event under an id of the app. False when there is one under it already (made before): it is looked at then.</summary>
+    /// <summary>A new event under an id of the app. It has no guests (the app never sends any), so nobody is told. False when there is one under it already (made before): it is looked at then.</summary>
     private async Task<bool> InsertAsync(Target at, EntryRow entry, string id)
     {
         var body = EventBody.New(entry, id, at.Zone);
         await at.Attempt.BlindAsync(id, EventState.After(null, Without((JsonObject)body.DeepClone(), "id")), at.Ct);
         GoogleEvent made;
-        try { made = await access.RunAsync(at.User, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, at.Send), at.Ct); }
+        try { made = await access.RunAsync(at.User, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, GoogleClient.Silent), at.Ct); }
         catch (GoogleException e) when (e.Failure == GoogleFailure.Duplicate) { return false; }
         await SentAsync(at, entry, made);
         if (at.Write.Kind == GoogleWrite.Insert) await WrittenAsync(at, made.Etag, null);
@@ -388,7 +388,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     /// <summary>An insert under an id of the app: sent twice it makes one event. <c>Made</c>: by this call.</summary>
     private async Task<(GoogleEvent Event, bool Made)> InsertOnceAsync(Target at, string id, JsonObject body)
     {
-        try { return (await access.RunAsync(at.User, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, at.Send), at.Ct), true); }
+        try { return (await access.RunAsync(at.User, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, GoogleClient.Silent), at.Ct), true); }
         catch (GoogleException e) when (e.Failure == GoogleFailure.Duplicate)
         {
             var there = await GetAsync(at, id) ?? throw Changed();
