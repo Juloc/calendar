@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
@@ -9,135 +8,170 @@ using Calendar.Services;
 
 namespace Calendar.Pages;
 
-/// <summary>What a run says about itself: how many blocks it made, moved and removed (the <c>summary</c> the planner wrote), and who started it in words.</summary>
+/// <summary>Words about the planner's runs.</summary>
 internal static class RunWords
 {
-    public static (int Made, int Moved, int Removed) Counts(RunRow run) => (Count(run, "created"), Count(run, "moved"), Count(run, "removed"));
-
-    private static int Count(RunRow run, string name) =>
-        run.Summary.ValueKind == JsonValueKind.Object && run.Summary.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var v) ? v : 0;
-
-    /// <summary>"The morning plan": who started the run; a starter this version does not know is written as it is.</summary>
-    public static string By(TextSet set, RunRow run) => set.Has("change.by." + run.By) ? DateWords.Plain(set, "change.by." + run.By) : run.By;
-
-    public static string Counted(TextSet set, RunRow run)
-    {
-        var (c, m, r) = Counts(run);
-        var counted = DateWords.Say(set, "change.counts", ("c", N(c)), ("m", N(m)), ("r", N(r)));
-        return Count(run, "renamed") is > 0 and var n ? counted + DateWords.Say(set, "change.counts_renamed", ("n", N(n))) : counted;          // a run that only renamed blocks says so
-    }
+    /// <summary>"The morning plan": who started a run; a starter this version does not know is written as it is.</summary>
+    public static string ByName(TextSet set, string by) => set.Has("change.by." + by) ? DateWords.Plain(set, "change.by." + by) : by;
 
     public static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
 }
 
 /// <summary>
-/// The Changes page (the approved mock <c>live/calendar/changes.html</c>): the last thirty runs of the planner, newest first, who started each and what it made, moved and removed; a run that was taken back says so. The newest run that is still
-/// standing has its undo as the first row (one tap). A row opens the run (<see cref="RunPage"/>). The person is the caller and the service names the owner in every statement (DATA-03).
+/// The Changes page (the approved mock <c>v-aenderungen.html</c>): everything that changed in the calendar, newest first and by day, who made it and what changed, with "Take back" per change and per run of the planner. The chips filter
+/// by who, and "deleted" shows the bin. Every button is a post, so it works without script. The person is the caller and the services name the owner in every statement (DATA-03).
 /// </summary>
-[Page("/changes", "plans.read")]
-public sealed class ChangesPage(ReadPlanRuns read, TextCatalog texts) : Page
+[Page("/changes", "plans.read", MaxBody = 4096)]
+[Budget(Calls = 2, Trips = 5)]          // the plan settings (the zone), then what changed: its rows first, then what they hold (a fixed number of trips, not one per row)
+public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
 {
+    // a page stays small: this many items, and of a run this many changes before "show all"
+    private const int PageItems = 15, RunLines = 5;
+
     private TextSet _texts = TextSet.Empty;
-    private IReadOnlyList<RunRow> _runs = [];
-    private bool _canWrite;
+    private TimeZoneInfo _zone = TimeZoneInfo.Utc;
+    private ChangesView _view = new([], null, 0);
+    private bool _canWrite, _canPlan, _deleted;
+    private string _who = "all", _here = "/changes";
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
-        _canWrite = c.Allows("plans.write");
-        var runs = await c.Run(read, new None());
-        if (!runs.Ok) { c.Fail(runs.Error!); return; }
-        _runs = runs.Value;
+        _canWrite = c.Allows("entries.write");
+        _canPlan = c.Allows("plans.write");
+        _here = c.Here;
+        _who = c.Query("who") is { } w && ChangesInput.Whos.Contains(w) ? w : "all";
+        _deleted = c.QueryFlag("deleted") == true;
+        var settings = await c.Run(readSettings, new None());
+        if (!settings.Ok) { c.Fail(settings.Error!); return; }
+        _zone = Days.Zone(settings.Value.Zone);
+        var view = await c.Run(read, new ChangesInput(_who, _deleted, c.Query("cursor"), PageItems, c.QueryGuid("run")) { RunLines = RunLines });
+        if (!view.Ok) { c.Fail(view.Error!); return; }
+        _view = view.Value;
     }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/changes";
+        Error? error;
+        if (form.Get("do") == "restore")
+        {
+            if (!Guid.TryParse(form.Get("entry"), out var entry)) return PageResult.Redirect(next);
+            var done = await c.Run(bringBack, new UndoDeleteInput(entry, null));
+            error = done.Error;
+        }
+        else
+        {
+            if (!long.TryParse(form.Get("id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return PageResult.Redirect(next);
+            var done = await c.Run(undo, new UndoChangeInput(id, form.Get("planner") == "1"));
+            error = done.Error;
+        }
+        return error switch
+        {
+            null => PageResult.Redirect(next, "change.hint.undone"),
+            { Code: "calendar.changed_since" } => PageResult.Redirect(next, "change.hint.changed"),
+            { Code: "calendar.already_undone" } => PageResult.Redirect(next, "change.hint.already"),
+            _ => PageResult.From(error),
+        };
+    }
+
+    private string Say(string key, params (string Name, string Value)[] values) => DateWords.Say(_texts, key, values);
+    private DateOnly Day(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, _zone).DateTime);
 
     public override void Define(PageBody page)
     {
         page.Title("change.title").Layout("narrow stack");
-        page.Add(new Muted("change.intro"));
-        // what the AI changed is kept by the base (TOOL-06): its page shows every change with before and after, undo and restore; this is the way to it from here
-        page.Add(new Card("change.ai", new RowList([new ListRow(null, new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
-        if (_runs.Count == 0) { page.Add(new EmptyState(Ic.List, "change.empty_title", "change.empty_text")); return; }
+        page.Add(new Notice("info", new T("change.ai_may"), new El(Tag.Div, new LinkButton("/settings", "change.sharing", ButtonKind.Outline) { Mini = true }).Class("cluster")));
+        Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
+        page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
+            new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
 
-        var rows = new List<IComponent>(_runs.Count + 1);
-        // the undo of the newest run that is still standing and made something: the first row of the list (F27), one tap (a post, the same as the toast of the Day)
-        if (_canWrite)
-            foreach (var run in _runs)
+        if (_view.Items.Count == 0)
+            page.Add(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text"));
+        else
+        {
+            var today = Day(clock.GetUtcNow());
+            DateOnly? day = null;
+            var rows = new List<IComponent>();
+            void Flush() { if (rows.Count > 0) page.Add(new Card(null, new RowList(rows.ToList()))); rows.Clear(); }
+            foreach (var item in _view.Items)
             {
-                if (run.UndoneAt is not null) continue;
-                var (made, moved, removed) = RunWords.Counts(run);
-                if (made + moved + removed > 0)
-                    rows.Add(new ListRow(new Lead(Ic.Refresh), new Text(DateWords.Say(_texts, "change.last", ("by", RunWords.By(_texts, run)), ("c", RunWords.N(made)), ("m", RunWords.N(moved)))), null,
-                        [new PostButton("/plan/runs/" + run.Id.ToString("D") + "/undo", "change.undo") { Kind = ButtonKind.Outline, Mini = true, Fields = [("next", "/changes")] }]));
-                break;
+                var itemDay = Day(item.At);
+                if (itemDay != day)
+                {
+                    Flush();
+                    day = itemDay;
+                    page.Add(new BlockTitle(new Text(itemDay == today ? Say("change.today") : itemDay == today.AddDays(-1) ? Say("change.yesterday") : DateWords.Long(_texts, itemDay))));
+                }
+                if (item.RunId is { } run)
+                {
+                    Flush();
+                    rows.Add(RunHead(item, run));
+                    rows.AddRange(item.Lines.Select(l => Line(item, l)));
+                    if (item.Total > item.Lines.Count)
+                        rows.Add(new ListRow(null, new Text(Say("change.show_all", ("n", RunWords.N(item.Total)))), null, [new Icon(Ic.Right, "chev")]) { Href = "/changes?run=" + run.ToString("D") });
+                    Flush();
+                }
+                else rows.AddRange(item.Lines.Select(l => Line(item, l)));
             }
-
-        foreach (var run in _runs)
-            rows.Add(new ListRow(null, new El(Tag.Span, new Text(RunWords.By(_texts, run)), new Text(" · "), new Ago(run.CreatedAt)), new Text(RunWords.Counted(_texts, run)),
-                run.UndoneAt is not null ? [new Badge("change.undone", "accent"), new Icon(Ic.Right, "chev")] : [new Icon(Ic.Right, "chev")]) { Href = "/plan/runs/" + run.Id.ToString("D") });
-        page.Add(new Card("change.runs", new RowList(rows)));
+            Flush();
+        }
+        if (_view.Next is { } next) page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
+        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here
+        page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
     }
+
+    private string By(ChangeItem item) => item.By switch
+    {
+        "person" => Say("change.by_you"),
+        "ai" when item.RunId is null => item.Client is { Length: > 0 } client ? Say("change.by_ai_of", ("client", client)) : Say("change.by_ai"),
+        _ => RunWords.ByName(_texts, item.By),
+    };
+
+    private ListRow RunHead(ChangeItem item, Guid run)
+    {
+        var standing = !item.Undone && item.Standing > 0;
+        IComponent[] end = item.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
+            : standing && _canPlan ? [new PostButton("/plan/runs/" + run.ToString("D") + "/undo", "change.undo_run") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("next", _here)] }] : [];
+        return new ListRow(new Lead(Ic.Refresh), new Text(EntryForm.Clock(item.At, _zone) + " · " + By(item)), new Text(Say("change.n_changes", ("n", RunWords.N(item.Total)))), end);
+    }
+
+    private ListRow Line(ChangeItem item, ChangeLine line)
+    {
+        var title = line.Title is null ? Say("change.hidden_title") : line.Title;
+        var parts = new List<string>();
+        if (item.InBin) parts.Add(Say("change.deleted_at", ("when", When(item.At))));
+        else if (item.RunId is null) { parts.Add(EntryForm.Clock(item.At, _zone)); parts.Add(By(item)); }
+        if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", Moment(to, line.AllDay))));
+        else if (line.Start is { } start && line.End is { } end) parts.Add(Span(start, end, line.AllDay));
+        if (line.OldTitle is { } old) parts.Add(Say("change.was_called", ("title", old)));
+        var fields = line.Changed.Where(f => f is not ("start" or "end" or "title")).Select(f => Say("change.field." + f.ToLowerInvariant())).ToList();
+        if (fields.Count > 0) parts.Add(Say("change.also", ("what", string.Join(", ", fields))));
+        if (line.Reason is { } reason) parts.Add(_texts.Has("change.reason." + reason) ? Say("change.reason." + reason) : reason);
+
+        IComponent[] end2 = [];
+        if (line.Undone) end2 = [new Badge("change.undone", BadgeKind.Wait)];
+        else if (_canWrite)
+            end2 = [item.InBin
+                ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
+                : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Refresh, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("next", _here)] }];
+        var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };
+        var head = item.InBin ? title : Say("change.t." + (line.Action == "change" && line.OldStart is not null ? "move" : line.Action), ("title", title));
+        return new ListRow(new Lead(icon), new Text(head), new Text(string.Join(" · ", parts)), end2);
+    }
+
+    private string When(DateTimeOffset at) => DateWords.WeekdayShort(_texts, Day(at)) + " " + EntryForm.Clock(at, _zone);
+    private string Moment(DateTimeOffset at, bool allDay) => allDay ? DateWords.WeekdayShort(_texts, Day(at)) : When(at);
+
+    private string Span(DateTimeOffset from, DateTimeOffset to, bool allDay) =>
+        allDay ? DateWords.WeekdayShort(_texts, Day(from)) : When(from) + "–" + EntryForm.Clock(to, _zone);
 }
 
-/// <summary>
-/// One run opened (the approved mock <c>live/calendar/run.html</c>): who started it, when, what it came to, and every change with its reason; "Take back" takes the whole run back (it is shown while the run stands). A run of another person,
-/// or one that does not exist, is not found.
-/// </summary>
+/// <summary>The page of one run is part of the Changes page now: its old address leads there.</summary>
 [Page("/plan/runs/{id:guid}", "plans.read")]
-public sealed class RunPage(ReadPlanRun read, ReadPlanSettings readSettings, TextCatalog texts) : Page
+public sealed class RunPage : Page
 {
-    private TextSet _texts = TextSet.Empty;
-    private TimeZoneInfo _zone = TimeZoneInfo.Utc;
-    private PlanRunView _view = default!;
-    private bool _canWrite;
-    private string _here = "/changes";
+    public override ValueTask Load(PageContext c) { c.Redirect(c.RouteGuid("id") is { } id ? "/changes?run=" + id.ToString("D") : "/changes"); return ValueTask.CompletedTask; }
 
-    public override async ValueTask Load(PageContext c)
-    {
-        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
-        _canWrite = c.Allows("plans.write");
-        _here = c.Here;
-        var settings = await c.Run(readSettings, new None());
-        if (!settings.Ok) { c.Fail(settings.Error!); return; }
-        _zone = Days.Zone(settings.Value.Zone);
-        var run = await c.Run(read, c.RouteGuid("id") ?? Guid.Empty);
-        if (!run.Ok) { c.Fail(run.Error!); return; }
-        _view = run.Value;
-    }
-
-    public override void Define(PageBody page)
-    {
-        var run = _view.Run;
-        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(run.CreatedAt, _zone).DateTime);
-        page.TitleOf(RunWords.By(_texts, run) + " · " + DateWords.Short(_texts, day) + " " + RunWords.N(day.Year)).Back("/changes").Layout("narrow stack");
-        if (_canWrite && run.UndoneAt is null)
-            page.Action(new PostButton("/plan/runs/" + run.Id.ToString("D") + "/undo", "change.undo") { Kind = ButtonKind.Danger, Mini = false, IconName = Ic.Refresh, Fields = [("next", _here)] });
-
-        page.Add(new ValuesBox(
-            new ValueLine(new T("run.by"), new Text(RunWords.By(_texts, run))),
-            new ValueLine(new T("run.when"), new Moment(run.CreatedAt)),
-            new ValueLine(new T("run.result"), new Text(RunWords.Counted(_texts, run)))) { Title = new T("run.box") });
-        if (run.UndoneAt is not null) page.Add(new Muted("change.was_undone"));
-
-        var rows = new List<IComponent>(_view.Changes.Count);
-        foreach (var change in _view.Changes)
-        {
-            var shown = change.After ?? change.Before;
-            var title = shown is { } s && s.ValueKind == JsonValueKind.Object && s.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString()! : "";
-            var span = change.Action == "move" ? Span(change.Before) + " → " + Span(change.After) : Span(shown);
-            var reason = _texts.Has("change.reason." + change.Reason) ? DateWords.Plain(_texts, "change.reason." + change.Reason) : change.Reason;
-            var key = "change.action." + change.Action;
-            var tone = change.Action switch { "create" => "ok", "remove" => "danger", _ => "accent" };
-            rows.Add(new ListRow(null, new Text(title), new Text(DateWords.Plain(_texts, key) + ": " + span),
-                change.Undone ? [new Badge("change.undone", "no")] : [new Badge(key, tone)]) { Extra = [new RowNote(new Text(reason))] });
-        }
-        page.Add(new Card("run.blocks", new RowList(rows)));
-    }
-
-    /// <summary>"07.12. 12:25–13:10" (the date short, the times in the person's zone) of a block as the run kept it.</summary>
-    private string Span(JsonElement? block)
-    {
-        if (block is not { ValueKind: JsonValueKind.Object } b || !b.TryGetProperty("start", out var s) || !b.TryGetProperty("end", out var e) || !s.TryGetDateTimeOffset(out var from) || !e.TryGetDateTimeOffset(out var to)) return "";
-        var local = TimeZoneInfo.ConvertTime(from, _zone);
-        return DateWords.Short(_texts, DateOnly.FromDateTime(local.DateTime)) + " " + EntryForm.Clock(from, _zone) + "–" + EntryForm.Clock(to, _zone);
-    }
+    public override void Define(PageBody page) { }
 }

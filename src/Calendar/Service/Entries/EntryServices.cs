@@ -89,7 +89,7 @@ public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, Pla
         var own = await google.OwnCalendarAsync(c.UserId, c.Ct);
         if (own is null) return Error.Conflict("google.not_connected", "Connect Google first: entries live in your own calendar.");
         var zone = (await settings.GetAsync(c.UserId, c.Ct)).Zone;
-        var row = await EntryWrites.CreateHandAsync(c.Tx, c.UserId, own.Id, entry, zone, c.Ct);
+        var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), own.Id, entry, zone, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("create", AiRecords.EntryEntity, row.Id.ToString("D"), null, AiRecords.Shown(row));          // TOOL-06; its undo is UndoAddEntry
         return EntryDtos.Own(row);
@@ -133,7 +133,7 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        var row = await EntryWrites.MoveAsync(c.Tx, c.UserId, existing, entry, c.In.KeepRepeat, c.Ct);          // moving it pins it
+        var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct);          // moving it pins it
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));          // TOOL-06: before and after (no undo: the base's undo works from an id alone)
@@ -166,8 +166,8 @@ public sealed class MoveOccurrence(PlanStore plans) : Service<MoveOccurrenceInpu
         if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
         if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
         if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.At.Day!.Value) is null) return Error.NotFound();
-        if (!await EntryWrites.AddExdateAsync(c.Tx, c.UserId, series.Id, c.In.At.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
-        var row = await EntryWrites.CreateHandAsync(c.Tx, c.UserId, series.CalendarId.Value, entry with { Recur = null }, series.Zone, c.Ct);
+        if (!await EntryWrites.AddExdateAsync(c.Tx, Writers.By(c), series.Id, c.In.At.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
+        var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), series.CalendarId.Value, entry with { Recur = null }, series.Zone, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return EntryDtos.Own(row);
     }
@@ -188,7 +188,7 @@ public sealed class DeleteOccurrence(PlanStore plans) : Service<OccurrenceRef, N
         if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
         if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
         if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.Day!.Value) is null) return Error.NotFound();
-        if (!await EntryWrites.AddExdateAsync(c.Tx, c.UserId, series.Id, c.In.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
+        if (!await EntryWrites.AddExdateAsync(c.Tx, Writers.By(c), series.Id, c.In.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Archive(AiRecords.OccurrenceEntity, AiRecords.OccurrenceId(series.Id, c.In.Day!.Value), AiRecords.ArchivedOccurrence(series.Id, series.Title, c.In.Day!.Value));          // TOOL-06: the AI's delete is never final; RestoreOccurrence puts the date back
         return new None();
@@ -211,7 +211,7 @@ public sealed class RestoreOccurrence(PlanStore plans) : Service<AiArchived, Non
         var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, id, c.Ct);
         if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
         if (series.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        if (!await EntryWrites.RemoveExdateAsync(c.Tx, c.UserId, id, day, c.Ct)) return Error.Conflict("entry.exists", "This date is back already.");
+        if (!await EntryWrites.RemoveExdateAsync(c.Tx, Writers.By(c), id, day, c.Ct)) return Error.Conflict("entry.exists", "This date is back already.");
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();
     }
@@ -232,7 +232,7 @@ public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<G
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        if (!await EntryWrites.DeleteAsync(c.Tx, c.UserId, c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
+        if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Archive(AiRecords.EntryEntity, existing.Id.ToString("D"), AiRecords.Archived(existing));          // TOOL-06: the AI's delete is never final (false for a page); RestoreEntry puts it back
         return new None();
@@ -285,7 +285,7 @@ public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
     {
         if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseMove) is { } refused) return refused;
         var before = c.Recording ? await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct) : null;
-        if (!await TaskBlocks.SetStateAsync(c.Tx, c.UserId, c.In.Id, c.In.State, c.Ct)) return Error.NotFound();          // state and done minutes in one step
+        if (!await EntryWrites.SetStateAsync(c.Tx, Writers.By(c), c.In.Id, c.In.State, c.Ct)) return Error.NotFound();          // state and done minutes in one step
         if (c.In.State != "done") await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);                          // time came free (or was taken back): the plan is made again
         var row = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (row is null) return Error.NotFound();
@@ -309,7 +309,8 @@ public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null || existing.Origin != "hand") return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        if (!await EntryWrites.DeleteAsync(c.Tx, c.UserId, c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
+        var added = await EntryJournal.ReversedAsync(c.Tx, c.UserId, c.In, EntryJournal.Create, c.Ct);
+        if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct, added)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();
     }
@@ -321,7 +322,7 @@ public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<
 /// An entry of a calendar that is only read is never touched.
 /// </summary>
 [NoTool("the base puts back what the AI deleted: the button on 'what my AI did'")]
-public sealed class RestoreEntry(PlanStore plans) : Service<AiArchived, None>
+public sealed class RestoreEntry(PlanStore plans, TimeProvider clock) : Service<AiArchived, None>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");
 
@@ -331,27 +332,11 @@ public sealed class RestoreEntry(PlanStore plans) : Service<AiArchived, None>
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, id, c.Ct);
         if (existing is not null && existing.DeletedAt is null) return Error.Conflict("entry.exists", "This entry exists again.");
         if (existing is { Readonly: true }) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        var calendar = Guid.TryParse((string?)row["calendarId"], out var cal) ? cal : (Guid?)null;
-        var title = (string)row["title"]!; var start = DateTimeOffset.Parse((string)row["start"]!); var end = DateTimeOffset.Parse((string)row["end"]!);
-        var kind = (string)row["kind"]!; var state = (string)row["state"]!; var allDay = (bool)row["allDay"]!; var busy = (bool)row["busy"]!; var pinned = (bool)row["pinned"]!;
-        // the extras of an archive made before they were kept are missing: null, no dates taken out (an old archive restores as it always did)
-        var location = (string?)row["location"]; var notes = (string?)row["notes"]; var color = (string?)row["color"]; var recur = (string?)row["recur"];
-        var remind = row["remindMinutes"] is { } rm ? (short?)(int)rm : null;
-        var exdates = row["exdates"] is JsonArray ex ? ex.Select(d => DateOnly.ParseExact((string)d!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Order().ToArray() : [];
-        if (existing is null)
-        {
-            if (calendar is not null && (await c.Tx.QueryAsync("select id from google_calendar where id = $1 and user_id = $2 and is_own", r => r.GetGuid(0), c.Ct, calendar, c.UserId)).Count == 0)
-                return Error.NotFound();          // a calendar that is not the person's own (or gone): nothing to put it back into, and a stranger learns nothing
-            await c.Tx.ExecAsync("insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, state, location, notes, color, recur, exdates, remind_minutes) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)", c.Ct,
-                id, c.UserId, calendar, (string)row["origin"]!, kind, title, start, end, allDay, (string)row["zone"]!, busy, pinned, state, location, notes, color, recur, exdates, remind);
-            if (calendar is not null) await EntryWrites.EnqueueAsync(c.Tx, id, c.UserId, "insert", c.Ct);
-        }
-        else
-        {
-            await c.Tx.ExecAsync("update entry set deleted_at = null, state = $3, title = $4, starts_at = $5, ends_at = $6, all_day = $7, busy = $8, kind = $9, pinned = $10, location = $11, notes = $12, color = $13, recur = $14, exdates = $15, remind_minutes = $16, updated_at = now() where user_id = $1 and id = $2", c.Ct,
-                c.UserId, id, state, title, start, end, allDay, busy, kind, pinned, location, notes, color, recur, exdates, remind);
-            if (existing.CalendarId is not null) await EntryWrites.RequeueRestoredAsync(c.Tx, c.UserId, id, c.Ct);
-        }
+        // the extras of an archive made before they were kept are missing: what the row has stays (a row the bin removed gets none)
+        row["deleted"] = false;
+        var deleted = await EntryJournal.ReversedAsync(c.Tx, c.UserId, id, EntryJournal.Delete, c.Ct);
+        // null: a calendar that is not the person's own (or gone), nothing to put it back into, and a stranger learns nothing
+        if (await EntryWrites.PutAsync(c.Tx, Writers.By(c), id, row, clock.GetUtcNow(), c.Ct, EntryJournal.Restore, deleted) is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();
     }
@@ -378,8 +363,8 @@ public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
     {
         if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseUndoDelete) is { } refused) return refused;
         var restored = c.In.Day is { } day
-            ? await EntryWrites.RemoveExdateAsync(c.Tx, c.UserId, c.In.Id, day, c.Ct)
-            : await EntryWrites.RestoreAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
+            ? await EntryWrites.RemoveExdateAsync(c.Tx, Writers.By(c), c.In.Id, day, c.Ct)
+            : await EntryWrites.RestoreAsync(c.Tx, Writers.By(c), c.In.Id, c.Ct);
         if (!restored) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();

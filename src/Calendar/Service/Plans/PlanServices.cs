@@ -67,7 +67,7 @@ public sealed class UndoAddRoutine(RoutineStore routines, PlanStore plans, PlanS
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
-        await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct);
+        await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct, c.Caller.SeesAsAi() ? "ai" : "person");
         if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();
@@ -104,7 +104,7 @@ public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanSe
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
-        await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct);
+        await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct, c.Caller.SeesAsAi() ? "ai" : "person");
         if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();
@@ -124,7 +124,7 @@ public sealed class PlanNow(PlanService service, Throttle throttle) : Service<No
     protected override async ValueTask<Result<RunResult>> Run(Call<None> c)
     {
         if (throttle.Check(c.UserId, "plan", TimeSpan.FromSeconds(5)) is > 0 and var wait) return Error.TooMany(wait);
-        var result = await service.RunAsync(c.UserId, "person", c.Ct);
+        var result = await service.RunAsync(c.UserId, c.Caller.SeesAsAi() ? "ai" : "person", c.Ct);
         c.Wrote();
         return result;
     }
@@ -245,7 +245,7 @@ public sealed class UndoRun(PlanStore plans, PlanService service) : Service<Guid
     protected override async ValueTask<Result<UndoResult>> Run(Call<Guid> c)
     {
         if (await plans.RunAsync(c.UserId, c.In, c.Ct) is not { } run) return Error.NotFound();
-        if (run.UndoneAt is not null || await service.UndoAsync(c.UserId, c.In, c.Ct) is not var (undone, kept)) return Error.Conflict("plan.already_undone", "This run was taken back already.");
+        if (run.UndoneAt is not null || await service.UndoAsync(Writers.By(c), c.In, c.Ct) is not var (undone, kept)) return Error.Conflict("plan.already_undone", "This run was taken back already.");
         c.Wrote();
         return new UndoResult(undone, kept);
     }

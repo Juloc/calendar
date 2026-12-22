@@ -1,3 +1,4 @@
+using Calendar.Services;
 using Base.Core;
 using Base.Service;
 using Calendar.Plans;
@@ -74,7 +75,7 @@ public sealed class DeleteAppKey(AppKeys keys, TaskStore tasks, PlanStore plans,
     {
         if ((await keys.ListAsync(c.UserId, c.Ct)).FirstOrDefault(k => k.Id == c.In.Id) is not { } key) return Error.NotFound();
         var withData = c.In.WithData == true;
-        if (withData) await service.RemoveOwnersAsync(c.UserId, await tasks.AppTaskIdsAsync(c.UserId, key.App, c.Ct), c.Ct);
+        if (withData) await service.RemoveOwnersAsync(c.UserId, await tasks.AppTaskIdsAsync(c.UserId, key.App, c.Ct), c.Ct, c.Caller.SeesAsAi() ? "ai" : "person");
         await keys.DeleteAsync(c.UserId, c.In.Id, withData, c.Ct);
         if (withData) await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();
