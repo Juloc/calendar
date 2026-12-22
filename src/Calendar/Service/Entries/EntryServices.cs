@@ -88,6 +88,11 @@ public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, Pla
         var (_, entry) = EntryRules.Check(c.In);
         var own = await google.OwnCalendarAsync(c.UserId, c.Ct);
         if (own is null) return Error.Conflict("google.not_connected", "Connect Google first: entries live in your own calendar.");
+        if (c.In.CalendarId is { } wanted && wanted != own.Id)
+        {
+            if (await google.FindCalendarAsync(c.UserId, wanted, c.Ct) is not { IsOwn: true } picked) return Error.NotFound();
+            own = picked;
+        }
         var zone = (await settings.GetAsync(c.UserId, c.Ct)).Zone;
         var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), own.Id, entry, zone, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -102,6 +107,9 @@ public sealed record MoveEntryInput(Guid Id, string Title, string Start, string 
 {
     /// <summary>The rule the entry has stays as it is (the sheet could not show it: a rule of Google's own app); <c>Recur</c> is ignored then.</summary>
     public bool KeepRepeat { get; init; }
+
+    /// <summary>Another of the person's calendars of the app to move it into (the sheet's choice). Never part of a tool's input.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? CalendarId { get; init; }
 
     public EntryInput Entry => new(Title, Start, End, AllDay, Busy, Kind, Location, Notes, Color, Recur, RemindMinutes);
 }
@@ -120,7 +128,7 @@ public sealed record MoveOccurrenceInput(OccurrenceRef At, EntryInput Entry);
 /// or one that does not exist is not found. A block of a routine or task keeps its kind. The change is queued for Google; the plan is made again.
 /// </summary>
 [Tool(Main = true)]
-public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDto>
+public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<MoveEntryInput, EntryDto>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");
 
@@ -133,7 +141,8 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct);          // moving it pins it
+        if (c.In.CalendarId is { } wanted && wanted != existing.CalendarId && await google.FindCalendarAsync(c.UserId, wanted, c.Ct) is not { IsOwn: true }) return Error.NotFound();
+        var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct, c.In.CalendarId);          // moving it pins it
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));          // TOOL-06: before and after (no undo: the base's undo works from an id alone)
@@ -146,7 +155,7 @@ public sealed class MoveEntry(PlanStore plans) : Service<MoveEntryInput, EntryDt
 /// the series; a series of another person, a read only one or one that does not repeat is not found or a conflict, like <see cref="MoveEntry"/>.
 /// </summary>
 [Tool(Main = true)]
-public sealed class MoveOccurrence(PlanStore plans) : Service<MoveOccurrenceInput, EntryDto>
+public sealed class MoveOccurrence(GoogleStore google, PlanStore plans) : Service<MoveOccurrenceInput, EntryDto>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write");
 
@@ -167,7 +176,9 @@ public sealed class MoveOccurrence(PlanStore plans) : Service<MoveOccurrenceInpu
         if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
         if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.At.Day!.Value) is null) return Error.NotFound();
         if (!await EntryWrites.AddExdateAsync(c.Tx, Writers.By(c), series.Id, c.In.At.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
-        var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), series.CalendarId.Value, entry with { Recur = null }, series.Zone, c.Ct);
+        var into = c.In.Entry.CalendarId ?? series.CalendarId.Value;
+        if (into != series.CalendarId && await google.FindCalendarAsync(c.UserId, into, c.Ct) is not { IsOwn: true }) return Error.NotFound();
+        var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), into, entry with { Recur = null }, series.Zone, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return EntryDtos.Own(row);
     }

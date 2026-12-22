@@ -145,6 +145,7 @@ public sealed class GoogleStandIn
     /// <summary>How many writes to Google Tasks were attempted (always refused).</summary>
     public int TaskWrites { get; private set; }
     public void AddTask(string email, string list, string id, string title, string notes = "", string? due = null, bool completed = false) { lock (_gate) _tasks[email].Add((list, id, title, notes, due, completed)); }
+    public string? SummaryOf(string email, string id) { lock (_gate) return _accounts[email].Calendars.GetValueOrDefault(id)?.Summary; }
     public string? OwnCalendarId(string email) { lock (_gate) return _accounts[email].Calendars.Values.FirstOrDefault(c => c.ByApp)?.Id; }
     public bool HasCalendar(string email, string id) { lock (_gate) return _accounts[email].Calendars.ContainsKey(id); }
     public string[] ByAppCalendars(string email) { lock (_gate) return _accounts[email].Calendars.Values.Where(c => c.ByApp).Select(c => c.Id).ToArray(); }
@@ -187,6 +188,7 @@ public sealed class GoogleStandIn
         var api = g.MapGroup("/calendar/v3");
         api.MapGet("/users/me/calendarList", (HttpContext c) => Call(c, (a, _) => ListCalendars(a)));
         api.MapPost("/calendars", async (HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => InsertCalendar(a, body)); });
+        api.MapMethods("/calendars/{id}", ["PATCH"], async (string id, HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => RenameCalendar(a, id, body)); });
         api.MapDelete("/calendars/{id}", (string id, HttpContext c) => Call(c, (a, _) => DeleteCalendar(a, id)));
         api.MapGet("/calendars/{id}/events", (string id, HttpContext c) => Call(c, (a, _) => ListEvents(a, id, c.Request.Query)));
         api.MapGet("/users/me/calendarList/{id}", (string id, HttpContext c) => Call(c, (a, _) => a.Calendars.ContainsKey(id) ? Results.Json(new { id }) : Error(404, "notFound")));
@@ -252,6 +254,14 @@ public sealed class GoogleStandIn
         var id = "app-" + Random() + "@group.calendar.example.com";
         a.Calendars[id] = new Cal { Id = id, Summary = body["summary"]?.GetValue<string>() ?? "", Description = body["description"]?.GetValue<string>() ?? "", Role = "owner", ByApp = true };
         return Results.Json(new { id, summary = a.Calendars[id].Summary });
+    }
+
+    private IResult RenameCalendar(Account a, string id, JsonObject body)
+    {
+        if (!a.Calendars.TryGetValue(id, out var c)) return Error(404, "notFound");
+        if (!c.ByApp) return Error(403, "forbidden");
+        c.Summary = body["summary"]?.GetValue<string>() ?? c.Summary;
+        return Results.Json(new { id, summary = c.Summary });
     }
 
     private IResult DeleteCalendar(Account a, string id) =>

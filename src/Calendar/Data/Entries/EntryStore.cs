@@ -31,7 +31,10 @@ public static class EntryDtos
 }
 
 /// <summary>A queued write. <paramref name="Version"/> changes with every change merged into the row, so a send acknowledges only what it read (ARCHITECTURE.md 3.2).</summary>
-public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts, long Version = 0);
+public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts, long Version = 0, string? Removals = null);
+
+/// <summary>An event still to be removed from the calendar an entry has left: the calendar's row and the event id.</summary>
+public sealed record Removal(Guid C, string E);
 
 /// <summary>What Google knows of an event besides title and time: place, note, colour name, repeat (canonical rule, dates taken out), reminder minutes.</summary>
 /// <param name="GoogleColor">The Google colour id when it is one the app shows as another colour (1, 2, 4); kept so a save without a colour change writes it back.</param>
@@ -186,6 +189,13 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         _ => wanted,
     };
 
+    /// <summary>Whether Google may hold an event of the entry ($1 owner, $2 entry): it has an id, or one is still to be removed from a calendar it left.</summary>
+    internal const string HasEventSql = "select google_event_id is not null or exists (select 1 from outbox o where o.user_id = $1 and o.entry_id = $2 and o.removals is not null) from entry where user_id = $1 and id = $2";
+
+    /// <summary>The events of a calendar that are about to be removed from it, because their entries moved away: a read of that calendar leaves them alone.</summary>
+    public async Task<HashSet<string>> LeavingAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
+        [.. await db.QueryAsync("select x->>'E' from outbox o, jsonb_array_elements(o.removals) x where o.user_id = $1 and x->>'C' = $2", r => r.GetString(0), ct, userId, calendarId.ToString("D"))];
+
     internal static async Task EnqueueAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid entryId, Guid userId, string wanted, CancellationToken ct)
     {
         await using var cmd = conn.Cmd(tx, "select op from outbox where entry_id = $1 for update", entryId);
@@ -194,7 +204,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         // "none" holds only while Google has never answered: an insert that is on its way (or done, not yet acknowledged) has given the entry an id, and then the event must be deleted there
         if (op == "none")
         {
-            await using var has = conn.Cmd(tx, "select google_event_id is not null from entry where user_id = $1 and id = $2", userId, entryId);
+            await using var has = conn.Cmd(tx, HasEventSql, userId, entryId);
             if (await has.ExecuteScalarAsync(ct) is true) op = "delete";
         }
         if (op == "none") { await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2", ct, userId, entryId); return; }
@@ -205,8 +215,8 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     }
 
     public Task<List<OutboxRow>> DueOutboxAsync(Guid userId, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("select entry_id, user_id, op, attempts, version from outbox where user_id = $1 and next_try_at <= $2 order by created_at limit $3",
-            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)), ct, userId, clock.GetUtcNow(), limit);
+        db.QueryAsync("select entry_id, user_id, op, attempts, version, removals::text from outbox where user_id = $1 and next_try_at <= $2 order by created_at limit $3",
+            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.TextOrNull(5)), ct, userId, clock.GetUtcNow(), limit);
 
     /// <summary>
     /// The row is done, but only in the version that was sent: a change that came in while the write was on its way has a new version and stays queued
@@ -353,23 +363,23 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// The calendar kept at a disconnect (<paramref name="which"/>: "own" or "ai") is the one connected again: its entries go back into it under their event ids, so the first read finds them and nothing comes twice. What was
     /// changed or deleted here meanwhile (or still waited to be sent) is queued for Google.
     /// </summary>
-    public Task AdoptKeptAsync(Guid userId, Guid calendarId, string which, CancellationToken ct = default) =>
+    public Task AdoptKeptAsync(Guid userId, Guid calendarId, string which, CancellationToken ct = default, string? googleCalendar = null) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
             var send = new List<(Guid Id, string Op)>();
             await using (var cmd = conn.Cmd(tx, """
                 select id, deleted_at is not null from entry where user_id = $1 and kept_calendar = $2 and calendar_id is null and google_event_id is not null
-                  and (kept_at is null or updated_at > kept_at) for update
-                """, userId, which))
+                  and ($3::text is null or kept_google_calendar = $3) and (kept_at is null or updated_at > kept_at) for update
+                """, userId, which, googleCalendar))
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) send.Add((r.GetGuid(0), r.GetBoolean(1) ? "delete" : "update"));
-            await conn.ExecAsync(tx, "update entry set calendar_id = $3, kept_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2 and calendar_id is null", ct, userId, which, calendarId);
+            await conn.ExecAsync(tx, "update entry set calendar_id = $3, kept_calendar = null, kept_google_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2 and calendar_id is null and ($4::text is null or kept_google_calendar = $4)", ct, userId, which, calendarId, googleCalendar);
             foreach (var (id, op) in send) await EnqueueAsync(conn, tx, id, userId, op, ct);
         }, ct);
 
     /// <summary>The kept calendar is not there any more, or another account is connected: its event ids mean nothing. The entries stay here (the blocks and the AI's own are attached to the new calendar by the adopt methods).</summary>
     public Task ForgetKeptAsync(Guid userId, string which, CancellationToken ct = default) =>
-        db.ExecAsync("update entry set google_event_id = null, google_etag = null, google_updated = null, kept_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2", ct, userId, which);
+        db.ExecAsync("update entry set google_event_id = null, google_etag = null, google_updated = null, kept_calendar = null, kept_google_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2", ct, userId, which);
 
     /// <summary>Entries of the own calendar that Google does not have (no event id after the first full read) are queued for sending, once.</summary>
     public Task EnqueueUnsentAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>

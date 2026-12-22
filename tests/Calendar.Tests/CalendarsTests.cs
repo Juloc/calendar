@@ -125,4 +125,145 @@ public class CalendarsTests
         var busy = await w.App.Services.GetRequiredService<Calendar.Plans.PlanStore>().BusyAsync(w.Anna.Id, At(2, 0), At(3, 0), Ct);          // what the planner reads
         Assert.Contains(busy, b => b.Start == At(2, 10));
     }
+
+    private static EntryInput Entry(string title, int days, int hour, Guid? calendar = null, string? recur = null) =>
+        new(title, At(days, hour).ToString("o"), At(days, hour + 1).ToString("o"), Recur: recur) { CalendarId = calendar };
+    private static MoveEntryInput Move(Guid id, string title, int days, int hour, Guid? calendar) =>
+        new(id, title, At(days, hour).ToString("o"), At(days, hour + 1).ToString("o")) { CalendarId = calendar };
+    private static Task<string> GoogleId(World w, Guid calendar) => w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, calendar)!;
+    private static string[] Titles(World w, Person p, string google) => [.. w.Google.EventsOf(p.Email, google).Select(e => e.Title).Order(StringComparer.Ordinal)];
+
+    [Fact]
+    public async Task A_person_makes_renames_and_deletes_calendars_of_their_own_and_only_their_own()
+    {
+        await using var w = await StartAsync();
+        var sport = Ok(await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)", 7)));
+        var google = await GoogleId(w, sport.Id);
+        Assert.True(w.Google.HasCalendar(w.Anna.Email, google));
+        var made = (await w.Calendars(w.Anna)).Single(c => c.Id == sport.Id);
+        Assert.Equal((true, true, true, 7), (made.IsOwn, made.IsExtra, made.Chosen, made.Colour));
+        Assert.DoesNotContain(await w.Calendars(w.Ben), c => c.Id == sport.Id);
+
+        foreach (var other in new[] { await w.CalendarId(w.Anna, "family-dates@example.com"), await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_own and not is_extra", Ct, w.Anna.Id) })
+        {
+            Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<RenameCalendar>(), new RenameCalendarInput(other, "Taken (example)"))).Error!.Kind);
+            Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<DeleteCalendar>(), other)).Error!.Kind);
+        }
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<RenameCalendar>(), new RenameCalendarInput(sport.Id, "Taken (example)"))).Error!.Kind);
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<DeleteCalendar>(), sport.Id)).Error!.Kind);
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<AddEntry>(), Entry("Intruder (example)", 1, 9, sport.Id))).Error!.Kind);
+
+        Ok(await w.Anna.Run(w.Svc<RenameCalendar>(), new RenameCalendarInput(sport.Id, "Training (example)")));
+        Assert.Equal("Training (example)", w.Google.SummaryOf(w.Anna.Email, google));
+
+        var entry = Ok(await w.Anna.Run(w.Svc<AddEntry>(), Entry("Run (example)", 1, 9, sport.Id)));
+        await w.Sync(w.Anna);
+        Assert.Equal(["Run (example)"], Titles(w, w.Anna, google));
+        var page = await w.Html(w.Anna, "/settings/calendars/" + sport.Id.ToString("D") + "/delete");
+        Assert.Contains("Darin stehen 1 Termine", page);
+        Assert.Equal(Danger.Dangerous, w.Svc<DeleteCalendar>().Info.Danger);
+
+        Ok(await w.Anna.Run(w.Svc<DeleteCalendar>(), sport.Id));
+        Assert.False(w.Google.HasCalendar(w.Anna.Email, google));
+        Assert.DoesNotContain(await w.Calendars(w.Anna), c => c.Id == sport.Id);
+        Assert.DoesNotContain(Ok(await w.Anna.Run(w.Svc<ReadEntries>(), Range())).Mine, e => e.Id == entry.Id);
+        // not lost: it is in the bin and comes back into the own calendar
+        Ok(await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(entry.Id, null)));
+        await w.Sync(w.Anna);
+        Assert.Contains("Run (example)", Titles(w, w.Anna, w.Google.OwnCalendarId(w.Anna.Email)!));
+    }
+
+    [Fact]
+    public async Task No_more_than_twenty_calendars_are_made()
+    {
+        await using var w = await StartAsync();
+        for (var i = 0; i < 20; i++)
+            await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_extra, chosen) values ($1, $2, $3, 'Extra (example)', 'owner', true, true, true)", Ct, Guid.CreateVersion7(), w.Anna.Id, "x" + i);
+        Assert.Equal("calendar.too_many", (await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("One more (example)"))).Error!.Code);
+    }
+
+    [Fact]
+    public async Task An_entry_moves_between_the_apps_calendars_at_Google_with_its_id_and_repeat_and_back()
+    {
+        await using var w = await StartAsync();
+        var sport = Ok(await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)")));
+        var bens = Ok(await w.Ben.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Bens (example)")));
+        var own = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_own and not is_extra", Ct, w.Anna.Id);
+        var (ownG, sportG) = (await GoogleId(w, own), await GoogleId(w, sport.Id));
+
+        var entry = Ok(await w.Anna.Run(w.Svc<AddEntry>(), Entry("Swim (example)", 1, 9, recur: "FREQ=WEEKLY")));
+        await w.Sync(w.Anna);
+        Assert.Equal(["Swim (example)"], Titles(w, w.Anna, ownG));
+
+        foreach (var foreign in new[] { bens.Id, await w.CalendarId(w.Anna, "family-dates@example.com") })
+            Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<MoveEntry>(), Move(entry.Id, "Swim (example)", 1, 9, foreign) with { Recur = "FREQ=WEEKLY" })).Error!.Kind);
+
+        var moved = Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Move(entry.Id, "Swim (example)", 1, 9, sport.Id) with { Recur = "FREQ=WEEKLY" }));
+        Assert.Equal((entry.Id, sport.Id, "FREQ=WEEKLY"), (moved.Id, moved.CalendarId, moved.Recur));
+        await w.Sync(w.Anna);
+        await w.Sync(w.Anna);
+        Assert.Empty(Titles(w, w.Anna, ownG));
+        Assert.Equal(["Swim (example)"], Titles(w, w.Anna, sportG));
+        Assert.Contains("RRULE", w.Google.BodyOf(w.Anna.Email, sportG, GoogleClient.EventId(entry.Id))!["recurrence"]!.ToJsonString());
+        Assert.Single(Ok(await w.Anna.Run(w.Svc<ReadEntries>(), Range())).Mine, e => e.Title == "Swim (example)");
+
+        // taken back on the Changes page: it is in the own calendar again, once
+        var change = Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items[0].Lines[0];
+        Assert.Contains("calendarId", change.Changed);
+        Ok(await w.Anna.Run(w.Svc<UndoChange>(), new UndoChangeInput(change.Id)));
+        await w.Sync(w.Anna);
+        await w.Sync(w.Anna);
+        Assert.Equal(["Swim (example)"], Titles(w, w.Anna, ownG));
+        Assert.Empty(Titles(w, w.Anna, sportG));
+        Assert.Single(Ok(await w.Anna.Run(w.Svc<ReadEntries>(), Range())).Mine, e => e.Title == "Swim (example)");
+
+        // moved and moved back before anything was sent, then deleted: nothing stays anywhere
+        Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Move(entry.Id, "Swim (example)", 1, 9, sport.Id)));
+        Ok(await w.Anna.Run(w.Svc<DeleteEntry>(), entry.Id));
+        await w.Sync(w.Anna);
+        Assert.Empty(Titles(w, w.Anna, ownG));
+        Assert.Empty(Titles(w, w.Anna, sportG));
+    }
+
+    [Fact]
+    public async Task A_read_of_the_old_calendar_before_the_move_is_sent_makes_no_second_entry()
+    {
+        await using var w = await StartAsync();
+        var sport = Ok(await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)")));
+        var own = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_own and not is_extra", Ct, w.Anna.Id);
+        var entry = Ok(await w.Anna.Run(w.Svc<AddEntry>(), Entry("Ride (example)", 1, 9)));
+        await w.Sync(w.Anna);
+        Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Move(entry.Id, "Ride (example)", 1, 9, sport.Id)));
+        // the write fails, the full read of the old calendar still lists the event
+        await w.Db.Data.ExecAsync("update outbox set next_try_at = now() + interval '1 hour' where user_id = $1", Ct, w.Anna.Id);
+        await w.Db.Data.ExecAsync("update google_calendar set sync_token = null where id = $1", Ct, own);
+        await w.Sync(w.Anna);
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and title = 'Ride (example)' and deleted_at is null", Ct, w.Anna.Id));
+    }
+
+    [Fact]
+    public async Task A_disconnect_keeps_the_calendars_and_a_reconnect_takes_them_back()
+    {
+        await using var w = await StartAsync();
+        var sport = Ok(await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)", 7)));
+        var google = await GoogleId(w, sport.Id);
+        Ok(await w.Anna.Run(w.Svc<AddEntry>(), Entry("Climb (example)", 1, 9, sport.Id)));
+        await w.Sync(w.Anna);
+        Ok(await w.Anna.DisconnectAsync());
+        Assert.Equal("ok", await w.Anna.ConnectAsync());
+        await w.Sync(w.Anna);
+        var back = (await w.Calendars(w.Anna)).Single(c => c.IsExtra);
+        Assert.Equal(7, back.Colour);
+        Assert.Equal(["Climb (example)"], Titles(w, w.Anna, google));
+        Assert.Equal(back.Id, Assert.Single(Ok(await w.Anna.Run(w.Svc<ReadEntries>(), Range())).Mine, e => e.Title == "Climb (example)").CalendarId);
+    }
+
+    [Fact]
+    public async Task The_sheet_offers_the_calendar_only_when_there_is_more_than_one()
+    {
+        await using var w = await StartAsync();
+        Assert.DoesNotContain("name=\"calendar\"", await w.Html(w.Anna, "/entries/new"));
+        Ok(await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)")));
+        foreach (var url in new[] { "/entries/new", "/entries/quick" }) Assert.Contains("name=\"calendar\"", await w.Html(w.Anna, url));
+    }
 }

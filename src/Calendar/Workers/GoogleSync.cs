@@ -100,6 +100,8 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
     /// <returns>true when something here changed (an echo of our own write or a no-op is not a change).</returns>
     private async Task<bool> ApplyAsync(CalendarRow cal, string zoneId, GoogleEvent ev, DateTimeOffset now, CancellationToken ct)
     {
+        // an entry that moved to another calendar of the app and is not out of this one yet: what this one still says of it is over
+        if (cal.IsOwn && await entries.LeavingAsync(cal.UserId, cal.Id, ct) is { Count: > 0 } leaving && (leaving.Contains(ev.Id) || (ev.RecurringEventId is { } of && leaving.Contains(of)))) return false;
         // an occurrence of a series (read as series, own calendar) that was cancelled or changed at Google: its date is taken out of the series here; a changed one is also stored as an entry of its own, below
         if (cal.IsOwn && ev.RecurringEventId is not null && ev.OriginalDate is { } original && await entries.FindByGoogleAsync(cal.UserId, cal.Id, ev.RecurringEventId, ct) is { Recur: not null } series)
             await entries.AddExdateFromGoogleAsync(cal.UserId, series.Id, original, ct);

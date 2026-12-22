@@ -202,6 +202,10 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
         return new(body.GetProperty("id").GetString()!, summary, "owner", false);
     }
 
+    /// <summary>Renames a secondary calendar the app made (calendar.app.created).</summary>
+    internal Task RenameCalendar(string token, string calendarId, string summary, CancellationToken ct) =>
+        WriteAsync(HttpMethod.Patch, token, $"/calendars/{Uri.EscapeDataString(calendarId)}", new JsonObject { ["summary"] = summary }, null, ct);
+
     /// <summary>Deletes a secondary calendar the app made (the disconnect dialog's second choice).</summary>
     internal Task DeleteCalendar(string token, string calendarId, CancellationToken ct) =>
         WriteAsync(HttpMethod.Delete, token, $"/calendars/{Uri.EscapeDataString(calendarId)}", null, null, ct);

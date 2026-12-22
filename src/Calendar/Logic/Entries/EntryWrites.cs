@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Base.Core;
 using Base.Data;
@@ -26,7 +27,7 @@ public static class EntryWrites
     }
 
     /// <summary>Edits an entry that is not read only. Pins it (the person has placed it) and queues the write. Null when no row changed.</summary>
-    public static async ValueTask<EntryRow?> UpdateAsync(SqlTx tx, Author by, Guid id, CheckedEntry e, CancellationToken ct)
+    public static async ValueTask<EntryRow?> UpdateAsync(SqlTx tx, Author by, Guid id, CheckedEntry e, CancellationToken ct, Guid? calendarId = null)
     {
         var before = await LockedAsync(tx, by.UserId, id, ct);
         var n = await tx.ExecAsync("""
@@ -37,15 +38,35 @@ public static class EntryWrites
             where user_id = $1 and id = $2 and not readonly and deleted_at is null
             """, ct, by.UserId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, (short?)e.RemindMinutes);
         if (n == 0) return null;
+        var moved = calendarId is { } target && before!.CalendarId is { } from && target != from;
+        if (moved) await RehomeAsync(tx, by.UserId, before!, calendarId!.Value, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
-        if (row.CalendarId is not null) await EnqueueAsync(tx, id, by.UserId, "update", ct);
+        if (row.CalendarId is not null && !moved) await EnqueueAsync(tx, id, by.UserId, "update", ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, row, ct);
         return row;
     }
 
+    /// <summary>
+    /// Moves an entry into another calendar the app made (the caller checked both are the person's). At Google the event is removed from the old calendar and made in the new one in one outbox step; the entry keeps its id, reminders and repeats.
+    /// </summary>
+    private static async ValueTask RehomeAsync(SqlTx tx, Guid userId, EntryRow before, Guid target, CancellationToken ct)
+    {
+        var pending = (await tx.QueryAsync("select removals::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, userId, before.Id)).FirstOrDefault();
+        var removals = pending is null ? [] : JsonSerializer.Deserialize<List<Removal>>(pending)!;
+        var id = Calendar.Google.GoogleClient.EventId(before.Id);
+        // always asked to be removed, also when the insert was never confirmed: an answer that was lost would leave the event behind
+        removals.Add(new Removal(before.CalendarId!.Value, before.GoogleEventId ?? id));
+        removals.RemoveAll(r => r.C == target && r.E == id);          // back where it was: the insert under this id finds the event and writes it again
+        await tx.ExecAsync("update entry set calendar_id = $3, google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and id = $2", ct, userId, before.Id, target);
+        await tx.ExecAsync("""
+            insert into outbox (entry_id, user_id, op, removals) values ($1, $2, 'insert', $3::jsonb)
+            on conflict (entry_id) do update set op = 'insert', removals = $3::jsonb, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+            """, ct, before.Id, userId, JsonSerializer.Serialize(removals));
+    }
+
     /// <summary>The new values of an existing entry, for move_entry and move_plan_entry: a block of a routine or task keeps its kind, and a kept repeat stays the entry's own rule.</summary>
-    public static ValueTask<EntryRow?> MoveAsync(SqlTx tx, Author by, EntryRow existing, CheckedEntry e, bool keepRepeat, CancellationToken ct) =>
-        UpdateAsync(tx, by, existing.Id, e with { Kind = existing.Origin is "routine" or "task" ? existing.Kind : e.Kind, Recur = keepRepeat ? existing.Recur : e.Recur }, ct);
+    public static ValueTask<EntryRow?> MoveAsync(SqlTx tx, Author by, EntryRow existing, CheckedEntry e, bool keepRepeat, CancellationToken ct, Guid? calendarId = null) =>
+        UpdateAsync(tx, by, existing.Id, e with { Kind = existing.Origin is "routine" or "task" ? existing.Kind : e.Kind, Recur = keepRepeat ? existing.Recur : e.Recur }, ct, calendarId);
 
     /// <summary>Marks an entry deleted. <paramref name="undoes"/>: the journal row this delete takes back (an undo of an add).</summary>
     public static async ValueTask<bool> DeleteAsync(SqlTx tx, Author by, Guid id, DateTimeOffset now, CancellationToken ct, long? undoes = null)
@@ -58,6 +79,19 @@ public static class EntryWrites
         if (row.CalendarId is not null) await EnqueueAsync(tx, id, by.UserId, "delete", ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, row, ct, undoes);
         return true;
+    }
+
+    /// <summary>
+    /// A calendar the person made is deleted: each of its entries is deleted like any entry (journalled, nothing to send: the calendar is gone at Google) and then stands as one of the own calendar, so the bin brings it back there.
+    /// </summary>
+    public static async ValueTask LeaveCalendarAsync(SqlTx tx, Author by, Guid calendarId, Guid ownCalendarId, DateTimeOffset now, CancellationToken ct)
+    {
+        var all = await tx.QueryAsync("select id, deleted_at is null from entry where user_id = $1 and calendar_id = $2 for update", r => (Id: r.GetGuid(0), Live: r.GetBoolean(1)), ct, by.UserId, calendarId);
+        await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id in (select id from entry where user_id = $1 and calendar_id = $2)", ct, by.UserId, calendarId);
+        // without a calendar while they are deleted, so nothing is queued; the ones deleted before move along
+        await tx.ExecAsync("update entry set calendar_id = null, google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and calendar_id = $2", ct, by.UserId, calendarId);
+        foreach (var (id, live) in all) if (live) await DeleteAsync(tx, by, id, now, ct);
+        await tx.ExecAsync("update entry set calendar_id = $3 where user_id = $1 and id = any($2)", ct, by.UserId, all.Select(x => x.Id).ToArray(), ownCalendarId);
     }
 
     /// <summary>Takes one local date out of a series and queues the write (an EXDATE at Google). False when the series already has the most dates (500) taken out.</summary>
@@ -93,7 +127,13 @@ public static class EntryWrites
     public static async ValueTask RequeueRestoredAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
     {
         var pending = (await tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), ct, userId, id)).FirstOrDefault();
-        if (pending == "delete")
+        if (pending == "delete" && (await tx.QueryAsync("select removals is not null from outbox where user_id = $1 and entry_id = $2", r => r.GetBoolean(0), ct, userId, id))[0])
+        {
+            // it left a calendar and is not out of it yet: that must still happen
+            await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2 and removals is null", ct, userId, id);
+            await tx.ExecAsync("update outbox o set op = case when e.google_event_id is null then 'insert' else 'update' end, attempts = 0, next_try_at = now(), version = nextval('outbox_version') from entry e where o.user_id = $1 and o.entry_id = $2 and e.id = o.entry_id and e.user_id = o.user_id", ct, userId, id);
+        }
+        else if (pending == "delete")
         {
             await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, id);
             if ((await FirstAsync(tx, userId, id, ct))!.GoogleEventId is not null) await EnqueueAsync(tx, id, userId, "update", ct);
@@ -159,7 +199,11 @@ public static class EntryWrites
                 update entry set title = $3, starts_at = $4, ends_at = $5, all_day = $6, busy = $7, kind = $8, pinned = $9, location = $10, notes = $11, color = $12, recur = $13, exdates = $14, remind_minutes = $15,
                   google_color = $16, remind_default = $17, state = $18, deleted_at = case when $19 then coalesce(deleted_at, $20) end, updated_at = now() where user_id = $1 and id = $2
                 """, ct, [.. args, state, deleted, now]);
-            if (existing.CalendarId is not null)
+            // a move taken back: the entry returns to the calendar it left, when that is still one of the person's the app made
+            if (!deleted && existing.CalendarId is { } now_ && Guid.TryParse((string?)target["calendarId"], out var back) && back != now_
+                && (await tx.QueryAsync("select id from google_calendar where id = $1 and user_id = $2 and is_own", x => x.GetGuid(0), ct, back, by.UserId)).Count > 0)
+                await RehomeAsync(tx, by.UserId, existing, back, ct);
+            else if (existing.CalendarId is not null)
             {
                 if (deleted) { if (existing.DeletedAt is null) await EnqueueAsync(tx, id, by.UserId, "delete", ct); }
                 else if (existing.DeletedAt is not null) await RequeueRestoredAsync(tx, by.UserId, id, ct);
@@ -191,7 +235,7 @@ public static class EntryWrites
         var existing = (await tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), ct, userId, entryId)).FirstOrDefault();
         var op = EntryStore.MergeOp(existing, wanted);
         // "none" holds only while Google has never answered: an insert that is on its way (or done, not yet acknowledged) has given the entry an id, and then the event must be deleted there
-        if (op == "none" && (await tx.QueryAsync("select google_event_id is not null from entry where user_id = $1 and id = $2", r => r.GetBoolean(0), ct, userId, entryId)).FirstOrDefault()) op = "delete";
+        if (op == "none" && (await tx.QueryAsync(EntryStore.HasEventSql, r => r.GetBoolean(0), ct, userId, entryId)).FirstOrDefault()) op = "delete";
         if (op == "none") { await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, entryId); return; }
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op) values ($1, $2, $3)

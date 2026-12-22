@@ -42,7 +42,7 @@ internal static class CalendarWords
 
     /// <summary>"Owner · AI: only busy · Family: not shared" (the own calendar says what it is instead of the role).</summary>
     public static string Line(TextSet set, CalendarDto c) =>
-        DateWords.Say(set, c.IsAi ? "cal.ai_line" : c.IsOwn ? "cal.own_line" : "cal.line", ("role", Role(set, c)), ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility)), ("family", DateWords.Plain(set, "cal.share." + Share(c))));
+        DateWords.Say(set, c.IsAi ? "cal.ai_line" : c.IsExtra ? "cal.extra_line" : c.IsOwn ? "cal.own_line" : "cal.line", ("role", Role(set, c)), ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility)), ("family", DateWords.Plain(set, "cal.share." + Share(c))));
 }
 
 /// <summary>
@@ -176,7 +176,9 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
             }
             rows.Add(new ListRow(new TintDot(CalendarWords.Dot(cal)), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
         }
-        var body = new List<IComponent>(3) { new Muted("settings.calendars_intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows) };
+        var body = new List<IComponent>(4) { new Muted("settings.calendars_intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows) };
+        if (_canWrite && _google.State == "connected" && _calendars.Count(x => x.IsExtra) < GoogleStore.MaxExtraCalendars)
+            body.Add(new RowList(new ListRow(new Lead(Ic.Plus), new T("cal.new_title"), new T("cal.new_text"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/new" }));
         // giving the AI a calendar is the person's act: offered until it is made, then it stands in the list above like the own one
         if (_canWrite && _google.State == "connected" && !_calendars.Any(x => x.IsAi))
             body.Add(new RowList(new ListRow(new Lead(Ic.Calendar), new T("cal.ai_make_title"), new T("cal.ai_make_text"), new PostButton("/settings/google/ai-calendar", "cal.ai_make") { IconName = Ic.Plus })));
@@ -197,7 +199,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
 // BUDGET (PERF-02): one read (the person's calendars, from which this one is taken) through the store of the Google package, which opens a connection of its own (package 7).
 [Page("/settings/calendars/{id:guid}", "plans.read")]
 [Budget(Calls = 1, Trips = 4)]
-public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetCalendarColour colour, SetCalendarShown show, TextCatalog texts) : Page
+public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetCalendarColour colour, SetCalendarShown show, RenameCalendar rename, TextCatalog texts) : Page
 {
     private const string FormId = "calendar-choices";
     private static readonly Choice[] Ai = [new("none", "cal.ai.none"), new("busy", "cal.ai.busy"), new("all", "cal.ai.all")];
@@ -229,6 +231,11 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         if (share is not ("off" or "busy" or "all")) v.Fail("share", Validator.NotValid);
         if (!CalendarWords.TryColour(form.Get("colour"), out var picked)) v.Fail("colour", Validator.NotValid);
         if (v.Error is { } bad) return PageResult.From(bad);
+        if (cal.IsExtra)
+        {
+            var named = await c.Run(rename, new RenameCalendarInput(id, form.Get("name")));
+            if (!named.Ok) return named.Error!.Fields is { Count: > 0 } ? PageResult.From(named.Error!) : PageResult.Again(named.Error!);
+        }
         var painted = await c.Run(colour, new CalendarColourInput(id, picked));
         if (!painted.Ok) return PageResult.From(painted.Error!);
         var seen = await c.Run(show, new CalendarShownInput(id, form.Get("shown") == "1"));
@@ -242,8 +249,9 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
     public override void Define(PageBody page)
     {
         var cal = _calendar;
-        page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
-        var fields = new List<IComponent>(4);
+        page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : cal.IsExtra ? "cal.extra" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
+        var fields = new List<IComponent>(9);
+        if (cal.IsExtra) fields.Add(new FormControl("name", "cal.name", Form, maxLength: CalendarNames.Max, start: cal.Summary).Required());
         if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); fields.Add(new Muted("cal.read_hint")); }       // the hint under the switch is cut to one line on a phone
         fields.Add(new FormSwitch("shown", "cal.shown", Form, cal.Shown));
         fields.Add(new Muted("cal.shown_hint"));
@@ -252,5 +260,66 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
         if (_canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
         page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId }));
+        if (cal.IsExtra && _canWrite)
+            page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Trash), new T("cal.delete_title"), new T("cal.delete_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/" + cal.Id.ToString("D") + "/delete" }])));
+    }
+}
+
+/// <summary>Another calendar of the person's own: its name and colour. It is made at Google and the app writes into it like into the own one.</summary>
+[Page("/settings/calendars/new", "plans.write")]
+public sealed class CalendarNewPage(MakeCalendar make) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        if (!CalendarWords.TryColour(form.Get("colour"), out var colour)) { var v = new Validator(); v.Fail("colour", Validator.NotValid); return PageResult.From(v.Error!); }
+        var made = await c.Run(make, new NewCalendarInput(form.Get("name"), colour));
+        if (made.Ok) return PageResult.Redirect("/settings", "cal.made");
+        if (made.Error!.Kind == ErrorKind.TooMany) return PageResult.Redirect("/settings", "google.hint.wait");
+        return made.Error.Fields is { Count: > 0 } ? PageResult.From(made.Error) : PageResult.Again(made.Error);
+    }
+
+    public override void Define(PageBody page)
+    {
+        page.Title("cal.new_title").Back("/settings").Layout("narrow stack");
+        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/new",
+            new FormControl("name", "cal.name", Form, maxLength: CalendarNames.Max).Required(),
+            new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours),
+            new Button("cal.make", ButtonKind.Primary) { IconName = Ic.Plus, Wide = true })));
+    }
+}
+
+/// <summary>The question before a calendar the person made is deleted: how many entries go, and that Google cannot take it back.</summary>
+[Page("/settings/calendars/{id:guid}/delete", "plans.write")]
+[Budget(Calls = 2, Trips = 6)]          // the calendars (a connection of the Google store), then the count
+public sealed class CalendarDeletePage(ReadCalendars read, CountCalendarEntries count, DeleteCalendar delete) : Page
+{
+    private CalendarDto _calendar = default!;
+    private int _entries;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var calendars = await c.Run(read, new None());
+        if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
+        if (calendars.Value.FirstOrDefault(x => x.Id == c.RouteGuid("id") && x.IsExtra) is not { } found) { c.Fail(Error.NotFound()); return; }
+        _calendar = found;
+        var n = await c.Run(count, found.Id);
+        if (!n.Ok) { c.Fail(n.Error!); return; }
+        _entries = n.Value;
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var done = await c.Run(delete, c.RouteGuid("id") ?? Guid.Empty);
+        return done.Ok ? PageResult.Redirect("/settings", "cal.deleted") : PageResult.Fail(done.Error!);
+    }
+
+    public override void Define(PageBody page)
+    {
+        var here = "/settings/calendars/" + _calendar.Id.ToString("D");
+        page.Title("cal.delete_title").AddDialog(new ConfirmDialog("cal.delete_title",
+            [new El(Tag.P, new Say("cal.delete_text", ("name", _calendar.Summary), ("n", _entries.ToString(CultureInfo.InvariantCulture)))), new Muted("cal.delete_keep")],
+            "common.delete", here + "/delete", here, danger: true, icon: Ic.Trash));
     }
 }

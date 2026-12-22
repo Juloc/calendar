@@ -23,6 +23,13 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         var inserting = false;
         try
         {
+            // the entry moved here from another calendar: its event is taken out of that one first (again and again is harmless)
+            foreach (var gone in row.Removals is null ? [] : System.Text.Json.JsonSerializer.Deserialize<List<Removal>>(row.Removals)!)
+            {
+                if (await store.FindCalendarAsync(row.UserId, gone.C, ct) is not { IsOwn: true } left) continue;
+                try { await access.RunAsync(row.UserId, t => client.DeleteEvent(t, left.GoogleId, gone.E, ct), ct); }
+                catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* not there (any more) */ }
+            }
             switch (row.Op)
             {
                 case "delete":

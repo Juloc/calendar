@@ -51,8 +51,11 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
     /// <summary>Drawn in the views, the search and the widgets; for the pages only.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Shown { get; init; } = true;
 
+    /// <summary>A calendar the person made besides the own one (it can be renamed and deleted); for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsExtra { get; init; }
+
     /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; the own calendar keeps its name.</summary>
-    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown };
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra };
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
@@ -157,4 +160,86 @@ public sealed class SetCalendarShown : Service<CalendarShownInput, None>
 
     protected override async ValueTask<Result<None>> Run(Call<CalendarShownInput> c) =>
         await c.Tx.ExecAsync("update google_calendar set shown = $3 where user_id = $1 and id = $2", c.Ct, c.UserId, c.In.Id, c.In.Shown) == 1 ? new None() : Error.NotFound();
+}
+
+/// <summary>A calendar to make: its name and colour (none: as Google colours it).</summary>
+public sealed record NewCalendarInput(string Name, int? Colour = null);
+
+/// <summary>A new name for a calendar the person made.</summary>
+public sealed record RenameCalendarInput(Guid Id, string Name);
+
+/// <summary>The rules of a calendar's name.</summary>
+internal static class CalendarNames
+{
+    public const int Max = 100;
+
+    public static (Validator V, string Name) Check(string? name, int? colour)
+    {
+        var v = new Validator();
+        var clean = v.Text("name", name, Max);
+        if (colour is not (null or >= 0 and < Calendar.Views.CalendarColours.Count)) v.Fail("colour", Validator.NotValid);
+        return (v, clean);
+    }
+}
+
+/// <summary>Makes another calendar of the person's own at Google (at most 20). Execute: it calls Google.</summary>
+[NoTool("how many calendars the person has is the person's decision")]
+public sealed class MakeCalendar(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<NewCalendarInput, CalendarDto>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override Error? Validate(NewCalendarInput input) => CalendarNames.Check(input.Name, input.Colour).V.Error;
+
+    protected override async ValueTask<Result<CalendarDto>> Run(Call<NewCalendarInput> c)
+    {
+        if (throttle.Check(c.UserId, "google-calendar-new", TimeSpan.FromSeconds(2)) is > 0 and var wait) return Error.TooMany(wait);
+        var (_, name) = CalendarNames.Check(c.In.Name, c.In.Colour);
+        var made = await google.MakeCalendarAsync(c.UserId, name, c.In.Colour, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
+        if (!made.Ok) return made.Error!;
+        c.Wrote();
+        return new CalendarDto(made.Value, name, "owner", true, true, "all", false, "busy", null, "idle") { IsExtra = true, ColourChoice = c.In.Colour, Colour = c.In.Colour };
+    }
+}
+
+/// <summary>Renames a calendar the person made; also at Google. The own calendar, the AI's, a read one and another person's are not found.</summary>
+[NoTool("the names of the person's calendars are the person's")]
+public sealed class RenameCalendar(GoogleService google) : Service<RenameCalendarInput, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override Error? Validate(RenameCalendarInput input) => CalendarNames.Check(input.Name, null).V.Error;
+
+    protected override async ValueTask<Result<None>> Run(Call<RenameCalendarInput> c)
+    {
+        var done = await google.RenameCalendarAsync(c.UserId, c.In.Id, CalendarNames.Check(c.In.Name, null).Name, c.Ct);
+        if (!done.Ok) return done.Error!;
+        c.Wrote();
+        return new None();
+    }
+}
+
+/// <summary>Deletes a calendar the person made. At Google it is gone for good; the app keeps its entries in the bin for 30 days.</summary>
+[NoTool("deleting a calendar cannot be undone; the person does it")]
+public sealed class DeleteCalendar(GoogleService google, PlanStore plans) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true };
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        var done = await google.DeleteCalendarAsync(Writers.By(c), c.In, c.Ct);
+        if (!done.Ok) return done.Error!;
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        c.Wrote();
+        return new None();
+    }
+}
+
+/// <summary>How many entries the app knows in one of the person's calendars (the question before a delete).</summary>
+[NoTool("the question of the delete page")]
+public sealed class CountCalendarEntries : Service<Guid, int>
+{
+    public override ServiceInfo Info => new(Op.Read, "plans.read");
+
+    protected override async ValueTask<Result<int>> Run(Call<Guid> c) =>
+        (int)(await c.Sql.QueryAsync("select count(*) from entry where user_id = $1 and calendar_id = $2 and deleted_at is null", r => r.GetInt64(0), c.Ct, c.UserId, c.In))[0];
 }

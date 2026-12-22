@@ -170,7 +170,8 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var hidden = r.GetBoolean(9);
         var shown = action == EntryJournal.Delete ? before ?? after! : after ?? before!;
         var old = action == EntryJournal.Change ? before : null;
-        var changed = old is null ? [] : new[] { "title", "start", "end", "allDay", "location", "notes", "color", "recur", "remindMinutes", "exdates", "busy", "kind", "state" }.Where(k => !JsonNode.DeepEquals(old[k], after![k])).ToArray();
+        var movedCalendar = old is not null && (string?)old["calendarId"] is { } was && (string?)after!["calendarId"] is { } now_ && was != now_;
+        var changed = old is null ? [] : new[] { "title", "start", "end", "allDay", "location", "notes", "color", "recur", "remindMinutes", "exdates", "busy", "kind", "state" }.Where(k => !JsonNode.DeepEquals(old[k], after![k])).Concat(movedCalendar ? ["calendarId"] : []).ToArray();
         static DateTimeOffset? At(JsonObject? o, string key) => o is null ? null : DateTimeOffset.Parse((string)o[key]!, CultureInfo.InvariantCulture);
         var moved = changed.Contains("start") || changed.Contains("end");
         var line = new ChangeLine(r.GetInt64(0), false, r.GetGuid(5), action, hidden ? null : (string?)shown["title"], At(shown, "start"), At(shown, "end"), (bool)shown["allDay"]!,
@@ -232,8 +233,16 @@ public sealed class UndoChange(PlanStore plans, TimeProvider clock) : Service<Un
         // an entry the bin removed is as a delete left it
         if (current is null ? !((bool?)after["deleted"] ?? false) : !EntryJournal.Same(EntryJournal.Snapshot(current), after)) return ChangedSince;
         var by = Writers.By(c);
+        var before = row.Before is null ? null : JsonNode.Parse(row.Before)!.AsObject();
+        // only a change that moved the entry between calendars moves it back, and only when it is still where that change put it
+        if (before is not null && (string?)before["calendarId"] == (string?)after["calendarId"]) before.Remove("calendarId");
+        else if (before?["calendarId"] is not null)
+        {
+            if (current is not null && current.CalendarId?.ToString("D") != (string?)after["calendarId"]) return ChangedSince;
+            if (c.Caller.SeesAsAi()) return OnlyAi;          // the other calendar is not the AI's
+        }
         if (row.Before is null) return await EntryWrites.DeleteAsync(c.Tx, by, row.Entry, clock.GetUtcNow(), c.Ct, c.In.Id) ? null : ChangedSince;
-        return await EntryWrites.PutAsync(c.Tx, by, row.Entry, JsonNode.Parse(row.Before)!.AsObject(), clock.GetUtcNow(), c.Ct, undoes: c.In.Id) is null ? Error.Conflict("entry.not_restorable", "This entry cannot be put back.") : null;
+        return await EntryWrites.PutAsync(c.Tx, by, row.Entry, before!, clock.GetUtcNow(), c.Ct, undoes: c.In.Id) is null ? Error.Conflict("entry.not_restorable", "This entry cannot be put back.") : null;
     }
 
     private static async ValueTask<Error?> PlannerAsync(Call<UndoChangeInput> c)
