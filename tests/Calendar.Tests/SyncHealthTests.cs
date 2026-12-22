@@ -1,6 +1,7 @@
 using Base.Core;
 using Base.Data;
 using Base.Service;
+using Calendar.Entries;
 using Calendar.Google;
 using Calendar.Services;
 using Microsoft.Extensions.DependencyInjection;
