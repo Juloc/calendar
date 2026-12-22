@@ -94,7 +94,7 @@ public class PageTests
             var (status, html) = await GetAsync(anna, url);
             Assert.Equal(HttpStatusCode.OK, status);
             Assert.Contains("href=\"/entries/quick?day=", html);          // the small dialog of a new entry (data-dialog); "More options" leads on to /entries/new
-            Assert.Contains("pill-add", html);                 // the base's round "+" of the pill (the primary link of the page's ActionBar) carries the address with from
+            Assert.Contains("top-main", html);                 // base dev.67 writes the page's primary action in the page head / top bar (top-act top-main); the pill with "pill-add" is gone (decision of 14 Dec); it carries the address with from
             Assert.DoesNotContain("app-fab", html);
             Assert.Contains("from=" + from, html);
             if (!url.StartsWith("/month")) Assert.Contains("/entries/" + mine.Value.Id.ToString("D") + "?from=" + from, html);
