@@ -77,8 +77,8 @@ public class SyncHealthTests
         w.App.Google.SetDown(true);
         await w.Sync(w.Anna);
         Assert.False((await w.Health(w.Anna)).Any);
-        var last = await w.Db.Data.ScalarAsync<DateTimeOffset>("select synced_at from google_calendar where user_id = $1 and summary = $2", Ct, w.Anna.Id, Family);
-        Assert.True(last < DateTimeOffset.UtcNow.AddMinutes(-19));                    // the failed read did not move "last read"
+        var last = await w.Db.Data.ScalarAsync<DateTime>("select synced_at from google_calendar where user_id = $1 and summary = $2", Ct, w.Anna.Id, Family);
+        Assert.True(last < DateTime.UtcNow.AddMinutes(-19));                    // the failed read did not move "last read"
 
         await w.ReadAgo(w.Anna, Family, TimeSpan.FromHours(25));
         await w.Sync(w.Anna);
@@ -145,6 +145,7 @@ public class SyncHealthTests
     {
         var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Add("Cookie", p.Cookie);
+        req.Headers.Add("Accept-Language", "en");
         var res = await p.Http.SendAsync(req);
         return System.Net.WebUtility.HtmlDecode(await res.Content.ReadAsStringAsync());
     }
