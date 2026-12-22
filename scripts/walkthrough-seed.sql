@@ -15,7 +15,7 @@ rows(day_off, h, m, minutes, title, kind, all_day) as (values
   (2, 11,  0,  60, 'Haircut', 'appointment', false),
   (3,  9, 30,  60, 'Parents evening', 'appointment', false),
   (3, 20,  0,  60, 'Book club', 'event', false),
-  (4, 16,  0, 120, 'Birthday party Mia', 'event', false),
+  (4, 16,  0, 120, 'Birthday party Paul', 'event', false),
   (-1, 10, 0,  60, 'Car service', 'appointment', false),
   (-2, 14, 0,  60, 'Bank appointment', 'appointment', false),
   (6, 13,  0, 180, 'Family lunch', 'event', false),
@@ -28,6 +28,49 @@ select gen_random_uuid(), p.id, 'hand', r.kind, r.title,
        ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m + r.minutes)) at time zone 'Europe/Berlin'),
        r.all_day, 'Europe/Berlin'
 from rows r, p, d;
+
+-- The states of the views: overlapping entries, a birthday (all day), routines with a done, a skipped and a planned block.
+with p as (select id from users limit 1),
+d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today),
+rows(day_off, h, m, minutes, origin, title, kind, all_day, state) as (values
+  (0,  9, 30,  60, 'hand',  'Interview with Alex', 'appointment', false, 'planned'),
+  (0,  0,  0, 1440, 'fixed', 'Birthday Alex',      'birthday',    true,  'planned'),
+  (0,  0,  0, 1440, 'hand', 'Bins out',            'event',       true,  'planned')
+)
+insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, state)
+select gen_random_uuid(), p.id, r.origin, r.kind, r.title,
+       ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m)) at time zone 'Europe/Berlin'),
+       ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m + r.minutes)) at time zone 'Europe/Berlin'),
+       r.all_day, 'Europe/Berlin', r.state
+from rows r, p, d;
+
+with p as (select id from users limit 1),
+rows(title, minutes, per_period, times, window_from, window_to, active) as (values
+  ('Walk',        30, 'day',  1, time '12:00', time '18:00', true),
+  ('Stretching',  15, 'day',  1, time '07:00', time '09:00', true),
+  ('Training',    60, 'week', 3, time '17:00', time '21:00', true),
+  ('Read a book', 30, 'day',  1, time '20:00', time '22:00', false)
+)
+insert into routine (id, user_id, title, minutes, per_period, times, window_from, window_to, active)
+select gen_random_uuid(), p.id, r.title, r.minutes, r.per_period, r.times, r.window_from, r.window_to, r.active from rows r, p;
+
+with d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today),
+rows(title, day_off, h, m, state) as (values
+  ('Stretching', 0,  7,  0, 'done'),
+  ('Walk',       0, 14,  0, 'skipped'),
+  ('Training',   0, 15, 30, 'planned'),
+  ('Stretching', -1, 7,  0, 'done'),
+  ('Walk',       -1, 13, 0, 'done'),
+  ('Walk',       1, 12, 30, 'planned'),
+  ('Training',   2, 17,  0, 'planned')
+)
+-- the block of today's afternoon is pinned by hand over the dentist, so the day has a hint
+insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, state, pinned, routine_id, plan_key)
+select gen_random_uuid(), t.user_id, 'routine', 'routine', t.title,
+       ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m)) at time zone 'Europe/Berlin'),
+       ((d.today + make_interval(days => r.day_off, hours => r.h, mins => r.m + t.minutes)) at time zone 'Europe/Berlin'),
+       'Europe/Berlin', r.state, r.title = 'Training' and r.day_off = 0, t.id, t.id::text || '|' || (d.today + make_interval(days => r.day_off))::date::text || '|1'
+from rows r join routine t on t.title = r.title, d;
 
 -- The Changes page: a deleted entry, changes of the person and the AI, and a run of the planner (made up like the rest).
 insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, deleted_at)

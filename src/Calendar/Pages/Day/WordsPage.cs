@@ -11,7 +11,7 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The Words sheet (the approved mock <c>live/calendar/words.html</c>): the person says what they plan in one sentence (the field on the Day page), the AI's suggestion is shown beside their own words, and NOTHING is made until the person presses
+/// The Words sheet (the approved mock <c>live/calendar/words.html</c>): the person says what they plan in one sentence (the field of the sheet), the AI's suggestion is shown beside their own words, and NOTHING is made until the person presses
 /// "Confirm" (docs/DECISIONS.md). The suggestion is a preview of <see cref="ParseWords"/> (it writes nothing but the count of AI calls); Confirm sends the proposed values to the normal service of the thing (<see cref="AddEntry"/> or
 /// <see cref="MoveEntry"/>), so every normal rule applies to them as to anything the person types. A routine or a task proposed is shown and handed over by hand (tasks live in the todo app, docs/DECISIONS.md). Without the hub's AI
 /// (<c>ai_off</c> and the other codes) the sheet says why in the text of the code, and the form for an entry by hand stays one tap away (PAGE-01: it works without script).
@@ -42,7 +42,7 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
     private async Task<bool> Available(PageContext c) => c.Caller is { } me && await hubAi.AvailableAsync(me.UserId, c.Ct);
 
     /// <summary>Without the AI there is one way to make an entry: the form, with what was typed as the title (C1).</summary>
-    internal string ByHand(string? typed) => FromView.Add("/entries/new?day=" + Days.Iso(_day) + (string.IsNullOrWhiteSpace(typed) ? "" : "&title=" + Uri.EscapeDataString(typed.Trim().Length > 200 ? typed.Trim()[..200] : typed.Trim())), "/day?day=" + Days.Iso(_day));
+    internal string ByHand(string? typed) => FromView.Add("/entries/new?day=" + Days.Iso(_day) + (string.IsNullOrWhiteSpace(typed) ? "" : "&title=" + Uri.EscapeDataString(typed.Trim().Length > 200 ? typed.Trim()[..200] : typed.Trim())), CalendarViews.Url(CalView.Day, _day));
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
@@ -84,12 +84,12 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
             if (!added.Ok) return PageResult.From(added.Error!);
             start = added.Value.Start;
         }
-        return PageResult.Redirect("/day?day=" + Days.Iso(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, _zone).DateTime)), "ai.parse.done");
+        return PageResult.Redirect(CalendarViews.Url(CalView.Day, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, _zone).DateTime)), "ai.parse.done");
     }
 
     public override void Define(PageBody page)
     {
-        var close = "/day?day=" + Days.Iso(_day);
+        var close = CalendarViews.Url(CalView.Day, _day);
         page.Title("ai.words.title");
         if (_preview is { } p) { Proposal(page, p, close); return; }
 
@@ -102,7 +102,7 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
         else before.Add(new Muted("ai.words.intro"));
         page.AddDialog(new DialogCard("ai.words.title", close,
             [.. before, new Form("/words", new FormControl("text", "ai.parse.label", Form, ControlKind.Multiline, 500, _said).Required().Placeholder("ai.parse.example"), new HiddenField("day", Days.Iso(_day))) { Id = AskForm }],
-            [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), "/day?day=" + Days.Iso(_day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }],
+            [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), CalendarViews.Url(CalView.Day, _day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }],
             [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("ai.parse.go", ButtonKind.Primary) { FormId = AskForm, IconName = Ic.Bolt }]));
     }
 
@@ -139,7 +139,7 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
         else if (p.Kind == "add_routine") body.Add(new Muted("ai.words.routine_note"));
         else if (p.Kind != "question") body.Add(new Notice("info", new T("ai.parse.hint")));
         if (form.Count > 0) body.Add(new Form("/words", [.. form]) { Id = ConfirmForm });
-        page.AddDialog(new DialogCard("ai.words.title", close, [.. body], [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), "/day?day=" + Days.Iso(_day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }], foot));
+        page.AddDialog(new DialogCard("ai.words.title", close, [.. body], [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), CalendarViews.Url(CalView.Day, _day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }], foot));
     }
 
     private string Span(DateTimeOffset from, DateTimeOffset to)

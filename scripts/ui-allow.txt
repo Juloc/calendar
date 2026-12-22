@@ -1,31 +1,4 @@
-class	src/Calendar/Components/Parts.cs	muted
 class	src/Calendar/Components/Parts.cs	rm
-class	src/Calendar/Components/Stopgaps.cs	(expression)
-class	src/Calendar/Components/Stopgaps.cs	(expression)
-class	src/Calendar/Components/Stopgaps.cs	(expression)
-class	src/Calendar/Components/Stopgaps.cs	(expression)
-class	src/Calendar/Components/Stopgaps.cs	(expression)
-class	src/Calendar/Components/Stopgaps.cs	chip
-class	src/Calendar/Components/Stopgaps.cs	chip-t
-class	src/Calendar/Components/Stopgaps.cs	chip-t
-class	src/Calendar/Components/Stopgaps.cs	chips
-class	src/Calendar/Components/Stopgaps.cs	mc
-class	src/Calendar/Components/Stopgaps.cs	mc-cell
-class	src/Calendar/Components/Stopgaps.cs	mc-chip
-class	src/Calendar/Components/Stopgaps.cs	mc-day
-class	src/Calendar/Components/Stopgaps.cs	mc-more
-class	src/Calendar/Components/Stopgaps.cs	out
-class	src/Calendar/Components/Stopgaps.cs	sch
-class	src/Calendar/Components/Stopgaps.cs	sch-chips
-class	src/Calendar/Components/Stopgaps.cs	sch-dn
-class	src/Calendar/Components/Stopgaps.cs	sch-row
-class	src/Calendar/Components/Stopgaps.cs	sch-week
-class	src/Calendar/Components/Stopgaps.cs	today
-class	src/Calendar/Components/Stopgaps.cs	today
-class	src/Calendar/Components/Stopgaps.cs	todo
-class	src/Calendar/Pages/Day/DayPage.cs	card
-class	src/Calendar/Pages/Day/DayPage.cs	day-rail
-class	src/Calendar/Pages/Day/DayPage.cs	pad
 class	src/Calendar/Pages/Day/EntryPages.cs	ct
 class	src/Calendar/Pages/Day/EntryPages.cs	muted
 class	src/Calendar/Pages/Day/EntryPages.cs	muted
@@ -33,69 +6,6 @@ class	src/Calendar/Pages/Day/EntryPages.cs	muted
 class	src/Calendar/Pages/Day/EntryPages.cs	muted
 class	src/Calendar/Pages/Plan/RoutinePages.cs	field
 class	src/Calendar/Pages/Plan/RoutinePages.cs	field-label
-class	src/Calendar/Pages/Schedule/SchedulePage.cs	btn
-class	src/Calendar/Pages/Schedule/SchedulePage.cs	outline
-class	src/Calendar/Pages/Schedule/SchedulePage.cs	sch-more
-class	src/Calendar/Pages/Week/WeekPage.cs	(expression)
-class	src/Calendar/Pages/Week/WeekPage.cs	(expression)
-class	src/Calendar/Pages/Week/WeekPage.cs	card
-class	src/Calendar/Pages/Week/WeekPage.cs	ct
-class	src/Calendar/Pages/Week/WeekPage.cs	pad
-class	src/Calendar/Pages/Week/WeekPage.cs	wk-card
 css	src/Calendar/Assets/app.css	#dialog-form:has(select[name="repeat"] > option[value="none"]:checked) .field:has([name="until"])
 css	src/Calendar/Assets/app.css	#dialog-form:not(:has(select[name="kind"] > option[value="break"]:checked)) .field:has([name="afterWorkMinutes"])
 css	src/Calendar/Assets/app.css	#dialog-form:not(:has(select[name="repeat"] > option[value="custom"]:checked)) .fld-pair:has([name="every"])
-css	src/Calendar/Assets/app.css	.chip.todo
-css	src/Calendar/Assets/app.css	.sch-chip.todo, .mc-chip.todo, .chip.todo
-css	src/Calendar/Assets/app.css	.tg-block.tg-s-1
-css	src/Calendar/Assets/app.css	.tg-block.tg-s-1 > b, .tg-block.tg-s-2 > b
-css	src/Calendar/Assets/app.css	.tg-block.tg-s-1 > span, .tg-block.tg-s-2 > span
-css	src/Calendar/Assets/app.css	.tg-block.tg-s-1, .tg-block.tg-s-2
-css	src/Calendar/Assets/app.css	.tg-week .tg-block.tg-s-1, .tg-week .tg-block.tg-s-2
-css	src/Calendar/Assets/app.css	.todo > .chip-t
-css	src/Calendar/Assets/app.css	.todo > .icon, .todo > svg
-css	src/Calendar/Assets/app.css	@media (max-width: 599px)
-css	src/Calendar/Assets/app.css	@media (min-width: 600px)
-css	src/Calendar/Assets/app.css	html .v-phone
-css	src/Calendar/Assets/app.css	html .v-wide
-css	src/Calendar/Pages/Month/MonthPage.css	.mc
-css	src/Calendar/Pages/Month/MonthPage.css	.mc
-css	src/Calendar/Pages/Month/MonthPage.css	.mc th
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-cell
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-cell.today .mc-day > b
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-cell:last-child
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-chip
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-chip
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-chip.todo
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-day
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-day
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-day > b
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-day > b
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-more
-css	src/Calendar/Pages/Month/MonthPage.css	.mc-more
-css	src/Calendar/Pages/Month/MonthPage.css	@media (min-width: 600px)
-css	src/Calendar/Pages/Month/MonthPage.css	a.mc-day:hover
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-chip
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-chip
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-chip.todo
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-chips
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-dn
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-dn b
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-more
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-row
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-row.today .sch-dn b
-css	src/Calendar/Pages/Schedule/SchedulePage.css	.sch-week
-css	src/Calendar/Pages/Schedule/SchedulePage.css	@media (min-width: 900px)
-css	src/Calendar/Pages/Schedule/SchedulePage.css	@media (min-width: 900px)
-css	src/Calendar/Pages/Schedule/SchedulePage.css	@media (min-width: 900px)
-css	src/Calendar/Pages/Schedule/SchedulePage.css	a.sch-chip.todo:hover
-css	src/Calendar/Pages/Schedule/SchedulePage.css	a.sch-chip:hover
-css	src/Calendar/Pages/Schedule/SchedulePage.css	body:has(.sch) .cluster:has(> .chip), body:has(.sch) .cluster:has(> .chip) ~ .muted
-css	src/Calendar/Pages/Schedule/SchedulePage.css	body:has(.sch) .page-head
-css	src/Calendar/Pages/Week/WeekPage.css	.wk-card.v-phone .tg-week .tg-block
-css	src/Calendar/Pages/Week/WeekPage.css	.wk-card.v-phone .tg-week .tg-block > b
-css	src/Calendar/Pages/Week/WeekPage.css	.wk-card.v-phone .tg-week .tg-block > span
-css	src/Calendar/Pages/Week/WeekPage.css	.wk-card.v-phone .tg.tg-week
-css	src/Calendar/Pages/Week/WeekPage.css	.wk-card.v-phone .wk-head

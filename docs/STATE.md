@@ -2,7 +2,15 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (22 Dec, branch `build/lift-67`, not merged)
+## Now (22 Dec, branch `build/views`, not merged)
+
+- The calendar is one page like Google Calendar (approved mockup of 22 Dec): `/?view=day|3day|week|month|year|agenda&date=...`, bar with Today, back/forward, date and view menu; places Calendar, Routines, Changes; routines as list and tiles. All views are base parts; `Components/Stopgaps.cs`, `ViewKit.cs`, the page CSS files and the block-height rule are gone. See ARCHITECTURE section 8.
+- The bar is base's `CalendarBar` (one line on a phone, long and short date chosen by the width); the unseen heading is base's `PageBody.HeadUnseen` (decision 893).
+- Seen in the walkthrough (375, 820, 1440, light and dark): every view and both routine views.
+- Base gaps: no single-date picker that goes there on choosing (a small dialog with a "Show" button); no legend part under the grid; no row of week dots for routine tiles (a `Meter` stands instead); no "Ask AI" in the actions (base offers it only with an AI page, which this app has not).
+- Not done: ticking To-Do items in the all-day row, search, stored last view.
+
+## Earlier (22 Dec, `build/lift-67`)
 
 - AI calendar (build/ai-calendar, ARCHITECTURE 3.7): a person can give the AI a calendar of its own, three tools with undos; migration 020. Changes: journal of every write of the person and the AI, `read_changes`, `undo_change`, the Changes page (3.8; migrations 021, 022; branch `build/changes`).
 - On base 2.0.1-dev.67. Four stopgaps are gone because base has the part: `AnchoredCard` -> `Card.Id`, `MiniIconLink` -> `LinkButton.Mini`, `FamilyToggle` -> `ToggleChip`, `DateText` -> base's date field (`ControlKind.Date`, ISO value, the page's language with script). Kept until base has the part: `AllDayChips`, `ScheduleList`, `MonthChips`, `Cats`, `WeekPage.css`, the block-height rule. The app's colour is blue (`--accent-hue: 255` and `AccentHue = 255`; graphite and `AccentColor` removed).

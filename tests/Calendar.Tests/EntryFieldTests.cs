@@ -182,7 +182,7 @@ public class EntryFieldTests
         var only = Assert.Single(annas);
         Assert.Equal("Due soon (example)", only.Item1);
         Assert.Contains("Practice (example)", only.Item2);
-        Assert.StartsWith("/?day=", only.Item3);
+        Assert.StartsWith("/?date=", only.Item3);
         var bens = await w.Db.Data.QueryAsync("select title from notifications where user_id = $1 and kind = 'reminder'", r => r.GetString(0), Ct, w.Ben.Id);
         Assert.Equal(["Bens (example)"], bens);          // each gets only their own
     }

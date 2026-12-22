@@ -176,7 +176,7 @@ public partial class SettingsPageTests
         var day = DateTime.UtcNow.Date.AddDays(3);
         app.Gateway.Answer = "{\"intent\":\"add_entry\",\"title\":\"Dentist (example)\",\"start\":\"" + day.ToString("yyyy-MM-dd") + "T15:00\",\"minutes\":60,\"reason\":\"Because it is a Tuesday.\"}";
 
-        var (status, html) = await PostAsync(anna, "/day", "/words", ("text", "Dentist at three (example)"));
+        var (status, html) = await PostAsync(anna, "/words?day=2026-12-14", "/words", ("text", "Dentist at three (example)"));
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("Dentist at three (example)", html);                      // the person's own words ...
         Assert.Contains("Dentist (example)", html);                               // ... and the AI's suggestion, side by side
@@ -187,7 +187,7 @@ public partial class SettingsPageTests
         var start = Regex.Match(html, "name=\"start\" value=\"([^\"]*)\"").Groups[1].Value;
         var end = Regex.Match(html, "name=\"end\" value=\"([^\"]*)\"").Groups[1].Value;
         Assert.NotEmpty(start);
-        (status, _) = await PostAsync(anna, "/day", "/words", ("_form", "words-confirm"), ("kind", "add_entry"), ("title", "Dentist (example)"), ("start", System.Net.WebUtility.HtmlDecode(start)), ("end", System.Net.WebUtility.HtmlDecode(end)));
+        (status, _) = await PostAsync(anna, "/words?day=2026-12-14", "/words", ("_form", "words-confirm"), ("kind", "add_entry"), ("title", "Dentist (example)"), ("start", System.Net.WebUtility.HtmlDecode(start)), ("end", System.Net.WebUtility.HtmlDecode(end)));
         Assert.Equal(HttpStatusCode.SeeOther, status);
         Assert.Equal("Dentist (example)", await db.Data.ScalarAsync<string>("select title from entry where user_id = $1", Ct, anna.Id));
     }
@@ -200,7 +200,7 @@ public partial class SettingsPageTests
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
         await CalendarAsync(db, anna, "Plan (example)", own: true);
 
-        Assert.DoesNotContain("action=\"/words\"", (await GetAsync(anna, "/day")).Html);        // no words field without the AI
+        Assert.DoesNotContain("action=\"/words\"", (await GetAsync(anna, "/?view=day")).Html);        // no words field without the AI
         var req = new HttpRequestMessage(HttpMethod.Get, "/words?day=2026-12-14&text=Dentist%20at%20three%20(example)");
         req.Headers.Add("Cookie", anna.Cookie);
         var res = await anna.Http.SendAsync(req);

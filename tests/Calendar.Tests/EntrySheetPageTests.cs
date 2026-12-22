@@ -103,19 +103,20 @@ public class EntrySheetPageTests
 
     [Theory]
     [InlineData("/", "/")]
-    [InlineData("/week?day=2026-12-14", "/week?day=2026-12-14")]
-    [InlineData("/month", "/month")]
-    [InlineData("/week?day=2026-12-14&family=1", "/week?day=2026-12-14&family=1")]
-    [InlineData("/day?day=2026-12-14", "/day?day=2026-12-14")]
+    [InlineData("/?view=day&date=2026-12-14", "/?view=day&date=2026-12-14")]
+    [InlineData("/?view=week&date=2026-12-14&family=1", "/?view=week&date=2026-12-14&family=1")]
+    [InlineData("/?view=agenda&date=2026-12-14&n=28", "/?view=agenda&date=2026-12-14&n=28")]
     [InlineData("https://evil.example.com/", null)]
     [InlineData("//evil.example.com", null)]
     [InlineData("/\\evil.example.com", null)]
     [InlineData("/settings", null)]
     [InlineData("/entries/new", null)]
-    [InlineData("/week?day=2026-13-40", null)]
-    [InlineData("/week?day=2026-12-14&x=1", null)]
-    [InlineData("/week?next=https://evil.example.com", null)]
+    [InlineData("/?view=week&date=2026-13-40", null)]
+    [InlineData("/?view=week&date=2026-12-14&x=1", null)]
+    [InlineData("/?view=nope&date=2026-12-14", null)]
+    [InlineData("/week?day=2026-12-14", null)]
+    [InlineData("/?next=https://evil.example.com", null)]
     [InlineData("", null)]
-    public void The_view_to_go_back_to_is_one_of_four_paths_with_a_valid_day_and_nothing_else(string raw, string? expected) =>
+    public void The_view_to_go_back_to_is_the_calendar_as_the_app_writes_it_and_nothing_else(string raw, string? expected) =>
         Assert.Equal(expected, Calendar.Pages.FromView.Parse(raw));
 }

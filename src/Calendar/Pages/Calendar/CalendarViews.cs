@@ -1,0 +1,90 @@
+using System.Globalization;
+using Base.Ui;
+
+namespace Calendar.Pages;
+
+/// <summary>The views of the calendar page, in the order of the view menu.</summary>
+public enum CalView { Day, ThreeDay, Week, Month, Year, Agenda }
+
+/// <summary>
+/// The address of the calendar page and what follows from it, as pure code: <c>/?view=week&amp;date=2026-12-21</c> (and <c>n</c>, the days of the overview, and <c>family=1</c>). A wrong value falls back to its default, never an error.
+/// </summary>
+public static class CalendarViews
+{
+    /// <summary>The days a first look of the overview holds, and the step of "load more" up to <see cref="MaxDays"/> (the entries service reads at most 42 days).</summary>
+    public const int Step = 14, MaxDays = 42;
+
+    private static readonly string[] Names = ["day", "3day", "week", "month", "year", "agenda"];
+
+    public static string Name(CalView view) => Names[(int)view];
+
+    public static CalView Parse(string? text) => Array.IndexOf(Names, text) is var i and >= 0 ? (CalView)i : CalView.Day;
+
+    /// <summary>The number of days of the overview: whole steps, inside the limits.</summary>
+    public static int Days(string? text) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? Math.Clamp(n / Step * Step, Step, MaxDays) : Step;
+
+    public static string Url(CalView view, DateOnly date, bool family = false, int days = Step) =>
+        "/?view=" + Name(view) + "&date=" + Pages.Days.Iso(date)
+        + (view == CalView.Agenda && days > Step ? "&n=" + days.ToString(CultureInfo.InvariantCulture) : "")
+        + (family ? "&family=1" : "");
+
+    /// <summary>The first day and the day after the last day that the view reads.</summary>
+    public static (DateOnly From, DateOnly To) Range(CalView view, DateOnly date, int days = Step) => view switch
+    {
+        CalView.Day => (date, date.AddDays(1)),
+        CalView.ThreeDay => (date, date.AddDays(3)),
+        CalView.Week => (Pages.Days.Monday(date), Pages.Days.Monday(date).AddDays(7)),
+        CalView.Month => (new DateOnly(date.Year, date.Month, 1), new DateOnly(date.Year, date.Month, 1).AddMonths(1)),
+        CalView.Year => (new DateOnly(date.Year, 1, 1), new DateOnly(date.Year + 1, 1, 1)),
+        _ => (date, date.AddDays(days)),
+    };
+
+    /// <summary>The date one step before (<paramref name="direction"/> -1) or after (+1): a day, three days, a week, a month, a year, two weeks. Stays inside the years the pages take (2001 to 2099).</summary>
+    public static DateOnly Move(CalView view, DateOnly date, int direction)
+    {
+        var next = view switch
+        {
+            CalView.Day => date.AddDays(direction),
+            CalView.ThreeDay => date.AddDays(3 * direction),
+            CalView.Week => date.AddDays(7 * direction),
+            CalView.Month => date.AddMonths(direction),
+            CalView.Year => date.AddYears(direction),
+            _ => date.AddDays(Step * direction),
+        };
+        return next.Year is >= 2001 and <= 2099 ? next : date;
+    }
+
+    /// <summary>The date in the bar, in Google's wording for the view; <paramref name="phone"/> is the short form.</summary>
+    public static string Label(TextSet set, CalView view, DateOnly date, bool phone)
+    {
+        switch (view)
+        {
+            case CalView.Day:
+                return DateWords.Say(set, phone ? "cal.day_short" : "cal.day", ("wd", DateWords.Plain(set, (phone ? "fmt.weekday." : "date.wd.") + Pages.Days.Weekday(date))), ("d", N(date.Day)),
+                    ("month", Month(set, date, phone)), ("y", N(date.Year)));
+            case CalView.ThreeDay:
+                return Span(set, date, date.AddDays(2), phone);
+            case CalView.Week:
+                var monday = Pages.Days.Monday(date);
+                var span = Span(set, monday, monday.AddDays(6), phone);
+                return phone ? span : span + " · " + DateWords.Say(set, "cal.kw", ("n", N(DateWords.WeekNumber(monday))));
+            case CalView.Year:
+                return N(date.Year);
+            default:
+                return DateWords.Say(set, "cal.month_year", ("month", Month(set, date, phone)), ("y", N(date.Year)));
+        }
+    }
+
+    private static string Span(TextSet set, DateOnly a, DateOnly b, bool phone)
+    {
+        var key = phone ? "_short" : "";
+        if (a.Month == b.Month)
+            return DateWords.Say(set, "cal.span" + key, ("a", N(a.Day)), ("b", N(b.Day)), ("month", Month(set, b, phone)), ("y", N(b.Year)));
+        string One(DateOnly d) => DateWords.Say(set, "cal.date" + key, ("d", N(d.Day)), ("month", Month(set, d, phone)), ("y", N(d.Year)));
+        return One(a) + " – " + One(b);
+    }
+
+    private static string Month(TextSet set, DateOnly d, bool phone) => DateWords.Plain(set, (phone ? "fmt.month." : "date.month.") + d.Month);
+
+    private static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
+}
