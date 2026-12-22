@@ -226,7 +226,13 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                         if (done && await HasCalendarAsync(conn, tx, userId, c.Entry, ct))
                         {
                             // the delete may not have left yet: then it is simply withdrawn; otherwise the event is made again
-                            if (await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2 and op = 'delete'", ct, userId, c.Entry) == 0)
+                            if (await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2 and op = 'delete'", ct, userId, c.Entry) > 0)
+                            {
+                                // the delete may have swallowed a change that waited before it: an event Google has is written once more
+                                await using var sent = conn.Cmd(tx, "select google_event_id is not null from entry where user_id = $1 and id = $2", userId, c.Entry);
+                                if (await sent.ExecuteScalarAsync(ct) is true) await EntryStore.EnqueueAsync(conn, tx, c.Entry, userId, "update", ct);
+                            }
+                            else
                             {
                                 await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and id = $2", ct, userId, c.Entry);
                                 await EntryStore.EnqueueAsync(conn, tx, c.Entry, userId, "insert", ct);

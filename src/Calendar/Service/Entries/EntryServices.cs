@@ -350,16 +350,7 @@ public sealed class RestoreEntry(PlanStore plans) : Service<AiArchived, None>
         {
             await c.Tx.ExecAsync("update entry set deleted_at = null, state = $3, title = $4, starts_at = $5, ends_at = $6, all_day = $7, busy = $8, kind = $9, pinned = $10, location = $11, notes = $12, color = $13, recur = $14, exdates = $15, remind_minutes = $16, updated_at = now() where user_id = $1 and id = $2", c.Ct,
                 c.UserId, id, state, title, start, end, allDay, busy, kind, pinned, location, notes, color, recur, exdates, remind);
-            if (existing.CalendarId is not null)
-            {
-                var pending = (await c.Tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), c.Ct, c.UserId, id)).FirstOrDefault();
-                if (pending == "delete") await c.Tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", c.Ct, c.UserId, id);          // not sent yet: the event is still there, unchanged
-                else
-                {
-                    await c.Tx.ExecAsync("update entry set google_event_id = null, google_etag = null where user_id = $1 and id = $2", c.Ct, c.UserId, id);          // sent already: the event is gone, a new one is made
-                    await EntryWrites.EnqueueAsync(c.Tx, id, c.UserId, "insert", c.Ct);
-                }
-            }
+            if (existing.CalendarId is not null) await EntryWrites.RequeueRestoredAsync(c.Tx, c.UserId, id, c.Ct);
         }
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();

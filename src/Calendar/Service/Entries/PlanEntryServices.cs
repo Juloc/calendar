@@ -135,10 +135,7 @@ public sealed class UndoDeletePlanEntry(PlanStore plans) : Service<Guid, None>
     {
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is null) return Error.NotFound();
-        var queued = (await c.Tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), c.Ct, c.UserId, c.In)).FirstOrDefault();
         if (!await EntryWrites.RestoreAsync(c.Tx, c.UserId, c.In, c.Ct)) return Error.NotFound();
-        // a delete that was still waiting may have swallowed a change that waited before it: the event is written once more, as the entry is now
-        if (queued == "delete" && existing.GoogleEventId is not null) await EntryWrites.EnqueueAsync(c.Tx, c.In, c.UserId, "update", c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("create", AiRecords.EntryEntity, existing.Id.ToString("D"), null, AiRecords.Shown(existing));
         return new None();

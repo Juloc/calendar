@@ -61,20 +61,33 @@ public static class EntryWrites
         return true;
     }
 
-    /// <summary>Takes a deleted entry back (the toast's Undo): not deleted any more, a block the planner made is planned again, and Google hears of it (a delete not sent yet is dropped, one sent makes the event new). False when it is not the person's, not deleted, or read only.</summary>
+    /// <summary>Takes a deleted entry back (the toast's Undo): not deleted any more, a block the planner made is planned again, and Google hears of it (<see cref="RequeueRestoredAsync"/>). False when it is not the person's, not deleted, or read only.</summary>
     public static async ValueTask<bool> RestoreAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
     {
         var n = await tx.ExecAsync("update entry set deleted_at = null, updated_at = now(), state = case when origin in ('routine', 'task') and state = 'cancelled' then 'planned' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is not null", ct, userId, id);
         if (n == 0) return false;
         if ((await FirstAsync(tx, userId, id, ct))!.CalendarId is null) return true;
+        await RequeueRestoredAsync(tx, userId, id, ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Google's side of an entry that is alive again. A delete that was not sent yet is withdrawn, and as it may have swallowed a change that waited before it, an event Google has is written once more as the entry is now.
+    /// A delete that was sent is answered by a new event.
+    /// </summary>
+    public static async ValueTask RequeueRestoredAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    {
         var pending = (await tx.QueryAsync("select op from outbox where user_id = $1 and entry_id = $2 for update", r => r.GetString(0), ct, userId, id)).FirstOrDefault();
-        if (pending == "delete") await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, id);          // not sent yet: the event is still there, unchanged
+        if (pending == "delete")
+        {
+            await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id = $2", ct, userId, id);
+            if ((await FirstAsync(tx, userId, id, ct))!.GoogleEventId is not null) await EnqueueAsync(tx, id, userId, "update", ct);
+        }
         else
         {
             await tx.ExecAsync("update entry set google_event_id = null, google_etag = null where user_id = $1 and id = $2", ct, userId, id);          // sent already: the event is gone, a new one is made
             await EnqueueAsync(tx, id, userId, "insert", ct);
         }
-        return true;
     }
 
     /// <summary>Puts a date back into a series ("delete this one only" taken back) and queues the write. False when it is not the person's series, is deleted, read only, or the date was not taken out.</summary>
