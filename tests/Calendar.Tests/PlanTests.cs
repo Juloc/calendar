@@ -383,9 +383,10 @@ public class PlanTests
         var services = w.App.Services.GetServices<IService>().Where(s => s.GetType().Namespace == "Calendar.Services" && s.GetType().Name is "ReadRoutines" or "AddRoutine" or "UpdateRoutine" or "DeleteRoutine" or "PlanNow" or "ReadPlanState" or "ReadHints" or "ReadOverview" or "ReadPlanRuns" or "ReadPlanRun" or "UndoRun" or "UndoAddRoutine").ToList();
         Assert.Equal(12, services.Count);
         Assert.All(services, t => Assert.True(ToolMarks.IsTool(t.GetType()) ^ t.GetType().GetCustomAttributes(typeof(NoToolAttribute), false).Length == 1, $"{t.GetType().Name} carries exactly one of [Tool] and [NoTool]"));
-        Assert.Equal(["add_routine", "plan_now", "read_hints", "read_overview", "read_routines", "undo_add_routine", "undo_run"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
+        Assert.Equal(["add_routine", "delete_routine", "plan_now", "read_hints", "read_overview", "read_plan_run", "read_plan_runs", "read_plan_state", "read_routines", "undo_add_routine", "undo_run", "update_routine"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(["plan_now", "undo_run"], services.Where(s => ToolMarks.Main(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteRoutine>().Info.Danger);
+        Assert.True(w.Svc<DeleteRoutine>().Info.NoUndo);
         Assert.All(services.Where(s => s is not DeleteRoutine && s.Info.Op != Op.Read), s => Assert.NotEqual(Danger.Dangerous, s.Info.Danger));
     }
 

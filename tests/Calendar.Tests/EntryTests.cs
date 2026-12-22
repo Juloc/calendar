@@ -248,7 +248,7 @@ public class EntryTests
             Assert.True(ToolMarks.IsTool(t) ^ t.GetCustomAttributes(typeof(NoToolAttribute), false).Length == 1, $"{t.Name} carries exactly one of [Tool] and [NoTool]");
             Assert.Equal(Area.User, s.Info.Area);
         }
-        Assert.Equal(["add_entry", "delete_entry", "move_entry", "read_entries", "set_block_state", "undo_add_entry"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
+        Assert.Equal(["add_entry", "delete_entry", "move_entry", "read_entries", "read_notices", "set_block_state", "undo_add_entry", "write_notice_seen"], services.Where(s => ToolMarks.IsTool(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(["add_entry", "move_entry", "set_block_state"], services.Where(s => ToolMarks.Main(s.GetType())).Select(s => ToolMarks.Name(s.GetType())).Order().ToArray());
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteEntry>().Info.Danger);                                      // a delete always asks
         Assert.All(services.Where(s => s.Info.Op != Op.Read && s is not DeleteEntry), s => Assert.NotEqual(Danger.Dangerous, s.Info.Danger));
