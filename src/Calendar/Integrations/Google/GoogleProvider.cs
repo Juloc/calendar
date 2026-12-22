@@ -12,7 +12,7 @@ public static class GoogleProvider
     public const string Name = OutsideProviders.GoogleName;
 
     /// <summary>Where the person lands after Google sends the browser back (with <c>?outside=google&amp;result=ready|denied|failed|noclient</c>).</summary>
-    public const string ReturnPath = "/settings";
+    public const string ReturnPath = "/settings/google";
 
     /// <summary>
     /// The account hook: the account is told by the id of its primary calendar (an address, the same for the same account every time), which the calendar list names. It asks Google through the base's own client of the network (no redirect, a time limit);

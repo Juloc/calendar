@@ -37,7 +37,7 @@ public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore 
             {
                 var set = texts.For(await languages.LanguageAsync(user, ct));
                 if (await store.MarkAsync(user, "google", "lost", ct))
-                    await notifier.SendAsync(user, new NotificationDraft("google", DateWords.Plain(set, "notify.google.title"), DateWords.Plain(set, "notify.google.body"), "/settings", "warn"), ct);
+                    await notifier.SendAsync(user, new NotificationDraft("google", DateWords.Plain(set, "notify.google.title"), DateWords.Plain(set, "notify.google.body"), "/settings/google", "warn"), ct);
             }, ct);
         foreach (var user in await store.ActiveUsersAsync(ct))
             await GuardAsync(() => DayAsync(user, now, ct), ct);

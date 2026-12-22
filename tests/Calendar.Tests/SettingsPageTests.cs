@@ -73,18 +73,37 @@ public partial class SettingsPageTests
     }
 
     [Fact]
-    public async Task The_settings_page_lists_the_areas_and_holds_time_and_day()
+    public async Task The_settings_are_areas_each_only_with_its_right_and_old_addresses_lead_on()
     {
         await using var db = await TestDb.CreateAsync();
         using var app = new TestApp(db);
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        var guest = await TestPeople.PersonAsync(app, "gus", "guest");          // a role the app does not name: no right but being signed in
+        string[] areas = ["/settings/google", "/settings/fixed", "/settings/day", "/settings/ai-calendar"];
+
         var (status, html) = await GetAsync(anna, "/settings");
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Contains("area-list", html);                                  // F34: the list of the areas and sign-out for a phone
-        Assert.Contains("name=\"dayStart\"", html);                        // UI-12 (base dev.71): "Time and day" is back in the settings
-        Assert.Contains("<b-changed data-select-form=\"plan-settings\"", html);   // UI-12: Save and Cancel are the page's bar, shown once a field changed (base dev.74)
+        Assert.Contains("area-list", html);
+        foreach (var area in areas.Take(3)) Assert.Contains("class=\"area-item\" href=\"" + area + "\"", html);
+        Assert.DoesNotContain("name=\"dayStart\"", html);                   // the list holds only entries
+        foreach (var area in areas) Assert.Equal(HttpStatusCode.OK, (await GetAsync(anna, area)).Status);
+
+        (_, html) = await GetAsync(anna, "/settings/day");
+        Assert.Contains("name=\"dayStart\"", html);
+        Assert.Contains("action=\"/settings/day\"", html);
         (_, html) = await GetAsync(anna, "/plan");
-        Assert.DoesNotContain("name=\"dayStart\"", html);                  // and no longer on the Plan page
+        Assert.DoesNotContain("name=\"dayStart\"", html);
+
+        foreach (var area in areas) Assert.NotEqual(HttpStatusCode.OK, (await GetAsync(guest, area)).Status);
+        (status, html) = await GetAsync(guest, "/settings/appearance");        // a page of the base every person has: no area of the app in its menu
+        Assert.Equal(HttpStatusCode.OK, status);
+        foreach (var area in areas.Take(3)) Assert.DoesNotContain("href=\"" + area + "\"", html);
+
+        // Google used to send the person back to /settings
+        var request = new HttpRequestMessage(HttpMethod.Get, "/settings?outside=google&result=ready");
+        request.Headers.Add("Cookie", anna.Cookie);
+        var response = await anna.Http.SendAsync(request);
+        Assert.Equal("/settings/google?outside=google&result=ready", response.Headers.Location?.ToString());
     }
 
     [Fact]
@@ -102,11 +121,11 @@ public partial class SettingsPageTests
         await BirthdayAsync(db, ben, "Bens uncle (example)");
 
         // the lists: each sees theirs and not the other's
-        var (status, html) = await GetAsync(anna, "/settings");
+        var (status, html) = await GetAsync(anna, "/settings/google");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("Annas choir (example)", html);
         Assert.DoesNotContain("Bens club", html);
-        (status, html) = await GetAsync(ben, "/settings");
+        (status, html) = await GetAsync(ben, "/settings/google");
         Assert.Contains("Bens club (example)", html);
         Assert.DoesNotContain("Annas choir", html);
         foreach (var (who, mine, other) in new[] { (anna, "Annas waste (example)", "Bens"), (ben, "Bens holidays (example)", "Annas") })

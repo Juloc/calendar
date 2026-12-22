@@ -2,7 +2,11 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (22 Dec, branch `build/calendars-2`, not merged)
+## Now (23 Dec, branch `build/lift-72`, not merged)
+
+- On base 2.0.1-dev.72: feeds are read by base's `Base.Core.Ics` (ARCHITECTURE 1.6), the settings are areas that save at once (ARCHITECTURE 8), the two AI tasks are told to the gateway. Pictures not taken yet.
+
+## Before (22 Dec, branch `build/calendars-2`, merged into `dev`)
 
 - Every calendar has its colour, can be hidden, more calendars of the person's own (make, rename, delete, choose in the sheet, move), up to five reminders, "Duplicate", birthdays on the Changes page (ARCHITECTURE 3.8 to 3.10, migrations 024 to 028). Not checked against the real Google; pictures not taken yet (lines in scripts/walkthrough-pages.txt).
 

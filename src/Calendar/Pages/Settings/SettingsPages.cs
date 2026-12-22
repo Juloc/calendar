@@ -4,6 +4,7 @@ using Base.Core;
 using Base.Service;
 using Base.Ui;
 using Base.Web;
+using Base.Web.Pages;
 using Calendar.Components;
 using Calendar.Entries;
 using Calendar.Fixed;
@@ -46,31 +47,49 @@ internal static class CalendarWords
 }
 
 /// <summary>
-/// The Settings page (the approved mock <c>live/calendar/settings.html</c>): the person's calendars (each opens its own page for what is read, what the AI may see and what the family sees), a row to the plan's time and day (they stand on the Plan page), and the way to the fixed dates.
-/// Google is connected on the base's Connections page; where no calendar is there yet, the card says so (Google comes with its own work, docs/migration-1.0.md). Tasks, areas and the keys for other apps are not here: tasks live in the todo
-/// app (docs/DECISIONS.md). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
+/// The list of the settings areas (decision 859): a phone shows it, a wide screen goes on to the first area. The areas are places of the app (<c>Program.cs</c>) beside the base's own. Google sent the person back here before the areas were
+/// there, so that address leads on to "Google and calendars".
 /// </summary>
-// BUDGET (PERF-02): five reads (the Google connection, the calendars, what is wrong with the sync, the links, the birthdays). The calendar and the link reads go through the stores of the Google and Fixed packages, which open a connection of their own (docs/migration-1.0.md,
-// package 7); so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/settings", "plans.read")]
-[Budget(Calls = 7, Trips = 10)]
-public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, ReadSendFailures readFailures, ReadPlanSettings readSettings, UpdatePlanSettings update, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
+public sealed class SettingsPage : Page
+{
+    public override ValueTask Load(PageContext c)
+    {
+        if (c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient")
+            c.Redirect(GoogleProvider.ReturnPath + "?outside=" + GoogleProvider.Name + "&result=" + c.Query("result"));
+        return ValueTask.CompletedTask;
+    }
+
+    public override void Define(PageBody page)
+    {
+        page.Title("settings.title");
+        page.Add(new SettingsAreas());
+    }
+}
+
+/// <summary>
+/// The area "Google and calendars": the connection and the person's calendars (each opens its own page for what is read, what the AI may see and what the family sees). Google is connected on the base's Connections page; where no calendar is there yet,
+/// the card says so. The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
+/// </summary>
+// BUDGET (PERF-02): five reads (the Google connection, the calendars, the time zone, what is wrong with the sync, what did not reach Google). The calendar reads go through the store of the Google package, which opens a connection of its own
+// (docs/migration-1.0.md, package 7); so the page declares what it asks for, with the numbers the budget test holds.
+[Page("/settings/google", "plans.read")]
+[Budget(Calls = 5, Trips = 8)]
+public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadSendFailures readFailures, ReadPlanSettings readSettings, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
 {
     private TextSet _texts = TextSet.Empty;
     private OutsideAccountView _google = OutsideStore.NoView(GoogleProvider.Name);
     private string? _outcome;
     private IReadOnlyList<CalendarDto> _calendars = [];
-    private int _links, _birthdays;
     private SendFailures _failures = new(0, false);
     private SyncHealth _sync = SyncHealth.Fine;
     private PlanSettings _plan = PlanSettingsStore.Defaults;
-    private bool _canWrite, _canFixed, _canOutside;
+    private bool _canWrite, _canOutside;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
-        _canFixed = c.Allows("fixed.read");
         _canOutside = c.Allows(BasePermissions.Settings);      // the base's page for the keys of outside accounts asks for this one
         // the base's callback sends the person back here with one of four words (a fixed set, never a word of Google's)
         _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" ? c.Query("result") : null;
@@ -85,31 +104,13 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         _plan = plan.Value;
         if ((await c.Run(readSync, new None())) is { Ok: true } sync) _sync = sync.Value;
         if ((await c.Run(readFailures, new None())) is { Ok: true } failures) _failures = failures.Value;          // F37: a write to Google that keeps failing is said here
-        if (!_canFixed) return;
-        if ((await c.Run(readSources, new None())) is { Ok: true } sources) _links = sources.Value.Count;
-        if ((await c.Run(readBirthdays, new None())) is { Ok: true } birthdays) _birthdays = birthdays.Value.Count;
-    }
-
-    /// <summary>"Time and day" (the plan settings) from the form; the answer is this page again with what was typed.</summary>
-    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
-    {
-        var (input, bad) = PlanSettingsForm.Read(form);
-        if (input is null) return PageResult.From(bad!);
-        var result = await c.Run(update, input);
-        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
-        return PageResult.Redirect("/settings", "plan.saved");
     }
 
     public override void Define(PageBody page)
     {
-        page.Title("settings.title").Layout("columns");
-        page.Add(new SettingsAreas());
+        page.Title("set.google").Layout("narrow stack");
         page.Add(Google());
         page.Add(Calendars());
-        // personal first (UI-12): Google, calendars, time and day, fixed dates; "Administration" and the connections are the base's areas in the list above
-        page.Add(new Card("plan.settings_title", new Form("/settings", PlanSettingsForm.Fields(Form, _plan, _canWrite, saveInForm: false)) { Id = PlanSettingsForm.Id }));
-        if (_canWrite) page.Add(new ActionBar(null, null, new LinkButton("/settings", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save", ButtonKind.Primary) { FormId = PlanSettingsForm.Id, IconName = Ic.Check }) { ShowOnChangeOf = PlanSettingsForm.Id });
-        if (_canFixed) page.Add(Fixed());
     }
 
     /// <summary>
@@ -179,17 +180,83 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         var body = new List<IComponent>(4) { new Muted("settings.calendars_intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows) };
         if (_canWrite && _google.State == "connected" && _calendars.Count(x => x.IsExtra) < GoogleStore.MaxExtraCalendars)
             body.Add(new RowList(new ListRow(new Lead(Ic.Plus), new T("cal.new_title"), new T("cal.new_text"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/new" }));
-        // giving the AI a calendar is the person's act: offered until it is made, then it stands in the list above like the own one
-        if (_canWrite && _google.State == "connected" && !_calendars.Any(x => x.IsAi))
-            body.Add(new RowList(new ListRow(new Lead(Ic.Calendar), new T("cal.ai_make_title"), new T("cal.ai_make_text"), new PostButton("/settings/google/ai-calendar", "cal.ai_make") { IconName = Ic.Plus })));
         return new Card("settings.calendars_title", [.. body]);
     }
 
-    private IComponent Fixed() =>
-        new Card("settings.fixed_title", new Muted("settings.fixed_intro"),
-            new RowList(
-                new ListRow(new Lead(Ic.Calendar), new T("fixed.title"), new Say("settings.fixed_links", ("n", _links.ToString(CultureInfo.InvariantCulture))), []) { Href = "/settings/fixed" },
-                new ListRow(new Lead(Ic.Calendar), new T("bd.title"), new Say("settings.fixed_birthdays", ("n", _birthdays.ToString(CultureInfo.InvariantCulture))), []) { Href = "/settings/fixed#birthdays" }));
+}
+
+/// <summary>
+/// The area "Time and day": the plan settings (time zone, the day, the limit, the buffers, how far ahead). They save at once (<c>Form.Autosave</c>); without script the form has a Save button.
+/// </summary>
+[Page("/settings/day", "plans.read")]
+public sealed class DaySettingsPage(ReadPlanSettings readSettings, UpdatePlanSettings update) : Page
+{
+    private PlanSettings _plan = PlanSettingsStore.Defaults;
+    private bool _canWrite;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _canWrite = c.Allows("plans.write");
+        var plan = await c.Run(readSettings, new None());
+        if (!plan.Ok) { c.Fail(plan.Error!); return; }
+        _plan = plan.Value;
+    }
+
+    /// <summary>The plan settings from the form; a wrong value is named at its field with what was typed.</summary>
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var (input, bad) = PlanSettingsForm.Read(form);
+        if (input is null) return PageResult.From(bad!);
+        var result = await c.Run(update, input);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        return PageResult.Redirect("/settings/day", "plan.saved");
+    }
+
+    public override void Define(PageBody page)
+    {
+        page.Title("set.day").Layout("narrow stack");
+        page.Add(new Card(null, new Form("/settings/day", PlanSettingsForm.Fields(Form, _plan)) { Id = PlanSettingsForm.Id, Autosave = _canWrite }));
+    }
+}
+
+/// <summary>
+/// The app's tab of the person's AI area (<c>BaseAppOptions.AiTab</c>): the calendar the AI may write into. Giving the AI one is the person's act: offered until it is made, then the row leads to its choices. What the AI may see of the other
+/// calendars is chosen on each calendar.
+/// </summary>
+[Page(AiCalendarPage.Address, "plans.read")]
+[Budget(Calls = 2, Trips = 5)]          // the connection and the calendars (a connection of the Google store)
+public sealed class AiCalendarPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, BaseAppOptions options, TextCatalog texts) : Page
+{
+    public const string Address = "/settings/ai-calendar";
+
+    private TextSet _texts = TextSet.Empty;
+    private bool _connected, _canWrite;
+    private CalendarDto? _ai;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
+        _canWrite = c.Allows("plans.write");
+        var google = await c.Run(readGoogle, new OutsideProviderInput(GoogleProvider.Name));
+        if (!google.Ok) { c.Fail(google.Error!); return; }
+        _connected = google.Value.State == "connected";
+        var calendars = await c.Run(readCalendars, new None());
+        if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
+        _ai = calendars.Value.FirstOrDefault(x => x.IsAi);
+    }
+
+    public override void Define(PageBody page)
+    {
+        page.Title("aimenu.title").Layout("narrow stack");
+        page.Add(AiTabs.Bar(options, Address));
+        var rows = new List<IComponent>(2);
+        if (_ai is { } ai)
+            rows.Add(new ListRow(new TintDot(CalendarWords.Dot(ai)), new Text(ai.Summary), new Text(CalendarWords.Line(_texts, ai)), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/" + ai.Id.ToString("D") });
+        else if (_canWrite && _connected)
+            rows.Add(new ListRow(new Lead(Ic.Calendar), new T("cal.ai_make_title"), new T("cal.ai_make_text"), new PostButton("/settings/google/ai-calendar", "cal.ai_make") { IconName = Ic.Plus }));
+        rows.Add(new ListRow(new Lead(Ic.Eye), new T("set.ai_sight"), new T("set.ai_sight_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/google" });
+        page.Add(new Card("set.ai_tab", new RowList(rows)));
+    }
 }
 
 /// <summary>
@@ -243,13 +310,13 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", cal.IsAi ? null : form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
         var result = await c.Run(update, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
-        return PageResult.Redirect("/settings", "cal.saved");
+        return PageResult.Redirect("/settings/google", "cal.saved");
     }
 
     public override void Define(PageBody page)
     {
         var cal = _calendar;
-        page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : cal.IsExtra ? "cal.extra" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
+        page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : cal.IsExtra ? "cal.extra" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings/google").Layout("narrow stack");
         var fields = new List<IComponent>(9);
         if (cal.IsExtra) fields.Add(new FormControl("name", "cal.name", Form, maxLength: CalendarNames.Max, start: cal.Summary).Required());
         if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); fields.Add(new Muted("cal.read_hint")); }       // the hint under the switch is cut to one line on a phone
@@ -258,8 +325,10 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours, cal.ColourChoice?.ToString(CultureInfo.InvariantCulture) ?? ""));
         if (!cal.IsAi) fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));          // its own calendar is always open to the AI
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
-        if (_canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
-        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId }));
+        // plain choices save at once; a calendar of the person's own also has a name, which is renamed at Google, so it keeps its button
+        var saves = _canWrite && !cal.IsExtra;
+        if (_canWrite && !saves) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
+        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId, Autosave = saves }));
         if (cal.IsExtra && _canWrite)
             page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Trash), new T("cal.delete_title"), new T("cal.delete_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/" + cal.Id.ToString("D") + "/delete" }])));
     }
@@ -275,14 +344,14 @@ public sealed class CalendarNewPage(MakeCalendar make) : Page
     {
         if (!CalendarWords.TryColour(form.Get("colour"), out var colour)) { var v = new Validator(); v.Fail("colour", Validator.NotValid); return PageResult.From(v.Error!); }
         var made = await c.Run(make, new NewCalendarInput(form.Get("name"), colour));
-        if (made.Ok) return PageResult.Redirect("/settings", "cal.made");
-        if (made.Error!.Kind == ErrorKind.TooMany) return PageResult.Redirect("/settings", "google.hint.wait");
+        if (made.Ok) return PageResult.Redirect("/settings/google", "cal.made");
+        if (made.Error!.Kind == ErrorKind.TooMany) return PageResult.Redirect("/settings/google", "google.hint.wait");
         return made.Error.Fields is { Count: > 0 } ? PageResult.From(made.Error) : PageResult.Again(made.Error);
     }
 
     public override void Define(PageBody page)
     {
-        page.Title("cal.new_title").Back("/settings").Layout("narrow stack");
+        page.Title("cal.new_title").Back("/settings/google").Layout("narrow stack");
         page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/new",
             new FormControl("name", "cal.name", Form, maxLength: CalendarNames.Max).Required(),
             new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours),
@@ -312,7 +381,7 @@ public sealed class CalendarDeletePage(ReadCalendars read, CountCalendarEntries 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var done = await c.Run(delete, c.RouteGuid("id") ?? Guid.Empty);
-        return done.Ok ? PageResult.Redirect("/settings", "cal.deleted") : PageResult.Fail(done.Error!);
+        return done.Ok ? PageResult.Redirect("/settings/google", "cal.deleted") : PageResult.Fail(done.Error!);
     }
 
     public override void Define(PageBody page)

@@ -33,7 +33,11 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new("/", "nav.calendar", "calendar", "entries.read", Also: ["/entries", "/words", "/date", "/search"]),      // the pages of one entry, of the quick words and of the date belong to the calendar
         new("/plan", "nav.routines", "check-circle", "plans.read", Also: ["/routines"]),      // the routine pages (/routines/new, /routines/{id}) keep "Routines" marked
         new("/changes", "nav.changes", "activity", "plans.read"),
-        new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the pages under it (/settings/calendars, /settings/fixed) keep it marked; the base's own settings pages lead back here
+        new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the list of the areas; the base's own settings pages lead back here
+        // the app's settings areas (decision 859), before the base's own in the group of the person
+        new("/settings/google", "set.google", "calendar", "plans.read", Also: ["/settings/calendars"], MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.google_sub"),
+        new("/settings/fixed", "fixed.title", "bookmark", "fixed.read", MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.fixed_sub"),
+        new("/settings/day", "set.day", "clock", "plans.read", MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.day_sub"),
     ],
     Roles =
     [
@@ -41,6 +45,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write", "keys.read", "keys.write"]),
     ],
     Widgets = Calendar.Pages.CalendarWidgetList.All,
+    AiTab = new AiAppTab(Calendar.Pages.AiCalendarPage.Address, "set.ai_tab", "calendar"),      // the AI area (base) with the app's own tab first
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
     Doors = [new ApiDoor("/api/v1", ctx => ctx.RequestServices.GetRequiredService<AppKeys>().CheckAsync(ctx), 64 << 10)],
