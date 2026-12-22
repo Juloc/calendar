@@ -55,7 +55,7 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
 
     public override void Define(PageBody page)
     {
-        page.Title("nav.routines").HeadUnseen();
+        page.Title("nav.routines");
         if (_canWrite)
         {
             page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
