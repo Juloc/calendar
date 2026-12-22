@@ -66,6 +66,39 @@ public class ChangeFaultTests
     }
 
     [Fact]
+    public async Task A_disconnect_that_keeps_the_calendar_and_a_reconnect_leave_every_entry_once_here_and_at_Google()
+    {
+        await using var w = await StartAsync();
+        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new None()));
+        var own = await w.GoogleId(false);
+        var ai = await w.GoogleId(true);
+        Ok(await w.Anna.Run(w.Svc<AddEntry>(), Input("Hand (example)", 9)));
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<AddPlanEntry>(), Input("By the AI (example)", 10)));
+        w.App.Google.AddEvent(w.Anna.Email, own!, "Typed own (example)", Tomorrow(11), Tomorrow(12));
+        w.App.Google.AddEvent(w.Anna.Email, ai!, "Typed ai (example)", Tomorrow(12), Tomorrow(13));
+        await w.Sync();
+        var gone = Ok(await w.Anna.Run(w.Svc<AddEntry>(), Input("Deleted unsent (example)", 14)));
+        var edited = Ok(await w.Anna.Run(w.Svc<AddEntry>(), Input("Edited before (example)", 15)));
+        await w.Sync();
+        Ok(await w.Anna.Run(w.Svc<DeleteEntry>(), gone.Id));                                                    // the delete still waits at the disconnect
+        Ok(await w.Anna.Run(w.Svc<AddEntry>(), Input("Never sent (example)", 16)));
+
+        Assert.True((await w.Anna.DisconnectAsync()).Ok);
+        Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Move(edited.Id, "Edited while away (example)", 15)));           // the person goes on while disconnected
+        Assert.Equal("ok", await w.Anna.ConnectAsync());
+        await w.Sync();
+        await w.Sync();
+
+        string[] mine = ["Edited while away (example)", "Hand (example)", "Never sent (example)", "Typed own (example)"];
+        string[] its = ["By the AI (example)", "Typed ai (example)"];
+        Assert.Equal(mine, w.Titles(own));
+        Assert.Equal(its, w.Titles(ai));
+        var rows = await w.Db.Data.QueryAsync("select title from entry where user_id = $1 and deleted_at is null", r => r.GetString(0), Ct, w.Anna.Id);
+        Assert.Equal(mine.Concat(its).Order(StringComparer.Ordinal), rows.Order(StringComparer.Ordinal));
+        Assert.Equal(0, await w.Count("select count(*) from entry where user_id = $1 and calendar_id is null and deleted_at is null", w.Anna.Id));
+    }
+
+    [Fact]
     public async Task Making_the_calendar_again_through_the_tool_door_never_makes_the_AIs()
     {
         await using var w = await StartAsync();

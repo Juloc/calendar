@@ -222,7 +222,11 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, "insert into google_state (user_id, kept_own_calendar_id, kept_ai_calendar_id, calendars_synced_at) values ($1, $2, $3, null) on conflict (user_id) do update set kept_own_calendar_id = $2, kept_ai_calendar_id = $3, calendars_synced_at = null", ct, userId, keepOwnCalendarId, keepAiCalendarId);
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and fixed_source_id is null", ct, userId);     // fixed dates do not belong to Google
             if (dropOwnEntries) await conn.ExecAsync(tx, "delete from entry where user_id = $1 and calendar_id is not null", ct, userId);
-            else await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null, calendar_id = null where user_id = $1 and calendar_id is not null", ct, userId);
+            // kept: the event ids stay, with the mark which calendar they belong to; EntryStore.AdoptKeptAsync takes them back (or ForgetKeptAsync forgets them)
+            else await conn.ExecAsync(tx, """
+                update entry e set kept_calendar = case when g.is_ai then 'ai' else 'own' end, kept_at = case when exists (select 1 from outbox o where o.entry_id = e.id) then null else now() end, calendar_id = null
+                from google_calendar g where g.id = e.calendar_id and g.user_id = e.user_id and e.user_id = $1
+                """, ct, userId);
             await conn.ExecAsync(tx, "delete from outbox where user_id = $1", ct, userId);
             await conn.ExecAsync(tx, "delete from sync_notice where user_id = $1", ct, userId);
             await conn.ExecAsync(tx, "delete from google_calendar where user_id = $1", ct, userId);

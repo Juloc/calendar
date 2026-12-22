@@ -68,7 +68,12 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
                     await store.AddOwnCalendarAsync(userId, made.Id, OwnCalendarName, ct);
                 }
                 await store.SetKeptOwnCalendarAsync(userId, null, ct);
-                if (await store.OwnCalendarAsync(userId, ct) is { } created) await entries.AdoptLocalPlanAsync(userId, created.Id, ct);
+                if (await store.OwnCalendarAsync(userId, ct) is { } created)
+                {
+                    if (found is not null) await entries.AdoptKeptAsync(userId, created.Id, "own", ct);
+                    else await entries.ForgetKeptAsync(userId, "own", ct);
+                    await entries.AdoptLocalPlanAsync(userId, created.Id, ct);
+                }
             }
             await RestoreAiCalendarAsync(userId, listed, ct);
             await store.MarkCalendarsSyncedAsync(userId, ct);
@@ -90,8 +95,11 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         if (await store.AiCalendarAsync(userId, ct) is null && listed.FirstOrDefault(c => c.Id == keptId && c.AccessRole == "owner") is { } found)
         {
             await store.AddAiCalendarAsync(userId, found.Id, found.Summary, ct);
-            await entries.AdoptAiEntriesAsync(userId, (await store.AiCalendarAsync(userId, ct))!.Id, ct);
+            var id = (await store.AiCalendarAsync(userId, ct))!.Id;
+            await entries.AdoptKeptAsync(userId, id, "ai", ct);
+            await entries.AdoptAiEntriesAsync(userId, id, ct);
         }
+        else await entries.ForgetKeptAsync(userId, "ai", ct);
         await store.SetKeptAiCalendarAsync(userId, null, ct);
     }
 
