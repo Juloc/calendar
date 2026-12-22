@@ -653,6 +653,10 @@ The calendar is a source of base's search (`Logic/Search/CalendarSearch.cs`, `IS
 
 `Pages/Widgets/CalendarWidgets.cs`, declared in `BaseAppOptions.Widgets` (so `/api/about` tells a hub): "Today" 2x1 (the date and the next entries of today), "Next appointment" 1x1 (the next timed entry of 14 days that is not a planner block: time, title, in how long), "Day plan" 2x2 (today, done marked, running marked, "+n more"). Each reads the person's own entries through the services as the person who looks; a lost Google connection is said in the tile.
 
+### 8.3 Notices (decision 399)
+
+`Logic/Notices/DayNotices.cs`, run by the planning round after the plans, sends through base's `Notifier`: kind `day` (05:00 to noon local time, one line about what the day holds, link to the day, nothing on an empty day), kind `unfit` (the plan of today leaves a routine out; at most one a day, inside the `day` notice when they come together), kind `google` (the connection needs reconnecting; once until it is back). What was told stands in `day_notice`, so a restart sends nothing twice. Base has no per-kind switch: a person switches the phone push per device and sets quiet hours (base gap).
+
 ## 9. What is tested, and what only the owner can check
 
 **Automated** (TEST-01: what protects, pure logic; DB tests against a real PostgreSQL, each in its own schema):

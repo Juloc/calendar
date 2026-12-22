@@ -1,0 +1,31 @@
+using Base.Data;
+using Npgsql;
+
+namespace Calendar.Notices;
+
+/// <summary>Who is told what, and what was told (table <c>day_notice</c>).</summary>
+public sealed class NoticeStore(NpgsqlDataSource db)
+{
+    public Task<List<Guid>> ActiveUsersAsync(CancellationToken ct) => db.QueryAsync("select id from users where state = 'active'", r => r.GetGuid(0), ct);
+
+    /// <summary>Marks a notice as told; false when it already was. Marked before it is sent: a crash loses one, it never doubles it.</summary>
+    public async Task<bool> MarkAsync(Guid userId, string kind, string key, CancellationToken ct) =>
+        await db.ExecAsync("insert into day_notice (user_id, kind, key) values ($1, $2, $3) on conflict do nothing", ct, userId, kind, key) == 1;
+
+    public Task<bool> ToldAsync(Guid userId, string kind, string key, CancellationToken ct) =>
+        db.ScalarAsync<bool>("select exists (select 1 from day_notice where user_id = $1 and kind = $2 and key = $3)", ct, userId, kind, key);
+
+    /// <summary>The people whose Google connection was lost and who were not told yet. A connection the person ended is gone, not lost.</summary>
+    public Task<List<Guid>> LostConnectionsAsync(CancellationToken ct) =>
+        db.QueryAsync("""
+            select a.user_id from outside_accounts a join users u on u.id = a.user_id
+            where a.provider = 'google' and a.state = 'needs_reconnect' and u.state = 'active'
+              and not exists (select 1 from day_notice n where n.user_id = a.user_id and n.kind = 'google')
+            """, r => r.GetGuid(0), ct);
+
+    /// <summary>A connection that is back (or gone) may be told again the next time it is lost.</summary>
+    public Task ForgetBackConnectionsAsync(CancellationToken ct) =>
+        db.ExecAsync("delete from day_notice n where n.kind = 'google' and not exists (select 1 from outside_accounts a where a.user_id = n.user_id and a.provider = 'google' and a.state = 'needs_reconnect')", ct);
+
+    public Task PurgeOldAsync(CancellationToken ct) => db.ExecAsync("delete from day_notice where kind <> 'google' and sent_at < now() - interval '40 days'", ct);
+}

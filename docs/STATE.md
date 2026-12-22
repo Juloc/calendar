@@ -2,7 +2,11 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (22 Dec, branch `build/views`, not merged)
+## Now (22 Dec, branch `build/julos`, not merged)
+
+- JulOS: the calendar has a search (`/search`, base's list search on the calendar), three widgets (Today, Next appointment, Day plan), day notices (morning, does not fit, Google disconnected; migration 021) (ARCHITECTURE 8.1 to 8.3). Base gaps: no search panel without a desk and no cross-app search, no per-kind notice switch.
+
+## Before (22 Dec, branch `build/views`, not merged)
 
 - The calendar is one page like Google Calendar (approved mockup of 22 Dec): `/?view=day|3day|week|month|year|agenda&date=...`, bar with Today, back/forward, date and view menu; places Calendar, Routines, Changes; routines as list and tiles. All views are base parts; `Components/Stopgaps.cs`, `ViewKit.cs`, the page CSS files and the block-height rule are gone. See ARCHITECTURE section 8.
 - The phone's short date is chosen by the server (`Sec-CH-UA-Mobile`, else "Mobi" in the User-Agent): base has no text that changes with the width.

@@ -76,6 +76,8 @@ builder.Services.AddSingleton<Calendar.TodoLine.TodoLink>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoStore>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.TodoLine.TodoSyncWorker>());
+builder.Services.AddSingleton<Calendar.Notices.NoticeStore>();
+builder.Services.AddSingleton<Calendar.Notices.DayNotices>();
 builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
