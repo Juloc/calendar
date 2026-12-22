@@ -54,8 +54,8 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
     /// <summary>A calendar the person made besides the own one (it can be renamed and deleted); for the pages only.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool IsExtra { get; init; }
 
-    /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; the own calendar keeps its name.</summary>
-    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra };
+    /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; only the AI's own keeps its name always.</summary>
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsAi && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra };
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>

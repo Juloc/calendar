@@ -44,11 +44,11 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         var data = new StringBuilder();
 
         // the person's own entries: the own calendar's blocks and hand entries, and fixed dates (no calendar of Google behind them)
-        var ownRows = await db.QueryAsync("""
+        var ownRows = await db.QueryAsync($"""
             select e.id, e.starts_at, e.ends_at, e.all_day, e.kind, e.origin, e.state, e.pinned, e.title, e.busy, e.recur, e.zone, e.exdates
             from entry e left join google_calendar g on g.id = e.calendar_id
             where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
-              and (g.id is null or (g.user_id = $1 and g.is_own and g.hidden_at is null))
+              and ({GoogleStore.AiLoose} or (g.user_id = $1 and g.is_own and {GoogleStore.AiAll} and g.hidden_at is null))
             order by e.starts_at, e.id limit $4
             """, r => new EntryDto(r.GetGuid(0), r.GetString(8), r.Time(1), r.Time(2), r.GetBoolean(3), r.GetBoolean(9), r.GetString(5), r.GetString(4), false, true, true, false, r.GetBoolean(7), r.GetString(6), null,
                 Recur: r.TextOrNull(10), Zone: r.GetString(11), Exdates: r.GetFieldValue<DateOnly[]>(12)),
@@ -70,7 +70,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         var readRows = await db.QueryAsync("""
             select e.starts_at, e.ends_at, e.all_day, case when g.ai_visibility = 'all' then e.title else null end, e.busy, e.recur, e.zone, e.exdates
             from entry e join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and g.user_id = $1 and not g.is_own and g.chosen and g.hidden_at is null and g.ai_visibility in ('all', 'busy')
+            where e.user_id = $1 and g.user_id = $1 and not (g.is_own and (g.is_ai or g.ai_visibility = 'all')) and g.chosen and g.hidden_at is null and g.ai_visibility in ('all', 'busy')
               and (g.ai_visibility = 'all' or e.busy)
               and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
             order by e.starts_at, e.id limit $4

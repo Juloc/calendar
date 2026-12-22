@@ -98,6 +98,47 @@ public class AiSightTests
     }
 
     [Fact]
+    public async Task The_choice_holds_on_the_calendars_the_app_made_too_and_what_is_closed_cannot_be_written_either()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        async Task<Guid> Made(string name, string ai)
+        {
+            var id = await Calendar(w, w.Anna, name, ai);
+            await w.Db.Data.ExecAsync("update google_calendar set is_own = true, is_extra = true, access_role = 'owner' where id = $1", Ct, id);
+            return id;
+        }
+        async Task<Guid> Hand(Guid? calendar, string title, int hour, string? kept = null)
+        {
+            var id = Guid.CreateVersion7();
+            await w.Db.Data.ExecAsync("insert into entry (id, user_id, calendar_id, origin, title, location, starts_at, ends_at, zone, kept_calendar) values ($1, $2, $3, 'hand', $4, 'Delta place (example)', $5, $6, 'Europe/Berlin', $7)",
+                Ct, id, w.Anna.Id, calendar, title, PlanWorld.At(2, hour).ToUniversalTime(), PlanWorld.At(2, hour + 1).ToUniversalTime(), kept);
+            return id;
+        }
+        var closed = await Hand(await Made("Charlie health (example)", "none"), "Charlie doctor (example)", 9);
+        var open = await Hand(await Made("Sport (example)", "all"), "Alpha match (example)", 11);
+        var kept = await Hand(null, "Quiet kept (example)", 13, "extra");          // its calendar was kept at a disconnect: closed until it is back
+        var own = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_own and not is_extra", Ct, w.Anna.Id);
+        var planned = await Hand(own, "Bravo plan (example)", 15);
+
+        Assert.Equal([open, planned], Ok(await As(w, w.Anna, Via.Hub, w.Svc<ReadEntries>(), Range())).Mine.Select(e => e.Id));          // "Plan" is open from the start
+        await w.Db.Data.ExecAsync("update google_calendar set ai_visibility = 'busy' where id = $1", Ct, own);
+        var list = Ok(await As(w, w.Anna, Via.Hub, w.Svc<ReadEntries>(), Range())).Mine;
+        Assert.Equal([open, planned], list.Select(e => e.Id));
+        Assert.Equal((null, null), (list[1].Title, list[1].Location));
+        Assert.All(Secrets, s => Assert.DoesNotContain(s, Json(list)));
+        foreach (var word in new[] { "Charlie", "Quiet", "Bravo" }) Assert.Empty(Ok(await As(w, w.Anna, Via.Hub, w.Svc<SearchEntries>(), new EntrySearch(word))).Items);
+        var names = Ok(await As(w, w.Anna, Via.Hub, w.Svc<ReadCalendars>(), new None())).Select(c => c.Summary);
+        Assert.Equal(["", "", "Sport (example)"], names.Order(StringComparer.Ordinal));
+        Assert.True(Ok(await As(w, w.Anna, Via.Hub, w.Svc<FindFreeTime>(), new FreeTimeRange(Day2, Day2, 30))).SomeCalendarsHidden);
+
+        foreach (var id in new[] { closed, planned, kept })
+            Assert.Equal(ErrorKind.NotFound, (await As(w, w.Anna, Via.Platform, w.Svc<DeleteEntry>(), id)).Error!.Kind);
+        Assert.Equal(0L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and deleted_at is not null", Ct, w.Anna.Id));
+        Assert.True((await As(w, w.Anna, Via.Platform, w.Svc<DeleteEntry>(), open)).Ok);
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), closed)).Ok);          // the person on the page may
+    }
+
+    [Fact]
     public async Task A_page_reads_everything_as_before()
     {
         await using var w = await PlanWorld.StartAsync();

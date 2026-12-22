@@ -54,7 +54,7 @@ public partial class SettingsPageTests
     private static async Task<Guid> CalendarAsync(TestDb db, Person p, string name, bool own = false)
     {
         var id = Guid.CreateVersion7();
-        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, $3, $4, 'owner', $5, true, false)", Ct, id, p.Id, id + "@example.com", name, own);
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, $3, $4, 'owner', $5, true, false, 'all')", Ct, id, p.Id, id + "@example.com", name, own);
         return id;
     }
 

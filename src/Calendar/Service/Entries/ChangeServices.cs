@@ -75,9 +75,9 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
 
     private static string CursorOf(DateTimeOffset at, string kind, string key) => Base.Core.Cursor.Encode(at.UtcTicks.ToString(CultureInfo.InvariantCulture), kind, key);
 
-    // what a tool may not see at all (a calendar set to "nothing") and what it may see only as a time ("only busy"): never met by the writes of this app (they are in its own calendars), checked all the same
+    // what a tool may not see at all (a calendar set to "nothing") and what it may see only as a time ("only busy")
     private static string Hidden(string entry, string snapshot, string level) => $"""
-        exists (select 1 from google_calendar g where g.user_id = $1 and not g.is_own and g.ai_visibility {level}
+        exists (select 1 from google_calendar g where g.user_id = $1 and not g.is_ai and g.ai_visibility {level}
           and (g.id = (select e.calendar_id from entry e where e.id = {entry} and e.user_id = $1) or g.id::text = {snapshot}))
         """;
 
@@ -92,7 +92,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var batch = c.Sql.Batch();
         var count = batch.Add($"""
             select count(*) from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or g.id is null or g.is_own or g.ai_visibility <> 'none')
+            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
             """, r => r.GetInt64(0), c.UserId, since, ai);
         return c.In.Deleted == true ? await BinAsync(c, batch, count, ai, since, limit, after) : await JournalAsync(c, batch, count, ai, who, limit, after);
     }
@@ -101,8 +101,8 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
     {
         Guid.TryParse(after?.Key, out var lastId);
         var found = batch.Add($"""
-            select {EntryStore.Cols}, not (g.id is null or g.is_own or g.ai_visibility = 'all') from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or g.id is null or g.is_own or g.ai_visibility <> 'none')
+            select {EntryStore.Cols}, not {EntryStore.AiOpen} from entry e left join google_calendar g on g.id = e.calendar_id
+            where e.user_id = $1 and e.deleted_at > $2 and not e.readonly and (not $3 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
               and ($4::timestamptz is null or (e.deleted_at, e.id) < ($4, $5))
             order by e.deleted_at desc, e.id desc limit $6
             """, r => (Row: EntryStore.Read(r), Closed: r.GetBoolean(27)), c.UserId, since, ai, after?.At, lastId, limit + 1);

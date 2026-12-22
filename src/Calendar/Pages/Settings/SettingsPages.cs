@@ -240,7 +240,7 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         if (!painted.Ok) return PageResult.From(painted.Error!);
         var seen = await c.Run(show, new CalendarShownInput(id, form.Get("shown") == "1"));
         if (!seen.Ok) return PageResult.From(seen.Error!);
-        var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
+        var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", cal.IsAi ? null : form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
         var result = await c.Run(update, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
         return PageResult.Redirect("/settings", "cal.saved");
@@ -256,7 +256,7 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         fields.Add(new FormSwitch("shown", "cal.shown", Form, cal.Shown));
         fields.Add(new Muted("cal.shown_hint"));
         fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours, cal.ColourChoice?.ToString(CultureInfo.InvariantCulture) ?? ""));
-        fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));
+        if (!cal.IsAi) fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));          // its own calendar is always open to the AI
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
         if (_canWrite) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
         page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId }));

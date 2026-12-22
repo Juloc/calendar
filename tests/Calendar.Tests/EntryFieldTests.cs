@@ -28,7 +28,7 @@ public class EntryFieldTests
         var anna = await TestPeople.PersonAsync(app, "anna", "admin");
         var ben = await TestPeople.PersonAsync(app, "ben", "member");
         foreach (var p in new[] { anna, ben })
-            await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, false)", Ct, Guid.CreateVersion7(), p.Id, "own-" + p.Id.ToString("N"));
+            await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, false, 'all')", Ct, Guid.CreateVersion7(), p.Id, "own-" + p.Id.ToString("N"));
         return new World(db, app, anna, ben);
     }
 

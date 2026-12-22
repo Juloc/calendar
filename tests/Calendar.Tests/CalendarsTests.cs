@@ -178,7 +178,7 @@ public class CalendarsTests
     {
         await using var w = await StartAsync();
         for (var i = 0; i < 20; i++)
-            await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_extra, chosen) values ($1, $2, $3, 'Extra (example)', 'owner', true, true, true)", Ct, Guid.CreateVersion7(), w.Anna.Id, "x" + i);
+            await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_extra, chosen, ai_visibility) values ($1, $2, $3, 'Extra (example)', 'owner', true, true, true, 'all')", Ct, Guid.CreateVersion7(), w.Anna.Id, "x" + i);
         Assert.Equal("calendar.too_many", (await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("One more (example)"))).Error!.Code);
     }
 

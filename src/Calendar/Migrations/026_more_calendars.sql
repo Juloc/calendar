@@ -13,3 +13,6 @@ alter table outbox add column removals jsonb;
 -- "one own calendar per person" is about THE own one: not the AI's and not the others the person made
 drop index google_calendar_one_own;
 create unique index google_calendar_one_own on google_calendar (user_id) where is_own and not is_ai and not is_extra;
+
+-- what the AI may see is the person's choice on every calendar now, also on the own one; it was always open to the AI, so it starts at "everything" (a calendar made later starts at "nothing")
+update google_calendar set ai_visibility = 'all' where is_own and not is_ai;

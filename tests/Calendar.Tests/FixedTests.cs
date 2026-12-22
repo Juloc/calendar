@@ -195,7 +195,7 @@ public class FixedTests
     {
         await using var w = await StartAsync();
         // Anna has an own calendar at Google (as a row): an entry of hers would be queued for it, a fixed date must not be. Connecting, writing and disconnecting through the stand-in wait for package 7.
-        await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, false)", Ct, Guid.CreateVersion7(), w.Anna.Id, "own@example.com");
+        await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, false, 'all')", Ct, Guid.CreateVersion7(), w.Anna.Id, "own@example.com");
         Ok(await Add(w, w.Anna, "Waste", "waste"));
         Ok(await Bd(w, w.Anna, new("Cara (example)", 12, 24, 1990)));
         await w.App.Worker.RunOnceAsync(Ct);
@@ -342,7 +342,7 @@ public class FixedTests
     public async Task Times_with_an_offset_are_accepted_for_an_entry_and_stored_as_UTC()
     {
         await using var w = await StartAsync();
-        await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, false)", Ct, Guid.CreateVersion7(), w.Anna.Id, "own@example.com");
+        await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, false, 'all')", Ct, Guid.CreateVersion7(), w.Anna.Id, "own@example.com");
         var day = DateTimeOffset.UtcNow.AddDays(2).ToString("yyyy-MM-dd");
         var r = await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Offset (example)", day + "T10:00:00+01:00", day + "T11:00:00+01:00", Busy: true));
         Assert.True(r.Ok, r.Error?.Code);

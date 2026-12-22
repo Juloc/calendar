@@ -44,7 +44,13 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     public const string Provider = "google";
 
     /// <summary>Whether a calendar the person reads is one the AI may see nothing of ($1 owner): its busy times are then missing from what the AI is told.</summary>
-    internal const string HiddenFromAiSql = "select exists (select 1 from google_calendar where user_id = $1 and chosen and hidden_at is null and not is_own and ai_visibility = 'none')";
+    internal const string HiddenFromAiSql = "select exists (select 1 from google_calendar where user_id = $1 and chosen and hidden_at is null and not is_ai and ai_visibility = 'none')";
+
+    /// <summary>The one rule of what the AI may see of a calendar <c>g</c> (ARCHITECTURE.md 6.6): the person's choice, on every calendar, also on those the app made; only the AI's own calendar is always open to it.</summary>
+    internal const string AiAll = "(g.is_ai or g.ai_visibility = 'all')", AiAny = "(g.is_ai or g.ai_visibility <> 'none')";
+
+    /// <summary>An entry <c>e</c> that is in no calendar: the person's own here. One that waits for a calendar of their own kept at a disconnect stays closed, as that calendar may have been.</summary>
+    internal const string AiLoose = "(g.id is null and e.kept_calendar is distinct from 'extra')";
 
     private const string CalColumns = "id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, sync_token, synced_at, next_sync_at, idle_streak, sync_state, default_reminders, is_ai, google_color_hex, color_choice, shown, is_extra";
 
@@ -164,7 +170,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
 
     public Task AddOwnCalendarAsync(Guid userId, string googleId, string summary, CancellationToken ct = default) =>
         db.ExecAsync("""
-            insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen) values ($1, $2, $3, $4, 'owner', true, true)
+            insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility) values ($1, $2, $3, $4, 'owner', true, true, 'all')
             on conflict (user_id, google_id) do update set is_own = true, chosen = true, hidden_at = null
             """, ct, Ids.New(), userId, googleId, summary);
 
@@ -184,8 +190,8 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     public async Task<Guid> AddExtraCalendarAsync(Guid userId, string googleId, string summary, int? colour, bool shown = true, CancellationToken ct = default)
     {
         await db.ExecAsync("""
-            insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_extra, chosen, ai_visibility, color_choice, shown) values ($1, $2, $3, $4, 'owner', true, true, true, 'all', $5, $6)
-            on conflict (user_id, google_id) do update set is_own = true, is_extra = true, chosen = true, ai_visibility = 'all', color_choice = $5, shown = $6, hidden_at = null
+            insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_extra, chosen, ai_visibility, color_choice, shown) values ($1, $2, $3, $4, 'owner', true, true, true, 'none', $5, $6)
+            on conflict (user_id, google_id) do update set is_own = true, is_extra = true, chosen = true, color_choice = $5, shown = $6, hidden_at = null
             """, ct, Ids.New(), userId, googleId, summary, (short?)colour, shown);
         return await db.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and google_id = $2", ct, userId, googleId);
     }

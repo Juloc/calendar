@@ -38,7 +38,7 @@ public class EntryTests
     private static async Task<Guid> OwnCalendarAsync(TestDb db, Person p, bool shared)
     {
         var id = Guid.CreateVersion7();
-        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, $4)", Ct, id, p.Id, id + "@example.com", shared);
+        await db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, $4, 'all')", Ct, id, p.Id, id + "@example.com", shared);
         return id;
     }
 
