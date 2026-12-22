@@ -100,4 +100,29 @@ public class CalendarsTests
         var own = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Painted (example)", At(1, 9).ToString("o"), At(1, 10).ToString("o"), Color: "grape")));
         Assert.Equal(6, CalendarColours.OfEntry(Ok(await w.Anna.Run(w.Svc<ReadEntry>(), own.Id))));
     }
+
+    [Fact]
+    public async Task A_hidden_calendar_is_not_drawn_but_still_blocks_the_planner_and_stays_read()
+    {
+        await using var w = await StartAsync();
+        var family = await w.CalendarId(w.Anna, "family-dates@example.com");
+        Ok(await w.Anna.Run(w.Svc<ChooseCalendar>(), new CalendarChooseInput(family, true)));
+        w.Google.AddEvent(w.Anna.Email, "family-dates@example.com", "Hidden visit (example)", At(2, 10), At(2, 11));
+        await w.Sync(w.Anna);
+        var views = new[] { "/?view=agenda", "/?view=month&date=" + At(2, 0).ToString("yyyy-MM-dd"), "/search?q=hidden" };
+        foreach (var url in views) Assert.Contains("Hidden visit (example)", await w.Html(w.Anna, url));
+
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<SetCalendarShown>(), new CalendarShownInput(family, false))).Error!.Kind);
+        Ok(await w.Anna.Run(w.Svc<SetCalendarShown>(), new CalendarShownInput(family, false)));
+        foreach (var url in views) Assert.DoesNotContain("Hidden visit (example)", await w.Html(w.Anna, url));
+        Assert.False((await w.Calendars(w.Anna)).Single(c => c.Id == family).Shown);
+        // still read, still there for a tool, still busy
+        Assert.Contains(Ok(await w.Anna.Run(w.Svc<ReadEntries>(), Range())).Mine, e => e.Title == "Hidden visit (example)");
+        Assert.Single(Ok(await w.Anna.Run(w.Svc<SearchEntries>(), new EntrySearch("hidden"))).Items);
+        var day = DateOnly.FromDateTime(At(2, 0).UtcDateTime).ToString("yyyy-MM-dd");
+        var free = Ok(await w.Anna.Run(w.Svc<FindFreeTime>(), new FreeTimeRange(day, day, 30)));
+        Assert.DoesNotContain(free.Slots, s => DateTimeOffset.Parse(s.Start) < At(2, 11) && DateTimeOffset.Parse(s.End) > At(2, 10));
+        var busy = await w.App.Services.GetRequiredService<Calendar.Plans.PlanStore>().BusyAsync(w.Anna.Id, At(2, 0), At(3, 0), Ct);          // what the planner reads
+        Assert.Contains(busy, b => b.Start == At(2, 10));
+    }
 }

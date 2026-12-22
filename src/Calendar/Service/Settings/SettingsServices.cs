@@ -48,8 +48,11 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
     [System.Text.Json.Serialization.JsonIgnore] public int? Colour { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public int? ColourChoice { get; init; }
 
+    /// <summary>Drawn in the views, the search and the widgets; for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Shown { get; init; } = true;
+
     /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; the own calendar keeps its name.</summary>
-    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice };
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsOwn && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown };
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
@@ -138,4 +141,20 @@ public sealed class SetCalendarColour(GoogleStore store) : Service<CalendarColou
         c.Wrote();
         return new None();
     }
+}
+
+/// <summary>Shows or hides one calendar.</summary>
+public sealed record CalendarShownInput(Guid Id, bool Shown);
+
+/// <summary>
+/// Shows or hides one of the person's calendars in the views, the search and the widgets. It is still read and still counts as busy for the planner, the hints and the free time. One statement, so a tick in a menu answers at once.
+/// Another person's calendar is not found.
+/// </summary>
+[NoTool("what the person sees on their own screen")]
+public sealed class SetCalendarShown : Service<CalendarShownInput, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "plans.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<CalendarShownInput> c) =>
+        await c.Tx.ExecAsync("update google_calendar set shown = $3 where user_id = $1 and id = $2", c.Ct, c.UserId, c.In.Id, c.In.Shown) == 1 ? new None() : Error.NotFound();
 }

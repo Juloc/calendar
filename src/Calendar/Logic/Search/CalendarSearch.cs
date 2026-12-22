@@ -109,7 +109,7 @@ public sealed class CalendarSearchSource(IServiceScopeFactory scopes, TextCatalo
         var settings = await request.Run(Service<ReadPlanSettings>(), new None(), ct);
         var zone = Days.Zone(settings.Ok ? settings.Value.Zone : PlanSettingsStore.Defaults.Zone);
         // more than the limit: the birthdays' entries are dropped from the hits
-        var entries = await request.Run(Service<SearchEntries>(), new EntrySearch(string.Join(' ', words), SearchEntries.MaxLimit, WithoutBlocks: true), ct);
+        var entries = await request.Run(Service<SearchEntries>(), new EntrySearch(string.Join(' ', words), SearchEntries.MaxLimit, WithoutBlocks: true) { WithoutHidden = true }, ct);
         var routines = await request.Run(Service<ReadRoutines>(), new None(), ct);
         var birthdays = await request.Run(Service<ReadFixedBirthdays>(), new None(), ct);
         return CalendarSearchHits.Make(texts.For(caller.Language, null), zone, Days.Today(clock, zone), words, limit,

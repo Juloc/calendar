@@ -163,10 +163,11 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
         for (var i = 0; i < _calendars.Count; i++)
         {
             var cal = _calendars[i];
-            var tags = new List<IComponent>(1);
+            var tags = new List<IComponent>(2);
             if (cal.IsAi) tags.Add(new Badge("cal.badge_ai", "ok"));
             else if (cal.IsOwn) tags.Add(new Badge("cal.badge_own", "ok"));
             else if (!cal.Chosen) tags.Add(new Badge("cal.badge_off", "no"));
+            if (!cal.Shown) tags.Add(new Badge("cal.badge_hidden", "no"));
             var line = CalendarWords.Line(_texts, cal);
             if (_sync.Calendars.FirstOrDefault(x => x.Id == cal.Id) is { } problem)          // the same words as the notice on the calendar; first, a phone cuts the end of the line
             {
@@ -196,7 +197,7 @@ public sealed class SettingsPage(ReadOutsideAccount readGoogle, ReadCalendars re
 // BUDGET (PERF-02): one read (the person's calendars, from which this one is taken) through the store of the Google package, which opens a connection of its own (package 7).
 [Page("/settings/calendars/{id:guid}", "plans.read")]
 [Budget(Calls = 1, Trips = 4)]
-public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetCalendarColour colour, TextCatalog texts) : Page
+public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetCalendarColour colour, SetCalendarShown show, TextCatalog texts) : Page
 {
     private const string FormId = "calendar-choices";
     private static readonly Choice[] Ai = [new("none", "cal.ai.none"), new("busy", "cal.ai.busy"), new("all", "cal.ai.all")];
@@ -230,6 +231,8 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         if (v.Error is { } bad) return PageResult.From(bad);
         var painted = await c.Run(colour, new CalendarColourInput(id, picked));
         if (!painted.Ok) return PageResult.From(painted.Error!);
+        var seen = await c.Run(show, new CalendarShownInput(id, form.Get("shown") == "1"));
+        if (!seen.Ok) return PageResult.From(seen.Error!);
         var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
         var result = await c.Run(update, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
@@ -242,6 +245,8 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings").Layout("narrow stack");
         var fields = new List<IComponent>(4);
         if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); fields.Add(new Muted("cal.read_hint")); }       // the hint under the switch is cut to one line on a phone
+        fields.Add(new FormSwitch("shown", "cal.shown", Form, cal.Shown));
+        fields.Add(new Muted("cal.shown_hint"));
         fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours, cal.ColourChoice?.ToString(CultureInfo.InvariantCulture) ?? ""));
         fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));

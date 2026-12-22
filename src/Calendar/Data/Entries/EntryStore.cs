@@ -18,6 +18,9 @@ public sealed record EntryDto(Guid Id, string? Title, DateTimeOffset Start, Date
 {
     /// <summary>The colour of the entry's calendar (0 to 9), for the pages; not part of what a tool reads.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public int? CalendarCat { get; init; }
+
+    /// <summary>The entry's calendar is hidden from view: the views, the search and the widgets leave it out. Nothing else does (a tool, the planner, the hints and the free time see it).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Hidden { get; init; }
 }
 
 public static class EntryDtos
@@ -61,8 +64,8 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- the views ----------
 
-    /// <summary>What a read of entries joins from the calendar <c>g</c>: whether the app made it, and its colour (<see cref="ReadMine"/>).</summary>
-    internal const string CalCols = "coalesce(g.is_own, false), g.color_choice, g.google_color_hex";
+    /// <summary>What a read of entries joins from the calendar <c>g</c>: whether the app made it, its colour and whether it is shown (<see cref="ReadMine"/>).</summary>
+    internal const string CalCols = "coalesce(g.is_own, false), g.color_choice, g.google_color_hex, coalesce(g.shown, true)";
 
     /// <summary>The person's own entries of a range ($1 owner, $2 from, $3 to, $4 limit); the statement of <see cref="ListMineAsync"/> and of the service that reads it on the request's connection.</summary>
     internal static readonly string MineSql = $"""
@@ -112,6 +115,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             null, null, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Zone, e.Exdates)
         {
             CalendarCat = Calendar.Views.CalendarColours.Of(r.IsDBNull(28) ? null : r.GetInt16(28), r.TextOrNull(29)),
+            Hidden = !r.GetBoolean(30),
         };
     }
 

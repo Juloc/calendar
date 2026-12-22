@@ -48,7 +48,7 @@ public abstract class CalendarWidget(ReadPlanSettings readSettings, ReadEntries 
         Day = Days.Today(clock, Zone);
         var view = await c.Run(readEntries, new EntryRange(Days.Start(Day, Zone).ToString("o"), Days.Start(Day.AddDays(DaysAhead), Zone).ToString("o")));
         if (!view.Ok) { c.Fail(view.Error!); return; }
-        Entries = [.. view.Value.Mine.Where(e => e.State is "planned" or "done").OrderBy(e => e.Start).ThenByDescending(e => e.AllDay).ThenBy(e => e.Title, StringComparer.Ordinal)];
+        Entries = [.. view.Value.Mine.Where(e => !e.Hidden && e.State is "planned" or "done").OrderBy(e => e.Start).ThenByDescending(e => e.AllDay).ThenBy(e => e.Title, StringComparer.Ordinal)];
         var google = await c.Run(readGoogle, new OutsideProviderInput(GoogleProvider.Name));
         Disconnected = google is { Ok: true, Value.State: "needs_reconnect" };
     }

@@ -22,7 +22,7 @@ public sealed class ReadYearDays : Service<YearInput, YearDays>
 
     private const string MineSql = """
         select e.starts_at, e.ends_at, e.all_day, e.recur, e.zone, e.exdates from entry e left join google_calendar g on g.id = e.calendar_id
-        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
+        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null and g.shown)
         limit $4
         """;
 

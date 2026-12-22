@@ -494,6 +494,8 @@ Settings, card Calendars: one row "Calendar for the AI" with a button while a co
 
 Colour: the calendar list's `backgroundColor` is kept (`google_calendar.google_color_hex`); the person may pick one of the ten category colours in the calendar's settings (`color_choice`, "as in Google" is the default; `SetCalendarColour`, `[NoTool]`, kept by the app only, the scopes allow no write of the list). `CalendarColours` (pure) puts a Google colour on the nearest category colour in OKLab with lightness counting half. Views, search page, agenda and widgets colour an entry by the colour chosen for the entry, else its calendar's; routines, tasks, fixed dates (birthdays, feeds) and the family's busy times keep theirs. The year view shows dots only, without colour.
 
+Hidden (`025_calendar_shown.sql`): `google_calendar.shown` (default true) is apart from `chosen` (read at all). A hidden calendar is not drawn in the views, the search and the widgets, but it is still read and still busy for the planner, the hints and the free time, and the AI's tools see it as before. `SetCalendarShown` (`[NoTool]`, one statement) is the service a tick in the side menu will use; for now a switch on the calendar's settings page.
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.
