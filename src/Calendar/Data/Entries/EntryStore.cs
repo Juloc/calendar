@@ -340,6 +340,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, """
                 update entry e set google_etag = '-',
                   google_event_id = case when google_event_id is null and $3 and not exists (select 1 from entry x where x.calendar_id = e.calendar_id and x.google_event_id = $4) then $4 else google_event_id end,
+                  exdates = case when readonly then exdates else '{}' end,          -- the dates taken out come again with Google's version
                   deleted_at = case when google_event_id is null and not $3 and $5 then now() when (google_event_id is not null or $3) and ends_at > now() - interval '7 days' then null else deleted_at end,
                   state = case when (google_event_id is not null or $3) and deleted_at is not null and state = 'cancelled' and origin in ('routine', 'task') then 'planned' else state end
                 where user_id = $1 and id = $2
@@ -517,6 +518,10 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2 and coalesce(google->>'kind', '') <> all ($3)", ct, userId, entryId, Calendar.Google.GoogleWrite.Protected);
             foreach (var next in waited) await DropAsync(conn, tx, userId, next, null, "google_won", ct);
         }, ct);
+
+    /// <summary>Before Google's version replaces a change that waited: the dates taken out of a series here go, and Google's come with its version (else one that never reached Google stayed out here only).</summary>
+    public Task ClearExdatesAsync(Guid userId, Guid id, CancellationToken ct = default) =>
+        db.ExecAsync("update entry set exdates = '{}' where user_id = $1 and id = $2 and not readonly", ct, userId, id);
 
     /// <summary>Entries of a calendar that Google did not list in a full read: gone at Google.</summary>
     public Task<List<EntryRow>> LiveOfCalendarAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>

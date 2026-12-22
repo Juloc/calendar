@@ -140,7 +140,11 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         // what the person wanted and Google's version replaces is kept, whichever field it is
         var kind = d.Lost?.Kind ?? (pending && d.DropPending && !ev.Cancelled && (cal.IsOwn || cal.Owned) && Differs(local!, ev) ? "google_won" : null);
         object? wanted = kind is null ? null : new { local!.Title, Start = local.StartsAt, End = local.EndsAt, local.AllDay, local.Location, local.Notes, local.Color, local.Reminders, local.Busy, googleTitle = ev.Title };
-        if (d.DropPending) await entries.DropPendingAsync(cal.UserId, local!.Id, ct);
+        if (d.DropPending)
+        {
+            await entries.DropPendingAsync(cal.UserId, local!.Id, ct);
+            if (d.Action == SyncAction.Update) await entries.ClearExdatesAsync(cal.UserId, local.Id, ct);
+        }
         switch (d.Action)
         {
             case SyncAction.Create:

@@ -280,6 +280,8 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         var id = entry.GoogleEventId ?? GoogleClient.EventId(entry.Id);
         if (entry.DeletedAt is not null)
         {
+            // a series whose dates may have been read already (its insert arrived without an answer): they are read again, so they go with it
+            if (entry.Recur is not null) await entries.RereadAsync(at.User, at.CalendarId, at.Ct);
             if (await GetAsync(at, id) is not { } current || Cancelled(current)) return;          // gone already
             if (!(Etag(current) == entry.GoogleEtag || at.Attempt.Left(id, EventState.Of(current)))) throw Changed();
             Allowed(at, current, tells: true);

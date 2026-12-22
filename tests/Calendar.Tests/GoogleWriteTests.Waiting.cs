@@ -116,6 +116,46 @@ public partial class GoogleWriteTests
         Assert.Empty(await w.Notices());
     }
 
+    // add, delete, undo, take the undo back and undo again, all before anything was sent: the entry is still new for Google
+    [Theory]
+    [InlineData(Work)]
+    [InlineData(Plan)]
+    public async Task An_entry_deleted_and_brought_back_twice_before_it_was_sent_is_sent(string which)
+    {
+        await using var w = await StartAsync();
+        var calendar = await CalendarFor(w, which);
+        var made = await NewEntry(w, which, "Twice (example)");
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), made.Id)).Ok);
+            Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(made.Id, null))).Ok);
+        }
+        await w.Round();
+        await w.Round();
+        Assert.Single(Titles(w, calendar), t => t == "Twice (example)");
+        Assert.Equal("Twice (example)", (await w.Entry("Twice (example)")).Title);
+        Assert.Equal(0, await w.Waiting());
+    }
+
+    // ---------- Google wins over a date taken out that never reached it ----------
+
+    [Fact]
+    public async Task A_date_taken_out_that_Google_never_got_comes_back_when_Googles_version_wins()
+    {
+        await using var w = await StartAsync();
+        var plan = w.Google.OwnCalendarId(Anna)!;
+        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Yoga (example)", Iso(Local(1, 7)), Iso(Local(1, 8)), Recur: "FREQ=WEEKLY;COUNT=4")));
+        await w.Round();
+        var dates = await Dates(w, "Yoga (example)");
+        Assert.True((await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(made.Id, dates[1].OccurrenceDate!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))).Ok);
+        w.Google.EditEvent(Anna, plan, w.Google.StoredIds(Anna, plan).Single(), "Phone (example)");
+        await w.Round();
+        await w.Round();
+        Assert.Equal(Starts2(w, plan, "Phone (example)").Count, (await Dates(w, "Phone (example)")).Count);
+        Assert.Equal(4, (await Dates(w, "Phone (example)")).Count);
+        Assert.Equal(["google_won"], await w.Notices());
+    }
+
     [Theory]
     [InlineData(Work)]
     [InlineData(Plan)]

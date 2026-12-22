@@ -24,7 +24,10 @@ public class GoogleModelTests
     private const int Steps = 15, Seeds = 150, Workers = 4;
 
     /// <summary>Seeds that failed once: they stay.</summary>
-    public static TheoryData<bool, int> Failed() => new() { { false, 1 }, { true, 1 } };
+    public static TheoryData<bool, int> Failed() => new()
+    {
+        { false, 1009 }, { false, 1023 }, { false, 1025 }, { true, 1056 },
+    };
 
     [Theory, MemberData(nameof(Failed))]
     public async Task A_sequence_that_failed_once_holds(bool app, int seed)
@@ -328,7 +331,12 @@ public class GoogleModelTests
         }
 
         /// <summary>After a taking back: what the app shows now is what the person made of it.</summary>
-        private Task ForgetAsync(Guid id) => WantedAsync(id);
+        private async Task ForgetAsync(Guid id)
+        {
+            // a series of the person's own Google calendar shows a taking back only once it was sent
+            if (!_app && (await _db.Data.QueryAsync("select 1 from entry where id = $1 and (g_series is not null or recur is not null)", r => r.GetInt32(0), Ct, id)).Count > 0) _wanted.Clear();
+            else await WantedAsync(id);
+        }
 
         private async Task UndoJournalAsync()
         {

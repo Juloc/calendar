@@ -136,7 +136,9 @@ public static partial class EntryWrites
     {
         if (!await WritableAsync(tx, by, before, ct) || before.DeletedAt is null || before.Guests > 0 && notify is null) return false;          // (a series step that waits is left alone)
         await tx.ExecAsync("update entry set deleted_at = null, updated_at = now() where user_id = $1 and id = $2", ct, by.UserId, before.Id);
-        await EnqueueGoogleAsync(tx, by.UserId, before.Id, new GoogleWrite { Kind = GoogleWrite.Restore, By = by.Who, Notify = notify }, ct);
+        // Google never heard of it (made and deleted before the first try, nothing waits): it is a new entry still, and a delete before it is sent takes it back again
+        var unsent = before.GoogleEventId is null && (await tx.QueryAsync("select 1 from outbox where user_id = $1 and entry_id = $2", r => r.GetInt32(0), ct, by.UserId, before.Id)).Count == 0;
+        await EnqueueGoogleAsync(tx, by.UserId, before.Id, new GoogleWrite { Kind = unsent ? GoogleWrite.Insert : GoogleWrite.Restore, By = by.Who, Notify = notify }, ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Restore, before.Id, before, await FirstAsync(tx, by.UserId, before.Id, ct), ct,
             undoes ?? await EntryJournal.ReversedAsync(tx, by.UserId, before.Id, EntryJournal.Delete, ct));
         return true;
