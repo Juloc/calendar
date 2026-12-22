@@ -110,7 +110,7 @@ public class AiSightTests
         async Task<Guid> Hand(Guid? calendar, string title, int hour, string? kept = null)
         {
             var id = Guid.CreateVersion7();
-            await w.Db.Data.ExecAsync("insert into entry (id, user_id, calendar_id, origin, title, location, starts_at, ends_at, zone, kept_calendar) values ($1, $2, $3, 'hand', $4, 'Delta place (example)', $5, $6, 'Europe/Berlin', $7)",
+            await w.Db.Data.ExecAsync("insert into entry (id, user_id, calendar_id, origin, title, location, starts_at, ends_at, zone, kept_calendar) values ($1, $2, $3, 'hand', $4, $4, $5, $6, 'Europe/Berlin', $7)",
                 Ct, id, w.Anna.Id, calendar, title, PlanWorld.At(2, hour).ToUniversalTime(), PlanWorld.At(2, hour + 1).ToUniversalTime(), kept);
             return id;
         }
