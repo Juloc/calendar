@@ -14,11 +14,19 @@ namespace Calendar.Notices;
 /// <summary>
 /// What the app tells a person about their day, through base's <see cref="Notifier"/> (the bell, and the phones that switched push on; no push of its own), each once:
 /// in the morning one line about what the day holds, with a link to the day (nothing on an empty day); "does not fit today" when the plan leaves a routine out, at most once a day and inside the morning notice when both come together;
-/// "Google is disconnected" when the connection was lost, once until it is back. The morning is from <see cref="PlanWorker.MorningHour"/> to noon in the person's own time; the day is their local day.
+/// "Google is disconnected" when the connection was lost, once until it is back. The morning starts when the person's day starts (their own setting, 07:00 at first; never before the planner's morning run) and ends at noon, or three hours later for a late start; the day is their local day.
 /// </summary>
 public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore plans, PlanSettingsStore settings, RoutineStore routines, ReminderStore languages, Notifier notifier, TextCatalog texts, ILogger<DayNotices> log)
 {
-    public const int LastMorningHour = 12, ShownItems = 3;
+    public const int ShownItems = 3;
+    private static readonly TimeSpan Noon = TimeSpan.FromHours(12), LateMorning = TimeSpan.FromHours(3);
+
+    /// <summary>From when to when the morning notice may come, for a day that starts at <paramref name="dayStart"/>.</summary>
+    public static (TimeSpan From, TimeSpan To) Morning(TimeOnly dayStart)
+    {
+        var from = TimeSpan.FromHours(Math.Max(PlanWorker.MorningHour, dayStart.ToTimeSpan().TotalHours));
+        return (from, from + LateMorning > Noon ? from + LateMorning : Noon);
+    }
 
     public async Task RunOnceAsync(DateTimeOffset now, CancellationToken ct)
     {
@@ -43,12 +51,14 @@ public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore 
 
     private async Task DayAsync(Guid user, DateTimeOffset now, CancellationToken ct)
     {
-        var zone = GoogleWriter.Zone((await settings.GetAsync(user, ct)).Zone);
+        var own = await settings.GetAsync(user, ct);
+        var zone = GoogleWriter.Zone(own.Zone);
+        var (from, to) = Morning(TimeOnly.Parse(own.DayStart, CultureInfo.InvariantCulture));
         var local = TimeZoneInfo.ConvertTime(now, zone);
-        if (local.Hour < PlanWorker.MorningHour) return;
+        if (local.TimeOfDay < from) return;
         var day = DateOnly.FromDateTime(local.DateTime);
         var key = Days.Iso(day);
-        var morning = local.Hour < LastMorningHour && !await store.ToldAsync(user, "day", key, ct);
+        var morning = local.TimeOfDay < to && !await store.ToldAsync(user, "day", key, ct);
         var unfit = !await store.ToldAsync(user, "unfit", key, ct);
         if (!morning && !unfit) return;
         if (await plans.IsDirtyAsync(user, ct)) return;          // a change waits for its plan run: what did not fit is known after it

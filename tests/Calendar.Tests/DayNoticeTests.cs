@@ -38,10 +38,10 @@ public sealed class DayNoticeTests
         var day = new DateOnly(2027, 1, 12);
         await Entry(w, w.Anna.Id, "Dentist\tAlex", day, 9);          // a tab, as a feed may send it
 
-        await Run(w, At(day, 4, 59));
+        await Run(w, At(day, 6, 59));
         Assert.Empty(await Notices(w, w.Anna.Id));
-        await Run(w, At(day, 5));
-        await Run(w, At(day, 5, 1));
+        await Run(w, At(day, 7));
+        await Run(w, At(day, 7, 1));
         await Run(w, At(day, 11));
         var told = Assert.Single(await Notices(w, w.Anna.Id));
         Assert.Equal("day", told.Kind);
@@ -59,6 +59,23 @@ public sealed class DayNoticeTests
         Assert.Single(await Notices(w, w.Anna.Id));
     }
 
+    [Fact]
+    public async Task The_morning_starts_when_the_persons_day_starts()
+    {
+        Assert.Equal((TimeSpan.FromHours(7), TimeSpan.FromHours(12)), DayNotices.Morning(new TimeOnly(7, 0)));
+        Assert.Equal((TimeSpan.FromHours(5), TimeSpan.FromHours(12)), DayNotices.Morning(new TimeOnly(0, 0)));          // never before the morning run
+        Assert.Equal((TimeSpan.FromHours(13), TimeSpan.FromHours(16)), DayNotices.Morning(new TimeOnly(13, 0)));
+
+        await using var w = await PlanWorld.StartAsync();
+        var day = new DateOnly(2027, 1, 12);
+        await Entry(w, w.Anna.Id, "Dentist Alex", day, 15);
+        await w.Db.Data.ExecAsync("insert into plan_settings (user_id, day_start) values ($1, '09:30') on conflict (user_id) do update set day_start = '09:30'", Ct, w.Anna.Id);
+        await Run(w, At(day, 9, 29));
+        Assert.Empty(await Notices(w, w.Anna.Id));
+        await Run(w, At(day, 9, 30));
+        Assert.Single(await Notices(w, w.Anna.Id));
+    }
+
     [Theory]
     [InlineData(2027, 3, 27)]          // the clocks go forward on 28 March 2027
     [InlineData(2027, 10, 30)]         // and back on 31 October 2027
@@ -69,9 +86,9 @@ public sealed class DayNoticeTests
         for (var i = 0; i < 3; i++) await Entry(w, w.Anna.Id, "Training " + i, first.AddDays(i), 10);
         for (var i = 0; i < 3; i++)
         {
-            await Run(w, At(first.AddDays(i), 4, 30));
-            await Run(w, At(first.AddDays(i), 5));
-            await Run(w, At(first.AddDays(i), 6));
+            await Run(w, At(first.AddDays(i), 6, 30));
+            await Run(w, At(first.AddDays(i), 7));
+            await Run(w, At(first.AddDays(i), 8));
         }
         var told = await Notices(w, w.Anna.Id);
         Assert.Equal(3, told.Count);
@@ -85,8 +102,8 @@ public sealed class DayNoticeTests
         var day = new DateOnly(2027, 1, 12);
         await Entry(w, w.Anna.Id, "Dentist Alex", day, 9);
         await LeftOut(w, w.Anna.Id, "Stretching", day);
-        await Run(w, At(day, 6));
         await Run(w, At(day, 7));
+        await Run(w, At(day, 8));
         var told = Assert.Single(await Notices(w, w.Anna.Id));
         Assert.Equal("day", told.Kind);
         Assert.Contains("Stretching", told.Body);
@@ -103,7 +120,7 @@ public sealed class DayNoticeTests
         // it comes up later in the day, after the morning notice
         var next = day.AddDays(1);
         await Entry(w, w.Anna.Id, "Picnic", next, 9);
-        await Run(w, At(next, 6));
+        await Run(w, At(next, 7));
         await LeftOut(w, w.Anna.Id, "Training", next);
         await Run(w, At(next, 14));
         await Run(w, At(next, 16));
