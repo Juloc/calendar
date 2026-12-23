@@ -7,6 +7,9 @@ public enum MenuKind { Link, Post, Separator, Heading }
 /// </summary>
 public readonly record struct MenuItem(MenuKind Kind, string? TextKey = null, string? Target = null, string? IconName = null, bool Danger = false, bool Current = false, string? Text = null, (string Name, string Value)[]? Fields = null, bool Dialog = false, bool Disabled = false, string? Needs = null)
 {
+    /// <summary>The key of <see cref="PageKeys"/> that presses this entry's action, shown at its end on a computer (decision 950); not written where the person turned the keys off.</summary>
+    public string? Key { get; init; }
+
     /// <summary>A link. <paramref name="current"/> marks the choice the page is on (a check mark and <c>aria-current</c>); <paramref name="text"/> is words from data and is used when no key is given.</summary>
     public static MenuItem Link(string? textKey, string href, string? icon = null, bool danger = false, bool current = false, string? text = null, bool dialog = false) =>
         new(MenuKind.Link, textKey, href, icon, danger, current, text, null, dialog);
@@ -115,6 +118,7 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
     {
         if (it.IconName is not null) Icon.Write(ref h, it.IconName);
         h.Open(Tag.Span); h.Class("grow"u8); PartWords.Put(ref h, it.TextKey, it.Text); h.Close(Tag.Span);
+        if (it.Key is { } key && !h.KeysOff) { h.Use("c/PageKeys.css"); h.Open(Tag.Kbd); h.Class("menu-key"u8); h.Set(Attr.AriaHidden, "true"); h.Text(PageKey.Cap(key)); h.Close(Tag.Kbd); }
         if (it.Current) Icon.Write(ref h, Ic.Check);
     }
 }
