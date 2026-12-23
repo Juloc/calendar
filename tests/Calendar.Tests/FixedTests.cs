@@ -344,7 +344,7 @@ public class FixedTests
         await using var w = await StartAsync();
         await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, shared_with_family, ai_visibility) values ($1, $2, $3, 'Plan (example)', 'owner', true, true, false, 'all')", Ct, Guid.CreateVersion7(), w.Anna.Id, "own@example.com");
         var day = DateTimeOffset.UtcNow.AddDays(2).ToString("yyyy-MM-dd");
-        var r = await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Offset (example)", day + "T10:00:00+01:00", day + "T11:00:00+01:00", Busy: true));
+        var r = await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Offset (example)", day + "T10:00:00+01:00", day + "T11:00:00+01:00", Busy: true));
         Assert.True(r.Ok, r.Error?.Code);
         Assert.Equal(9, r.Value.Start.UtcDateTime.Hour);
     }

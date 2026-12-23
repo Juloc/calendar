@@ -17,9 +17,41 @@ internal static class RunWords
     public static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
 }
 
+/// <summary>One card of the Changes page: its day, its rows, and whether it is a run of the planner (which is never cut).</summary>
+public sealed record ChangeCard(DateOnly Day, List<IComponent> Rows, bool Run);
+
+/// <summary>Where the cards of the Changes page part into two columns, so that both are about equally high and the order by time reads down the first and on in the second.</summary>
+public static class ChangeColumns
+{
+    /// <summary>
+    /// How many cards stand in the first column. Between two days, as even as that allows, so a phone (one column) reads exactly as before. Only when everything is of one day, between any two cards (the day's title then stands over both
+    /// columns); one card of single changes (at least four rows) is cut in two first, a run is never cut.
+    /// </summary>
+    public static int Split(List<ChangeCard> cards)
+    {
+        if (cards is [{ Run: false, Rows.Count: >= 4 } only])
+        {
+            var half = (only.Rows.Count + 1) / 2;
+            cards[0] = only with { Rows = only.Rows.GetRange(0, half) };
+            cards.Add(only with { Rows = only.Rows.GetRange(half, only.Rows.Count - half) });
+        }
+        var total = cards.Sum(c => c.Rows.Count);
+        int best = cards.Count, bestHigh = int.MaxValue, day = 0, dayHigh = int.MaxValue;
+        for (int i = 1, left = 0; i < cards.Count; i++)
+        {
+            left += cards[i - 1].Rows.Count;
+            var high = Math.Max(left, total - left);
+            if (high < bestHigh) (best, bestHigh) = (i, high);
+            if (cards[i].Day != cards[i - 1].Day && high < dayHigh) (day, dayHigh) = (i, high);
+        }
+        return day > 0 ? day : best;
+    }
+}
+
 /// <summary>
 /// The Changes page (the approved mock <c>v-aenderungen.html</c>): everything that changed in the calendar, newest first and by day, who made it and what changed, with "Take back" per change and per run of the planner. The chips filter
-/// by who, and "deleted" shows the bin. Every button is a post, so it works without script. The person is the caller and the services name the owner in every statement (DATA-03).
+/// by who, and "deleted" shows the bin. On a wide screen the cards stand in two columns (by time: a split by runs and single changes would change the order on a phone, and a filter that
+/// leaves one kind would leave one column empty). Every button is a post, so it works without script. The person is the caller and the services name the owner in every statement (DATA-03).
 /// </summary>
 [Page("/changes", "plans.read", MaxBody = 4096)]
 [Budget(Calls = 2, Trips = 5)]          // the plan settings (the zone), then what changed: its rows first, then what they hold (a fixed number of trips, not one per row)
@@ -33,6 +65,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     private ChangesView _view = new([], null, 0);
     private bool _canWrite, _canPlan, _deleted;
     private string _who = "all", _here = "/changes";
+    private (string Name, string Value)[]? _ask;          // what was asked to be taken back, when the guests' question is open
 
     public override async ValueTask Load(PageContext c)
     {
@@ -54,18 +87,26 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     {
         var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/changes";
         Error? error;
+        var notify = EntryForm.Notify(form);
+        (string, string)[] asked;
         if (form.Get("do") == "restore")
         {
             if (!Guid.TryParse(form.Get("entry"), out var entry)) return PageResult.Redirect(next);
-            var done = await c.Run(bringBack, new UndoDeleteInput(entry, null));
+            var done = await c.Run(bringBack, new UndoDeleteInput(entry, null) { Notify = notify });
             error = done.Error;
+            asked = [("do", "restore"), ("entry", entry.ToString("D")), ("next", next)];
         }
         else
         {
             if (!long.TryParse(form.Get("id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return PageResult.Redirect(next);
-            var done = await c.Run(undo, new UndoChangeInput(id, form.Get("planner") == "1"));
+            var done = await c.Run(undo, new UndoChangeInput(id, form.Get("planner") == "1") { Notify = notify });
             error = done.Error;
+            asked = [("do", "undo"), ("id", id.ToString(CultureInfo.InvariantCulture)), ("step", form.Get("step") == "1" ? "1" : "0"), ("next", next)];
+            // a step of a series is sent to Google first: nothing is said to be taken back before it arrived
+            if (error is null && form.Get("step") == "1") return PageResult.Redirect(next, "change.hint.undoing");
         }
+        // taking back an entry with guests asks as a change does: the question stands over the list, and its two answers send the same again
+        if (error is { Code: "entry.ask_guests" }) { _ask = asked; await Load(c); return PageResult.Render(); }
         return error switch
         {
             null => PageResult.Redirect(next, "change.hint.undone"),
@@ -80,45 +121,82 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
 
     public override void Define(PageBody page)
     {
-        page.Title("change.title").Layout("narrow stack");
-        page.Add(new Muted("change.intro"));
+        page.Title("change.title").Layout("stack");
+        if (_ask is { } asked)
+            page.AddDialog(new DialogCard("entry.restore_title", "/changes",
+                [new Notice("warn", new T("entry.guests_ask")), new Form("/changes", [.. asked.Select(a => (IComponent)new HiddenField(a.Name, a.Value))]) { Id = EntryForm.Id }], [],
+                [new LinkButton("/changes", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, .. EntryForm.GuestButtons(ButtonKind.Primary)]) { Over = true });
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
+        page.Add(new Muted("change.intro"));
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
             new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
 
+        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column
+        var ai = new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }]));
         if (_view.Items.Count == 0)
+        {
             page.Add(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text"));
+            page.Add(ai);
+        }
         else
         {
-            var today = Day(clock.GetUtcNow());
-            DateOnly? day = null;
-            var rows = new List<IComponent>();
-            void Flush() { if (rows.Count > 0) page.Add(new Card(null, new RowList(rows.ToList()))); rows.Clear(); }
-            foreach (var item in _view.Items)
+            var cards = Cards();
+            var split = ChangeColumns.Split(cards);
+            // both columns begin with the same day: its name stands once above them
+            DateOnly? shared = split > 0 && split < cards.Count && cards[0].Day == cards[split].Day ? cards[0].Day : null;
+            if (shared is { } common) page.Add(new BlockTitle(new Text(DayName(common))));
+            var shown = shared;
+            List<IComponent> Column(IEnumerable<ChangeCard> column)
             {
-                var itemDay = Day(item.At);
-                if (itemDay != day)
+                var parts = new List<IComponent>();
+                foreach (var card in column)
                 {
-                    Flush();
-                    day = itemDay;
-                    page.Add(new BlockTitle(new Text(itemDay == today ? Say("change.today") : itemDay == today.AddDays(-1) ? Say("change.yesterday") : DateWords.Long(_texts, itemDay))));
+                    if (card.Day != shown) parts.Add(new BlockTitle(new Text(DayName(card.Day))));
+                    shown = card.Day;
+                    parts.Add(new Card(null, new RowList(card.Rows)));
                 }
-                if (item.RunId is { } run)
-                {
-                    Flush();
-                    rows.Add(RunHead(item, run));
-                    rows.AddRange(item.Lines.Select(l => Line(item, l)));
-                    if (item.Total > item.Lines.Count)
-                        rows.Add(new ListRow(null, new Text(Say("change.show_all", ("n", RunWords.N(item.Total)))), null, [new Icon(Ic.Right, "chev")]) { Href = "/changes?run=" + run.ToString("D") });
-                    Flush();
-                }
-                else rows.AddRange(item.Lines.Select(l => Line(item, l)));
+                return parts;
             }
-            Flush();
+            var first = Column(cards.Take(split));
+            // the second column starts with its own day, also when the day began in the first one
+            shown = shared;
+            var second = Column(cards.Skip(split));
+            (second.Count > 0 ? second : first).Add(ai);
+            // from 1200 px two columns (base's grid of a page, here inside it), below one
+            var left = new El(Tag.Div, [.. first]).Class("stack");
+            page.Add(second.Count > 0 ? new El(Tag.Div, left, new El(Tag.Div, [.. second]).Class("stack")).Class("page").Class("columns") : left);
         }
         if (_view.Next is { } next) page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
-        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here
-        page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
+    }
+
+    private string DayName(DateOnly day)
+    {
+        var today = Day(clock.GetUtcNow());
+        return day == today ? Say("change.today") : day == today.AddDays(-1) ? Say("change.yesterday") : DateWords.Long(_texts, day);
+    }
+
+    /// <summary>The cards in the order of the page: a run of the planner is a card of its own, the single changes between two runs of one day share one.</summary>
+    private List<ChangeCard> Cards()
+    {
+        var cards = new List<ChangeCard>();
+        ChangeCard? open = null;
+        foreach (var item in _view.Items)
+        {
+            var day = Day(item.At);
+            if (item.RunId is { } run)
+            {
+                var rows = new List<IComponent> { RunHead(item, run) };
+                rows.AddRange(item.Lines.Select(l => Line(item, l)));
+                if (item.Total > item.Lines.Count)
+                    rows.Add(new ListRow(null, new Text(Say("change.show_all", ("n", RunWords.N(item.Total)))), null, [new Icon(Ic.Right, "chev")]) { Href = "/changes?run=" + run.ToString("D") });
+                cards.Add(new ChangeCard(day, rows, true));
+                open = null;
+                continue;
+            }
+            if (open is null || open.Day != day) cards.Add(open = new ChangeCard(day, [], false));
+            open.Rows.AddRange(item.Lines.Select(l => Line(item, l)));
+        }
+        return cards;
     }
 
     private string By(ChangeItem item) => item.By switch
@@ -146,6 +224,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", !line.AllDay && Day(from) == Day(to) ? EntryForm.Clock(to, _zone) : Moment(to, line.AllDay))));
         else if (line.Start is { } start && line.End is { } end) parts.Add(Span(start, end, line.AllDay));
         if (line.OldTitle is { } old) parts.Add(Say("change.was_called", ("title", old)));
+        if (line.Scope is "all" or "following") parts.Add(Say("change.series_" + line.Scope));
         var fields = line.Changed.Where(f => f is not ("start" or "end" or "title")).Select(f => Say("change.field." + f.ToLowerInvariant())).ToList();
         if (fields.Count > 0) parts.Add(Say("change.also", ("what", string.Join(", ", fields))));
         if (line.Reason is { } reason) parts.Add(_texts.Has("change.reason." + reason) ? Say("change.reason." + reason) : reason);
@@ -160,11 +239,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     private IComponent[] RowEnd(ChangeItem item, ChangeLine line)
     {
         if (line.Undone) return [new Badge("change.undone", BadgeKind.Wait)];
-        if (!_canWrite) return [];
+        if (line.Undoing) return [new Badge("change.undoing", BadgeKind.Wait)];
+        if (!_canWrite || line.Final) return [];          // the taking back of a series step is not taken back itself
         return [item.InBin
             ? new PostButton("/changes", "change.bring_back") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true, IconName = Ic.Reply, Fields = [("do", "restore"), ("entry", line.EntryId.ToString("D")), ("next", _here)] }
             : new PostButton("/changes", "change.undo") { Kind = ButtonKind.Outline, Mini = true, IconOnly = true,          // a symbol: on a phone the words took a line of their own under every row
-                IconName = Ic.Reply, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("next", _here)] }];
+                IconName = Ic.Reply, Fields = [("do", "undo"), ("id", line.Id.ToString(CultureInfo.InvariantCulture)), ("planner", line.Planner ? "1" : "0"), ("step", line.Step ? "1" : "0"), ("next", _here)] }];
     }
 
     private ListRow BirthdayLine(ChangeItem item, ChangeLine line, string name, string born)

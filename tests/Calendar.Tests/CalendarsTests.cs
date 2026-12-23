@@ -97,7 +97,7 @@ public class CalendarsTests
         Assert.Equal(2, (await w.Calendars(w.Anna)).Single(c => c.Id == family).Colour);
 
         // the colour chosen for an entry wins over its calendar's
-        var own = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Painted (example)", At(1, 9).ToString("o"), At(1, 10).ToString("o"), Color: "grape")));
+        var own = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Painted (example)", At(1, 9).ToString("o"), At(1, 10).ToString("o"), Color: "grape")));
         Assert.Equal(6, CalendarColours.OfEntry(Ok(await w.Anna.Run(w.Svc<ReadEntry>(), own.Id))));
     }
 
@@ -126,7 +126,7 @@ public class CalendarsTests
         Assert.Contains(busy, b => b.Start == At(2, 10));
     }
 
-    private static EntryInput Entry(string title, int days, int hour, Guid? calendar = null, string? recur = null) =>
+    private static AddEntryInput Entry(string title, int days, int hour, Guid? calendar = null, string? recur = null) =>
         new(title, At(days, hour).ToString("o"), At(days, hour + 1).ToString("o"), Recur: recur) { CalendarId = calendar };
     private static MoveEntryInput Move(Guid id, string title, int days, int hour, Guid? calendar) =>
         new(id, title, At(days, hour).ToString("o"), At(days, hour + 1).ToString("o")) { CalendarId = calendar };

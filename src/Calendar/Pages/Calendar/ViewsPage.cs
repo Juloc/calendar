@@ -8,31 +8,34 @@ using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
 using Calendar.TodoLine;
+using Calendar.Views;
 
 namespace Calendar.Pages;
 
 /// <summary>
-/// The calendar (the app's start page, after Google Calendar; the mockup approved on 22 Dec): one page with the views day, three days, week, month, year and overview, chosen by the address (<see cref="CalendarViews"/>), so it works without
-/// script (PAGE-01). A bar holds Today, back and forward, the date (it opens the date picker, <see cref="CalendarDatePage"/>) and the view menu with "Show the family". All views are base parts: <see cref="WeekGrid"/>,
+/// The calendar (the app's start page, after Google Calendar; the mockup approved on 22 Dec): one page with the views day, days (2 to 7), week, month, year and overview, chosen by the address (<see cref="CalendarViews"/>), so it works without
+/// script (PAGE-01). A bar holds Today, back and forward, the date (it opens the date picker, <see cref="CalendarDatePage"/>) and the view menu with "Show the family" and the person's switches (weekend, done blocks, number of days; <see cref="ReadViewSetup"/>). All views are base parts: <see cref="WeekGrid"/>,
 /// <see cref="MonthGrid"/>, <see cref="YearMonths"/>, <see cref="Agenda"/>. The large date of the bar is the heading one sees (as in Google; the page's name is the unseen h1), and the actions are the page's <see cref="ActionBar"/> (the dock). The person is the caller; every service reads only their
 /// own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
-// BUDGET (PERF-02): the person's day window, one read of the view's range (in one round; the year reads only the days), what is wrong with the sync (one statement) and for the views of days the hints and the notices of edits that Google replaced. The hints read through the planner's
+// BUDGET (PERF-02): the person's day window and view choices (one statement), one read of the view's range (in one round; the year reads only the days), what is wrong with the sync (one statement) and for the views of days the hints and the notices of edits that Google replaced. The hints read through the planner's
 // own connections and the entries read marks the Google connection as in use through the store's connection, so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/", "entries.read")]
 [Budget(Calls = 5, Trips = 15)]
-public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEntries, ReadYearDays readYear, ReadHints readHints, ReadNotices readNotices, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
+public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, ReadYearDays readYear, ReadHints readHints, ReadNotices readNotices, ReadSyncHealth readSync, SetViewSettings saveChoices, TextCatalog texts, TimeProvider clock) : Page
 {
     private const int MaxNotices = 5, MaxHints = 4, MaxMonthChips = 3;
     private const string PlanForm = "plan-now";
 
     private TextSet _texts = TextSet.Empty;
     private PlanSettings _settings = PlanSettingsStore.Defaults;
+    private ViewSettings _choices = ViewSettings.Defaults;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private CalView _view;
     private DateOnly _today, _date, _from, _to;
     private int _days = CalendarViews.Step;
-    private bool _family, _nobody, _canAdd, _canPlan;
+    private bool _family, _nobody, _canAdd, _canPlan, _ahead;
+    private int _hidden;                  // done and skipped blocks the person chose not to see
     private string _here = "/";
     private int? _now;
     private SyncHealth _sync = SyncHealth.Fine;
@@ -48,9 +51,9 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         _canAdd = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
         _here = c.Here;
-        var settings = await c.Run(readSettings, new None());
-        if (!settings.Ok) { c.Fail(settings.Error!); return; }
-        _settings = settings.Value;
+        var setup = await c.Run(readSetup, new None());
+        if (!setup.Ok) { c.Fail(setup.Error!); return; }
+        (_settings, _choices) = (setup.Value.Plan, setup.Value.View);
         _zone = Days.Zone(_settings.Zone);
         _today = Days.Today(clock, _zone);
         _view = CalendarViews.Parse(c.Query("view"));
@@ -58,7 +61,9 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         _date = Days.Parse(c.Query("date")) ?? Days.Parse(c.Query("day")) ?? _today;
         _family = c.QueryFlag("family") == true;
         _days = CalendarViews.Days(c.Query("n"));
-        (_from, _to) = CalendarViews.Range(_view, _date, _days);
+        (_from, _to) = CalendarViews.Range(_view, _date, _days, _choices.Days, _choices.Weekend);
+        // the note of "Today" on a weekend without weekends: only when it really led to the coming week
+        _ahead = _view == CalView.Week && !_choices.Weekend && c.QueryFlag("ahead") == true && IsWeekend(_today) && Days.Monday(_date) == Days.Monday(_today).AddDays(7);
         _now = _today >= _from && _today < _to ? Days.Now(_today, _today, clock.GetUtcNow(), _zone) : null;
         if ((await c.Run(readSync, new None())) is { Ok: true } sync) _sync = sync.Value;          // a help too: the page shows without it
 
@@ -75,6 +80,12 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine.Where(e => !e.Hidden), .. view.Value.Family];
         _nobody = _family && view.Value.Family.Count == 0;
+        if (!_choices.Done)
+        {
+            var shown = _entries.Where(e => !(e.Mine && Rail.IsBlock(e) && e.State is "done" or "skipped")).ToList();
+            _hidden = _entries.Count - shown.Count;
+            _entries = shown;
+        }
         _todo = view.Value.Todo;
         if (_view is CalView.Month or CalView.Agenda) return;
 
@@ -84,6 +95,17 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
             foreach (var n in notices.Value)
                 if (_texts.Has("notice." + n.Kind)) _notices.Add((n.Id, n.Kind, n.Lost.ValueKind == System.Text.Json.JsonValueKind.Object && n.Lost.TryGetProperty("title", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString()! : ""));
     }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        static bool? Flag(string text) => text switch { "1" => true, "0" => false, _ => null };
+        var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/";
+        int? days = int.TryParse(form.Get("days"), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+        var saved = await c.Run(saveChoices, new ViewChoiceInput(Flag(form.Get("weekend")), days, Flag(form.Get("done"))));
+        return saved.Ok ? PageResult.Redirect(next) : PageResult.From(saved.Error!);
+    }
+
+    private static bool IsWeekend(DateOnly day) => day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
 
     private string Url(CalView view, DateOnly date, bool? family = null, int days = CalendarViews.Step) => CalendarViews.Url(view, date, family ?? _family, days);
 
@@ -96,6 +118,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         AddActions(page);
         page.Add(Bar());
         if (_sync.Any) page.Add(SyncWords.Notice(_texts, _sync, _today, _zone, _here, _canPlan));
+        if (_ahead) page.Add(new Notice("info", new T("week.ahead_note")));
 
         foreach (var (id, kind, title) in _notices.Take(MaxNotices))
             page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),
@@ -134,17 +157,34 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         page.Add(new ActionBar(null, null, [.. actions]));
     }
 
+    /// <summary>The words of a view in the menu and on its button: the days view is named after its number.</summary>
+    private string ViewKey(CalView view) => view == CalView.ThreeDay ? "cal.view.days." + _choices.Days.ToString(CultureInfo.InvariantCulture) : "cal.view." + CalendarViews.Name(view);
+
     private IComponent Bar()
     {
         var views = new List<MenuItem>();
-        foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link("cal.view." + CalendarViews.Name(v), Url(v, _date), current: v == _view));
+        foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link(ViewKey(v), Url(v, _date), current: v == _view));
         views.Add(MenuItem.Separator());
         views.Add(MenuItem.Link("week.family", Url(_view, _date, !_family, _days), Ic.User, current: _family));
-        return new CalendarBar(Url(_view, _today), Url(_view, CalendarViews.Move(_view, _date, -1), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1), days: _days),
-            CalendarViews.Label(_texts, _view, _date, false), CalendarViews.Label(_texts, _view, _date, true), "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""),
-            "cal.view." + CalendarViews.Name(_view), [.. views])
+        views.Add(Choice("view.weekend", "weekend", _choices.Weekend ? "0" : "1", _choices.Weekend));
+        var done = Choice("view.done", "done", _choices.Done ? "0" : "1", _choices.Done);
+        // hidden blocks are said where they are switched on again
+        views.Add(_choices.Done ? done : done with { TextKey = null, IconName = Ic.EyeOff, Text = _hidden > 0 ? DateWords.Say(_texts, "view.done_hidden_n", ("n", _hidden.ToString(CultureInfo.InvariantCulture))) : DateWords.Plain(_texts, "view.done_hidden") });
+        if (_view == CalView.ThreeDay)
+        {
+            views.Add(MenuItem.Separator());
+            for (var n = ViewSettings.MinDays; n <= ViewSettings.MaxDays; n++)
+                views.Add(Choice("cal.view.days." + n.ToString(CultureInfo.InvariantCulture), "days", n.ToString(CultureInfo.InvariantCulture), n == _choices.Days));
+        }
+        var today = _view == CalView.Week && !_choices.Weekend && IsWeekend(_today) ? Url(_view, Days.Monday(_today).AddDays(7)) + "&ahead=1" : Url(_view, _today);
+        return new CalendarBar(today, Url(_view, CalendarViews.Move(_view, _date, -1, _choices.Days), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1, _choices.Days), days: _days),
+            CalendarViews.Label(_texts, _view, _date, false, _choices.Days, _choices.Weekend), CalendarViews.Label(_texts, _view, _date, true, _choices.Days, _choices.Weekend),
+            "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""), ViewKey(_view), [.. views])
         { DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true } };
     }
+
+    /// <summary>A switch of the menu: a post that saves it and comes back to where the person is (so it works without script).</summary>
+    private MenuItem Choice(string textKey, string name, string value, bool current) => MenuItem.Post(textKey, "/", fields: [(name, value), ("next", _here)]) with { Current = current };
 
     /// <summary>The hints of the day as small chips; what did not fit and what is too close lead to the routines.</summary>
     private IComponent Hints()
@@ -156,7 +196,7 @@ public sealed class ViewsPage(ReadPlanSettings readSettings, ReadEntries readEnt
         return new Chips("hint.title", [.. chips]) { Wrap = true };
     }
 
-    /// <summary>Day, three days and week: the heads, the all-day row (To-Do's items first, then fixed dates, birthdays and all-day entries) and the blocks.</summary>
+    /// <summary>Day, the days view and week: the heads, the all-day row (To-Do's items first, then fixed dates, birthdays and all-day entries) and the blocks.</summary>
     private IComponent Grid()
     {
         var days = new List<DateOnly>();

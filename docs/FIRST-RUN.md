@@ -15,6 +15,7 @@ You need: a public name for the app with HTTPS (for example `https://calendar.ex
      - `https://www.googleapis.com/auth/calendar.calendarlist.readonly`
      - `https://www.googleapis.com/auth/calendar.events.readonly`
      - `https://www.googleapis.com/auth/calendar.app.created`
+     - `https://www.googleapis.com/auth/calendar.events.owned` (to edit your own calendars in the app; added 22 Dec: add it in the console, then **each person connects again**. Reading goes on without that.)
      - optional, only for the Google Tasks read-in: `https://www.googleapis.com/auth/tasks.readonly`
 4. **Clients, Create client:** type **Web application**. Authorized redirect URI, exactly:
 
@@ -38,14 +39,14 @@ The app is one Compose stack (the app, PostgreSQL, a one-time `init` step; one v
 ## 3. In the app, once (as the administrator)
 
 - *Settings, Installation, Google:* paste **Client ID** and **Client secret**. The page shows only the last four characters afterwards.
-- *Settings, Google:* **Connect**, choose your account, Advanced, Continue, keep all permissions ticked. Tick the calendars to read. The app makes one calendar of its own in your Google account and writes only there.
+- *Settings, Google:* **Connect**, choose your account, Advanced, Continue, keep all permissions ticked. Tick the calendars to read. The app makes a calendar of its own in your Google account. Your own Google calendars can also be edited in the app (switch per calendar, on by default); calendars of others are only read. Per calendar you can also let the AI change entries there (off by default).
 - *Optional, the AI:* *Settings, Connections (administrator):* the hub address (its root, or the AI address the hub shows, `https://<hub>/api/ai/v1`; both work) and the key the hub made for this app (JulOS, Settings, AI, Apps). Without it the app plans as usual; the AI parts stay hidden.
 - *Settings, People:* add the second person (an invitation or a one-time code, as the base does it).
 
 ## 4. What the second person does
 
 1. Opens the address on her or his phone, signs in with the account made in 3, and installs the app to the home screen if wanted.
-2. *Settings, Google, Connect*, chooses their own Google account, Advanced, Continue, keeps all permissions ticked, ticks the calendars to read.
+2. *Settings, Google, Connect*, chooses their own Google account, Advanced, Continue, keeps all permissions ticked (four), ticks the calendars to read.
 3. If you want to see each other's free and busy time: in Google Calendar, share the calendar with the **other** person's Google account (read access), then, in the app, tick it and choose what the AI may see of it. Nothing is shared unless done here, and each person's own entries and tasks stay their own.
 
 ## 5. After that

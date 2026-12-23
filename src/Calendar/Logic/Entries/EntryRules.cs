@@ -7,7 +7,7 @@ namespace Calendar.Entries;
 /// An entry as a person (or a model) gives it. Only the title and the two moments are needed; the rest has a default (an entry is busy, lasts no all day and is an "event"). Place, note, colour (one of <see cref="EntryRules.Colors"/>),
 /// repeat (an RRULE, see <see cref="Recurrence"/>) and reminders (up to five, each the minutes before the start, 0 to 10080; <c>RemindMinutes</c> is the old single field) are optional; an empty text is "none".
 /// </summary>
-public sealed record EntryInput(string Title, string Start, string End, bool? AllDay = null, bool? Busy = null, string? Kind = null,
+public record EntryInput(string Title, string Start, string End, bool? AllDay = null, bool? Busy = null, string? Kind = null,
     string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null, int[]? Reminders = null)
 {
     /// <summary>The person's calendar of the app it goes into (the sheets' choice); null: THE own one for a new entry, the calendar it is in for an existing one. Never part of a tool's input: a tool writes where it always did.</summary>

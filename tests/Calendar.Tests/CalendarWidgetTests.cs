@@ -42,6 +42,10 @@ public sealed class CalendarWidgetTests
             Assert.DoesNotContain("Private of Ben", page);
             Assert.DoesNotContain("getrennt", page);
         }
+
+        // "done blocks hidden" is about the calendar page only
+        Assert.True((await w.Anna.Run(w.App.Svc<Calendar.Services.SetViewSettings>(), new Calendar.Services.ViewChoiceInput(Done: false))).Ok);
+        Assert.Contains("✓ Done (example)", WebUtility.HtmlDecode(await w.Anna.GetPageAsync("/widgets/plan?size=2x2")));
     }
 
     [Fact]

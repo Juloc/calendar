@@ -145,7 +145,7 @@ public class SortingTests
         await ConfigureAi(w);
         // things that must never reach the AI: a calendar entry, the other person's data, notes (not ticked), Google ids, the account
         var start = DateTimeOffset.UtcNow.AddDays(1);
-        Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Secret appointment (example)", start.ToString("o"), start.AddHours(1).ToString("o"), Busy: true)));
+        Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Secret appointment (example)", start.ToString("o"), start.AddHours(1).ToString("o"), Busy: true)));
         Ok(await w.Ben.Run(w.Svc<AddTask>(), new("Bens private task (example)", null, 30, null, null, null, null, null, null)));
         w.Gateway.Answer = """[{"n":1,"area":"House","minutes":45,"priority":1,"reason":"a repair"},{"n":2,"area":"Health","minutes":20,"reason":"an appointment"}]""";
         var r = Ok(await Propose(w, w.Anna, ai: true, notes: false));

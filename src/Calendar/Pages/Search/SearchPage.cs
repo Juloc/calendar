@@ -25,17 +25,34 @@ public sealed class SearchPage(CalendarSearchSource source) : Page
 
     public override void Define(PageBody page)
     {
-        page.Title("search.title").Layout("narrow stack");
+        page.Title("search.title");
         page.Add(new SearchField("/search", _query) { Focus = _query.Length == 0 });
         if (_query.Length == 0) return;
         if (_hits.Entries.Count + _hits.Routines.Count + _hits.Birthdays.Count == 0) { page.Add(new EmptyState(Ic.Search, "search.nothing")); return; }
-        Group(page, "search.entries", _hits.Entries, _hits.EntryCats);
-        Group(page, "search.routines", _hits.Routines);
-        Group(page, "search.birthdays", _hits.Birthdays);
+        // the entries take the width, routines and birthdays stand beside them (below them on a narrow screen)
+        var main = new List<IComponent>(2);
+        var side = new List<IComponent>(2);
+        if (_hits.Entries.Count > 0) main.Add(Entries());
+        if (_hits.Routines.Count > 0) side.Add(Group("search.routines", _hits.Routines));
+        if (_hits.Birthdays.Count > 0) side.Add(Group("search.birthdays", _hits.Birthdays));
+        if (main.Count == 0) (main, side) = ([side[0]], side.GetRange(1, side.Count - 1));
+        if (side.Count == 0) foreach (var part in main) page.Add(part);
+        else page.Add(new MainSide([.. main], [.. side]));
     }
 
-    private static void Group(PageBody page, string key, IReadOnlyList<SearchHit> hits, IReadOnlyList<int>? cats = null)
+    private IComponent Entries()
     {
-        if (hits.Count > 0) page.Add(new Card(key, new RowList(hits.Select((h, i) => (IComponent)new ListRow(cats is null ? new Lead(h.Icon ?? Ic.Calendar) : new TintDot(cats[i]), new Text(h.Title), h.Sub is { } sub ? new Text(sub) : null) { Href = h.Href }))));
+        var rows = _hits.Entries.Select((h, i) => new Hit(h, _hits.EntryCats[i])).ToList();
+        var table = new Table<Hit>(rows,
+            [
+                new Column<Hit>("search.col.title", static (ref Html h, Hit row) => { new TintDot(row.Cat).Write(ref h); h.Gap(); h.Text(row.Found.Title); }) { Link = static (ref Html h, Hit row) => h.Set(Attr.Href, row.Found.Href) },
+                new Column<Hit>("search.col.when", static (ref Html h, Hit row) => h.Text(row.Found.Sub ?? "")),
+            ], "search.nothing") { Explorer = true, LabelKey = "search.entries" };
+        return new El(Tag.Div, new BlockTitle(new T("search.entries")), table).Class("stack");
     }
+
+    private sealed record Hit(SearchHit Found, int Cat);
+
+    private static IComponent Group(string key, IReadOnlyList<SearchHit> hits) =>
+        new El(Tag.Div, new BlockTitle(new T(key)), new Card(null, new RowList(hits.Select(h => (IComponent)new ListRow(new Lead(h.Icon ?? Ic.Calendar), new Text(h.Title), h.Sub is { } sub ? new Text(sub) : null) { Href = h.Href })))).Class("stack");
 }

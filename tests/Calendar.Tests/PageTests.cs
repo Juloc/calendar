@@ -43,8 +43,8 @@ public class PageTests
         // two entries on the same day, at the same hour (10:00 UTC is inside the local day of the default zone)
         var day = DateTimeOffset.UtcNow.Date.AddDays(1);
         var at = new DateTimeOffset(day.AddHours(10), TimeSpan.Zero);
-        var mine = await anna.Run(app.Svc<AddEntry>(), new EntryInput("Annas dentist (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
-        var his = await ben.Run(app.Svc<AddEntry>(), new EntryInput("Bens meeting (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        var mine = await anna.Run(app.Svc<AddEntry>(), new AddEntryInput("Annas dentist (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        var his = await ben.Run(app.Svc<AddEntry>(), new AddEntryInput("Bens meeting (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
         Assert.True(mine.Ok && his.Ok, mine.Error?.Code + his.Error?.Code);
         var iso = day.ToString("yyyy-MM-dd");
 
@@ -86,7 +86,7 @@ public class PageTests
         await OwnCalendarAsync(db, anna);
         var day = DateTimeOffset.UtcNow.Date.AddDays(1);
         var at = new DateTimeOffset(day.AddHours(10), TimeSpan.Zero);
-        var mine = await anna.Run(app.Svc<AddEntry>(), new EntryInput("From view (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        var mine = await anna.Run(app.Svc<AddEntry>(), new AddEntryInput("From view (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
         Assert.True(mine.Ok, mine.Error?.Code);
         var iso = day.ToString("yyyy-MM-dd");
         foreach (var view in new[] { "day", "3day", "week", "agenda", "month" })
@@ -116,8 +116,8 @@ public class PageTests
         await OwnCalendarAsync(db, anna);
         await OwnCalendarAsync(db, ben);
         var at = new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(10), TimeSpan.Zero);
-        var mine = await anna.Run(app.Svc<AddEntry>(), new EntryInput("Annas (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
-        var his = await ben.Run(app.Svc<AddEntry>(), new EntryInput("Bens (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        var mine = await anna.Run(app.Svc<AddEntry>(), new AddEntryInput("Annas (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
+        var his = await ben.Run(app.Svc<AddEntry>(), new AddEntryInput("Bens (example)", at.ToString("o"), at.AddHours(1).ToString("o")));
         Assert.True(mine.Ok && his.Ok);
         Assert.Equal(0, (await anna.Run(app.Svc<ReadSendFailures>(), new None())).Value.Count);       // a first try is not a failure
         await db.Data.ExecAsync("update outbox set attempts = 3, last_error = 'NotFound'", Ct);        // both keep failing

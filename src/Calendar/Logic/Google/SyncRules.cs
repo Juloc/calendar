@@ -3,7 +3,7 @@ using Calendar.Google;
 namespace Calendar.Sync;
 
 /// <summary>What this side knows about an entry when an event from Google arrives.</summary>
-public sealed record LocalState(Guid Id, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string? Etag, bool Pending, bool Deleted);
+public sealed record LocalState(Guid Id, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay, bool Busy, string? Etag, bool Pending, bool Deleted, string? Words = null);
 
 public enum SyncAction { Ignore, Create, Update, SoftDelete }
 
@@ -18,7 +18,9 @@ public sealed record SyncDecision(SyncAction Action, bool Pin, bool DropPending,
 /// </summary>
 public static class SyncRules
 {
-    public static SyncDecision Decide(bool ownCalendar, LocalState? local, GoogleEvent incoming)
+    /// <param name="ownCalendar">A calendar the app made.</param>
+    /// <param name="writable">A Google calendar of the person's own the app did not make: a change made here can be lost there too.</param>
+    public static SyncDecision Decide(bool ownCalendar, LocalState? local, GoogleEvent incoming, bool writable = false)
     {
         if (local is null)
             return incoming.Cancelled ? new(SyncAction.Ignore, false, false, null) : new(SyncAction.Create, ownCalendar, false, null);
@@ -27,18 +29,23 @@ public static class SyncRules
         {
             if (local.Deleted) return new(SyncAction.Ignore, false, local.Pending, null);
             // somebody deleted it at Google: our pending change (if any) is replaced, and the person is told once
-            var lost = local.Pending && ownCalendar ? new LostEdit("deleted_in_google", local.Title, local.Start, local.End, local.AllDay) : null;
+            var lost = local.Pending && (ownCalendar || writable) ? new LostEdit("deleted_in_google", local.Title, local.Start, local.End, local.AllDay) : null;
             return new(SyncAction.SoftDelete, false, local.Pending, lost);
         }
 
-        if (local.Deleted) return new(SyncAction.Ignore, false, false, null);          // deleted here: our delete is on its way
+        // deleted here: our delete is on its way. Of a calendar that is not the app's and with nothing waiting, what Google holds is the truth: the event is there again (brought back there, or a series step was taken back)
+        if (local.Deleted) return ownCalendar || local.Pending ? new(SyncAction.Ignore, false, false, null) : new(SyncAction.Update, false, false, null);
         if (local.Etag is not null && local.Etag == incoming.Etag) return new(SyncAction.Ignore, false, false, null);   // our own echo
 
-        var differs = local.Title != incoming.Title || local.Start != incoming.Start || local.End != incoming.End || local.AllDay != incoming.AllDay;
-        var lostEdit = local.Pending && ownCalendar && differs ? new LostEdit("google_won", local.Title, local.Start, local.End, local.AllDay) : null;
+        var differs = local.Title != incoming.Title || local.Start != incoming.Start || local.End != incoming.End || local.AllDay != incoming.AllDay
+            || local.Words is not null && incoming.Extras is { } x && local.Words != Words(x.Location, x.Notes);
+        var lostEdit = local.Pending && (ownCalendar || writable) && differs ? new LostEdit("google_won", local.Title, local.Start, local.End, local.AllDay) : null;
         // an edit in Google's app of an entry in the own calendar pins it: the person has placed it
         return new(SyncAction.Update, ownCalendar, local.Pending, lostEdit);
     }
+
+    /// <summary>The place and the note as one value to compare.</summary>
+    public static string Words(string? location, string? notes) => (location ?? "") + "\n" + (notes ?? "");
 
     /// <summary>
     /// The wait until the next read of a calendar. Own calendar about every minute while the person has the app open, else every ten; read calendars every five or

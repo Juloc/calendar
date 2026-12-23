@@ -20,7 +20,7 @@ public class EntryTests
         public async ValueTask DisposeAsync() { App.Dispose(); await Db.DisposeAsync(); }
         public T Svc<T>() where T : class, IService => App.Svc<T>();
         public Task<Result<EntriesView>> List(Person p, bool family = false) => p.Run(Svc<ReadEntries>(), new EntryRange(Range.From, Range.To, family ? "family" : null));
-        public Task<Result<EntryDto>> Add(Person p, string title, DateTimeOffset start, int minutes = 60) => p.Run(Svc<AddEntry>(), new EntryInput(title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), null, true));
+        public Task<Result<EntryDto>> Add(Person p, string title, DateTimeOffset start, int minutes = 60) => p.Run(Svc<AddEntry>(), new AddEntryInput(title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), null, true));
         public Task<Result<EntryDto>> Move(Person p, Guid id, string title, DateTimeOffset start, string? kind = null) => p.Run(Svc<MoveEntry>(), new MoveEntryInput(id, title, start.ToString("o"), start.AddMinutes(60).ToString("o"), Kind: kind));
         public Task<long> Count(string sql, params object?[] args) => Db.Data.ScalarAsync<long>(sql, Ct, args);
     }
@@ -100,15 +100,15 @@ public class EntryTests
         string S(DateTimeOffset t) => t.ToString("o");
         (string Field, string Code)[] Wrong(Result<EntryDto> r) => [.. r.Error!.Fields!.Select(f => (f.Key, f.Value))];
 
-        Assert.Equal([("title", "required")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("", S(start), S(start.AddHours(1))))));
-        Assert.Equal([("title", "too_long")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput(new string('x', 201), S(start), S(start.AddHours(1))))));
-        Assert.Equal([("end", "end_before_start")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start)))));                      // ends when it starts
-        Assert.Equal([("end", "out_of_range")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start.AddDays(15))))));          // longer than 14 days
-        Assert.True((await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start.AddDays(14))))).Ok);                                         // exactly 14 days is allowed
-        Assert.Equal([("start", "invalid")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", "1999-12-31T10:00:00Z", S(start)))));          // before the year 2000
-        Assert.Equal([("start", "invalid")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", "tomorrow", S(start)))));
-        Assert.Equal([("start", "required")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", null!, S(start)))));
-        Assert.Equal([("kind", "invalid")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("X", S(start), S(start.AddHours(1)), Kind: "holiday"))));      // a kind only the app makes
+        Assert.Equal([("title", "required")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("", S(start), S(start.AddHours(1))))));
+        Assert.Equal([("title", "too_long")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput(new string('x', 201), S(start), S(start.AddHours(1))))));
+        Assert.Equal([("end", "end_before_start")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("X", S(start), S(start)))));                      // ends when it starts
+        Assert.Equal([("end", "out_of_range")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("X", S(start), S(start.AddDays(15))))));          // longer than 14 days
+        Assert.True((await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("X", S(start), S(start.AddDays(14))))).Ok);                                         // exactly 14 days is allowed
+        Assert.Equal([("start", "invalid")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("X", "1999-12-31T10:00:00Z", S(start)))));          // before the year 2000
+        Assert.Equal([("start", "invalid")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("X", "tomorrow", S(start)))));
+        Assert.Equal([("start", "required")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("X", null!, S(start)))));
+        Assert.Equal([("kind", "invalid")], Wrong(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("X", S(start), S(start.AddHours(1)), Kind: "holiday"))));      // a kind only the app makes
         Assert.Equal(1, await w.Count("select count(*) from entry"));                                                                                  // only the 14-day one was made
 
         var read = (string? from, string? to) => w.Anna.Run(w.Svc<ReadEntries>(), new EntryRange(from!, to!));
@@ -253,6 +253,6 @@ public class EntryTests
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteEntry>().Info.Danger);                                      // a delete always asks
         Assert.All(services.Where(s => s.Info.Op != Op.Read && s is not DeleteEntry), s => Assert.NotEqual(Danger.Dangerous, s.Info.Danger));
         Assert.True((await w.Ben.Run(w.Svc<ReadEntries>(), new EntryRange(Range.From, Range.To))).Ok);          // a member reads and writes entries
-        Assert.True((await w.Ben.Run(w.Svc<AddEntry>(), new EntryInput("Mine (example)", Tomorrow(9).ToString("o"), Tomorrow(10).ToString("o")))).Ok);
+        Assert.True((await w.Ben.Run(w.Svc<AddEntry>(), new AddEntryInput("Mine (example)", Tomorrow(9).ToString("o"), Tomorrow(10).ToString("o")))).Ok);
     }
 }

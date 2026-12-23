@@ -54,12 +54,23 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
     /// <summary>A calendar the person made besides the own one (it can be renamed and deleted); for the pages only.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool IsExtra { get; init; }
 
+    /// <summary>The AI may add, move and delete entries in this calendar besides the AI's own one (the person's switch; for THE own calendar the AI asks as before). <c>add_entry</c> takes such a calendar.</summary>
+    public bool AiMayEdit { get; init; }
+
+    /// <summary>A Google calendar of the person's own that the app did not make; their switch "edit in the app"; whether the connection has the right to write it; for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Owned { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool AppEdit { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool MayWrite { get; init; }
+
+    /// <summary>Entries of this Google calendar can be added and changed in the app.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Editable { get; init; }
+
     /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; only the AI's own keeps its name always.</summary>
-    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsAi && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra };
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsAi && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra, AiMayEdit = c.AiEdit && (c.IsExtra || c.Editable), Owned = c.Owned && !c.IsOwn, AppEdit = c.AppEdit, MayWrite = c.MayWrite, Editable = c.Editable };
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
-public sealed record CalendarChoiceInput(Guid Id, bool? Chosen, string? AiVisibility, bool? SharedWithFamily, string? FamilyVisibility);
+public sealed record CalendarChoiceInput(Guid Id, bool? Chosen, string? AiVisibility, bool? SharedWithFamily, string? FamilyVisibility, bool? AppEdit = null, bool? AiEdit = null);
 
 /// <summary>The person's calendars (the own one first): which are read, what the AI may see of each and what is shared with the family. Never a token, never an account, never the Google id.</summary>
 [Tool]
@@ -94,7 +105,8 @@ public sealed class UpdateCalendar(GoogleStore store) : Service<CalendarChoiceIn
     {
         var me = c.UserId;
         if (await store.FindCalendarAsync(me, c.In.Id, c.Ct) is not { } cal) return Error.NotFound();
-        await store.SetCalendarFlagsAsync(me, c.In.Id, c.In.Chosen, c.In.AiVisibility, c.In.SharedWithFamily, c.In.FamilyVisibility, c.Ct);
+        if (c.In.Chosen == false && !cal.IsOwn && await store.WritesWaitAsync(me, c.In.Id, c.Ct)) return CalendarNames.WritesPending;
+        await store.SetCalendarFlagsAsync(me, c.In.Id, c.In.Chosen, c.In.AiVisibility, c.In.SharedWithFamily, c.In.FamilyVisibility, c.Ct, c.In.AppEdit, c.In.AiEdit);
         // un-ticking forgets what was read from the calendar, and the AI loses it too
         if (c.In.Chosen == false && !cal.IsOwn) { await store.ForgetCalendarContentAsync(me, c.In.Id, c.Ct); await store.SetCalendarFlagsAsync(me, c.In.Id, null, "none", false, null, c.Ct); }
         c.Wrote();
@@ -120,6 +132,7 @@ public sealed class ChooseCalendar(GoogleStore store) : Service<CalendarChooseIn
         var me = c.UserId;
         if (await store.FindCalendarAsync(me, c.In.Id, c.Ct) is not { } cal) return Error.NotFound();
         if (cal.IsOwn) return Error.Conflict("calendar.own", "The own calendar is always read.");
+        if (!c.In.Chosen && await store.WritesWaitAsync(me, c.In.Id, c.Ct)) return CalendarNames.WritesPending;
         await store.SetCalendarFlagsAsync(me, c.In.Id, c.In.Chosen, null, null, null, c.Ct);
         if (!c.In.Chosen) { await store.ForgetCalendarContentAsync(me, c.In.Id, c.Ct); await store.SetCalendarFlagsAsync(me, c.In.Id, null, "none", false, null, c.Ct); }
         c.Wrote();
@@ -172,6 +185,8 @@ public sealed record RenameCalendarInput(Guid Id, string Name);
 internal static class CalendarNames
 {
     public const int Max = 100;
+
+    public static readonly Error WritesPending = Error.Conflict("calendar.writes_pending", "Changes of this calendar are still on their way to Google. Try again in a moment.");
 
     public static (Validator V, string Name) Check(string? name, int? colour)
     {
