@@ -52,7 +52,7 @@ notice.not_sent = Eine Änderung an „{title}“ kam eine Woche lang nicht bei 
 notice.was = Deins war: {title}, {when}
 notice.ok = Verstanden
 google.title = Google
-google.intro = Die App liest die Kalender, die du ankreuzt, und schreibt nur in Kalender, die sie selbst angelegt hat. In deinen anderen Kalendern wird nie etwas geändert.
+google.intro = Die App liest die Kalender, die du ankreuzt, und schreibt nur in Kalender, die du dafür freigibst. In allen anderen wird nie etwas geändert.
 google.note = Google lässt die App alle Kalender deines Kontos lesen. Die App liest und speichert nur die, die du ankreuzt.
 google.not_set = Die Administration hat Google noch nicht eingerichtet.
 google.connect = Google verbinden
@@ -547,7 +547,7 @@ day.to_plan = Zum Plan
 # Einstellungen, die Kalenderseite, die festen Termine (Seiten der Basis 1.4.0)
 nav.settings = Einstellungen
 settings.calendars_title = Kalender
-settings.calendars_intro = Die App liest die Kalender, die du einschaltest, und schreibt nur in einen eigenen Kalender. Was die KI sehen darf und was mit der Familie geteilt wird, stellst du je Kalender ein.
+settings.calendars_intro = Die App liest die Kalender, die du einschaltest, und schreibt nur in Kalender, die du dafür freigibst. Was die KI sehen darf und was mit der Familie geteilt wird, stellst du je Kalender ein.
 settings.calendars_empty_title = Noch keine Kalender
 settings.calendars_empty_text = Die Kalender von Google erscheinen hier, sobald Google verbunden ist.
 cal.line = {role} · KI: {ai} · Familie: {family}

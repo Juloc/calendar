@@ -52,7 +52,7 @@ notice.not_sent = A change to “{title}” did not reach Google for a week and 
 notice.was = Yours was: {title}, {when}
 notice.ok = Understood
 google.title = Google
-google.intro = The app reads the calendars you tick and writes only into calendars it made itself. Nothing in your other calendars is ever changed.
+google.intro = The app reads the calendars you tick and writes only into calendars you allow it to. Nothing is ever changed in any other calendar.
 google.note = Google lets the app read all calendars of your account. The app reads and stores only the ones you tick.
 google.not_set = The administrator has not set up Google yet.
 google.connect = Connect Google
@@ -547,7 +547,7 @@ day.to_plan = To the plan
 # Settings, the calendar page, the fixed dates (pages of base 1.4.0)
 nav.settings = Settings
 settings.calendars_title = Calendars
-settings.calendars_intro = The app reads the calendars you switch on and writes only into a calendar of its own. What the AI may see and what the family sees, you set for each calendar.
+settings.calendars_intro = The app reads the calendars you switch on and writes only into calendars you allow it to. What the AI may see and what the family sees, you set for each calendar.
 settings.calendars_empty_title = No calendars yet
 settings.calendars_empty_text = The calendars of Google appear here as soon as Google is connected.
 cal.line = {role} · AI: {ai} · Family: {family}

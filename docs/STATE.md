@@ -2,7 +2,11 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (23 Dec, branch `build/lift-72`, not merged)
+## Now (23 Dec, branch `build/views-2`, not merged)
+
+- View menu: weekend, done blocks, 2 to 7 days (migration 032). Changes, Search, Routines, the settings areas "Time and day" and "Fixed dates" use a wide screen. Not checked against the real Google.
+
+## Before (23 Dec, `build/lift-72`)
 
 - On base 2.0.1-dev.72: feeds are read by base's `Base.Core.Ics` (ARCHITECTURE 1.6), the settings are areas that save at once (ARCHITECTURE 8), the two AI tasks are told to the gateway. Pictures not taken yet.
 
