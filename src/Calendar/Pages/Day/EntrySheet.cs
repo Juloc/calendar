@@ -15,7 +15,7 @@ namespace Calendar.Pages;
 internal sealed record Sheet(string Title, string Date, string EndDate, string Start, string End, bool AllDay, bool Busy, string Kind, string Repeat, string Every, string Unit, string Until, string Place, string Remind, string Color, string Notes, string Scope, string Calendar = "", int RemindRows = 1, int Span = 0, bool ManyDays = false)
 {
     /// <summary>The fields as posted. An end date and a span count only while "several days" is ticked (a hidden field is posted too).</summary>
-    public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("days") == "1" ? f.Get("endDate") : "", f.Get("start"), f.Get("end"), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
+    public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("days") == "1" ? f.Get("endDate") : "", EntryForm.Written(f.Get("start")), EntryForm.Written(f.Get("end")), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
         f.Get("place"), string.Join(',', Enumerable.Range(0, EntryRules.MaxReminders).Select(i => f.Get("remind" + i)).Where(x => x.Length > 0)), f.Get("color"), f.Get("notes"), f.Get("scope"), f.Get("calendar"),
         int.TryParse(f.Get("remindRows"), NumberStyles.None, CultureInfo.InvariantCulture, out var rows) ? Math.Clamp(rows, 1, EntryRules.MaxReminders) : 1,
         f.Get("days") == "1" && int.TryParse(f.Get("span"), NumberStyles.None, CultureInfo.InvariantCulture, out var span) ? Math.Clamp(span, 0, EntryRules.MaxEntryDays) : 0, f.Get("days") == "1");
@@ -81,11 +81,11 @@ internal static class EntryForm
     /// <summary>A new entry: the day asked for, 09:00 to 10:00, not repeating.</summary>
     public static Sheet New(TextSet set, DateOnly day) => new("", Days.Iso(day), "", "09:00", "10:00", false, true, "event", "none", "", "", "", "", "", "", "", "this");
 
-    /// <summary>What a window shows besides the values: the calendars it can choose from, the one it shows when it cannot, the line reader of a new entry and what stands open.</summary>
+    /// <summary>What a window shows besides the values: the calendars it can choose from, the one it shows when it cannot, whether the title may be a line to read, and what stands open.</summary>
     public sealed record Shape(bool KindChoice, bool KeepRepeat, IReadOnlyList<CalendarDto> Calendars)
     {
         public CalendarDto? Held { get; init; }          // the calendar of an entry that cannot be moved
-        public bool Reader { get; init; }
+        public bool Reader { get; init; }          // a new entry: the title may be a whole line
         public string? Recognised { get; init; }
         public bool OpenReminders { get; init; }
         public bool FocusTitle { get; init; }
@@ -95,14 +95,10 @@ internal static class EntryForm
     public static IComponent[] Fields(FormState state, TextSet set, Sheet s, Shape o)
     {
         var first = new List<IComponent>(8);
-        var title = new FormControl("title", "entry.title", state, maxLength: 200, start: s.Title).Required().Hints("off").LabelHidden();
+        var title = new FormControl("title", "entry.title", state, maxLength: 200, start: s.Title).Required().Hints("off").LabelHidden(o.Reader ? "entry.quick.placeholder" : null);
         if (o.FocusTitle) title.Autofocus();
-        first.Add(o.Reader ? title.Hint("entry.quick.hint") : title);
-        if (o.Reader)
-        {
-            first.Add(new El(Tag.Div, new Button("entry.quick.read", ButtonKind.Quiet) { FormId = Id, Name = "act", Value = "read", IconName = Ic.Check }).Class("cluster"));
-            if (o.Recognised is not null) first.Add(new Muted(new Say("entry.quick.recognised", ("what", o.Recognised))));
-        }
+        first.Add(title);
+        if (o.Recognised is not null) first.Add(new Muted(new Say("entry.quick.recognised", ("what", o.Recognised))));
         first.Add(When(state, s, o.FocusDate));
         first.Add(new FieldPair(new FormSwitch("allDay", "entry.all_day", state, s.AllDay), new FormCheck("days", "entry.days", state, s.ManyDays)));
         first.Add(new ShownWhen(state, "days", ["1"], new FormControl("endDate", "entry.end_date", state, ControlKind.Date, start: s.EndDate)));
@@ -121,9 +117,24 @@ internal static class EntryForm
     {
         var date = new FormControl("date", "entry.date", state, ControlKind.Date, start: s.Date).Required().LabelHidden();
         if (focusDate) date.Autofocus();
-        return new FieldPair(date, new ShownWhen(state, "allDay", ["1"], new FieldPair(
-            new FormControl("start", "entry.start", state, ControlKind.Time, start: s.Start).LabelHidden(),
-            new FormControl("end", "entry.end", state, ControlKind.Time, start: s.End).LabelHidden())) { Not = true });
+        // one line, as in the draft: the day as wide as it needs, the two times share the rest (a pair's equal halves are too narrow for "18:00" at 375 px)
+        IComponent Half(string name, string label, string value) => new El(Tag.Div, Clock(state, name, label, value)).Class("grow");
+        var times = new El(Tag.Div, Half("start", "entry.start", s.Start), Half("end", "entry.end", s.End)).Class("line");
+        return new El(Tag.Div, new El(Tag.Div, date), new El(Tag.Div, new ShownWhen(state, "allDay", ["1"], times) { Not = true }).Class("grow")).Class("line");
+    }
+
+    /// <summary>A typed time: the browser's time control does not fit beside the date on a phone. The numeric keyboard has no colon, so "1830" is read too (<see cref="Written"/>).</summary>
+    private static FormControl Clock(FormState state, string name, string label, string value) =>
+        new FormControl(name, label, state, maxLength: 5, start: value).Hints("off", "numeric").LabelHidden();
+
+    /// <summary>A typed time as the sheet writes it: "9", "930", "18.30" and "18:30" become "HH:mm"; anything else stays as typed and is refused at its field.</summary>
+    public static string Written(string text)
+    {
+        var t = text.Trim().Replace('.', ':');
+        var at = t.IndexOf(':', StringComparison.Ordinal);
+        var (hours, minutes) = at >= 0 ? (t[..at], t[(at + 1)..]) : t.Length > 2 ? (t[..^2], t[^2..]) : (t, "00");
+        return hours.Length is 1 or 2 && minutes.Length == 2 && int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var h) && h < 24 && int.TryParse(minutes, NumberStyles.None, CultureInfo.InvariantCulture, out var m) && m < 60
+            ? new TimeOnly(h, m).ToString("HH:mm", CultureInfo.InvariantCulture) : text;
     }
 
     private static IComponent? CalendarRow(FormState state, Sheet s, Shape o)
@@ -184,11 +195,13 @@ internal static class EntryForm
     /// <summary>The sheet with one more reminder row.</summary>
     public static Sheet MoreReminders(Sheet s) => s with { RemindRows = Math.Min(Math.Max(s.RemindRows, s.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries).Length) + 1, EntryRules.MaxReminders) };
 
-    /// <summary>The fields a refused value was named at are the service's names; the sheet's are these.</summary>
+    /// <summary>The fields a refused value was named at are the service's names; the sheet's are these. A sentence about the whole time stands under the date: a time's own column is too narrow for it.</summary>
     public static Error AtFields(Error e)
     {
         if (e.Fields is not { Count: > 0 } fields) return e;
-        var named = fields.ToDictionary(f => f.Key switch { "location" => "place", "remind" => "remind0", "recur" => "repeat", _ => f.Key }, f => f.Value);
+        var named = new Dictionary<string, string>(fields.Count);
+        foreach (var (name, code) in fields)
+            named[name switch { "location" => "place", "remind" => "remind0", "recur" => "repeat", "end" when code == EntryRules.EndBeforeStart || code == Validator.OutOfRange => "date", _ => name }] = code;
         return new Error(e.Kind, e.Code, e.Message, named);
     }
 

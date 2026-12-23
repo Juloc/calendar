@@ -43,10 +43,13 @@ internal sealed class ChangeQuestion(string titleKey, string action, string clos
         IComponent Cancel() => Back is { } href ? new LinkButton(href, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }
             : new Button("common.cancel", ButtonKind.Quiet) { FormId = FormId, Name = "act", Value = "back", IconName = Ic.X, NoValidate = true };
         var body = new List<IComponent>(Lines);
-        if (Guests) body.Add(new Muted("entry.guests_ask"));
         body.Add(new Form(action, [.. fields]) { Id = FormId });
-        // never more than two buttons side by side: with guests the two answers are the foot, "back" stands above them
-        if (Guests && Back is null) body.Add(new El(Tag.Div, Cancel()).Class("cluster"));
+        if (Guests)
+        {
+            body.Add(new Muted("entry.guests_ask"));
+            // never more than two buttons side by side: the two answers are the foot, "Cancel" stands above them (a phone's page of a dialog has no other way back)
+            body.Add(new El(Tag.Div, Cancel()).Class("cluster"));
+        }
         IComponent[] end = Guests
             ? [new Button(Delete ? "entry.guests_silent_delete" : "entry.guests_silent", ButtonKind.Outline) { FormId = FormId, Name = "notify", Value = "none" },
                new Button("entry.guests_tell", Delete ? ButtonKind.Danger : ButtonKind.Primary) { FormId = FormId, Name = "notify", Value = "all" }]

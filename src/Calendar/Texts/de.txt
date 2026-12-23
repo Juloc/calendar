@@ -616,7 +616,6 @@ month.next = Nächster Monat
 day.more = Übersicht und Hinweise
 
 # entry (2026-12-11)
-entry.quick.hint = In einer Zeile schreiben, zum Beispiel: Zahnarzt Fr 15 Uhr. „Zeile lesen“ füllt die Felder.
 entry.quick.read = Zeile lesen
 entry.quick.recognised = Erkannt: {what}
 entry.repeat = Wiederholen
@@ -979,3 +978,4 @@ entry.guests_silent_delete = Still löschen
 entry.route = Route
 entry.when_label = Wann
 entry.repeats = Wiederholt sich
+entry.quick.placeholder = Titel, z. B. Zahnarzt Fr 15 Uhr

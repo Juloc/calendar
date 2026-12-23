@@ -180,7 +180,12 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         var todo = _copy is null && _sendRef is not null;
         page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, _copy is null ? "entry.add" : "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, shape), .. copy, .. todo ? new IComponent[] { new HiddenField("ref", _sendRef!) } : [], .. FromView.Hidden(_from)], [],
-            todo ? [new Button("entry.todo.send", ButtonKind.Quiet) { FormId = EntryForm.Id, Name = "act", Value = "todo", IconName = Ic.Check }] : []));
+            _copy is not null ? [] :
+            [
+                // "Read the line" and "As a task to To-Do" stand at the start of the foot: on a phone as their icons
+                new Button("entry.quick.read", ButtonKind.Quiet) { FormId = EntryForm.Id, Name = "act", Value = "read", IconName = Ic.Spark },
+                .. todo ? [new Button("entry.todo.send", ButtonKind.Quiet) { FormId = EntryForm.Id, Name = "act", Value = "todo", IconName = Ic.Send }] : Array.Empty<IComponent>(),
+            ]));
     }
 }
 

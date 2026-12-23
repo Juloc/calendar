@@ -65,7 +65,7 @@ public class EntryWindowTests
         foreach (var value in new[] { "value=\"Swim (example)\"", "value=\"18:00\"", "value=\"19:00\"", "value=\"Pool, Example Way 1\"", "bring a towel", "10 Min., 1 Std. und 1 Tag vorher", "Jede Woche am ", ", bis " }) Assert.Contains(value, html);
         Assert.Contains("Zeigt mich als beschäftigt", html);
         Assert.DoesNotContain("name=\"scope\"", html);          // nothing is asked before the save
-        Assert.DoesNotContain("Zahnarzt", html);          // the reader's long hint does not stand in the change window
+        Assert.DoesNotContain("Zahnarzt", html);          // the reader's example does not stand in the change window
         Assert.DoesNotContain("Zahnarzt", await Page(w.Anna, "/entries/new?copy=" + id));
         Assert.Contains("Zahnarzt", await Page(w.Anna, page));
     }
@@ -219,6 +219,10 @@ public class EntryWindowTests
         var (status, _) = await Post(w.Anna, page, page, Sheet("Night (example)", day, ("start", "22:00"), ("end", "02:00"), ("days", "1"), ("endDate", Iso(day.AddDays(1)))));
         Assert.True(Saved(status), "night answered " + status);
         Assert.StartsWith($"Night (example)|{Iso(day)} 22:00|{Iso(day.AddDays(1))} 02:00|", await Row(w, "Night (example)"));
+        // typed without the colon, as a phone's numeric keyboard writes it
+        (status, _) = await Post(w.Anna, page, page, Sheet("Typed (example)", day, ("start", "930"), ("end", "11")));
+        Assert.True(Saved(status));
+        Assert.StartsWith($"Typed (example)|{Iso(day)} 09:30|{Iso(day)} 11:00|", await Row(w, "Typed (example)"));
         // a hidden last day does not count while "several days" is off
         (status, _) = await Post(w.Anna, page, page, Sheet("One (example)", day, ("endDate", Iso(day.AddDays(3)))));
         Assert.True(Saved(status));

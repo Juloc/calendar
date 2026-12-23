@@ -164,3 +164,12 @@ select gen_random_uuid(), g.user_id, g.id, 'walk-yoga', 'hand', 'Yoga',
        ((d.today + make_interval(hours => 7)) at time zone 'Europe/Berlin'), ((d.today + make_interval(hours => 8)) at time zone 'Europe/Berlin'), 'Europe/Berlin', 'FREQ=WEEKLY'
 from google_calendar g, d where g.google_id = 'sport@example.com';
 
+
+-- The entry window (draft A): a place and a note on the entry with three reminders, a weekly entry of the app with guests (both questions in one), a read-only entry with a place (the rows that cannot be folded).
+update entry set location = 'Hallenbad am Stadtpark, Beispielweg 1', notes = 'Badetasche mitnehmen' where title = 'Swimming';
+with d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today)
+insert into entry (id, user_id, calendar_id, google_event_id, origin, title, starts_at, ends_at, zone, recur, g_guests)
+select gen_random_uuid(), g.user_id, g.id, 'walk-choir', 'hand', 'Chorprobe mit Gästen',
+       ((d.today + make_interval(days => 1, hours => 20)) at time zone 'Europe/Berlin'), ((d.today + make_interval(days => 1, hours => 21)) at time zone 'Europe/Berlin'), 'Europe/Berlin', 'FREQ=WEEKLY', 2
+from google_calendar g, d where g.google_id = 'sport@example.com';
+update entry set location = 'Schule, Beispielstraße 2', notes = 'Raum 12', reminders = '{30}' where title = 'Hidden school lesson';

@@ -616,7 +616,6 @@ month.next = Next month
 day.more = Overview and hints
 
 # entry (2026-12-11)
-entry.quick.hint = Write it in one line, for example: Dentist Fri 3 pm. “Read the line” fills the fields.
 entry.quick.read = Read the line
 entry.quick.recognised = Recognised: {what}
 entry.repeat = Repeat
@@ -979,3 +978,4 @@ entry.guests_silent_delete = Delete quietly
 entry.route = Route
 entry.when_label = When
 entry.repeats = Repeats
+entry.quick.placeholder = Title, e.g. Dentist Fri 3 pm
