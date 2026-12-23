@@ -175,3 +175,8 @@ from (select id from users limit 1) u,
 insert into fixed_source (id, user_id, kind, title, fetched_at, next_fetch_at)
 select gen_random_uuid(), id, k.kind, k.title, now(), now() + interval '1 day' from (select id from users limit 1) u, (values ('ics', 'Müllabfuhr'), ('birthdays', '')) k(kind, title)
 where not exists (select 1 from fixed_source s where s.user_id = u.id and s.kind = k.kind);
+-- A calendar file read in (its one line on the Changes page); the entries themselves are not needed for the line.
+insert into import_run (id, user_id, calendar_id, calendar_name, file_hash, done)
+select gen_random_uuid(), user_id, id, summary, repeat('a', 64), true from google_calendar where google_id = 'sport@example.com';
+insert into import_change (run_id, user_id, entry_id, after)
+select r.id, r.user_id, gen_random_uuid(), '{}' from import_run r, generate_series(1, 240);

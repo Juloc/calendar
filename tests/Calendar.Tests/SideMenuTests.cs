@@ -205,4 +205,21 @@ public partial class SideMenuTests
         Assert.Contains("data-slot=\"/entries/quick?day=" + Day + "&at={time}", html);
         Assert.Contains("data-slot=\"/entries/quick?day=" + Day + "&at={time}", await Page(w.Anna, "/?view=day&date=" + Day));
     }
+
+    [Fact]
+    public async Task The_overview_loads_on_by_itself_and_the_link_stays_without_script()
+    {
+        await using var w = await StartAsync();
+        await EntryAsync(w.Db, w.Anna, "Later-entry", w.Plan, "2027-03-30T09:00");
+        var html = await Page(w.Anna, "/?view=agenda&date=" + Day);
+        Assert.Contains("data-part=\"/schedule/rows?date=2027-03-24", html);
+        Assert.Contains("id=\"sched-list\"", html);
+        Assert.Contains("href=\"/?view=agenda&date=" + Day + "&n=28\"", html);
+        var next = await Page(w.Anna, "/schedule/rows?date=2027-03-24");
+        Assert.Contains("Later-entry", next);
+        Assert.Contains("data-part=\"/schedule/rows?date=2027-04-07", next);
+        // nothing on a stretch: it stops by itself, the link stays; another person sees nothing of Anna's
+        Assert.DoesNotContain("data-part", await Page(w.Anna, "/schedule/rows?date=2027-06-01"));
+        Assert.DoesNotContain("Later-entry", await Page(w.Ben, "/schedule/rows?date=2027-03-24"));
+    }
 }

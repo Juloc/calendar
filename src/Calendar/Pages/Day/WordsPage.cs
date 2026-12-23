@@ -132,7 +132,7 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
         var body = new List<IComponent>
         {
             new QuietLine(Ic.Bolt, new Say("ai.words.said", ("text", _said))),
-            new El(Tag.P, new Badge("ai.parse." + p.Kind, "")),
+            new El(Tag.P, new Badge("ai.parse." + p.Kind, "") { IconName = Ic.Bolt }),
             new ValuesBox([.. lines]) { Title = new T("ai.parse.title") },
         };
         if (p.Kind == "add_task") body.Add(new Muted("ai.words.task_note"));

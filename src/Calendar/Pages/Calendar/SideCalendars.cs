@@ -27,8 +27,9 @@ internal static class SideCalendars
             ? new CalendarRow(source, name, on, colour) { Action = Action, Fields = [("source", source), ("next", next)], SettingsHref = settings, Mark = mark }
             : new CalendarRow(source, name, on, colour) { Href = next, SettingsHref = settings, Mark = mark };
 
+        // with the connection lost the account's head says it once; else the calendar that is no longer read
         CalendarRow Of(SideCalendar c) => Row(Calendar + c.Id.ToString("N"), c.Name, c.Shown, CalendarColour.Category(c.Colour), "/settings/calendars/" + c.Id.ToString("D"),
-            lost ?? (unread.Contains(c.Id) ? DateWords.Plain(set, "cal.list.unread") : null));
+            unread.Contains(c.Id) ? DateWords.Plain(set, "cal.list.unread") : null);
         CalendarColour Kind(string origin, string kind = "event") => CalendarColour.Category(CalendarColours.OfSource(origin, kind, true, null));
 
         var groups = new List<CalendarGroup>(2);

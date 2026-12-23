@@ -297,23 +297,11 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     private IComponent[] Overview()
     {
-        var days = new List<AgendaDay>();
-        foreach (var d in ScheduleDays.Group(_entries, _from, _days, _zone, _todo))
-        {
-            var entries = new List<AgendaEntry>();
-            foreach (var due in d.Todo ?? [])
-                entries.Add(new AgendaEntry("☐ " + due.Title, due.Time is { } t ? ScheduleDays.Clock(t.Hour * 60 + t.Minute) + " · " + DateWords.Plain(_texts, "cal.todo") : DateWords.Plain(_texts, "cal.todo"), 9, due.Href));
-            foreach (var item in d.Items)
-            {
-                var block = Rail.Block(_texts, new Placed(item.Entry, item.Start, item.AllDay ? 0 : (int)(item.Entry.End - item.Entry.Start).TotalMinutes), From);
-                var when = item.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(item.Entry.Start, _zone) + "–" + EntryForm.Clock(item.Entry.End, _zone);
-                entries.Add(new AgendaEntry(block.Title, block.Sub is null ? when : when + " · " + block.Sub, block.Cat, block.Href, block.Mark, block.State));
-            }
-            days.Add(new AgendaDay(d.Day, entries, Url(CalView.Day, d.Day)));
-        }
+        var days = Schedule.Days(_texts, _entries, _todo, _from, _days, _zone, From, d => Url(CalView.Day, d));
         IComponent list = days.Count == 0 ? new Muted("schedule.empty") : new Agenda("schedule.label", _today, days);
-        // first the same start with more days, at the end of what one read holds the next days
-        var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: _days + CalendarViews.Step) : Url(CalView.Agenda, _date.AddDays(_days));
-        return [list, new El(Tag.Div, new LinkButton(more, "schedule.more", ButtonKind.Outline)).Class("cluster").Class("center")];
+        // the next stretch loads by itself near the end (the part); without script the link leads to the same start with more days, at the end of what one read holds to the next days
+        var next = _date.AddDays(_days);
+        var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: _days + CalendarViews.Step) : Url(CalView.Agenda, next);
+        return [new El(Tag.Div, list).Class("stack").Set(Attr.Id, Schedule.ListId), new Pager(more) { Part = days.Count > 0 ? Schedule.Address(next, _familyAsked) : null, Into = Schedule.ListId }];
     }
 }

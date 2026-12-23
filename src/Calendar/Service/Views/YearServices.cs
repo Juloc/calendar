@@ -19,7 +19,7 @@ public sealed record DotSpan(DateOnly First, DateOnly To, TimeZoneInfo Zone)
 public sealed record YearDays(IReadOnlySet<DateOnly> Busy);
 
 /// <summary>
-/// The days of one year that hold an entry, for the dots of the year view: the person's own entries and, asked for, what the family shares (the same filters as the day view, only the columns a day needs). A year is longer than the range
+/// The days of one year that hold an entry, for the dots of the year view and the small month: the person's own entries without the blocks of routines (a daily one would put a dot on every day, and the dots would say nothing) and, asked for, what the family shares (the same filters as the day view, only the columns a day needs). A year is longer than the range
 /// <see cref="ReadEntries"/> reads, so it is its own lean read: one batch. Every statement names the person (DATA-03); no title leaves the database.
 /// </summary>
 [NoTool("only the dots of the year view")]
@@ -29,7 +29,7 @@ public sealed class ReadYearDays : Service<YearInput, YearDays>
 
     internal static readonly string MineSql = $"""
         select e.starts_at, e.ends_at, e.all_day, e.recur, e.zone, e.exdates from entry e left join google_calendar g on g.id = e.calendar_id
-        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
+        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.origin <> 'routine' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
           and {EntryStore.ShownSql}
         limit $4
         """;
