@@ -3,7 +3,7 @@ using Base.Ui;
 
 namespace Calendar.Pages;
 
-/// <summary>The views of the calendar page, in the order of the view menu.</summary>
+/// <summary>The views of the calendar page, in the order of the view menu. <c>ThreeDay</c> is the days view: its address stays <c>view=3day</c>, the number of days is the person's choice.</summary>
 public enum CalView { Day, ThreeDay, Week, Month, Year, Agenda }
 
 /// <summary>
@@ -28,24 +28,24 @@ public static class CalendarViews
         + (view == CalView.Agenda && days > Step ? "&n=" + days.ToString(CultureInfo.InvariantCulture) : "")
         + (family ? "&family=1" : "");
 
-    /// <summary>The first day and the day after the last day that the view reads.</summary>
-    public static (DateOnly From, DateOnly To) Range(CalView view, DateOnly date, int days = Step) => view switch
+    /// <summary>The first day and the day after the last day that the view reads. <paramref name="span"/> is the number of days of the days view; without the weekend the week ends after Friday.</summary>
+    public static (DateOnly From, DateOnly To) Range(CalView view, DateOnly date, int days = Step, int span = 3, bool weekend = true) => view switch
     {
         CalView.Day => (date, date.AddDays(1)),
-        CalView.ThreeDay => (date, date.AddDays(3)),
-        CalView.Week => (Pages.Days.Monday(date), Pages.Days.Monday(date).AddDays(7)),
+        CalView.ThreeDay => (date, date.AddDays(span)),
+        CalView.Week => (Pages.Days.Monday(date), Pages.Days.Monday(date).AddDays(weekend ? 7 : 5)),
         CalView.Month => (new DateOnly(date.Year, date.Month, 1), new DateOnly(date.Year, date.Month, 1).AddMonths(1)),
         CalView.Year => (new DateOnly(date.Year, 1, 1), new DateOnly(date.Year + 1, 1, 1)),
         _ => (date, date.AddDays(days)),
     };
 
-    /// <summary>The date one step before (<paramref name="direction"/> -1) or after (+1): a day, three days, a week, a month, a year, two weeks. Stays inside the years the pages take (2001 to 2099).</summary>
-    public static DateOnly Move(CalView view, DateOnly date, int direction)
+    /// <summary>The date one step before (<paramref name="direction"/> -1) or after (+1): a day, the days of the days view, a week, a month, a year, two weeks. Stays inside the years the pages take (2001 to 2099).</summary>
+    public static DateOnly Move(CalView view, DateOnly date, int direction, int span = 3)
     {
         var next = view switch
         {
             CalView.Day => date.AddDays(direction),
-            CalView.ThreeDay => date.AddDays(3 * direction),
+            CalView.ThreeDay => date.AddDays(span * direction),
             CalView.Week => date.AddDays(7 * direction),
             CalView.Month => date.AddMonths(direction),
             CalView.Year => date.AddYears(direction),
@@ -55,7 +55,7 @@ public static class CalendarViews
     }
 
     /// <summary>The date in the bar, in Google's wording for the view; <paramref name="phone"/> is the short form.</summary>
-    public static string Label(TextSet set, CalView view, DateOnly date, bool phone)
+    public static string Label(TextSet set, CalView view, DateOnly date, bool phone, int span = 3, bool weekend = true)
     {
         switch (view)
         {
@@ -63,11 +63,11 @@ public static class CalendarViews
                 return DateWords.Say(set, phone ? "cal.day_short" : "cal.day", ("wd", DateWords.Plain(set, (phone ? "fmt.weekday." : "date.wd.") + Pages.Days.Weekday(date))), ("d", N(date.Day)),
                     ("month", Month(set, date, phone)), ("y", N(date.Year)));
             case CalView.ThreeDay:
-                return Span(set, date, date.AddDays(2), phone);
+                return Span(set, date, date.AddDays(span - 1), phone);
             case CalView.Week:
                 var monday = Pages.Days.Monday(date);
-                var span = Span(set, monday, monday.AddDays(6), phone);
-                return phone ? span : span + " · " + DateWords.Say(set, "cal.kw", ("n", N(DateWords.WeekNumber(monday))));
+                var week = Span(set, monday, monday.AddDays(weekend ? 6 : 4), phone);
+                return phone ? week : week + " · " + DateWords.Say(set, "cal.kw", ("n", N(DateWords.WeekNumber(monday))));
             case CalView.Year:
                 return N(date.Year);
             default:
