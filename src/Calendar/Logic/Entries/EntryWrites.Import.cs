@@ -55,6 +55,15 @@ public static partial class EntryWrites
         await tx.ExecAsync("update outbox set bulk = true where user_id = $1 and entry_id = $2", ct, userId, id);
     }
 
+    /// <summary>
+    /// The person brought an entry back that came from a file: if it is a series or a changed date of one, the series must not show a date that lives as a changed entry too (<see cref="Calendar.Services.ImportMatch.ReconcileAsync"/>).
+    /// </summary>
+    private static async ValueTask ReconcileImportAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    {
+        var uid = await tx.QueryAsync("select uid from import_entry where user_id = $1 and entry_id = $2", r => r.GetString(0), ct, userId, id);
+        if (uid.Count > 0) await Calendar.Services.ImportMatch.ReconcileAsync(tx, userId, [uid[0]], ct);
+    }
+
     /// <summary>Takes an imported entry out again (it goes to the bin like any deleted one).</summary>
     public static async ValueTask<bool> ImportDeleteAsync(SqlTx tx, Author by, Guid id, DateTimeOffset now, CancellationToken ct)
     {

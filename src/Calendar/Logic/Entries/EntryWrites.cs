@@ -159,6 +159,7 @@ public static partial class EntryWrites
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         if (row.CalendarId is not null) { await RequeueRestoredAsync(tx, by.UserId, id, ct); await TellAsync(tx, by, id, notify, tells: true, ct); }
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Restore, id, before, row, ct, await EntryJournal.ReversedAsync(tx, by.UserId, id, EntryJournal.Delete, ct));
+        await ReconcileImportAsync(tx, by.UserId, id, ct);
         return true;
     }
 
@@ -253,7 +254,8 @@ public static partial class EntryWrites
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         action ??= deleted ? EntryJournal.Delete : existing is null || existing.DeletedAt is not null ? EntryJournal.Restore : EntryJournal.Change;
         await EntryJournal.WriteAsync(tx, by, action, id, existing, row, ct, undoes);
-        return row;
+        if (!deleted) await ReconcileImportAsync(tx, by.UserId, id, ct);
+        return (await FirstAsync(tx, by.UserId, id, ct))!;
     }
 
     private static JsonObject Merge(JsonObject into, JsonObject from)
