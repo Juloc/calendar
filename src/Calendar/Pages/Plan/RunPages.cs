@@ -112,24 +112,27 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
 
     public override void Define(PageBody page)
     {
-        // from 1200 px two columns of the page's grid, below one column as before; what heads and ends the page takes the whole row
-        page.Title("change.title").Layout("columns");
+        page.Title("change.title").Layout("stack");
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
-        page.Add(Whole(new Muted("change.intro"), new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
-            new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null })));
+        page.Add(new Muted("change.intro"));
+        page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
+            new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
 
         // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column
         var ai = new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }]));
         if (_view.Items.Count == 0)
         {
-            page.Add(Whole(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text")));
+            page.Add(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text"));
             page.Add(ai);
         }
         else
         {
             var cards = Cards();
             var split = ChangeColumns.Split(cards);
-            DateOnly? shown = null;
+            // both columns begin with the same day: its name stands once above them
+            DateOnly? shared = split > 0 && split < cards.Count && cards[0].Day == cards[split].Day ? cards[0].Day : null;
+            if (shared is { } common) page.Add(new BlockTitle(new Text(DayName(common))));
+            var shown = shared;
             List<IComponent> Column(IEnumerable<ChangeCard> column)
             {
                 var parts = new List<IComponent>();
@@ -143,17 +146,15 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
             }
             var first = Column(cards.Take(split));
             // the second column starts with its own day, also when the day began in the first one
-            shown = null;
+            shown = shared;
             var second = Column(cards.Skip(split));
             (second.Count > 0 ? second : first).Add(ai);
-            page.Add(new El(Tag.Div, [.. first]).Class("stack"));
-            if (second.Count > 0) page.Add(new El(Tag.Div, [.. second]).Class("stack"));
+            // from 1200 px two columns (base's grid of a page, here inside it), below one
+            var left = new El(Tag.Div, [.. first]).Class("stack");
+            page.Add(second.Count > 0 ? new El(Tag.Div, left, new El(Tag.Div, [.. second]).Class("stack")).Class("page").Class("columns") : left);
         }
-        if (_view.Next is { } next) page.Add(Whole(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next))));
+        if (_view.Next is { } next) page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
     }
-
-    /// <summary>A card over the whole row of the page's grid (base's part for that; an app adds no style).</summary>
-    private static IComponent Whole(params IComponent[] parts) => new Card(null, parts) { Wide = true };
 
     private string DayName(DateOnly day)
     {
