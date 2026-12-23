@@ -10,7 +10,7 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The small window of a new entry, what a tap on an empty time opens (<c>?day=yyyy-MM-dd&amp;at=HH:mm</c>): the title with the cursor in it, the day and the times in one line, the calendar when there is more than one. Save is enough;
+/// The small window of a new entry, what a tap on an empty time opens (<c>?day=yyyy-MM-dd&amp;at=HH:mm</c>): the title with the cursor in it, the day and the times in one line with "all day" and "several days", the calendar when there is more than one. Save is enough;
 /// "More" carries everything over into the whole window (<see cref="EntryNewPage"/>). It is one hour long, or ends where the next entry of the day begins. The title is read as a quick line while day and times are untouched. A dialog with script, a page without.
 /// </summary>
 [Page("/entries/quick", "entries.write")]
@@ -68,7 +68,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, ReadCalendars 
         (_start, _end) = (typed.Start, typed.End);
         if ((await c.Run(readCalendars, new None())) is { Ok: true } calendars) _calendars = EntryForm.Writable(calendars.Value);
         var quick = QuickEntry.Parse(typed.Title, _day);
-        var sheet = EntryForm.New(_texts, _day) with { Title = typed.Title, Date = typed.Date, Start = typed.Start, End = typed.End, Calendar = typed.Calendar };
+        var sheet = EntryForm.New(_texts, _day) with { Title = typed.Title, Date = typed.Date, EndDate = typed.EndDate, Start = typed.Start, End = typed.End, AllDay = typed.AllDay, ManyDays = typed.ManyDays, Calendar = typed.Calendar };
         if (quick.Recognised && Untouched(form)) sheet = EntryForm.Apply(sheet, quick, _texts, today);
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
         if (input is null) return PageResult.From(EntryForm.AtFields(error!));
@@ -90,7 +90,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, ReadCalendars 
             new HiddenField("was", Days.Iso(_day) + "|" + s.Start + "|" + s.End),
             .. FromView.Hidden(_from),
         ];
-        page.Title("entry.new").AddDialog(new DialogCard("entry.new", close,
+        page.Title("entry.new").HeadInBar().AddDialog(new DialogCard("entry.new", close,
             [new Form("/entries/quick?day=" + Days.Iso(_day) + (_at is { } at ? "&at=" + at.ToString("HH:mm", CultureInfo.InvariantCulture) : ""), fields) { Id = FormId }],
             [],
             [new Button("entry.more", ButtonKind.Quiet) { FormId = FormId, Name = "act", Value = "more", FormAction = "/entries/new", IconName = Ic.Sliders, NoValidate = true }, new Button("common.save", ButtonKind.Primary) { FormId = FormId, IconName = Ic.Check }], 's'));

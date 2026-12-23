@@ -62,6 +62,17 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Calendar", "Day, from and to", "The day and the two times of something with a start and an end in one line; All day and Several days are lines of their own with the switch at the right. The end follows the start and keeps the length, past midnight the last day follows. A wrong value is named below the whole line.", typeof(WhenRow))]
+    private static IComponent KitWhenRowExample()
+    {
+        // show
+        var wrong = FormState.Failed(new Dictionary<string, string> { ["b.date"] = "2026-12-22", ["b.start"] = "19:00", ["b.end"] = "18:00" }, new Dictionary<string, string> { ["b.end"] = "end_not_after_start" }, focus: false);
+        return new El(Tag.Div,
+            new Form(Catalogue.Here("hint=when"), new WhenRow(FormState.New()) { Date = "2026-12-22", From = "18:00", To = "19:00" }),
+            new Form(Catalogue.Here("hint=when"), new WhenRow(wrong) { Names = new WhenNames("b.date", "b.start", "b.end", "b.endDate", "b.allDay", "b.days") })).Class("stack");
+        // end
+    }
+
     [Example("Calendar", "Move and new in a time grid", "A tap on an empty time opens the new entry at that half hour as a dialog (SlotHref). With a mouse, from 900 px, a block with a Move is dragged to another time or day and stretched at its lower edge, in quarters; the server answers the post. Here \"Swim\" is taken, \"Choir\" is refused and \"Team\" asks first. The catalogue keeps nothing.", typeof(SlotHref), typeof(BlockMove), typeof(BlockTimes))]
     private static IComponent KitMoveExample()
     {

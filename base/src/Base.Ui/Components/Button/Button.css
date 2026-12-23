@@ -132,3 +132,8 @@
 .btn.dgo.busy::after { border-color: var(--danger); border-top-color: transparent; }
 .btn.sm.busy::after { border-color: var(--on-accent-soft); border-top-color: transparent; width: 16px; height: 16px; }
 .btn.ghost.busy::after { border-color: var(--accent-ink); border-top-color: transparent; }
+
+/* the icon keys of a sheet's foot (delete, copy) are all alike: round, a full touch target, with the surface of the foot's quiet buttons (the foot's own width rule made them slim pills, decision 958) */
+.sheet-foot .btn.icon-only { flex: none; width: var(--touch, 44px); min-width: var(--touch, 44px); height: var(--touch, 44px); min-height: var(--touch, 44px); padding: 0; border-radius: 50%; }
+.sheet-foot .btn.ghost.icon-only { --own: var(--btn-fill); --btn-edge: var(--raised); }
+.sheet-foot form { margin: 0; display: flex; }

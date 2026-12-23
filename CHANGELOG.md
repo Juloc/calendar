@@ -4,6 +4,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Day, from and to stand in one line with the date as "Tue, 22 Dec"; when you change the start, the end moves along, also past midnight.
+- When only one answer is possible at saving a series, it is said in one sentence.
 - The window of an entry is new: title, day and times on top, then one line each for calendar, reminders, repeat, place, note, colour and kind that opens with a tap; two columns on a computer. A tap on an empty time opens a small window with only the title and the times.
 - Which dates of a series and whether guests get a mail is asked when you save or delete, not before.
 - A filled place has a "Route" button that opens your map app.

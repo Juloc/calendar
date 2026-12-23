@@ -261,7 +261,7 @@ public sealed class FormControl : IComponent
         var error = _state.Error(_name);
         var value = _echo ? _state.ValueIn(h.FormId, _name, _start) : "";
         FieldFrame.Begin(ref h, error);
-        h.Open(Tag.Label); if (_labelHidden) h.Class("sr-only"u8); h.Set(Attr.For, _id); h.T(_labelKey); h.Close(Tag.Label);
+        h.Open(Tag.Label); if (h.TakeRowLabel(_labelKey) || _labelHidden) h.Class("sr-only"u8); h.Set(Attr.For, _id); h.T(_labelKey); h.Close(Tag.Label);
         var focus = _autofocus || (error is not null && _state.ClaimFocus());
         if (_kind is ControlKind.Multiline or ControlKind.Code)
         {
@@ -433,7 +433,7 @@ public sealed class FormSelect(string name, string labelKey, FormState state, Ch
         var chosen = state.ValueIn(h.FormId, name, start);
         var scripted = Dropdown || Search;
         FieldFrame.Begin(ref h, error);
-        h.Open(Tag.Label); if (LabelInside) h.Class("in-label"u8); h.Set(Attr.For, id); if (PlainLabel is null) h.T(labelKey); else h.Text(PlainLabel); h.Close(Tag.Label);
+        h.Open(Tag.Label); if (LabelInside) h.Class("in-label"u8); else if (PlainLabel is null && h.TakeRowLabel(labelKey)) h.Class("sr-only"u8); h.Set(Attr.For, id); if (PlainLabel is null) h.T(labelKey); else h.Text(PlainLabel); h.Close(Tag.Label);
         if (scripted)
         {
             h.Use("c/Dropdown.js");

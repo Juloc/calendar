@@ -57,6 +57,17 @@ public ref struct Html
     /// <summary>The id of the form being written (<see cref="Form.Id"/>), so a control knows whether the post that is answered was its own form's; null outside a form or in one without an id.</summary>
     internal string? FormId;
 
+    /// <summary>Set by an opened <see cref="FoldRow"/>: the label key of the row, so its first field does not show the same words again (<see cref="TakeRowLabel"/>).</summary>
+    internal string? RowLabel;
+
+    /// <summary>For the label of a field: true when it repeats the label of the row it is the first field of. The row's label is asked once.</summary>
+    internal bool TakeRowLabel(string key)
+    {
+        if (RowLabel is not { } row) return false;
+        RowLabel = null;
+        return row == key || Texts.Has(key) && Texts.Has(row) && Plain(row) == Plain(key);
+    }
+
     /// <summary>How many linked list rows this writer has written: each takes an id for its title from it (<see cref="ListRow"/>).</summary>
     internal int RowSeq;
 

@@ -3,7 +3,8 @@ using Base.Ui;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The question asked at the moment of a step, never before: which dates of a series it reaches (one choice below the other, one button) and what the guests are told. It is a small dialog whose form posts the same address again with
+/// The question asked at the moment of a step, never before: which dates of a series it reaches (one choice below the other; only one possible: a sentence, no radio button) and what the guests are told. The choices, then why one is
+/// missing, then the guests' sentence, then the buttons. It is a small dialog whose form posts the same address again with
 /// <paramref name="keep"/> (what the person had entered, as hidden fields: the server checks all of it again) and the answers <c>scope</c> and <c>notify</c>. Without script it is a page in between. It holds plain values only, so any
 /// page of an entry can ask it (a change, a delete, a move).
 /// </summary>
@@ -30,9 +31,14 @@ internal sealed class ChangeQuestion(string titleKey, string action, string clos
 
     public void Write(ref Html h)
     {
-        var fields = new List<IComponent>(keep.Count + 1);
+        var fields = new List<IComponent>(keep.Count + 2);
         foreach (var (name, value) in keep) fields.Add(new HiddenField(name, value));
-        if (Scopes.Count > 0)
+        if (Scopes.Count == 1)
+        {
+            fields.Add(new HiddenField("scope", Scopes[0]));
+            fields.Add(new El(Tag.P, new T((Delete ? "entry.ask.delete_only." : "entry.ask.only.") + Scopes[0])));
+        }
+        else if (Scopes.Count > 1)
         {
             var rows = new CheckRow[Scopes.Count];
             for (var i = 0; i < rows.Length; i++) rows[i] = new CheckRow(Scopes[i], "entry.scope." + Scopes[i], i == 0);
@@ -42,19 +48,15 @@ internal sealed class ChangeQuestion(string titleKey, string action, string clos
 
         IComponent Cancel() => Back is { } href ? new LinkButton(href, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }
             : new Button("common.cancel", ButtonKind.Quiet) { FormId = FormId, Name = "act", Value = "back", IconName = Ic.X, NoValidate = true };
-        var body = new List<IComponent>(Lines);
-        body.Add(new Form(action, [.. fields]) { Id = FormId });
-        if (Guests)
-        {
-            body.Add(new Muted("entry.guests_ask"));
-            // never more than two buttons side by side: the two answers are the foot, "Cancel" stands above them (a phone's page of a dialog has no other way back)
-            body.Add(new El(Tag.Div, Cancel()).Class("cluster"));
-        }
-        // the two answers carry no icon: with one, "Gäste informieren" breaks into two lines at 375 px
+        var body = new List<IComponent> { new Form(action, [.. fields]) { Id = FormId } };
+        body.AddRange(Lines);
+        if (Guests) body.Add(new El(Tag.P, new T("entry.guests_ask")));
+        // with guests the two answers are the end of the foot and "Cancel" its start (an icon on a phone: never more than two keys with words side by side). The answers carry no icon: with one, "Gäste informieren" breaks at 375 px
+        IComponent[] start = Guests ? [Cancel()] : [];
         IComponent[] end = Guests
             ? [new Button(Delete ? "entry.guests_silent_delete" : "entry.guests_silent", ButtonKind.Outline) { FormId = FormId, Name = "notify", Value = "none" },
                new Button("entry.guests_tell", Delete ? ButtonKind.Danger : ButtonKind.Primary) { FormId = FormId, Name = "notify", Value = "all" }]
             : [Cancel(), new Button(Delete ? "common.delete" : "common.save", Delete ? ButtonKind.Danger : ButtonKind.Primary) { FormId = FormId, IconName = Delete ? Ic.Trash : Ic.Check }];
-        new DialogCard(titleKey, closeHref, [.. body], [], end, 's').Write(ref h);
+        new DialogCard(titleKey, closeHref, [.. body], start, end, 's').Write(ref h);
     }
 }

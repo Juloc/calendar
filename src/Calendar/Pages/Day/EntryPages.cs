@@ -118,7 +118,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         if (form.Get("act") == "more")
         {
             // "More" of the small window: the whole window with what was typed there; what it does not show starts as for a new entry
-            var carried = fresh with { Title = sheet.Title, Date = sheet.Date, Start = sheet.Start, End = sheet.End, Calendar = sheet.Calendar };
+            var carried = fresh with { Title = sheet.Title, Date = sheet.Date, EndDate = sheet.EndDate, Start = sheet.Start, End = sheet.End, AllDay = sheet.AllDay, ManyDays = sheet.ManyDays, Calendar = sheet.Calendar };
             if (quick.Recognised && EntryQuickPage.Untouched(form)) carried = EntryForm.Apply(carried, quick, _texts, today);
             (_sheet, _day) = (carried, Days.Parse(carried.Date) ?? today);
             return PageResult.Render();
@@ -178,7 +178,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         var shape = new EntryForm.Shape(true, sheet.Repeat == "keep", _calendars) { Reader = _copy is null, Recognised = _recognised, OpenReminders = _openReminders, FocusTitle = _copy is null, FocusDate = _copy is not null };
         // "As a task to To-Do" (no time): it goes with the form, from the foot
         var todo = _copy is null && _sendRef is not null;
-        page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, _copy is null ? "entry.add" : "common.save",
+        page.Title("entry.new").HeadInBar().AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, _copy is null ? "entry.add" : "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, shape), .. copy, .. todo ? new IComponent[] { new HiddenField("ref", _sendRef!) } : [], .. FromView.Hidden(_from)], [],
             _copy is not null ? [] :
             [
@@ -338,16 +338,18 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
     private void Ask(PageContext c, Sheet sheet, IReadOnlyList<string> scopes, List<IComponent> lines, bool guests, string? chosen)
     {
         _sheet = sheet;
-        if (scopes.Count > 0)
+        // with one possible answer the sentence says all of it: why the others are missing stands in the window already
+        if (scopes.Count == 1) lines.Clear();
+        if (scopes.Count > 1)
         {
             if (_facts is { NoFollowing: { } no } && !scopes.Contains("following")) lines.Add(new Muted("entry.series_no_following_" + no));
             else if (_facts is { Guests: > 0 } && !_entry.Foreign) lines.Add(new Muted("entry.series_guests"));
-            if (_facts is { Changed: true }) lines.Add(new Muted("entry.series_lost"));
         }
+        if (scopes.Count > 0 && _facts is { Changed: true }) lines.Add(new Muted("entry.series_lost"));
         List<(string, string)> keep = [.. sheet.ToFields()];
         if (chosen is not null) keep.Add(("scope", chosen));
         if (_from is not null) keep.Add(("from", _from));
-        _question = new ChangeQuestion(scopes.Count > 0 ? "entry.ask.which" : "entry.ask.guests_title", "/entries/" + _entry.Id.ToString("D") + EntryForm.OnQuery(_entry),
+        _question = new ChangeQuestion(scopes.Count > 0 ? "entry.ask.series_title" : "entry.ask.guests_title", "/entries/" + _entry.Id.ToString("D") + EntryForm.OnQuery(_entry),
             _from ?? CalendarViews.Url(CalView.Day, _day), keep) { Scopes = scopes, Lines = lines, Guests = guests };
     }
 
@@ -363,35 +365,35 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         else if (e.Readonly) yield return new Muted("entry.read_only");
     }
 
-    /// <summary>What an entry that cannot be changed says: the rows of the window, not foldable, only those that hold something. The place has its "Route" too.</summary>
+    /// <summary>What an entry that cannot be changed says: the rows of the window, fixed (nothing opens), only those that hold something. The place has its "Route" too.</summary>
     private IComponent ReadOnlyRows()
     {
         var e = _entry;
         var sheet = Opened();
         var rows = new List<IComponent>(7);
-        void Row(string icon, string label, string? value, params IComponent[] end)
+        void Row(string label, string? value, string? icon = null, int? cat = null, params IComponent[] end)
         {
-            if (!string.IsNullOrWhiteSpace(value)) rows.Add(new ListRow(new Lead(icon), new Text(value), new T(label), end));
+            if (!string.IsNullOrWhiteSpace(value)) rows.Add(new FoldRow(label) { Fixed = true, Icon = icon, Cat = cat, Value = value, End = end });
         }
         var first = EntryForm.LocalDay(e.Start, _zone);
         var last = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone);
         var from = DateWords.Long(_texts, _day) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.Start, _zone));
         var to = first == last ? (e.AllDay ? "" : "–" + EntryForm.Clock(e.End, _zone)) : " – " + DateWords.Long(_texts, _day.AddDays(last.DayNumber - first.DayNumber)) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.End, _zone));
-        Row(Ic.Clock, "entry.when_label", from + to);
-        Row(Ic.Calendar, "entry.calendar", _calendar?.Summary);
-        Row(Ic.Bell, "entry.remind", EntryWords.Reminders(_texts, sheet.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries)));
-        Row(Ic.Refresh, "entry.repeat", EntryWords.Repeat(_texts, sheet) ?? (IsSeries ? DateWords.Plain(_texts, "entry.repeats") : null));
-        Row(Ic.Globe, "entry.location", e.Location, e.Location is { Length: > 0 } place ? [EntryForm.RouteButton(place)] : []);
-        Row(Ic.Draft, "entry.notes", e.Notes);
-        Row(Ic.Sliders, "entry.look", EntryWords.Look(_texts, sheet));
-        return new RowList(rows);
+        Row("entry.when_label", from + to, Ic.Clock);
+        Row("entry.calendar", _calendar?.Summary, cat: _calendar?.Colour ?? 0);
+        Row("entry.remind", EntryWords.Reminders(_texts, sheet.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries)), Ic.Bell);
+        Row("entry.repeat", EntryWords.Repeat(_texts, sheet) ?? (IsSeries ? DateWords.Plain(_texts, "entry.repeats") : null), Ic.Refresh);
+        Row("entry.location", e.Location, Ic.Globe, end: e.Location is { Length: > 0 } place ? [EntryForm.RouteButton(place)] : []);
+        Row("entry.notes", e.Notes, Ic.Draft);
+        Row("entry.look", EntryWords.Look(_texts, sheet), Ic.Sliders);
+        return new FoldRows([.. rows]);
     }
 
     public override void Define(PageBody page)
     {
         if (_question is { } question)
         {
-            page.Title("entry.edit").AddDialog(question);
+            page.Title("entry.edit").HeadInBar().AddDialog(question);
             return;
         }
         var e = _entry;
@@ -412,8 +414,9 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
 
         if (!Editable)
         {
-            page.Title("entry.details").AddDialog(new DialogCard("entry.details", close,
-                [new El(Tag.H2, new Text(Rail.Title(_texts, e))).Class("ct"), .. before, ReadOnlyRows()], [], [new LinkButton(close, "entry.close", ButtonKind.Primary) { IconName = Ic.X }]));
+            // the entry's own name is the big title of the card
+            page.Title("entry.details").HeadInBar().AddDialog(new DialogCard("entry.named", close,
+                [.. before, ReadOnlyRows()], [], [new LinkButton(close, "entry.close", ButtonKind.Primary) { IconName = Ic.X }]) { TitleValues = [("title", Rail.Title(_texts, e))] });
             return;
         }
         var isBlock = Rail.IsBlock(e);
@@ -428,7 +431,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         var was = Opened();
         var sheet = _sheet ?? was;
         var shape = new EntryForm.Shape(!isBlock, was.Repeat == "keep", _calendars) { Held = _calendar, OpenReminders = _openReminders };
-        page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
+        page.Title("entry.edit").HeadInBar().AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, shape), .. FromView.Hidden(_from)],
             before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]]));
     }
@@ -509,12 +512,14 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
         var here = "/entries/" + _entry.Id.ToString("D");
         var query = EntryForm.OnQuery(_entry);
         var back = FromView.Add(here + query, _from);
-        var lines = new List<IComponent>(2) { new El(Tag.P, new Say(IsSeries ? "entry.delete_series_text" : "entry.delete_guests_text", ("title", _entry.Title ?? ""))) };
+        string[] offered = IsSeries ? Offered() : [];
+        var lines = new List<IComponent>(2);
+        if (offered.Length != 1) lines.Add(new El(Tag.P, new Say(IsSeries ? "entry.delete_series_text" : "entry.delete_guests_text", ("title", _entry.Title ?? ""))));
         if (IsSeries && _facts is null && _entry.Foreign) lines.Add(new Muted("entry.series_unread"));
         else if (IsSeries && _facts is { Exact: false }) lines.Add(new Muted("entry.series_inexact"));
-        page.Title("entry.delete_title").AddDialog(new ChangeQuestion("entry.delete_title", here + "/delete" + query, back, _from is null ? [] : [("from", _from)])
+        page.Title("entry.delete_title").HeadInBar().AddDialog(new ChangeQuestion("entry.delete_title", here + "/delete" + query, back, _from is null ? [] : [("from", _from)])
         {
-            Scopes = IsSeries ? Offered() : [], Guests = _entry.Guests > 0 || _facts is { Guests: > 0 }, Delete = true, Lines = lines, Back = back,
+            Scopes = offered, Guests = _entry.Guests > 0 || _facts is { Guests: > 0 }, Delete = true, Lines = lines, Back = back,
         });
     }
 }
@@ -531,7 +536,7 @@ public sealed class UndoDeletePage(UndoDelete undo) : Page
     public override void Define(PageBody page)
     {
         if (!_ask) return;
-        page.Title("entry.restore_title").AddDialog(new ChangeQuestion("entry.restore_title", _here, "/", []) { Guests = true, Back = "/" });
+        page.Title("entry.restore_title").HeadInBar().AddDialog(new ChangeQuestion("entry.restore_title", _here, "/", []) { Guests = true, Back = "/" });
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)

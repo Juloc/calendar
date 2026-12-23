@@ -15,7 +15,7 @@ namespace Calendar.Pages;
 internal sealed record Sheet(string Title, string Date, string EndDate, string Start, string End, bool AllDay, bool Busy, string Kind, string Repeat, string Every, string Unit, string Until, string Place, string Remind, string Color, string Notes, string Scope, string Calendar = "", int RemindRows = 1, int Span = 0, bool ManyDays = false)
 {
     /// <summary>The fields as posted. An end date and a span count only while "several days" is ticked (a hidden field is posted too).</summary>
-    public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("days") == "1" ? f.Get("endDate") : "", EntryForm.Written(f.Get("start")), EntryForm.Written(f.Get("end")), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
+    public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("days") == "1" ? f.Get("endDate") : "", WhenRow.Written(f.Get("start")), WhenRow.Written(f.Get("end")), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
         f.Get("place"), string.Join(',', Enumerable.Range(0, EntryRules.MaxReminders).Select(i => f.Get("remind" + i)).Where(x => x.Length > 0)), f.Get("color"), f.Get("notes"), f.Get("scope"), f.Get("calendar"),
         int.TryParse(f.Get("remindRows"), NumberStyles.None, CultureInfo.InvariantCulture, out var rows) ? Math.Clamp(rows, 1, EntryRules.MaxReminders) : 1,
         f.Get("days") == "1" && int.TryParse(f.Get("span"), NumberStyles.None, CultureInfo.InvariantCulture, out var span) ? Math.Clamp(span, 0, EntryRules.MaxEntryDays) : 0, f.Get("days") == "1");
@@ -100,8 +100,6 @@ internal static class EntryForm
         first.Add(title);
         if (o.Recognised is not null) first.Add(new Muted(new Say("entry.quick.recognised", ("what", o.Recognised))));
         first.Add(When(state, s, o.FocusDate));
-        first.Add(new FieldPair(new FormSwitch("allDay", "entry.all_day", state, s.AllDay), new FormCheck("days", "entry.days", state, s.ManyDays)));
-        first.Add(new ShownWhen(state, "days", ["1"], new FormControl("endDate", "entry.end_date", state, ControlKind.Date, start: s.EndDate)));
         var upper = new List<IComponent>(2);
         if (CalendarRow(state, s, o) is { } calendar) upper.Add(calendar);
         upper.Add(ReminderRow(state, set, s, o.OpenReminders));
@@ -112,30 +110,9 @@ internal static class EntryForm
         return [new DialogCols([.. first], [new FoldRows([.. lower])]) { LateColumns = true }];
     }
 
-    /// <summary>The day, from and to in one line; the times go away for a whole day.</summary>
-    public static IComponent When(FormState state, Sheet s, bool focusDate = false)
-    {
-        var date = new FormControl("date", "entry.date", state, ControlKind.Date, start: s.Date).Required().LabelHidden();
-        if (focusDate) date.Autofocus();
-        // one line, as in the draft: the day as wide as it needs, the two times share the rest (a pair's equal halves are too narrow for "18:00" at 375 px)
-        IComponent Half(string name, string label, string value) => new El(Tag.Div, Clock(state, name, label, value)).Class("grow");
-        var times = new El(Tag.Div, Half("start", "entry.start", s.Start), Half("end", "entry.end", s.End)).Class("line");
-        return new El(Tag.Div, new El(Tag.Div, date), new El(Tag.Div, new ShownWhen(state, "allDay", ["1"], times) { Not = true }).Class("grow")).Class("line");
-    }
-
-    /// <summary>A typed time: the browser's time control does not fit beside the date on a phone. The numeric keyboard has no colon, so "1830" is read too (<see cref="Written"/>).</summary>
-    private static FormControl Clock(FormState state, string name, string label, string value) =>
-        new FormControl(name, label, state, maxLength: 5, start: value).Hints("off", "numeric").LabelHidden();
-
-    /// <summary>A typed time as the sheet writes it: "9", "930", "18.30" and "18:30" become "HH:mm"; anything else stays as typed and is refused at its field.</summary>
-    public static string Written(string text)
-    {
-        var t = text.Trim().Replace('.', ':');
-        var at = t.IndexOf(':', StringComparison.Ordinal);
-        var (hours, minutes) = at >= 0 ? (t[..at], t[(at + 1)..]) : t.Length > 2 ? (t[..^2], t[^2..]) : (t, "00");
-        return hours.Length is 1 or 2 && minutes.Length == 2 && int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var h) && h < 24 && int.TryParse(minutes, NumberStyles.None, CultureInfo.InvariantCulture, out var m) && m < 60
-            ? new TimeOnly(h, m).ToString("HH:mm", CultureInfo.InvariantCulture) : text;
-    }
+    /// <summary>The day, from and to in one line, then "all day" and "several days" (base's <see cref="WhenRow"/>).</summary>
+    public static IComponent When(FormState state, Sheet s, bool focusDate = false) =>
+        new WhenRow(state) { Date = s.Date, LastDay = s.EndDate, From = s.Start, To = s.End, AllDay = s.AllDay, SeveralDays = s.ManyDays, Autofocus = focusDate };
 
     private static IComponent? CalendarRow(FormState state, Sheet s, Shape o)
     {
@@ -195,39 +172,30 @@ internal static class EntryForm
     /// <summary>The sheet with one more reminder row.</summary>
     public static Sheet MoreReminders(Sheet s) => s with { RemindRows = Math.Min(Math.Max(s.RemindRows, s.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries).Length) + 1, EntryRules.MaxReminders) };
 
-    /// <summary>The fields a refused value was named at are the service's names; the sheet's are these. A sentence about the whole time stands under the date: a time's own column is too narrow for it.</summary>
+    /// <summary>The fields a refused value was named at are the service's names; the sheet's are these.</summary>
     public static Error AtFields(Error e)
     {
         if (e.Fields is not { Count: > 0 } fields) return e;
         var named = new Dictionary<string, string>(fields.Count);
-        foreach (var (name, code) in fields)
-            named[name switch { "location" => "place", "remind" => "remind0", "recur" => "repeat", "end" when code == EntryRules.EndBeforeStart || code == Validator.OutOfRange => "date", _ => name }] = code;
+        foreach (var (name, code) in fields) named[name switch { "location" => "place", "remind" => "remind0", "recur" => "repeat", _ => name }] = code;
         return new Error(e.Kind, e.Code, e.Message, named);
     }
 
     /// <summary>
-    /// What the sheet says, as the input of the service: the date and the times are the person's, in their plan zone; an all-day entry is the whole local day. A date or a time that is not one is named at its field (FORM-02); whether
-    /// the end is after the start is the service's to say. <paramref name="oneOnly"/>: the values of a single occurrence, which does not repeat. <paramref name="keepRule"/>: the rule the entry has stays as it is.
+    /// What the sheet says, as the input of the service: the date and the times are the person's, in their plan zone; an all-day entry is the whole local day. A date or a time that is not one, or an end before the start, is named at its
+    /// field (FORM-02, base's <see cref="WhenRow"/>). <paramref name="oneOnly"/>: the values of a single occurrence, which does not repeat. <paramref name="keepRule"/>: the rule the entry has stays as it is.
     /// </summary>
     public static (EntryInput? Input, Error? Error) Read(Sheet s, TimeZoneInfo zone, bool kindChoice, bool oneOnly = false)
     {
         var v = new Validator();
         var date = Days.Parse(s.Date);
-        if (date is null) v.Fail("date", string.IsNullOrWhiteSpace(s.Date) ? Validator.Required : Validator.NotValid);
-        var last = string.IsNullOrWhiteSpace(s.EndDate) ? date?.AddDays(s.Span) : Days.Parse(s.EndDate);          // the last day; empty is the day of the date (of a copy: as many days as the original)
-        if (last is null) { if (date is not null || !string.IsNullOrWhiteSpace(s.EndDate)) v.Fail("endDate", Validator.NotValid); }
-        else if (date is { } first && last < first) v.Fail("endDate", EntryRules.EndBeforeStart);
+        // the last day; empty is the day of the date (of a copy: as many days as the original)
+        var lastDay = string.IsNullOrWhiteSpace(s.EndDate) && s.Span > 0 && date is { } first ? Days.Iso(first.AddDays(s.Span)) : s.EndDate;
         DateTimeOffset start = default, end = default;
-        if (date is { } d && last is { } e)
-        {
-            if (s.AllDay) { start = Days.Start(d, zone); end = Days.Start(e.AddDays(1), zone); }
-            else
-            {
-                var a = Time(v, "start", s.Start);
-                var b = Time(v, "end", s.End);
-                if (a is { } x && b is { } y) { start = DayPlanner.ToInstant(d, x, zone); end = DayPlanner.ToInstant(e, y, zone); }
-            }
-        }
+        if (!WhenRow.TryRead(s.Date, lastDay, s.Start, s.End, s.AllDay, out var when, out var wrong))
+            foreach (var (name, code) in wrong) v.Fail(name, code);
+        else if (when.AllDay) { start = Days.Start(when.Day, zone); end = Days.Start(when.LastDay.AddDays(1), zone); }
+        else { start = DayPlanner.ToInstant(when.Day, when.From, zone); end = DayPlanner.ToInstant(when.LastDay, when.To, zone); }
         var reminders = new List<int>();
         foreach (var text in s.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries))
             if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var m)) reminders.Add(m);
@@ -309,13 +277,6 @@ internal static class EntryForm
         else if (q.Start is { } a && q.End is { } b) parts.Add(a.ToString("HH:mm", CultureInfo.InvariantCulture) + "–" + b.ToString("HH:mm", CultureInfo.InvariantCulture));
         if (q.Recur is not null) parts.Add(RepeatWords(set, q.Recur));
         return string.Join(", ", parts);
-    }
-
-    private static TimeOnly? Time(Validator v, string field, string text)
-    {
-        if (TimeOnly.TryParse(text, CultureInfo.InvariantCulture, out var t)) return t;
-        v.Fail(field, string.IsNullOrWhiteSpace(text) ? Validator.Required : Validator.NotValid);
-        return null;
     }
 
     /// <summary>"HH:mm" of an instant in the person's zone, for a time field.</summary>
