@@ -684,7 +684,7 @@ The places (SHELL-01) are **Calendar**, **Routines** and **Changes**; Settings i
 - **Settings** (base's areas menu, decision 859; `/settings` is the list, a wide screen goes on to the first area). Every area saves at once where it holds plain choices; without script the form keeps its button. The app's areas, then the base's (account, appearance, notifications, AI):
   - **Google and calendars** (`/settings/google`, also the calendar pages `/settings/calendars/...`): connect or disconnect, sync now, the calendars (each: read, shown, colour, what the AI may see, what the family sees; a calendar of the person's own also has its name and keeps a Save button, since renaming writes to Google), another calendar. Google sends the person back here; `/settings?outside=...` leads on.
   - **Fixed dates** (`/settings/fixed`): subscription links and birthdays.
-  - **Time and day** (`/settings/day`): zone, day window, daily limit, buffers, horizon.
+  - **Time and day** (`/settings/day`): four small forms, two by two on a wide screen: day window and zone, daily limit and days ahead, buffer around dates, buffer around appointments away. Each sends only its fields; what is left out stays.
   - **AI** (base's area; our tab `/settings/ai-calendar` stands first): the calendar the AI may write into.
   - Installation, people and connections are the base's administration.
 

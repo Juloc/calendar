@@ -186,7 +186,7 @@ public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalend
 }
 
 /// <summary>
-/// The area "Time and day": the plan settings (time zone, the day, the limit, the buffers, how far ahead). They save at once (<c>Form.Autosave</c>); without script the form has a Save button.
+/// The area "Time and day": the plan settings (time zone, the day, the limit, the buffers, how far ahead) in four groups. They save at once (<c>Form.Autosave</c>); without script the form has a Save button.
 /// </summary>
 [Page("/settings/day", "plans.read")]
 public sealed class DaySettingsPage(ReadPlanSettings readSettings, UpdatePlanSettings update) : Page
@@ -214,8 +214,10 @@ public sealed class DaySettingsPage(ReadPlanSettings readSettings, UpdatePlanSet
 
     public override void Define(PageBody page)
     {
-        page.Title("set.day").Layout("narrow stack");
-        page.Add(new Card(null, new Form("/settings/day", PlanSettingsForm.Fields(Form, _plan)) { Id = PlanSettingsForm.Id, Autosave = _canWrite }));
+        // two by two on a wide screen, one below the other on a phone
+        page.Title("set.day").Layout("columns");
+        foreach (var (key, id) in PlanSettingsForm.Groups)
+            page.Add(new Card(key, new Muted(key + "_text"), new Form("/settings/day", PlanSettingsForm.Fields(Form, _plan, id)) { Id = id, Autosave = _canWrite }));
     }
 }
 

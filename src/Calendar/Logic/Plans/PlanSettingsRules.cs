@@ -3,7 +3,7 @@ using Base.Core;
 namespace Calendar.Entries;
 
 /// <summary>
-/// The plan settings as a person sends them (work package 6): what is left out stays as it is. Zone and the two times are always given (a time as "HH:mm"); the numbers are minutes, except <c>HorizonDays</c>.
+/// The plan settings as a person sends them (work package 6): what is left out stays as it is. A time is "HH:mm"; the numbers are minutes, except <c>HorizonDays</c>.
 /// </summary>
 public sealed record PlanSettingsInput(string? Zone, string? DayStart, string? DayEnd, int? MaxPlannedMinutes, int? BufferEventBefore, int? BufferEventAfter, int? BufferAppointmentBefore, int? BufferAppointmentAfter, int? HorizonDays);
 
@@ -14,10 +14,10 @@ public static class PlanSettingsRules
     public static (Validator V, PlanSettings Settings) Check(PlanSettingsInput b, PlanSettings now)
     {
         var v = new Validator();
-        var zone = v.Text("zone", b.Zone, 64);
+        var zone = v.Text("zone", b.Zone ?? now.Zone, 64);
         if (v.Ok && !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _)) v.Fail("zone", Validator.NotValid);
-        var from = Time(v, "dayStart", b.DayStart);
-        var to = Time(v, "dayEnd", b.DayEnd);
+        var from = Time(v, "dayStart", b.DayStart ?? now.DayStart);
+        var to = Time(v, "dayEnd", b.DayEnd ?? now.DayEnd);
         if (v.Ok && string.CompareOrdinal(to, from) <= 0) v.Fail("dayEnd", Validator.OutOfRange);
         var max = v.Int("maxPlannedMinutes", b.MaxPlannedMinutes ?? now.MaxPlannedMinutes, 30, 960);
         var eb = v.Int("bufferEventBefore", b.BufferEventBefore ?? now.BufferEventBefore, 0, 240);
