@@ -11,11 +11,12 @@ namespace Calendar.Pages;
 
 /// <summary>
 /// Reading a calendar file into a calendar of the app, three steps on one address and without script (ARCHITECTURE.md 3.12): choose the file and the calendar; see what it holds (nothing is written); "Einlesen".
-/// The file is read at the first post and not kept: what waits for the second post is the parsed entries (<see cref="ImportDrafts"/>), named by a token in the form.
+/// The file is read at the first post and not kept: what waits for the second post is the parsed entries (<see cref="ImportDrafts"/>), named by a token in the form. "Einlesen" runs on its own (<see cref="ImportRunner"/>): while it
+/// does, this address shows how far it is, for whoever opens it.
 /// </summary>
 [Page("/settings/calendar-import", "entries.write", MaxBody = IcsImport.MaxBytes + 64 * 1024)]
 [Budget(Calls = 2, Trips = 8)]          // the calendars, then the file read and compared (the writing of "Einlesen" is one call for every 250 entries)
-public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview, ImportStep step, ImportDrafts drafts, TextCatalog texts) : Page
+public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview, ImportRunner runner, IClientReader clients, ImportDrafts drafts, JobRuns jobs, TextCatalog texts) : Page
 {
     private const string Here = "/settings/calendar-import";
 
@@ -25,6 +26,8 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
     private ImportProgress? _done;
     private string? _error;
     private string _calendar = "";
+    private StepJobView? _running;
+    private long _job;
 
     public override async ValueTask Load(PageContext c)
     {
@@ -32,6 +35,15 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         var calendars = await c.Run(read, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _targets = calendars.Value.Where(x => x.IsOwn).ToList();          // only calendars the app made, never one read from Google
+        if (!HttpMethods.IsGet(c.Request.Method) || runner.Import(c.Caller!.UserId) is not { } work) return;
+        if (work.Running) await ShowRunningAsync(work, c.Ct);
+        else if (c.Query("job") == work.Job.ToString(CultureInfo.InvariantCulture)) _done = work.Result;
+    }
+
+    private async Task ShowRunningAsync(ImportRunner.Work work, CancellationToken ct)
+    {
+        if (await jobs.ReadViewAsync(work.Job, ct) is not { } found) return;
+        (_running, _job) = (found.View, work.Job);
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -44,14 +56,14 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
                 return PageResult.Redirect(Here);
             case "apply":
             {
-                if (drafts.Take(c.Caller!.UserId, form.Get("token")) is not { } draft) { _error = "files.gone"; return PageResult.Render(); }
-                while (true)
-                {
-                    var result = await c.Run(step, draft);          // each call is one transaction of at most 250 entries
-                    if (!result.Ok) return PageResult.Fail(result.Error!);
-                    _done = result.Value;
-                    if (_done.Remaining == 0) return PageResult.Render();
-                }
+                var work = await runner.StartImportAsync(c.Caller!, clients.Read(c.Request.HttpContext), drafts, form.Get("token"), DateWords.Plain(_texts, "files.job_import"));
+                if (work is null) { _error = "files.gone"; return PageResult.Render(); }
+                // a short import is answered with its result; a long one (and a second tap) goes to the page that shows how far it is
+                await Task.WhenAny(work.Task, Task.Delay(TimeSpan.FromSeconds(3), c.Ct));
+                if (work.Running) return PageResult.Redirect(Here + "?job=" + work.Job.ToString(CultureInfo.InvariantCulture));
+                if (work.Failed || work.Result is null) { _error = "files.failed"; return PageResult.Render(); }
+                _done = work.Result;
+                return PageResult.Render();
             }
             default:
             {
@@ -77,6 +89,7 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
     public override void Define(PageBody page)
     {
         page.Title("files.import_title").Back("/settings/google").Layout("columns");
+        if (_running is { } running) { page.Add(new JobPanel(running, "/settings/calendar-import/progress?job=" + _job.ToString(CultureInfo.InvariantCulture)) { StepPrefix = "files.step." }); return; }
         if (_done is { } done) { Result(page, done); return; }
         if (_preview is { } p) { Preview(page, p); return; }
         if (_targets.Count == 0) { page.Add(new EmptyState(Ic.Calendar, "files.no_target_title", "files.no_target_text")); return; }

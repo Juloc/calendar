@@ -56,7 +56,7 @@ public partial class IcsFileTests
         {
             while (true)
             {
-                var step = Ok(await p.Run(Svc<UndoImport>(), run));
+                var step = Ok(await p.Run(Svc<UndoImport>(), new UndoImportInput(run)));
                 if (step.Remaining == 0) return step;
             }
         }
@@ -388,7 +388,7 @@ public partial class IcsFileTests
         var run = await w.RunOf(w.Anna);
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<ExportCalendar>(), new ExportInput(annas, false, false, "x"))).Error!.Kind);
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<PreviewImport>(), new PreviewImportInput(annas, Encoding.UTF8.GetBytes(Apple), "x"))).Error!.Kind);
-        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoImport>(), run)).Error!.Kind);
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoImport>(), new UndoImportInput(run))).Error!.Kind);
         Assert.Empty(Ok(await w.Ben.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items);
         Assert.DoesNotContain("Anna's own", await w.Export(w.Ben));
         // Anna's preview is hers: Ben cannot take it with its token

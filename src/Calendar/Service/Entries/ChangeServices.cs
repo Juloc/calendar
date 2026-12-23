@@ -57,7 +57,15 @@ public sealed record ChangeItem(DateTimeOffset At, string By, string? Client, Gu
 }
 
 /// <summary>One reading of a calendar file: how many entries it made and updated, into which calendar, and when taken back how many stayed.</summary>
-public sealed record ImportLine(Guid Id, int Created, int Updated, string Calendar, bool Undone, int Kept);
+public sealed record ImportLine(Guid Id, int Created, int Updated, string Calendar, bool Undone, int Kept)
+{
+    /// <summary>Not all entries of the file were gone through (the app stopped, or it runs right now): how many of how many.</summary>
+    public bool Done { get; init; }
+    public int Processed { get; init; }
+    public int Total { get; init; }
+    /// <summary>A take back was started and has not reached the end.</summary>
+    public bool UndoStarted { get; init; }
+}
 
 /// <summary>A page of changes, newest first, the cursor of the next one (null at the end) and how many entries the bin holds.</summary>
 public sealed record ChangesView(IReadOnlyList<ChangeItem> Items, string? Next, int InBin);
@@ -181,11 +189,11 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
             r => (Id: r.GetGuid(0), By: r.GetString(1), At: r.Time(2), Undone: r.GetBoolean(3)), c.UserId, runIds);
         var importIds = page.Where(h => h.Kind == "i").Select(h => Guid.Parse(h.Key)).ToArray();
         var importRows = importIds.Length == 0 ? null : details.Add("""
-            select r.id, r.at, r.calendar_name, r.undone_at is not null, r.kept, count(c.id) filter (where c.before is null or (c.before->>'deleted')::boolean), count(c.id) filter (where not (c.before->>'deleted')::boolean)
+            select r.id, r.at, r.calendar_name, r.undone_at is not null, r.kept, r.done, r.processed, r.total, r.undo_started is not null, count(c.id) filter (where c.before is null or (c.before->>'deleted')::boolean), count(c.id) filter (where not (c.before->>'deleted')::boolean)
             from import_run r left join import_change c on c.run_id = r.id and c.user_id = r.user_id where r.user_id = $1 and r.id = any($2) group by r.id
             """, r => (Id: r.GetGuid(0), Item: new ChangeItem(r.Time(1), "person", null, null, r.GetBoolean(3), false, [])
         {
-            Import = new ImportLine(r.GetGuid(0), (int)r.GetInt64(5), (int)r.GetInt64(6), r.GetString(2), r.GetBoolean(3), r.GetInt32(4)),
+            Import = new ImportLine(r.GetGuid(0), (int)r.GetInt64(9), (int)r.GetInt64(10), r.GetString(2), r.GetBoolean(3), r.GetInt32(4)) { Done = r.GetBoolean(5), Processed = r.GetInt32(6), Total = r.GetInt32(7), UndoStarted = r.GetBoolean(8) },
         }), c.UserId, importIds);
         if (page.Count > 0) await details.RunAsync(c.Ct);
         var imports = importRows?.Items.ToDictionary(x => x.Id, x => x.Item) ?? [];

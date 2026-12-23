@@ -8,6 +8,9 @@ create table import_run (
   calendar_name text not null check (char_length(calendar_name) <= 500),
   file_hash     text not null check (char_length(file_hash) = 64),
   done          boolean not null default false,
+  total         int not null default 0,      -- entries of the file, and how many of them were gone through: a run that is not done says so
+  processed     int not null default 0,
+  undo_started  timestamptz,                 -- from here on no batch of an import writes into this run
   undone_at     timestamptz,
   kept          int not null default 0
 );
