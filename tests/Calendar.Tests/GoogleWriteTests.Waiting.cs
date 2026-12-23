@@ -160,6 +160,29 @@ public partial class GoogleWriteTests
         Assert.Equal(0, await w.Waiting());
     }
 
+    // a delete was sent; then restore, delete and restore wait for the next send: the event must come back
+    [Fact]
+    public async Task A_restore_stays_when_a_delete_and_another_restore_wait_on_top_of_it()
+    {
+        await using var w = await StartAsync();
+        var id = Add(w, Event("Twice back (example)"));
+        await w.Read(Work);
+        var entry = await w.Entry("Twice back (example)");
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), entry.Id)).Ok);
+        await w.Round();
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(entry.Id, null))).Ok);
+            if (i == 0) Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), entry.Id)).Ok);
+        }
+        await w.Round();
+        await w.Round();
+        Assert.Equal("confirmed", w.Google.Raw(Anna, Work, id)!["status"]!.GetValue<string>());
+        Assert.Equal("Twice back (example)", (await w.Entry("Twice back (example)")).Title);
+        Assert.Equal(0, await w.Waiting());
+        Assert.Empty(await w.Notices());
+    }
+
     // ---------- Google wins over a date taken out that never reached it ----------
 
     [Fact]
@@ -542,8 +565,7 @@ public partial class GoogleWriteTests
         Assert.Equal(GoogleWrite.Restore, GoogleWrite.Merge(W(GoogleWrite.Delete), W(GoogleWrite.Restore)).Kind);
         Assert.Equal("person", GoogleWrite.Merge(W(GoogleWrite.Delete, "ai"), W(GoogleWrite.Restore)).By);
         Assert.True(GoogleWrite.Cancels(W(GoogleWrite.Insert), W(GoogleWrite.Delete)));
-        Assert.True(GoogleWrite.Cancels(W(GoogleWrite.Delete), W(GoogleWrite.Restore)));
-        Assert.False(GoogleWrite.Cancels(W(GoogleWrite.Delete, fields: "title"), W(GoogleWrite.Restore)));
+        Assert.False(GoogleWrite.Cancels(W(GoogleWrite.Delete), W(GoogleWrite.Restore)));          // an earlier delete may be at Google
         Assert.False(GoogleWrite.Cancels(W(GoogleWrite.Patch), W(GoogleWrite.Delete)));
     }
 }

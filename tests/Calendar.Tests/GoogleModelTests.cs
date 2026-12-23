@@ -23,19 +23,20 @@ public class GoogleModelTests
     private const string Anna = "anna@example.com", Work = "work-anna@example.com";
     private const int Steps = 15, Seeds = 150, Workers = 4;
 
-    /// <summary>Seeds that failed once: they stay.</summary>
-    public static TheoryData<bool, int> Failed() => new()
+    /// <summary>Seeds that failed once: they stay. The last value says whether the fault between two calls was on when the seed failed (it has its own chance, so the sequence depends on it).</summary>
+    public static TheoryData<bool, int, bool> Failed() => new()
     {
-        { false, 1009 }, { false, 1023 }, { false, 1025 }, { true, 1056 },
-        { false, 1155 }, { false, 1333 }, { false, 1381 }, { false, 1424 }, { false, 1462 }, { false, 1470 },
-        { true, 1659 }, { true, 1803 }, { true, 1940 }, { true, 2131 }, { true, 2500 }, { true, 2574 },
+        { false, 1009, false }, { false, 1023, false }, { false, 1025, false }, { true, 1056, false },
+        { false, 1155, false }, { false, 1333, false }, { false, 1381, false }, { false, 1424, false }, { false, 1462, false }, { false, 1470, false },
+        { true, 1659, false }, { true, 1803, false }, { true, 1940, false }, { true, 2131, false }, { true, 2500, false }, { true, 2574, false },
+        { false, 10532, true }, { false, 10661, true }, { false, 10763, true }, { false, 11527, true }, { false, 11527, false },
     };
 
     [Theory, MemberData(nameof(Failed))]
-    public async Task A_sequence_that_failed_once_holds(bool app, int seed)
+    public async Task A_sequence_that_failed_once_holds(bool app, int seed, bool between)
     {
         await using var run = await Run.StartAsync(app);
-        var problem = await run.SequenceAsync(seed, between: false);
+        var problem = await run.SequenceAsync(seed, between);
         Assert.True(problem is null, problem);
     }
 
@@ -274,10 +275,12 @@ public class GoogleModelTests
         /// <summary>What the person sees of an entry now is what they made of it. A new series of the person's own Google calendar is one row until its dates are read: not noted.</summary>
         private async Task WantedAsync(Guid id)
         {
-            if (_outside.Contains(id)) { _wanted.Remove(id); return; }
+            // what the app shows is old while a calendar of the person's own waits to be read again (after a series step): what is saved of it then changes nothing
+            if (_outside.Contains(id) || !_app && await _db.Data.ScalarAsync<bool>("select sync_state = 'needs_full' from google_calendar where id = $1", Ct, _calendar)) { _wanted.Remove(id); return; }
             var dates = (await MineAsync()).Where(e => e.Id == id).ToList();
             if (!_app && dates.Any(e => e.Recur is not null)) { _wanted.Remove(id); return; }
             _wanted[id] = dates.Count == 0 ? null : [.. dates.Select(Line).Order(StringComparer.Ordinal)];
+            _log.Add($"      expects {id.ToString("N")[^6..]} [{string.Join(" / ", _wanted[id] ?? [])}]");
         }
 
         private async Task ChangeAsync()

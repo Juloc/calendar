@@ -66,7 +66,9 @@ public sealed record GoogleWrite
         };
     }
 
-    /// <summary>Whether <paramref name="next"/> takes back a waiting change that Google never heard of: an entry made and deleted, or deleted and brought back, before the first try.</summary>
-    public static bool Cancels(GoogleWrite waiting, GoogleWrite next) =>
-        (waiting.Kind, next.Kind) is (Insert, Delete) || (waiting.Kind, next.Kind) is (Delete, Restore) && waiting.Fields.Length == 0;
+    /// <summary>
+    /// Whether <paramref name="next"/> takes back a waiting change that Google never heard of: an entry made and deleted before the first try. A delete and a restore never cancel out: an earlier delete may have been sent already (a
+    /// delete, a restore and a delete that wait look like one delete), and the writer looks at what is there anyway.
+    /// </summary>
+    public static bool Cancels(GoogleWrite waiting, GoogleWrite next) => (waiting.Kind, next.Kind) is (Insert, Delete);
 }
