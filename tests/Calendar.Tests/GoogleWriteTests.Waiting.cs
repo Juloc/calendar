@@ -116,6 +116,29 @@ public partial class GoogleWriteTests
         Assert.Empty(await w.Notices());
     }
 
+    // the change waits when the delete goes out: the event is deleted without it, and must not come back without it
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_change_still_unsent_when_its_delete_went_out_comes_with_the_restore(bool answerLost)
+    {
+        await using var w = await StartAsync();
+        var id = Add(w, Event("Noted (example)"));
+        await w.Read(Work);
+        var entry = await w.Entry("Noted (example)");
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), Change(entry, notes: "Bring cake (example)"))).Ok);
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), entry.Id)).Ok);
+        await w.Round();
+        Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(entry.Id, null))).Ok);
+        if (answerLost) w.Google.LoseNextWriteAnswer();
+        await w.Round();
+        await w.Round();
+        Assert.Equal("Bring cake (example)", w.Google.Raw(Anna, Work, id)!["description"]?.GetValue<string>());
+        Assert.Equal("Bring cake (example)", (await w.Entry("Noted (example)")).Notes);
+        Assert.Equal(0, await w.Waiting());
+        Assert.Empty(await w.Notices());
+    }
+
     // add, delete, undo, take the undo back and undo again, all before anything was sent: the entry is still new for Google
     [Theory]
     [InlineData(Work)]
@@ -328,23 +351,18 @@ public partial class GoogleWriteTests
         Assert.Equal(EntryRules.MaxNotes + 500, w.Google.Raw(Anna, Work, master)!["description"]!.GetValue<string>().Length);
     }
 
-    // ---------- 8: a change by the AI merged with one by the person is held to the AI's rules ----------
+    // ---------- 8: the latest actor decides whose rules a waiting change is held to ----------
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_waiting_change_of_the_ai_is_not_sent_once_its_switch_is_off(bool personFirst)
+    [Fact]
+    public async Task A_waiting_change_the_ai_made_last_is_not_sent_once_its_switch_is_off()
     {
         await using var w = await StartAsync();
         var id = Add(w, Event("Lunch (example)"));
         var work = await w.Read(Work, "all", aiEdit: true);
         var entry = await w.Entry("Lunch (example)");
         w.Google.SetDown(true);
-        Task<Result<EntryDto>> Ai() => w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Change(entry, "By the AI (example)"));
-        Task<Result<EntryDto>> Person(EntryDto now) => w.Anna.Run(w.Svc<MoveEntry>(), Change(now, location: "Hall (example)"));
-        if (personFirst) Assert.True((await Person(entry)).Ok);
-        Assert.True((await Ai()).Ok);
-        if (!personFirst) Assert.True((await Person(await w.Entry("By the AI (example)"))).Ok);
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), Change(entry, location: "Hall (example)"))).Ok);
+        Assert.True((await w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Change(entry, "By the AI (example)"))).Ok);
         Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(work, null, null, null, null, null, false)));
         w.Google.SetDown(false);
         await w.Round();
@@ -353,6 +371,48 @@ public partial class GoogleWriteTests
         Assert.Equal("Lunch (example)", w.Google.Raw(Anna, Work, id)!["summary"]!.GetValue<string>());
         Assert.Equal(["refused"], await w.Notices());
         Assert.Equal("Hall (example)", await w.Db.Data.ScalarAsync<string>("select lost->>'location' from sync_notice where user_id = $1", Ct, w.Anna.Id));
+    }
+
+    [Theory]
+    [InlineData("save")]
+    [InlineData("save unchanged")]
+    [InlineData("delete and restore")]
+    public async Task A_person_who_acts_after_the_ai_makes_the_waiting_change_their_own(string act)
+    {
+        await using var w = await StartAsync();
+        var id = Add(w, Event("Lunch (example)"));
+        var work = await w.Read(Work, "all", aiEdit: true);
+        var entry = await w.Entry("Lunch (example)");
+        w.Google.SetDown(true);
+        Assert.True((await w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Change(entry, "By the AI (example)"))).Ok);
+        var now = await w.Entry("By the AI (example)");
+        if (act == "delete and restore")
+        {
+            Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), entry.Id)).Ok);
+            Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(entry.Id, null))).Ok);
+        }
+        else Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), act == "save" ? Change(now, location: "Hall (example)") : Change(now))).Ok);
+        Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(work, null, null, null, null, null, false)));
+        w.Google.SetDown(false);
+        await w.Round();
+        await w.Round();
+        Assert.Equal("By the AI (example)", w.Google.Raw(Anna, Work, id)!["summary"]!.GetValue<string>());
+        Assert.Empty(await w.Notices());
+        Assert.Equal(0, await w.Waiting());
+    }
+
+    [Fact]
+    public async Task An_entry_the_ai_added_and_the_person_deleted_and_restored_is_sent()
+    {
+        await using var w = await StartAsync();
+        var work = await w.Read(Work, "all", aiEdit: true);
+        var made = Ok(await w.Anna.RunVia(Via.Platform, w.Svc<AddEntry>(), new AddEntryInput("By the AI (example)", Iso(At(2, 9)), Iso(At(2, 10)), Calendar: work)));
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), made.Id)).Ok);
+        Assert.True((await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(made.Id, null))).Ok);
+        Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(work, null, null, null, null, null, false)));
+        await w.Round();
+        Assert.Single(Titles(w, Work), t => t == "By the AI (example)");
+        Assert.Empty(await w.Notices());
     }
 
     // ---------- 9: a waiting change whose calendar goes is told ----------
@@ -437,20 +497,50 @@ public partial class GoogleWriteTests
         Assert.NotEmpty(Starts(w, refused ? "Walk (example)" : "Run (example)"));
     }
 
+    // ---------- a series that is being taken back ----------
+
+    [Fact]
+    public async Task A_date_of_a_series_that_is_being_taken_back_is_not_changed()
+    {
+        await using var w = await StartAsync();
+        var id = Add(w, Event("Course (example)"));
+        await w.Read(Work);
+        var entry = await w.Entry("Course (example)");
+        Ok(await w.Anna.Run(w.Svc<ChangeSeries>(), new SeriesChangeInput(entry.Id, "all", Values(entry, recur: "FREQ=WEEKLY;COUNT=4") with { Reminders = [20] }, KeepRepeat: false)));
+        await w.Round();
+        var dates = await Dates(w, "Course (example)");
+        Assert.Equal(4, dates.Count);
+        var line = Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items[0].Lines[0];
+        w.Google.SetDown(true);
+        Ok(await w.Anna.Run(w.Svc<UndoChange>(), new UndoChangeInput(line.Id)));
+        // the second date goes when the step arrives: what was made of it now would go with it
+        Assert.Equal("entry.pending", (await w.Anna.Run(w.Svc<MoveEntry>(), Change(dates[1], "Course extra (example)"))).Error!.Code);
+        Assert.Equal("entry.pending", (await w.Anna.Run(w.Svc<DeleteEntry>(), dates[1].Id)).Error!.Code);
+        w.Google.SetDown(false);
+        await w.Round();
+        await w.Round();
+        Assert.Single(await Dates(w, "Course (example)"));
+        // and Google holds the default reminders again, not its own ones beside them
+        var there = w.Google.Raw(Anna, Work, id)!["reminders"];
+        Assert.True(there is null || there["overrides"] is null);
+        Assert.Empty(await w.Notices());
+    }
+
     // ---------- the merge of two waiting changes ----------
 
     [Fact]
-    public void A_merge_loses_no_field_no_author_and_no_choice()
+    public void A_merge_loses_no_field_and_no_choice_and_the_latest_actor_decides()
     {
         static GoogleWrite W(string kind, string by = "person", string? notify = null, params string[] fields) => new() { Kind = kind, By = by, Notify = notify, Fields = fields };
         var merged = GoogleWrite.Merge(W(GoogleWrite.Patch, "ai", null, "title"), W(GoogleWrite.Patch, "person", "all", "time"));
-        Assert.Equal((GoogleWrite.Patch, "ai", "all"), (merged.Kind, merged.By, merged.Notify));
+        Assert.Equal((GoogleWrite.Patch, "person", "all"), (merged.Kind, merged.By, merged.Notify));
+        Assert.Equal("ai", GoogleWrite.Merge(W(GoogleWrite.Patch), W(GoogleWrite.Patch, "ai")).By);          // the latest actor decides
         Assert.Equal(["title", "time"], merged.Fields);
         // a delete and a restore are their own choice for the guests: an earlier "tell them" does not carry over
         Assert.Equal("none", GoogleWrite.Merge(W(GoogleWrite.Patch, notify: "all"), W(GoogleWrite.Delete, notify: "none")).Notify);
         Assert.Equal("none", GoogleWrite.Merge(W(GoogleWrite.Delete, notify: "all"), W(GoogleWrite.Restore, notify: "none")).Notify);
         Assert.Equal(GoogleWrite.Restore, GoogleWrite.Merge(W(GoogleWrite.Delete), W(GoogleWrite.Restore)).Kind);
-        Assert.Equal("ai", GoogleWrite.Merge(W(GoogleWrite.Delete, "ai"), W(GoogleWrite.Restore)).By);
+        Assert.Equal("person", GoogleWrite.Merge(W(GoogleWrite.Delete, "ai"), W(GoogleWrite.Restore)).By);
         Assert.True(GoogleWrite.Cancels(W(GoogleWrite.Insert), W(GoogleWrite.Delete)));
         Assert.True(GoogleWrite.Cancels(W(GoogleWrite.Delete), W(GoogleWrite.Restore)));
         Assert.False(GoogleWrite.Cancels(W(GoogleWrite.Delete, fields: "title"), W(GoogleWrite.Restore)));

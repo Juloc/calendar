@@ -27,13 +27,15 @@ public class GoogleModelTests
     public static TheoryData<bool, int> Failed() => new()
     {
         { false, 1009 }, { false, 1023 }, { false, 1025 }, { true, 1056 },
+        { false, 1155 }, { false, 1333 }, { false, 1381 }, { false, 1424 }, { false, 1462 }, { false, 1470 },
+        { true, 1659 }, { true, 1803 }, { true, 1940 }, { true, 2131 }, { true, 2500 }, { true, 2574 },
     };
 
     [Theory, MemberData(nameof(Failed))]
     public async Task A_sequence_that_failed_once_holds(bool app, int seed)
     {
         await using var run = await Run.StartAsync(app);
-        var problem = await run.SequenceAsync(seed);
+        var problem = await run.SequenceAsync(seed, between: false);
         Assert.True(problem is null, problem);
     }
 
@@ -50,7 +52,7 @@ public class GoogleModelTests
         {
             await using var run = await Run.StartAsync(app);
             while (problems.Count < 6 && seeds.TryDequeue(out var seed))
-                if (await run.SequenceAsync(seed) is { } problem) problems.Add((seed, problem));
+                if (await run.SequenceAsync(seed, between: true) is { } problem) problems.Add((seed, problem));
         })));
         Assert.True(problems.IsEmpty, "failed seeds: " + string.Join(",", problems.Select(p => p.Seed).Order()) + "\n" + string.Join("\n", problems.OrderBy(p => p.Seed).Take(3).Select(p => p.Text)));
     }
@@ -68,13 +70,19 @@ public class GoogleModelTests
 
         // what one sequence did
         private Random _random = null!;
+        private Random? _between;
         private readonly List<string> _log = [];
         private int _names;
         private bool _aiOn;
         private readonly HashSet<string> _told = new(StringComparer.Ordinal);          // events whose guests the person chose to tell
         private readonly Dictionary<Guid, List<string>?> _wanted = [];                 // what the person last made of an entry (null: deleted)
         private readonly HashSet<Guid> _outside = [];                                  // entries Google's own app changed: what they end as is Google's to decide
-        private readonly HashSet<string> _aiWaits = new(StringComparer.Ordinal);       // titles of the AI that waited when its switch went off
+        // the latest actor decides: what the AI changed and nobody acted on since is the AI's, else the person's
+        private readonly Dictionary<Guid, bool> _latestAi = [];
+        private readonly HashSet<string> _aiWrote = new(StringComparer.Ordinal);                  // titles, places and notes the AI wrote
+        private readonly HashSet<Guid> _aiDeleted = [];
+        private readonly Dictionary<string, HashSet<Guid>> _aiWaits = new(StringComparer.Ordinal);       // such a value that had not arrived when the switch went off, and whose entries hold it as the AI's
+        private readonly Dictionary<string, Guid> _aiWaitsGone = new(StringComparer.Ordinal);             // events the AI's delete had not reached then
         private int _writesAtOff;
         private string? _broken;
 
@@ -110,7 +118,8 @@ public class GoogleModelTests
         private async Task ResetAsync(int seed)
         {
             _random = new Random(seed);
-            _log.Clear(); _told.Clear(); _wanted.Clear(); _outside.Clear(); _aiWaits.Clear(); _added.Clear(); _deleted.Clear();
+            _log.Clear(); _told.Clear(); _wanted.Clear(); _outside.Clear(); _added.Clear(); _deleted.Clear();
+            _latestAi.Clear(); _aiWrote.Clear(); _aiDeleted.Clear(); _aiWaits.Clear(); _aiWaitsGone.Clear();
             (_names, _broken, _writesAtOff) = (0, null, 0);
             Google.ClearFaults();
             foreach (var calendar in new[] { _plan, _google }) Google.Empty(Anna, calendar);
@@ -121,10 +130,12 @@ public class GoogleModelTests
             await RoundAsync();
         }
 
-        public async Task<string?> SequenceAsync(int seed)
+        /// <param name="between">Also stop Google between two calls of a step a page sends at once, by chance of its own: the sequence of the seed stays.</param>
+        public async Task<string?> SequenceAsync(int seed, bool between)
         {
             try
             {
+                _between = between ? new Random(seed * 31 + 7) : null;
                 await ResetAsync(seed);
                 for (var i = 0; i < Steps && _broken is null; i++)
                 {
@@ -137,8 +148,8 @@ public class GoogleModelTests
             catch (Exception e) { _broken = e.ToString(); }
             // one line per failed seed: a CI log shows only the first lines of a failure
             if (_broken is null) return null;
-            var writes = Google.Writes.Select(w => $"{w.Method} {Short(w.Event)} {w.SendUpdates} {Cut(w.Body?.ToJsonString() ?? "", 120)}");
-            return $"seed {seed} ({(_app ? "app" : "theirs")}): {_broken.ReplaceLineEndings(" | ")} STEPS: " + string.Join(" ;; ", _log.Select(l => Cut(l.Trim(), 160))) + " WRITES: " + string.Join(" ;; ", writes);
+            var writes = Google.Writes.Select(w => $"{w.Method} {Short(w.Event)} {w.SendUpdates} {Cut(w.Body?.ToJsonString() ?? "", 250)}");
+            return $"seed {seed} ({(_app ? "app" : "theirs")}): {_broken.ReplaceLineEndings(" | ")} STEPS: " + string.Join(" ;; ", _log.Select(l => Cut(l.Trim(), 400))) + " WRITES: " + string.Join(" ;; ", writes);
         }
 
         private static string Cut(string s, int max) => s.Length <= max ? s : s[..max];
@@ -193,9 +204,36 @@ public class GoogleModelTests
         private static string Iso(DateTimeOffset t) => t.ToString("o");
         private static string DayOf(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-        private async Task<Result<TOut>> CallAsync<TIn, TOut>(bool ai, Service<TIn, TOut> service, TIn input)
+        private async Task<Dictionary<Guid, string>> SnapshotAsync() =>
+            (await EntriesAsync()).GroupBy(e => e.Id).ToDictionary(g => g.Key, g => string.Join(" / ", g.Select(Line).Order(StringComparer.Ordinal)));
+
+        private static Guid? Target<TIn>(TIn input) => input switch
         {
+            Guid id => id, MoveEntryInput m => m.Id, DeleteAskedInput d => d.Id, UndoDeleteInput u => u.Id, SeriesChangeInput c => c.Id, SeriesDeleteInput s => s.Id, MoveOccurrenceInput o => o.At.Id,
+            OccurrenceRef o => o.Id, _ => null,
+        };
+
+        /// <summary>A call that went through: the entry it was about and every entry it changed have their latest actor now.</summary>
+        private void Acted(Guid id, bool ai)
+        {
+            _latestAi[id] = ai;
+            if (ai) return;
+            _aiDeleted.Remove(id);
+            foreach (var entries in _aiWaits.Values) entries.Remove(id);
+            foreach (var gone in _aiWaitsGone.Where(x => x.Value == id).Select(x => x.Key).ToList()) _aiWaitsGone.Remove(gone);
+        }
+
+        private async Task<Result<TOut>> CallAsync<TIn, TOut>(bool ai, Service<TIn, TOut> service, TIn input, Guid? target = null)
+        {
+            var before = await SnapshotAsync();
             var result = ai ? await _anna.RunVia(Via.Platform, service, input) : await _anna.Run(service, input);
+            if (result.Ok)
+            {
+                var after = await SnapshotAsync();
+                var touched = before.Keys.Union(after.Keys).Where(id => before.GetValueOrDefault(id) != after.GetValueOrDefault(id)).ToHashSet();
+                if ((target ?? Target(input)) is { } about) touched.Add(about);
+                foreach (var id in touched) Acted(id, ai);
+            }
             var sent = System.Text.Json.JsonSerializer.Serialize(input).Replace(".0000000\\u002B00:00", "", StringComparison.Ordinal).Replace("\"AllDay\":null,", "", StringComparison.Ordinal).Replace(":null", "", StringComparison.Ordinal);
             _log.Add($"    {(ai ? "AI " : "")}{typeof(TIn).Name} {sent} -> {(result.Ok ? "ok" : result.Error!.Code)}");
             return result;
@@ -225,8 +263,10 @@ public class GoogleModelTests
             var start = Day(_random.Next(1, 8), _random.Next(6, 18));
             var series = _random.Next(3) == 0;
             Guid? calendar = _app && _random.Next(2) == 0 ? null : _calendar;
-            var result = await CallAsync(ai, _host.Svc<AddEntry>(), new AddEntryInput(Name(ai ? "ai" : "add"), Iso(start), Iso(start.AddHours(1)), Recur: series ? "FREQ=WEEKLY;COUNT=4" : null, Calendar: calendar));
+            var title = Name(ai ? "ai" : "add");
+            var result = await CallAsync(ai, _host.Svc<AddEntry>(), new AddEntryInput(title, Iso(start), Iso(start.AddHours(1)), Recur: series ? "FREQ=WEEKLY;COUNT=4" : null, Calendar: calendar));
             if (!result.Ok) return;
+            if (ai) _aiWrote.Add(title);
             _added.Add(result.Value.Id);
             await WantedAsync(result.Value.Id);
         }
@@ -263,6 +303,7 @@ public class GoogleModelTests
                 var one = await CallAsync(ai, _host.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(e.Id, DayOf(e.OccurrenceDate!.Value)),
                     new EntryInput(Name(ai ? "ai" : "one"), Iso(start), Iso(start + length), Location: location, Notes: notes, Reminders: reminders)));
                 if (!one.Ok) return;
+                if (ai) AiWrote(e, one.Value.Title, one.Value.Location, one.Value.Notes);
                 await WantedAsync(e.Id);
                 await WantedAsync(one.Value.Id);
                 _added.Add(one.Value.Id);
@@ -277,7 +318,16 @@ public class GoogleModelTests
                 input = input with { Start = Iso(moved), End = Iso(moved + length), KeepRepeat = true };
             }
             await NoteToldAsync(ai ? null : notify, e);
-            if ((await CallAsync(ai, _host.Svc<MoveEntry>(), input)).Ok) await WantedAsync(e.Id);
+            var changed = await CallAsync(ai, _host.Svc<MoveEntry>(), input);
+            if (!changed.Ok) return;
+            if (ai) AiWrote(e, changed.Value.Title, changed.Value.Location, changed.Value.Notes);
+            await WantedAsync(e.Id);
+        }
+
+        private void AiWrote(EntryDto was, string? title, string? location, string? notes)
+        {
+            foreach (var (now, before) in new[] { (title, was.Title), (location, was.Location), (notes, was.Notes) })
+                if (now is not null && now != before) _aiWrote.Add(now);
         }
 
         private async Task NoteToldAsync(string? notify, EntryDto e)
@@ -303,6 +353,7 @@ public class GoogleModelTests
             }
             else ok = (await CallAsync(ai, _host.Svc<DeleteEntry>(), e.Id)).Ok;
             if (!ok) return;
+            if (ai) _aiDeleted.Add(e.Id);
             _deleted.Add(e.Id);
             await WantedAsync(e.Id);
         }
@@ -346,7 +397,7 @@ public class GoogleModelTests
             var line = Pick(lines);
             var notify = Notify();
             await NoteByIdAsync(notify, line.EntryId);
-            if (!(await CallAsync(false, _host.Svc<UndoChange>(), new UndoChangeInput(line.Id) { Notify = notify })).Ok) return;
+            if (!(await CallAsync(false, _host.Svc<UndoChange>(), new UndoChangeInput(line.Id) { Notify = notify }, line.EntryId)).Ok) return;
             // a split of the app is two entries: both are what the app shows now
             if (_app) foreach (var id in _wanted.Keys.Append(line.EntryId).ToList()) await WantedAsync(id);
             else if (line.Step) _wanted.Clear();          // every date of the series is read anew
@@ -367,8 +418,16 @@ public class GoogleModelTests
             var notify = Notify();
             await NoteToldAsync(notify, e);
             var date = _app ? DayOf(e.OccurrenceDate!.Value) : null;
+            Between();
             if (!(await CallAsync(false, _host.Svc<ChangeSeries>(), new SeriesChangeInput(e.Id, scope, values, KeepRepeat: !becomes, date, notify))).Ok) return;
             await SeriesDoneAsync(e);
+        }
+
+        private void Between()
+        {
+            if (_between is null || _between.Next(4) != 0) return;
+            _log.Add("  fault: Google gone after the next write");
+            Google.AfterWrite = () => { Google.AfterWrite = null; Google.SetDown(true); };
         }
 
         private async Task SeriesDoneAsync(EntryDto e)
@@ -393,6 +452,7 @@ public class GoogleModelTests
             }
             var notify = Notify();
             await NoteToldAsync(notify, e);
+            Between();
             if (!(await CallAsync(false, _host.Svc<DeleteSeries>(), new SeriesDeleteInput(e.Id, scope, _app ? DayOf(e.OccurrenceDate!.Value) : null, notify))).Ok) return;
             _deleted.Add(e.Id);
             await SeriesDoneAsync(e);
@@ -445,12 +505,7 @@ public class GoogleModelTests
             {
                 case 0: _log.Add("  fault: next write refused"); Google.RefuseNextWrite(); break;
                 case 1: _log.Add("  fault: next call 503"); Google.FailNext(503); break;
-                case 2: _log.Add("  fault: next answer lost"); Google.LoseNextWriteAnswer(); break;
-                case 3:
-                    // between two calls of a step, also of one a page sends at once: the first arrives, nothing after it
-                    _log.Add("  fault: Google gone after the next write");
-                    Google.AfterWrite = () => { Google.AfterWrite = null; Google.SetDown(true); };
-                    break;
+                case 2 or 3: _log.Add("  fault: next answer lost"); Google.LoseNextWriteAnswer(); break;
                 case 4: _log.Add("  fault: Google down"); Google.SetDown(true); break;
                 case 5: _log.Add("  fault: Google up"); Google.SetDown(false); break;
                 case 6: _log.Add("  fault: next write meets a newer version"); Google.ChangeBeforeNextWrite = true; break;
@@ -476,22 +531,33 @@ public class GoogleModelTests
                 _log.Add($"    waiting [{await QueueAsync()}]");
             }
             await CheckWritesAsync();
-            if (await WaitingAsync() == 0) _aiWaits.Clear();
+            if (await WaitingAsync() == 0) { _aiWaits.Clear(); _aiWaitsGone.Clear(); }
         }
 
         private async Task AiSwitchAsync()
         {
             _aiOn = !_aiOn;
             _log.Add("  the AI's switch " + (_aiOn ? "on" : "off"));
+            _aiWaits.Clear();
+            _aiWaitsGone.Clear();
             if (!_aiOn)
             {
                 var there = string.Join('\n', AtGoogle().Select(x => Line(x.Body)));
-                // only of the calendar with the switch: THE own one stays open to the AI
-                foreach (var e in (await MineAsync()).Where(e => e.CalendarId == _calendar))
-                    if (e.Title!.StartsWith("ai", StringComparison.Ordinal) && !there.Contains(e.Title, StringComparison.Ordinal)) _aiWaits.Add(e.Title);
+                // only of the calendar with the switch (THE own one stays open to the AI) and only what is still the AI's: the latest actor decides
+                foreach (var e in (await MineAsync()).Where(e => e.CalendarId == _calendar && _latestAi.GetValueOrDefault(e.Id)))
+                    foreach (var value in new[] { e.Title, e.Location, e.Notes })
+                        if (value is not null && _aiWrote.Contains(value) && !there.Contains(value, StringComparison.Ordinal))
+                        {
+                            if (!_aiWaits.TryGetValue(value, out var entries)) _aiWaits[value] = entries = [];
+                            entries.Add(e.Id);
+                        }
+                foreach (var id in _aiDeleted.Where(id => _latestAi.GetValueOrDefault(id)))
+                {
+                    var events = await _db.Data.QueryAsync("select coalesce(google_event_id, replace(id::text, '-', '')) from entry where id = $1 and calendar_id = $2", r => r.GetString(0), Ct, id, _calendar);
+                    foreach (var gid in events.Where(gid => Google.StoredIds(Anna, _google).Contains(gid))) _aiWaitsGone[gid] = id;
+                }
                 _writesAtOff = Google.Writes.Count;
             }
-            else _aiWaits.Clear();
             Ok(await _anna.Run(_host.Svc<UpdateCalendar>(), new CalendarChoiceInput(_calendar, true, "all", null, null, null, _aiOn)));
         }
 
@@ -506,8 +572,12 @@ public class GoogleModelTests
                 if (!_told.Contains(id) && !_told.Contains(id.Split('_')[0]) && !_told.Contains(id.TrimEnd('r'))) _broken ??= $"guests told of {w.Method} {id}, which nobody chose";
             }
             if (!_aiOn)
-                foreach (var w in writes.Skip(_writesAtOff))
-                    if (w.Calendar == _google && w.Body?["summary"]?.GetValue<string>() is { } title && _aiWaits.Contains(title)) _broken ??= $"the AI wrote \"{title}\" with its switch off";
+                foreach (var w in writes.Skip(_writesAtOff).Where(w => w.Calendar == _google))
+                {
+                    if (w.Method == "DELETE" && w.Event is not null && _aiWaitsGone.ContainsKey(w.Event)) _broken ??= $"the AI's delete of {w.Event} was sent with its switch off";
+                    foreach (var name in new[] { "summary", "location", "description" })
+                        if (w.Body?[name]?.GetValue<string>() is { } value && _aiWaits.TryGetValue(value, out var entries) && entries.Count > 0) _broken ??= $"the AI wrote \"{value}\" with its switch off";
+                }
             return Task.CompletedTask;
         }
 
@@ -548,8 +618,8 @@ public class GoogleModelTests
             foreach (var (id, line) in missing)
                 if (!said.Contains(line.Split(" | ")[0]) && !await _db.Data.ScalarAsync<bool>("select exists (select 1 from sync_notice n join entry e on e.id = n.entry_id where n.user_id = $1 and e.google_event_id = $2)", Ct, _anna.Id, id))
                     open.Add($"only at Google ({id}): {line}");
-            // never twice
-            foreach (var twice in there.GroupBy(x => Line(x.Body), StringComparer.Ordinal).Where(g => g.Count() > 1)) open.Add("twice at Google: " + twice.Key);
+            // never twice: the same words and times from two events. Two dates of one series may stand at the same time, when the person moved one there
+            foreach (var twice in there.GroupBy(x => Line(x.Body), StringComparer.Ordinal).Where(g => g.Select(x => x.Body["recurringEventId"]?.GetValue<string>() ?? x.Id).Distinct().Count() > 1)) open.Add("twice at Google: " + twice.Key);
             // nothing the person made of an entry is gone in silence
             foreach (var (id, wanted) in _wanted)
             {
