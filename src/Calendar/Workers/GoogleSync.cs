@@ -173,7 +173,5 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         return local.GoogleEtag is null && ev.Cancelled;
     }
 
-    private static bool Differs(EntryRow local, GoogleEvent ev) =>
-        local.Title != ev.Title || local.StartsAt != ev.Start || local.EndsAt != ev.End || local.AllDay != ev.AllDay || local.Busy != ev.Busy
-        || ev.Extras is { } x && (local.Location != x.Location || local.Notes != x.Notes || local.Color != x.Color || local.Recur != x.Recur || !(local.Reminders ?? []).SequenceEqual(x.Reminders));
+    private static bool Differs(EntryRow local, GoogleEvent ev) => EventBody.Differing(local, ev).Any() || ev.Extras is { } x && local.Recur != x.Recur;
 }

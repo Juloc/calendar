@@ -35,6 +35,18 @@ public static partial class EntryWrites
     }
 
     /// <summary>
+    /// The latest actor decides (<see cref="GoogleWrite.Merge"/>), also when the person's act queues nothing (a save or an undo that changes no value): what waits as the AI's is the person's from then on. The row gets a new version, so
+    /// a try that is on its way does not decide over it.
+    /// </summary>
+    private static async ValueTask ConfirmedAsync(SqlTx tx, Author by, Guid entryId, CancellationToken ct)
+    {
+        if (by.Who == Author.Ai) return;
+        await tx.ExecAsync("""
+            update outbox set google = jsonb_set(google, '{by}', '"person"'), version = nextval('outbox_version'), attempts = 0, next_try_at = now() where user_id = $1 and entry_id = $2 and google->>'by' = 'ai'
+            """, ct, by.UserId, entryId);
+    }
+
+    /// <summary>
     /// Says on the queued write of an app calendar's entry what the person chose for its guests (null: nothing was asked, nothing is sent) and whether the AI wrote. <paramref name="fresh"/> (a new entry, a delete, a restore): the choice
     /// is that of this step alone; else what was chosen before for the same change stands (<see cref="GoogleWrite.Tell"/>).
     /// </summary>
@@ -46,7 +58,7 @@ public static partial class EntryWrites
         if (waiting is null && notify is null && by.Who != Author.Ai) return;
         var write = new GoogleWrite
         {
-            Kind = GoogleWrite.Own, By = GoogleWrite.Author(waiting?.By, by.Who), Notify = fresh ? notify : GoogleWrite.Tell(waiting?.Notify, notify), Old = waiting?.Old,
+            Kind = GoogleWrite.Own, By = by.Who, Notify = fresh ? notify : GoogleWrite.Tell(waiting?.Notify, notify), Old = waiting?.Old,          // the latest actor
         };
         await tx.ExecAsync("update outbox set google = $3::jsonb where user_id = $1 and entry_id = $2", ct, by.UserId, entryId, write.ToJson());
     }
@@ -94,6 +106,7 @@ public static partial class EntryWrites
             where user_id = $1 and id = $2
             """, ct, by.UserId, before.Id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, EntryStore.Smallints(e.Reminders));
         if (fields.Length > 0) await EnqueueGoogleAsync(tx, by.UserId, before.Id, new GoogleWrite { Kind = GoogleWrite.Patch, By = by.Who, Notify = notify, Fields = fields }, ct);
+        else await ConfirmedAsync(tx, by, before.Id, ct);
         var row = (await FirstAsync(tx, by.UserId, before.Id, ct))!;
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, before.Id, before, row, ct, undoes);
         return row;
@@ -114,12 +127,14 @@ public static partial class EntryWrites
             existing = (await LockedAsync(tx, by.UserId, existing.Id, ct))!;
             undoes = null;
         }
-        if (deleted) return existing;
+        if (deleted) { await ConfirmedAsync(tx, by, existing.Id, ct); return existing; }
         var values = Merge(EntryJournal.Snapshot(existing), target);
         static DateTimeOffset At(JsonNode n) => DateTimeOffset.Parse((string)n!, System.Globalization.CultureInfo.InvariantCulture).ToUniversalTime();
         var wanted = new CheckedEntry((string)values["title"]!, At(values["start"]!), At(values["end"]!), (bool)values["allDay"]!, (bool)values["busy"]!, (string)values["kind"]!,
             (string?)values["location"], (string?)values["notes"], (string?)values["color"], null, values["reminders"] is JsonArray rs ? [.. rs.Select(m => (int)m!)] : []);
-        return Differences(existing, wanted).Length == 0 && wanted.Kind == existing.Kind ? existing : await UpdateTheirsAsync(tx, by, existing, wanted, notify, ct, undoes);
+        if (Differences(existing, wanted).Length > 0 || wanted.Kind != existing.Kind) return await UpdateTheirsAsync(tx, by, existing, wanted, notify, ct, undoes);
+        await ConfirmedAsync(tx, by, existing.Id, ct);
+        return existing;
     }
 
     private static async ValueTask<bool> DeleteTheirsAsync(SqlTx tx, Author by, EntryRow before, DateTimeOffset now, string? notify, CancellationToken ct, long? undoes = null)

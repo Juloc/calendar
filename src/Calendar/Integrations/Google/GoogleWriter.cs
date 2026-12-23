@@ -310,14 +310,16 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             there = revived;
         }
 
-        // an insert that was sent before and changed here since: everything the entry holds is compared, also what is empty now (a new event's body would leave that out); else only what was changed
-        var want = EventBody.Changed(entry, w.Kind == GoogleWrite.Insert ? EventBody.All : w.Fields, at.Zone);
+        var mine = entry.GoogleEtag is not null && Etag(there) == entry.GoogleEtag || at.Attempt.Left(id, EventState.Of(there));
+        // what to compare. An insert that was sent before and changed here since: everything the entry holds, also what is empty now (a new event's body would leave that out). A restore of an event that is as the app left it: also
+        // whatever differs, as a change that still waited when the delete was sent is in no row any more. Else what was changed
+        var compare = w.Kind == GoogleWrite.Insert ? EventBody.All : w.Kind == GoogleWrite.Restore && mine ? [.. w.Fields.Union(EventBody.Differing(entry, EventJson.Parse(there, at.Zone)))] : w.Fields;
+        var want = EventBody.Changed(entry, compare, at.Zone);
         var todo = new JsonObject();
         foreach (var (key, value) in want)
             if (!EventBody.Holds(there, new JsonObject { [key] = value?.DeepClone() })) todo[key] = value?.DeepClone();
         foreach (var (one, other) in new[] { ("start", "end"), ("end", "start") })          // the two times go together
             if (todo.ContainsKey(one) && !todo.ContainsKey(other) && want.ContainsKey(other)) todo[other] = want[other]?.DeepClone();
-        var mine = entry.GoogleEtag is not null && Etag(there) == entry.GoogleEtag || at.Attempt.Left(id, EventState.Of(there));
         if (todo.Count == 0)
         {
             var same = EventJson.Parse(there, at.Zone);          // made before, its answer was lost

@@ -16,6 +16,21 @@ public static class EventBody
     /// <summary>Every field of one entry (a repeat is set for a whole series, not here).</summary>
     public static readonly string[] All = [Title, Time, Busy, Location, Notes, Color, Reminders];
 
+    /// <summary>
+    /// The fields in which the entry differs from what the app reads of the event: everything read from Google is cleaned and cut the same way, so what the app does not show never counts as a difference.
+    /// </summary>
+    public static IEnumerable<string> Differing(EntryRow e, GoogleEvent g)
+    {
+        if (g.Title != e.Title) yield return Title;
+        if (g.Start != e.StartsAt || g.End != e.EndsAt || g.AllDay != e.AllDay) yield return Time;
+        if (g.Busy != e.Busy) yield return Busy;
+        if (g.Extras is not { } x) yield break;
+        if (x.Location != e.Location) yield return Location;
+        if (x.Notes != e.Notes) yield return Notes;
+        if (x.Color != e.Color) yield return Color;
+        if (x.RemindDefault != e.RemindDefault || !x.RemindDefault && !x.Reminders.SequenceEqual(e.Reminders ?? [])) yield return Reminders;
+    }
+
     /// <summary>A change of one of these is a change the guests hear of: the person says first whether they are told (rule E).</summary>
     public static bool Tells(IEnumerable<string> fields) => fields.Any(f => f is Title or Time or Location or Recur);
 

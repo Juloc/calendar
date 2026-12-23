@@ -43,11 +43,9 @@ public sealed record GoogleWrite
     /// <summary>What the guests are told when two changes wait together: once the person chose to tell them, they are told. A delete or a restore is its own choice (<see cref="Merge"/>).</summary>
     public static string? Tell(string? earlier, string? later) => earlier == "all" || later == "all" ? "all" : later ?? earlier;
 
-    /// <summary>A change that either of the two made is held to the AI's rules (its switch, no guests), never to the person's.</summary>
-    public static string Author(string? earlier, string later) => earlier == Ai || later == Ai ? Ai : later;
-
     /// <summary>
-    /// What waits after <paramref name="next"/> comes on top of <paramref name="waiting"/> (one row per entry). No field, no author and no step is lost. A series step is never merged: the caller refuses a second change while one waits.
+    /// What waits after <paramref name="next"/> comes on top of <paramref name="waiting"/> (one row per entry). No field and no step is lost. The latest actor decides who the row is (<c>By</c>): a person who acts on an entry after the AI
+    /// changed it saw and confirmed the whole entry, so it is the person's; a change of the AI on top is held to the AI's rules (its switch, no guests). A series step is never merged: the caller refuses a second change while one waits.
     /// Whether the two cancel each other out so that nothing has to be sent is told by <see cref="Cancels"/>, and only of a row that was never begun.
     /// </summary>
     public static GoogleWrite Merge(GoogleWrite? waiting, GoogleWrite next)
@@ -62,7 +60,7 @@ public sealed record GoogleWrite
         };
         return next with
         {
-            Kind = kind, By = Author(waiting.By, next.By), Change = next.Change ?? waiting.Change,
+            Kind = kind, Change = next.Change ?? waiting.Change,          // and By, of next: the latest actor
             Notify = next.Kind is Delete or Restore ? next.Notify : Tell(waiting.Notify, next.Notify),
             Fields = [.. waiting.Fields.Union(next.Fields)],
         };
