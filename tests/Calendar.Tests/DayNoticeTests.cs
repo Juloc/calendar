@@ -143,7 +143,7 @@ public sealed class DayNoticeTests
         await Run(w, At(day, 3));
         await Run(w, At(day.AddDays(3), 2));
         var told = Assert.Single(await Notices(w, w.Anna.Id), t => t.Kind == "google");
-        Assert.Equal("/settings", told.Link);
+        Assert.Equal("/settings/google", told.Link);
         await State("connected");
         await Run(w, At(day.AddDays(4), 2));
         await State("needs_reconnect");

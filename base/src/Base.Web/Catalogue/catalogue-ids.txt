@@ -12,9 +12,11 @@ attachments
 auth-card
 avatar
 badge-with-a-text
+bar-at-the-bottom-of-the-frame
 bar-chart--donut-and-line-chart
 bottom-sheet
 buttons
+buttons-in-every-place
 calendar-bar
 capsule-and-tabs
 card
@@ -25,6 +27,7 @@ chart-bars
 chart-bars-horizontal
 chart-bars-horizontal-stacked
 chart-bars-stacked
+chart-close-to-its-values
 chart-data-selector
 chart-donut
 chart-lines
@@ -71,6 +74,8 @@ facts
 field--help-and-button-in-one-line
 file-drop
 file-lines
+file-pick
+file-pick-dialog
 file-rows-and-file-tiles
 filter-bar
 filter-chips-with-counts
@@ -78,6 +83,7 @@ filter-dialog
 filter-sheet
 flag
 flash
+floating-window
 folding-card
 foot-bar-of-a-step-flow
 form-dialog
@@ -100,6 +106,7 @@ job-with-steps
 language-flags
 learning-card
 line-editor
+list-and-entry-side-by-side
 list-as-tiles
 list-of-settings-areas
 list-page
@@ -133,6 +140,7 @@ month-grid
 more-link
 notices-and-badges
 notifications
+notifications-tray
 number-boxes
 page-head
 page-head-with-two-actions
@@ -140,6 +148,7 @@ page-inside-another-app-s-dialog
 pager
 pager-that-loads-in-place
 part-that-arrives-later
+parts-in-every-place
 passkey-button
 period-stepper
 phone-top-bar-switch
@@ -148,6 +157,7 @@ post-and-swap
 post-button
 problem-notice
 problem-of-a-form
+profile
 progress-and-numbers
 push-switch
 qr-code-and-steps
@@ -158,17 +168,19 @@ result-box
 result-card
 ring--meter-and-spark
 rows-with-meters--links-and-tags
+save-in-files-dialog
 search-results-and-sources
 secret-shown-once
 settings-group
 settings-group-in-error
 settings-groups-on-one-page
-settings-layout
+settings-menu-entry
 settings-under-one-form
 settings-with-a-placeholder
 short-date
 shown-when
 side-menu
+side-menu-with-groups
 side-panel
 single-choice-list
 small-bars
@@ -187,6 +199,7 @@ state-loading
 state-tag
 state-tiles-and-a-row-of-panels
 step-card
+step-timeline
 suggestion-card
 table
 table-as-a-tree
@@ -197,6 +210,7 @@ table-with-card-rows
 table-with-detail
 table-with-details-under-the-row
 table-with-groups
+table-with-pinned-columns
 table-with-row-keys
 table-with-tinted-rows
 task-row-with-a-tick-ring
@@ -220,6 +234,11 @@ twelve-months
 twelve-months-of-a-year
 two-fields--password-eye-and-a-wide-button
 two-forms-on-a-page
+update-head
+update-hero
+update-history
+update-list
+update-note
 values-box-and-number-trio
 values-box-and-quiet-line
 video
@@ -233,3 +252,4 @@ words-of-time
 workspace--first-state
 # removed: chart - now "Chart area stacked" in the group Charts
 # removed: chart-horizontal-bars - now "Chart bars horizontal" in the group Charts
+# removed: settings-layout - the second column is gone (decision 859)

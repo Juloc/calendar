@@ -48,7 +48,7 @@ public sealed class ParseWords(HubAi ai, AiContext context, PlanSettingsStore pl
         var s = await plan.GetAsync(me, c.Ct);
         var zone = GoogleWriter.Zone(s.Zone);
         var from = DayPlanner.ToInstant(day, TimeOnly.MinValue, zone);
-        var data = await context.BuildAsync(me, new AiRange(from, DayPlanner.ToInstant(day.AddDays(1), TimeOnly.MinValue, zone)), AiPurpose.Parse, c.Ct);
+        var data = await context.BuildAsync(me, new AiRange(from, DayPlanner.ToInstant(day.AddDays(1), TimeOnly.MinValue, zone)), AiContextPurpose.Parse, c.Ct);
         var answer = await ai.AskAsync(me, "calendar.parse", AiParse.System(lang), AiParse.Prompt(text, data.Text), c.Ct, maxTokens: 600);   // counts first; the fixed codes of a failure pass on
         if (!answer.Ok) return answer.Error!;
 

@@ -52,7 +52,7 @@ internal static class SyncWords
             if (health.WritesSince is { } writes) lines.Add(new El(Tag.P, new Text(DateWords.Say(set, "sync.writes", ("since", Since(set, writes, today, zone))))));
             if (canWrite) buttons.Add(new PostButton("/settings/google/sync", "sync.retry") { IconName = Ic.Refresh, Fields = [("next", here)] });
         }
-        buttons.Add(new LinkButton("/settings", "sync.settings", ButtonKind.Quiet) { IconName = Ic.Sliders });
+        buttons.Add(new LinkButton("/settings/google", "sync.settings", ButtonKind.Quiet) { IconName = Ic.Sliders });
         lines.Add(new El(Tag.Div, [.. buttons]).Class("cluster"));
         return new Notice("warn", [.. lines]);
     }

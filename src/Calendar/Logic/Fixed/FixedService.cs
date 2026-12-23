@@ -25,7 +25,7 @@ public sealed class FixedService(FixedStore store, FeedFetcher fetcher, PlanSett
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(ParseSeconds));
         var (from, to) = Window();
-        try { return await Task.Run(() => IcsParser.Expand(IcsParser.Parse(text, zone, out _), from, to, new ParseBudget(ParseBudget.DefaultSteps, limit.Token)), limit.Token); }
+        try { return await Task.Run(() => IcsParser.Expand(IcsParser.Read(text, zone, out _), from, to, new ParseBudget(ParseBudget.DefaultSteps, limit.Token)), limit.Token); }
         catch (IcsTooComplexException) { throw new FeedException("too_complex"); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new FeedException("too_complex"); }
     }
