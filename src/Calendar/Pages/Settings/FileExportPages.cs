@@ -33,13 +33,14 @@ public sealed class CalendarExportPage(ReadCalendars read, TextCatalog texts) : 
 
     public override void Define(PageBody page)
     {
-        page.Title("files.export_title").Back("/settings/google").Layout("narrow stack");
+        page.Title("files.export_page").Back("/settings/google").Layout("narrow stack");
         page.Add(new Muted("files.export_intro"));
         page.Add(new El(Tag.Div, _birthdays, _plan).Class("cluster"));
-        var rows = new List<IComponent>(_calendars.Count + 1) { Row(new Lead(Ic.Download), new T("files.all"), new T("files.all_sub"), "all") };
+        page.Add(new Card("files.export_card", new RowList(Row(new Lead(Ic.Calendar), new T("files.all"), new T("files.all_sub"), "all"))));
+        var rows = new List<IComponent>(_calendars.Count);
         foreach (var cal in _calendars)
             rows.Add(Row(new TintDot(CalendarWords.Dot(cal)), new Text(cal.Summary), new Text(CalendarWords.Role(_texts, cal)), cal.Id.ToString("D")));
-        page.Add(new Card("files.export_card", new RowList(rows)));
+        if (rows.Count > 0) page.Add(new Card("files.export_each", new RowList(rows)));
         page.Add(new Muted("files.export_note"));
     }
 
