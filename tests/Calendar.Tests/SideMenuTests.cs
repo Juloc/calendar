@@ -179,4 +179,21 @@ public partial class SideMenuTests
             Assert.Equal((source, row.Groups[1].Value), (source, block.Groups[1].Value));
         }
     }
+
+    [Fact]
+    public async Task Without_script_every_tick_the_views_the_search_and_the_date_have_a_way()
+    {
+        await using var w = await StartAsync();
+        var html = await Page(w.Anna, "/?view=week&date=" + Day);
+        foreach (var (source, _) in Sources(w))
+        {
+            Assert.Contains("data-swap=\"cs-" + source + "\"", html);          // the side menu
+            Assert.Contains("data-swap=\"cm-" + source + "\"", html);          // the view sheet of a phone
+        }
+        Assert.Contains("action=\"/calendars/shown\"", html);
+        Assert.Contains("href=\"/search\"", html);
+        Assert.Contains("href=\"/date?view=week&date=" + Day + "\"", html);
+        Assert.Contains("popover", html);
+        Assert.Contains("KW 10", html);
+    }
 }

@@ -145,6 +145,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             CalView.Month => [new Card(null, Month())],
             CalView.Year => [new YearMonths("cal.year", _date.Year, _today, _busy, d => Url(CalView.Day, d))],
             CalView.Agenda => Overview(),
+            CalView.Day => [new Card(null, Day())],
             _ => [new Card(null, Grid())],
         };
         page.Add(new SwapPart(ViewPart, view));
@@ -217,7 +218,11 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         return new CalendarBar(today, Url(_view, CalendarViews.Move(_view, _date, -1, _choices.Days), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1, _choices.Days), days: _days),
             CalendarViews.Label(_texts, _view, _date, false, _choices.Days, _choices.Weekend), CalendarViews.Label(_texts, _view, _date, true, _choices.Days, _choices.Weekend),
             "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_familyAsked ? "&family=1" : ""), ViewKey(_view), [.. views])
-        { DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true } };
+        {
+            DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true },
+            // below 900 px the bar stands in the phone's top bar: the date opens the small month with "Today", the view opens the views, the switches, the search and the calendar list
+            InTopBar = true, Month = SmallMonth(), MenuExtra = new SidePanel(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, Wide = true }, List("cm")),
+        };
     }
 
     /// <summary>A switch of the menu: a post that saves it and comes back to where the person is (so it works without script).</summary>
@@ -231,6 +236,16 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             chips.Add(new Chip("/plan", null, Text: HintWords.Of(_texts, hint), IconName: hint.Kind == "unplaced" ? Ic.Info : Ic.Alert, Tone: hint.Kind == "unplaced" ? null : "warn"));
         if (_hints.Count > MaxHints) chips.Add(new Chip("/plan", null, Text: DateWords.Say(_texts, "hint.more", ("n", (_hints.Count - MaxHints).ToString(CultureInfo.InvariantCulture)))));
         return new Chips("hint.title", [.. chips]) { Wrap = true };
+    }
+
+    /// <summary>
+    /// The day: the all-day row and the blocks on the hours, without a head of the day (the bar names it, and a phone has no room to say it twice).
+    /// </summary>
+    private IComponent Day()
+    {
+        var placed = Rail.Timed(_entries, _date, _zone);
+        var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed);
+        return new DayRail("week.grid", [.. placed.Select(p => Block(p))]) { FromHour = from, ToHour = to, Now = _now, AllDay = AllDayOf(_date), Date = _date };
     }
 
     private TimeBlock Block(Placed p) => Rail.Block(_texts, p, From);
