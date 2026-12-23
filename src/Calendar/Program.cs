@@ -35,7 +35,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new("/changes", "nav.changes", "activity", "plans.read"),
         new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the list of the areas; the base's own settings pages lead back here
         // the app's settings areas (decision 859), before the base's own in the group of the person
-        new("/settings/google", "set.google", "calendar", "plans.read", Also: ["/settings/calendars"], MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.google_sub"),
+        new("/settings/google", "set.google", "calendar", "plans.read", Also: ["/settings/calendars", "/settings/calendar-export", "/settings/calendar-import"], MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.google_sub"),
         new("/settings/fixed", "fixed.title", "bookmark", "fixed.read", MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.fixed_sub"),
         new("/settings/day", "set.day", "clock", "plans.read", MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.day_sub"),
     ],
@@ -46,6 +46,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     ],
     Widgets = Calendar.Pages.CalendarWidgetList.All,
     AiTab = new AiAppTab(Calendar.Pages.AiCalendarPage.Address, "set.ai_tab", "calendar"),      // the AI area (base) with the app's own tab first
+    RawDoors = [new RawDoor("GET", Calendar.Services.ImportProgressDoor.Path, DoorProof.Session)],
     Migrations = [MigrationSet.FromAssembly(typeof(Program).Assembly, "app")],
     Settings = [SettingRule.TextList(OwnAddresses.Key, SettingScope.Instance, 20, 253, OwnAddresses.ItemOk)],
     Doors = [new ApiDoor("/api/v1", ctx => ctx.RequestServices.GetRequiredService<AppKeys>().CheckAsync(ctx), 64 << 10)],
@@ -97,6 +98,8 @@ builder.Services.AddAiPurposes(
     new AiPurpose("calendar.parse", AiPurposeKind.Text, "Schnelleingabe lesen", "Read a quick entry"),
     new AiPurpose("calendar.sort", AiPurposeKind.Text, "Aufgaben einsortieren", "Sort tasks into areas"));
 builder.Services.AddSingleton<GoogleStore>();
+builder.Services.AddSingleton<Calendar.Services.ImportRunner>();          // "Einlesen" and its take back run on their own, not on a request
+builder.Services.AddSingleton<Calendar.Services.ImportDrafts>();          // a calendar file read and waiting for "Einlesen": the parsed entries in memory, never the file
 builder.Services.AddSingleton<Throttle>();
 builder.Services.AddSingleton<GoogleAccess>();
 builder.Services.AddSingleton<GoogleService>();
@@ -114,12 +117,16 @@ await app.StartBaseAsync();
 // the stand-in must never run with a real client stored: its secret would be sent to the stand-in's address (the base's stand-in stops the start for this, OutsideStandInCheck; the base also refuses to take another client while it is on)
 app.UseBase();
 app.MapBase();
+Calendar.Services.ImportProgressDoor.Map(app);
+// an import or a take back that was running when the app stopped is not running any more
+await app.Services.GetRequiredService<JobRuns>().MarkInterruptedAsync();
 // A committed change of an entry by the person wakes the Google worker (the queue row is in the database by then, as in 0.x)
 var worker = app.Services.GetRequiredService<GoogleSyncWorker>();
 app.Services.GetRequiredService<WriteNotifier>().Subscribe(done =>
 {
     if (done.Service == typeof(Calendar.Services.AddEntry) || done.Service == typeof(Calendar.Services.MoveEntry) || done.Service == typeof(Calendar.Services.DeleteEntry)
-        || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete) || done.Service == typeof(Calendar.Services.UndoAddEntry) || done.Service == typeof(Calendar.Services.DeleteAsked)) worker.Nudge();
+        || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete) || done.Service == typeof(Calendar.Services.UndoAddEntry) || done.Service == typeof(Calendar.Services.DeleteAsked)
+        || done.Service == typeof(Calendar.Services.ImportStep) || done.Service == typeof(Calendar.Services.UndoImport)) worker.Nudge();
 });
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();
