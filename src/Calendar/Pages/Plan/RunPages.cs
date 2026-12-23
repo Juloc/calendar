@@ -17,9 +17,40 @@ internal static class RunWords
     public static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
 }
 
+/// <summary>One card of the Changes page: its day, its rows, and whether it is a run of the planner (which is never cut).</summary>
+public sealed record ChangeCard(DateOnly Day, List<IComponent> Rows, bool Run);
+
+/// <summary>Where the cards of the Changes page part into two columns, so that both are about equally high and the order by time reads down the first and on in the second.</summary>
+public static class ChangeColumns
+{
+    /// <summary>
+    /// How many cards stand in the first column. Between two days when that leaves neither column above two thirds, else between any two cards. One card of single changes (at least four rows) is cut in two first; a run is never cut.
+    /// </summary>
+    public static int Split(List<ChangeCard> cards)
+    {
+        if (cards is [{ Run: false, Rows.Count: >= 4 } only])
+        {
+            var half = (only.Rows.Count + 1) / 2;
+            cards[0] = only with { Rows = only.Rows.GetRange(0, half) };
+            cards.Add(only with { Rows = only.Rows.GetRange(half, only.Rows.Count - half) });
+        }
+        var total = cards.Sum(c => c.Rows.Count);
+        int best = cards.Count, bestHigh = int.MaxValue, day = 0, dayHigh = int.MaxValue;
+        for (int i = 1, left = 0; i < cards.Count; i++)
+        {
+            left += cards[i - 1].Rows.Count;
+            var high = Math.Max(left, total - left);
+            if (high < bestHigh) (best, bestHigh) = (i, high);
+            if (cards[i].Day != cards[i - 1].Day && high < dayHigh) (day, dayHigh) = (i, high);
+        }
+        return day > 0 && dayHigh * 3 <= total * 2 ? day : best;
+    }
+}
+
 /// <summary>
 /// The Changes page (the approved mock <c>v-aenderungen.html</c>): everything that changed in the calendar, newest first and by day, who made it and what changed, with "Take back" per change and per run of the planner. The chips filter
-/// by who, and "deleted" shows the bin. Every button is a post, so it works without script. The person is the caller and the services name the owner in every statement (DATA-03).
+/// by who, and "deleted" shows the bin. On a wide screen the cards stand in two columns (by time: a split by runs and single changes would change the order on a phone, and a filter that
+/// leaves one kind would leave one column empty). Every button is a post, so it works without script. The person is the caller and the services name the owner in every statement (DATA-03).
 /// </summary>
 [Page("/changes", "plans.read", MaxBody = 4096)]
 [Budget(Calls = 2, Trips = 5)]          // the plan settings (the zone), then what changed: its rows first, then what they hold (a fixed number of trips, not one per row)
@@ -80,45 +111,71 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
 
     public override void Define(PageBody page)
     {
-        page.Title("change.title").Layout("narrow stack");
-        page.Add(new Muted("change.intro"));
+        // from 1200 px two columns of the page's grid, below one column as before; what heads and ends the page takes the whole row
+        page.Title("change.title").Layout("columns");
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
-        page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
-            new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
+        page.Add(Whole(new Muted("change.intro"), new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
+            new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null })));
 
         if (_view.Items.Count == 0)
-            page.Add(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text"));
+            page.Add(Whole(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text")));
         else
         {
-            var today = Day(clock.GetUtcNow());
-            DateOnly? day = null;
-            var rows = new List<IComponent>();
-            void Flush() { if (rows.Count > 0) page.Add(new Card(null, new RowList(rows.ToList()))); rows.Clear(); }
-            foreach (var item in _view.Items)
+            var cards = Cards();
+            var split = ChangeColumns.Split(cards);
+            DateOnly? shown = null;
+            IComponent Column(IEnumerable<ChangeCard> column)
             {
-                var itemDay = Day(item.At);
-                if (itemDay != day)
+                var parts = new List<IComponent>();
+                foreach (var card in column)
                 {
-                    Flush();
-                    day = itemDay;
-                    page.Add(new BlockTitle(new Text(itemDay == today ? Say("change.today") : itemDay == today.AddDays(-1) ? Say("change.yesterday") : DateWords.Long(_texts, itemDay))));
+                    if (card.Day != shown) parts.Add(new BlockTitle(new Text(DayName(card.Day))));
+                    shown = card.Day;
+                    parts.Add(new Card(null, new RowList(card.Rows)));
                 }
-                if (item.RunId is { } run)
-                {
-                    Flush();
-                    rows.Add(RunHead(item, run));
-                    rows.AddRange(item.Lines.Select(l => Line(item, l)));
-                    if (item.Total > item.Lines.Count)
-                        rows.Add(new ListRow(null, new Text(Say("change.show_all", ("n", RunWords.N(item.Total)))), null, [new Icon(Ic.Right, "chev")]) { Href = "/changes?run=" + run.ToString("D") });
-                    Flush();
-                }
-                else rows.AddRange(item.Lines.Select(l => Line(item, l)));
+                return new El(Tag.Div, [.. parts]).Class("stack");
             }
-            Flush();
+            page.Add(Column(cards.Take(split)));
+            // the second column starts with its own day, also when the day began in the first one
+            if (split < cards.Count) { shown = null; page.Add(Column(cards.Skip(split))); }
         }
-        if (_view.Next is { } next) page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
+        var end = new List<IComponent>(2);
+        if (_view.Next is { } next) end.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
         // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here
-        page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
+        end.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
+        page.Add(Whole([.. end]));
+    }
+
+    private static IComponent Whole(params IComponent[] parts) => new El(Tag.Div, parts).Class("wide").Class("stack");
+
+    private string DayName(DateOnly day)
+    {
+        var today = Day(clock.GetUtcNow());
+        return day == today ? Say("change.today") : day == today.AddDays(-1) ? Say("change.yesterday") : DateWords.Long(_texts, day);
+    }
+
+    /// <summary>The cards in the order of the page: a run of the planner is a card of its own, the single changes between two runs of one day share one.</summary>
+    private List<ChangeCard> Cards()
+    {
+        var cards = new List<ChangeCard>();
+        ChangeCard? open = null;
+        foreach (var item in _view.Items)
+        {
+            var day = Day(item.At);
+            if (item.RunId is { } run)
+            {
+                var rows = new List<IComponent> { RunHead(item, run) };
+                rows.AddRange(item.Lines.Select(l => Line(item, l)));
+                if (item.Total > item.Lines.Count)
+                    rows.Add(new ListRow(null, new Text(Say("change.show_all", ("n", RunWords.N(item.Total)))), null, [new Icon(Ic.Right, "chev")]) { Href = "/changes?run=" + run.ToString("D") });
+                cards.Add(new ChangeCard(day, rows, true));
+                open = null;
+                continue;
+            }
+            if (open is null || open.Day != day) cards.Add(open = new ChangeCard(day, [], false));
+            open.Rows.AddRange(item.Lines.Select(l => Line(item, l)));
+        }
+        return cards;
     }
 
     private string By(ChangeItem item) => item.By switch
