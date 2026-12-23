@@ -608,7 +608,6 @@ nav.schedule = Schedule
 nav.schedule_short = Overview
 nav.month = Month
 schedule.label = Days with entries
-schedule.more = Load more
 schedule.earlier = Earlier days
 schedule.empty = Nothing planned in this time.
 month.label = Month

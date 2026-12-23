@@ -98,10 +98,10 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
     private Badge State(RoutineView view)
     {
         var s = view.Stats;
-        if (!view.Routine.Active) return Badge.Neutral("routine.paused");
+        if (!view.Routine.Active) return Badge.No("routine.paused");
         if (NoFit(view.Routine)) return Badge.Danger("routine.nofit");
         if (RoutineLines.OftenSkipped(s)) return Badge.OfText(DateWords.Say(_texts, "routine.skipped_n", ("n", s.MonthSkipped.ToString(CultureInfo.InvariantCulture))), BadgeKind.Wait);
-        return s.WeekTotal > 0 && s.WeekDone >= s.WeekTotal ? Badge.Ok("routine.good") : Badge.Neutral("routine.running");
+        return s.WeekTotal > 0 && s.WeekDone >= s.WeekTotal ? Badge.Ok("routine.good") : new Badge("routine.running") { IconName = Ic.Refresh };
     }
 
     private IComponent Routines()
