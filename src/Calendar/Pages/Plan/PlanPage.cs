@@ -8,7 +8,7 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The routines (place "Routines"; the mockup approved on 22 Dec): each routine with how it went this week and its state, as a list or as tiles (<c>?view=tiles</c>), narrowed by <c>?filter=</c> (all, active, does not fit, paused). A
+/// The routines (place "Routines"; the mockup approved on 22 Dec): each routine with how it went this week and its state, as a list or as tiles (<c>?view=tiles</c>), narrowed by <c>?filter=</c> (all, active, does not fit, paused). The list is a table (rule, this week, state). A
 /// row or tile leads to the routine's page, where it is changed or paused; there is no button per row. What did not fit and is not a routine (a to-do item) stands above. "New routine" and "Plan again" are the page's actions (the toast
 /// with the undo comes from <see cref="PlanNowPage"/>). The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
 /// </summary>
@@ -107,20 +107,43 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
     private IComponent Routines()
     {
         var shown = _routines.Where(v => In(_filter, v.Routine)).ToList();
+        if (_routines.Count == 0)
+            return new Card(null, new EmptyState(Ic.Clock, "routine.empty_title", "routine.empty_text"), new RowList(_canWrite ? [new AddRow("/routines/new", "routine.new")] : []));
+        if (shown.Count == 0) return new Muted("routine.none_here");
+        return _tiles ? Tiles(shown) : RoutineTable(shown);
+    }
+
+    private IComponent Tiles(List<RoutineView> shown)
+    {
         var rows = new List<IComponent>(shown.Count + 1);
         foreach (var view in shown)
         {
             var (r, s) = (view.Routine, view.Stats);
-            var week = DateWords.Say(_texts, "routine.week_done", ("d", s.WeekDone.ToString(CultureInfo.InvariantCulture)), ("t", s.WeekTotal.ToString(CultureInfo.InvariantCulture)));
-            var sub = RoutineLines.Details(_texts, r) + (s.WeekTotal > 0 ? " · " + week : "");
+            var sub = RoutineLines.Details(_texts, r) + (s.WeekTotal > 0 ? " · " + Week(s) : "");
             List<IComponent> extra = [];
-            if (s.WeekTotal > 0) extra.Add(new Meter(s.WeekDone, s.WeekTotal) { Bare = true, LabelKey = "routine.week", Tone = s.WeekDone >= s.WeekTotal ? "ok" : "" });
-            rows.Add(new ListRow(new Lead(r.Kind == "break" ? Ic.Pause : Ic.Clock, r.Active ? "c" : null), new Text(r.Title), new Text(sub), State(view))
-            { Href = _canWrite ? "/routines/" + r.Id.ToString("D") : null, Extra = extra.Count == 0 ? null : extra });
+            if (s.WeekTotal > 0) extra.Add(Progress(s, bare: true));
+            rows.Add(new ListRow(Mark(r), new Text(r.Title), new Text(sub), State(view)) { Href = _canWrite ? "/routines/" + r.Id.ToString("D") : null, Extra = extra.Count == 0 ? null : extra });
         }
         if (_canWrite) rows.Add(new AddRow("/routines/new", "routine.new"));
-        if (_routines.Count == 0) return new Card(null, new EmptyState(Ic.Clock, "routine.empty_title", "routine.empty_text"), new RowList(rows));
-        if (rows.Count == 0) return new Muted("routine.none_here");
-        return _tiles ? new RowList(rows) { Variant = ListVariant.Tiles } : new Card(null, new RowList(rows));
+        return new RowList(rows) { Variant = ListVariant.Tiles };
     }
+
+    /// <summary>The list as base's table: the rule, this week as progress and the state in columns of their own on a wide screen, two lines on a phone.</summary>
+    private IComponent RoutineTable(List<RoutineView> shown) =>
+        new Table<RoutineView>(shown,
+            [
+                new Column<RoutineView>("routine.col.name", (ref Html h, RoutineView v) => { Mark(v.Routine).Write(ref h); h.Gap(); h.Text(v.Routine.Title); })
+                    { Link = _canWrite ? static (ref Html h, RoutineView v) => h.SetUrl(Attr.Href, "/routines/", v.Routine.Id) : null },
+                new Column<RoutineView>("routine.col.rule", (ref Html h, RoutineView v) => h.Text(RoutineLines.Details(_texts, v.Routine))),
+                new Column<RoutineView>("routine.col.week", (ref Html h, RoutineView v) => { if (v.Stats.WeekTotal > 0) Progress(v.Stats, bare: false).Write(ref h); })
+                    { Width = ColumnWidth.Medium, PhoneText = v => v.Stats.WeekTotal > 0 ? Week(v.Stats) : "" },
+                new Column<RoutineView>("routine.col.state", (ref Html h, RoutineView v) => State(v).Write(ref h)) { Width = ColumnWidth.Medium },
+            ], "routine.none_here") { Explorer = true, LabelKey = "nav.routines" };
+
+    private static Lead Mark(RoutineRow r) => new(r.Kind == "break" ? Ic.Pause : Ic.Clock, r.Active ? "c" : null);
+
+    private string Week(RoutineStats s) => DateWords.Say(_texts, "routine.week_done", ("d", s.WeekDone.ToString(CultureInfo.InvariantCulture)), ("t", s.WeekTotal.ToString(CultureInfo.InvariantCulture)));
+
+    private Meter Progress(RoutineStats s, bool bare) =>
+        new(s.WeekDone, s.WeekTotal) { Bare = bare, LabelKey = bare ? "routine.week" : null, Text = bare ? null : Week(s), Tone = s.WeekDone >= s.WeekTotal ? "ok" : "" };
 }
