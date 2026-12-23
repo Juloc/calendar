@@ -11,6 +11,9 @@ public sealed class Notice : IComponent
 {
     private readonly string _kind;
     private readonly IComponent[] _content;
+    private readonly IComponent? _title, _detail, _action;       // only the state line (State) has them; _title says that it is one
+
+    private Notice(NoticeKind kind, IComponent title, IComponent? detail, IComponent? action) : this(kind, []) { _title = title; _detail = detail; _action = action; }
 
     /// <summary>The old way: <paramref name="kind"/> is <c>danger</c>, <c>warn</c>, <c>ok</c> or empty (<c>info</c> is the same).</summary>
     // the old call: Use Notice.Info(...), Notice.Ok(...), Notice.Warn(...) or Notice.Danger(...) (UI layer step 5). Not [Obsolete] yet, since the apps treat warnings as errors; it gets the attribute once they have moved
@@ -33,6 +36,20 @@ public sealed class Notice : IComponent
     public static Notice Warn(string textKey) => new(NoticeKind.Warn, new T(textKey));
     public static Notice Danger(string textKey) => new(NoticeKind.Danger, new T(textKey));
 
+    /// <summary>
+    /// The state of a whole page in one wide line under its title (decision 974): good or bad, one bold sentence, a quiet addition and at most one button (<paramref name="action"/>: a <see cref="Form"/> with its button, or a <see cref="LinkButton"/>).
+    /// <paramref name="kind"/> is <c>Ok</c>, <c>Warn</c> or <c>Danger</c> (another throws); icon, tone and role are those of the kind. A ready text of the data is <c>new Text(value)</c>, encoded; words in a text are <c>new Say(key, ...)</c>.
+    /// </summary>
+    public static Notice State(NoticeKind kind, IComponent title, IComponent? detail = null, IComponent? action = null)
+    {
+        if (kind is not (NoticeKind.Ok or NoticeKind.Warn or NoticeKind.Danger)) throw new ArgumentOutOfRangeException(nameof(kind), "A state is Ok, Warn or Danger.");
+        return new Notice(kind, title ?? throw new ArgumentNullException(nameof(title)), detail, action);
+    }
+
+    /// <summary>The same with text keys.</summary>
+    public static Notice State(NoticeKind kind, string titleKey, string? detailKey = null, IComponent? action = null) =>
+        State(kind, new T(titleKey), detailKey is null ? null : new T(detailKey), action);
+
     /// <summary>An icon of the one icon file in place of the one of the kind (a shield for "this still comes through", a clock for "this waits").</summary>
     public string? IconName { get; init; }
 
@@ -40,11 +57,18 @@ public sealed class Notice : IComponent
     {
         var kind = _kind;
         var quiet = kind.Length == 0 || kind == "info";
-        h.Open(Tag.Div); h.Class("notice"u8); if (!quiet) h.Class(kind); h.Set(Attr.Role, kind == "danger" ? "alert" : "note");
+        if (_title is not null) h.Use("c/NoticeState.css");
+        h.Open(Tag.Div); h.Class("notice"u8); if (!quiet) h.Class(kind); if (_title is not null) h.Class("notice-state"u8); h.Set(Attr.Role, kind == "danger" ? "alert" : "note");
         Icon.WriteSmall(ref h, IconName ?? kind switch { "ok" => Ic.CheckCircle, "warn" or "danger" => Ic.Alert, _ => Ic.Info });
         h.Open(Tag.Div); h.Class("notice-text"u8);
         foreach (var c in _content) c.Write(ref h);
+        if (_title is not null)
+        {
+            h.Open(Tag.B); h.Class("notice-say"u8); _title.Write(ref h); h.Close(Tag.B);
+            if (_detail is not null) { h.Text(" "); h.Open(Tag.Span); h.Class("notice-more"u8); _detail.Write(ref h); h.Close(Tag.Span); }
+        }
         h.Close(Tag.Div);
+        if (_action is not null) { h.Open(Tag.Div); h.Class("notice-act"u8); _action.Write(ref h); h.Close(Tag.Div); }
         h.Close(Tag.Div);
     }
 }
@@ -109,7 +133,7 @@ public sealed class Badge : IComponent
         BadgeKind.No => "no", BadgeKind.Fail => "fail", BadgeKind.Info => "info", _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
-    /// <summary>An icon of the one icon file instead of the one of the kind (decision 422); the empty text takes the icon away (the dot of the kind stays).</summary>
+    /// <summary>An icon of the one icon file instead of the one of the kind (decision 422); the empty text takes the icon away (the word and the tone stay).</summary>
     public string? IconName { get; init; }
 
     /// <summary>Every badge of this kind has the same width, so a column of badges is even (decision 422).</summary>
@@ -602,9 +626,9 @@ public sealed class LinkButton(string href, string labelKey, ButtonKind kind) : 
 
 /// <summary>
 /// The way to the next rows of a list (LIST-01): a cursor in the address, never an offset. Nothing is written when there is no next page. Without script it is a real link. Endless: with <see cref="Part"/> (the address of a
-/// <see cref="Base.Ui.Part"/> that answers the next rows, as one <c>ul</c> holding the items followed by the next <see cref="Pager"/>) or with <see cref="Endless"/> (no Part: the next whole page is asked and its rows are taken),
+/// <see cref="Base.Ui.Part"/> that answers the next rows, as one <c>ul</c> holding the items followed by the next <see cref="Pager"/>) or, without one (<see cref="Endless"/>, on by default), the next whole page is asked and its rows are taken;
 /// the rows load in place when the end comes near, in the page or in the area that scrolls around the list, and with script no link is seen (<c>Pager.js</c>); a row-high line says when they are on their way, or that they could not be
-/// loaded, with "Try again". The address of the page is kept. The pager stands right after the list it extends.
+/// loaded, with "Try again". The address of the page is kept. The pager finds its list by itself: the table or day list it stands in, else the list or table right before it (or <see cref="Into"/>); where it finds none it stays the link.
 /// </summary>
 public sealed class Pager(string? nextHref) : IComponent
 {
@@ -612,9 +636,9 @@ public sealed class Pager(string? nextHref) : IComponent
 
     /// <summary>
     /// The pager of a list that knows its number of rows (<see cref="ListPlace.Of"/>): the rows go on as with <see cref="Endless"/> (or <see cref="Part"/>, asked with <c>page</c> and <c>size</c>), a jump opens <c>?page=n</c> and the rows before it come
-    /// when the person scrolls up, the address follows the page in view, and it writes the card of "Page x of y" whose key is a <see cref="PageKey"/> in the page's actions. Without script it is the links to the page before and after. <paramref name="into"/> is the id of the list, on every page of it.
+    /// when the person scrolls up, the address follows the page in view, and it writes the card of "Page x of y" whose key is a <see cref="PageKey"/> in the page's actions. Without script it is the links to the page before and after. <paramref name="into"/> is the id of the list, on every page of it; a table needs none.
     /// </summary>
-    public static Pager Numbered(ListPlace place, string into, string? part = null) => new(place.Page < place.Pages ? place.Href(place.Page + 1) : null) { Place = place, Into = into, Part = part };
+    public static Pager Numbered(ListPlace place, string? into = null, string? part = null) => new(place.Page < place.Pages ? place.Href(place.Page + 1) : null) { Place = place, Into = into, Part = part };
 
     /// <summary>
     /// "Page x of y" of a list whose rows an app's own script holds and draws (a file explorer): only the card of the <see cref="PageKey"/>, no link and no rows, so without script nothing is seen. The script calls <c>show(page, total)</c> on the
@@ -632,14 +656,14 @@ public sealed class Pager(string? nextHref) : IComponent
     /// <summary>The address of the part that answers the next rows; null is the plain link of the cursor.</summary>
     public string? Part { get; init; }
 
-    /// <summary>Without a <see cref="Part"/>: the rows of the next whole page are added where they stand. The list is the element of the id <see cref="Into"/>, which every page of the list carries; without it, the rows of a table (the pager stands in its foot or right after it).</summary>
-    public bool Endless { get; init; }
+    /// <summary>Without a <see cref="Part"/>: the rows of the next whole page are added where they stand (default). False for a pager that is no list's way on: it stays a link.</summary>
+    public bool Endless { get; init; } = true;
 
     /// <summary>The id of the list the rows are added to, when it does not stand right before the pager (a list inside a row, a grid): 1 to 40 characters of a-z, 0-9, dash, underscore. Null is the element right before the pager.</summary>
     public string? Into { get; init; }
 
     /// <summary>The words of the link without script when there is no <see cref="Part"/>.</summary>
-    internal string LabelKey { get; init; } = "common.next";
+    internal string? LabelKey { get; init; }
 
     public void Write(ref Html h)
     {
@@ -657,7 +681,7 @@ public sealed class Pager(string? nextHref) : IComponent
         h.Open(Tag.Div); h.Class("pager"u8);
         h.Open(Tag.A); h.Class("btn"u8); h.Class("ghost"u8); h.Class("wide"u8); if (flows) h.Class("pager-go"u8); h.Set(Attr.Href, nextHref); h.Set(Attr.Rel, "next");
         if (Part is not null) h.Set(DataPart, Part);
-        h.T(Part is null ? LabelKey : "pager.more"); h.Close(Tag.A);
+        h.T(LabelKey ?? (Part is null ? "common.next" : "pager.more")); h.Close(Tag.A);
         if (flows) State(ref h, nextHref);
         h.Close(Tag.Div);
         if (flows) { h.Open(Tag.BListBack); h.Close(Tag.BListBack); h.Close(Tag.BPager); }
@@ -676,7 +700,7 @@ public sealed class Pager(string? nextHref) : IComponent
 
     private void WriteNumbered(ref Html h, ListPlace place)
     {
-        var into = Holds ? "" : Into is { } id && BottomSheet.IsId(id) ? id : throw new ArgumentException("A list with page numbers names its rows by their id (Into).", nameof(Into));
+        if (Into is not null && !BottomSheet.IsId(Into)) throw new ArgumentException("A list id is 1 to 40 characters of a-z, 0-9, dash, underscore.", nameof(Into));
         if (!Holds) h.Use("c/ListBack.first.js");
         h.Use("c/Pager.js"); h.Use("c/PagerFlow.css"); h.Use("c/PagerPlace.css");
         var number = System.Globalization.CultureInfo.InvariantCulture;
@@ -684,8 +708,8 @@ public sealed class Pager(string? nextHref) : IComponent
         if (Holds) h.Flag(Attr.Data("held"));
         else
         {
-            h.Set(DataInto, into);
-            if (Part is null) h.Set(DataWhole, into); else h.Set(DataPart, Part);
+            if (Into is not null) h.Set(DataInto, Into);
+            if (Part is null) h.Set(DataWhole, Into ?? "table"); else h.Set(DataPart, Part);
         }
         h.Set(Attr.Data("page"), place.Page.ToString(number)); h.Set(Attr.Data("size"), place.Size.ToString(number)); h.Set(Attr.Data("total"), place.Total.ToString(number)); h.Set(Attr.Data("key"), place.Key);
         if (place.Cookie is { } cookie) h.Set(Attr.Data("cookie"), cookie);
