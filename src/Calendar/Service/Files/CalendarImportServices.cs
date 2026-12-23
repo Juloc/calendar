@@ -32,6 +32,7 @@ public sealed class ImportDraft
     public int Updated { get; set; }
     public int Same { get; set; }
     public int Kept { get; set; }
+    public int Removed { get; set; }
 }
 
 /// <summary>
@@ -79,8 +80,28 @@ internal static class ImportMatch
 {
     public sealed record Found(ImportClass Class, Imported? Imported = null, EntryRow? Current = null);
 
-    public static async ValueTask<Dictionary<(string Uid, string Rid), Found>> ClassifyAsync(ISqlRead sql, Guid userId, IReadOnlyList<ImportItem> items, IReadOnlyDictionary<string, Guid> own, CancellationToken ct)
+    private static bool Older(ImportItem item, Imported had) => item.Sequence < had.Sequence || item.Sequence == had.Sequence && item.Modified < had.Modified;
+
+    /// <summary>
+    /// The changed dates an earlier import made of these series that the file does not hold any more (the date is cancelled there, or it is as the series says again): the entries would stand beside what the file now says.
+    /// Only those still as the import left them; a changed one stays. Nothing for a series that was left alone or whose file is older than what is here.
+    /// </summary>
+    public static async ValueTask<List<(string Uid, EntryRow Row)>> GoneAsync(ISqlRead sql, Guid userId, IReadOnlyList<ImportItem> masters, IReadOnlyDictionary<(string Uid, string Rid), Found> found, ImportFile file, CancellationToken ct)
     {
+        var uids = masters.Where(m => m.Rid.Length == 0 && found[(m.Uid, "")] is { Class: not ImportClass.Kept, Imported: { } had } && !Older(m, had))
+            .Select(m => m.Uid).ToHashSet();
+        if (uids.Count == 0) return [];
+        var still = file.Items.Where(i => i.Rid.Length > 0 && uids.Contains(i.Uid)).Select(i => (i.Uid, i.Rid)).ToHashSet();
+        var had = (await sql.QueryAsync("select entry_id, uid, rid, after::text from import_entry where user_id = $1 and uid = any($2) and rid <> ''",
+            r => (Id: r.GetGuid(0), Uid: r.GetString(1), Rid: r.GetString(2), After: r.GetString(3)), ct, userId, uids.ToArray())).Where(x => !still.Contains((x.Uid, x.Rid))).ToDictionary(x => x.Id);
+        if (had.Count == 0) return [];
+        var rows = await sql.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = any($2) and e.deleted_at is null and not e.readonly", EntryStore.Read, ct, userId, had.Keys.ToArray());
+        return rows.Where(r => JsonNode.DeepEquals(ImportValues.State(r), JsonNode.Parse(had[r.Id].After))).Select(r => (had[r.Id].Uid, r)).ToList();
+    }
+
+    public static async ValueTask<Dictionary<(string Uid, string Rid), Found>> ClassifyAsync(ISqlRead sql, Guid userId, IReadOnlyList<ImportItem> items, ImportFile all, IReadOnlyDictionary<string, Guid> own, CancellationToken ct)
+    {
+        var series = all.Items.Where(i => i.Rid.Length == 0).ToDictionary(i => i.Uid);
         var imported = (await sql.QueryAsync("select entry_id, uid, rid, sequence, modified, file::text, after::text from import_entry where user_id = $1 and uid = any($2)",
             r => new Imported(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.IsDBNull(4) ? null : r.Time(4), JsonNode.Parse(r.GetString(5))!.AsObject(), JsonNode.Parse(r.GetString(6))!.AsObject()),
             ct, userId, items.Select(i => i.Uid).Distinct().ToArray())).GroupBy(i => (i.Uid, i.Rid)).ToDictionary(g => g.Key, g => g.First());
@@ -93,7 +114,8 @@ internal static class ImportMatch
             var file = ImportValues.Of(item);
             if (imported.TryGetValue(key, out var had) && rows.TryGetValue(had.EntryId, out var row))
             {
-                var older = item.Sequence < had.Sequence || item.Sequence == had.Sequence && item.Modified < had.Modified;
+                // a changed date of an older series is as old as its series
+                var older = Older(item, had) || item.Rid.Length > 0 && series.TryGetValue(item.Uid, out var master) && imported.TryGetValue((item.Uid, ""), out var seen) && Older(master, seen);
                 found[key] = JsonNode.DeepEquals(file, had.File) || older ? new(ImportClass.Same, had, row)
                     : JsonNode.DeepEquals(ImportValues.State(row), had.After) && !row.Readonly ? new(ImportClass.Update, had, row) : new(ImportClass.Kept, had, row);
             }
@@ -110,7 +132,7 @@ internal static class ImportMatch
 public sealed record PreviewImportInput(Guid CalendarId, byte[] File, string Untitled);
 
 /// <summary>What "Einlesen" would do: nothing is written yet.</summary>
-public sealed record ImportPreview(string Token, string Calendar, int Entries, int Series, DateTimeOffset? From, DateTimeOffset? To, int New, int Same, int Update, int Kept, int Shortened, int RemindersDropped,
+public sealed record ImportPreview(string Token, string Calendar, int Entries, int Series, DateTimeOffset? From, DateTimeOffset? To, int New, int Same, int Update, int Kept, int Removed, int Shortened, int RemindersDropped,
     IReadOnlyList<ImportRejected> Rejected, string Zone);
 
 /// <summary>
@@ -139,26 +161,27 @@ public sealed class PreviewImport(ImportDrafts drafts) : Service<PreviewImportIn
         var own = file.Items.Any(i => i.Uid.EndsWith("@calendar", StringComparison.Ordinal))
             ? (await c.Sql.QueryAsync("select id from entry where user_id = $1 and deleted_at is null and origin <> 'fixed'", r => r.GetGuid(0), c.Ct, c.UserId)).ToDictionary(IcsExport.UidOf)
             : [];
-        var found = await ImportMatch.ClassifyAsync(c.Sql, c.UserId, file.Items, own, c.Ct);
+        var found = await ImportMatch.ClassifyAsync(c.Sql, c.UserId, file.Items, file, own, c.Ct);
         int Count(ImportClass k) => file.Items.Count(i => found[(i.Uid, i.Rid)].Class == k);
+        var gone = await ImportMatch.GoneAsync(c.Sql, c.UserId, file.Items.Where(i => i.Rid.Length == 0).ToList(), found, file, c.Ct);
         var draft = new ImportDraft
         {
             Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), CalendarId = c.In.CalendarId, CalendarName = target[0], File = file, FileHash = Convert.ToHexStringLower(SHA256.HashData(c.In.File)), Own = own,
         };
         drafts.Put(c.UserId, draft);
         return new ImportPreview(draft.Token, target[0], file.Items.Count, file.Series, file.Items.Count == 0 ? null : file.Items.Min(i => i.E.Start), file.Items.Count == 0 ? null : file.Items.Max(i => i.E.Start),
-            Count(ImportClass.New), Count(ImportClass.Same), Count(ImportClass.Update), Count(ImportClass.Kept), file.Shortened, file.RemindersDropped, file.Rejected, zone);
+            Count(ImportClass.New), Count(ImportClass.Same), Count(ImportClass.Update), Count(ImportClass.Kept), gone.Count, file.Shortened, file.RemindersDropped, file.Rejected, zone);
     }
 }
 
-public sealed record ImportProgress(int Remaining, int Created, int Updated, int Same, int Kept);
+public sealed record ImportProgress(int Remaining, int Created, int Updated, int Same, int Kept, int Removed);
 
 /// <summary>
 /// "Einlesen": writes the next <see cref="Step"/> entries of a draft in one transaction (through <see cref="EntryWrites"/>); the page calls it until nothing remains. A stop in the middle leaves what was written; reading the same file
 /// again goes on (what is there is not made twice) and counts into the same line of the journal.
 /// </summary>
 [NoTool("writes a file's entries after the person saw what it holds")]
-public sealed class ImportStep : Service<ImportDraft, ImportProgress>
+public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, ImportProgress>
 {
     public const int Step = 250;
 
@@ -172,9 +195,9 @@ public sealed class ImportStep : Service<ImportDraft, ImportProgress>
         var target = await c.Tx.QueryAsync("select summary from google_calendar where user_id = $1 and id = $2 and is_own and hidden_at is null", r => r.GetString(0), c.Ct, me, d.CalendarId);
         if (target.Count == 0) return Error.NotFound();
         var items = d.File.Items.Skip(d.Next).Take(Step).ToList();
-        var found = await ImportMatch.ClassifyAsync(c.Tx, me, items, d.Own, c.Ct);
+        var found = await ImportMatch.ClassifyAsync(c.Tx, me, items, d.File, d.Own, c.Ct);
         // a new changed date of a series that was left alone would stand beside the date the series still shows
-        var masters = items.Any(i => i.Rid.Length > 0) ? await ImportMatch.ClassifyAsync(c.Tx, me, d.File.Items.Where(i => i.Rid.Length == 0 && items.Any(x => x.Rid.Length > 0 && x.Uid == i.Uid)).ToList(), d.Own, c.Ct) : [];
+        var masters = items.Any(i => i.Rid.Length > 0) ? await ImportMatch.ClassifyAsync(c.Tx, me, d.File.Items.Where(i => i.Rid.Length == 0 && items.Any(x => x.Rid.Length > 0 && x.Uid == i.Uid)).ToList(), d.File, d.Own, c.Ct) : [];
 
         Guid? run = null;
         async ValueTask<Guid> RunIdAsync()
@@ -188,6 +211,17 @@ public sealed class ImportStep : Service<ImportDraft, ImportProgress>
         }
 
         var by = Writers.By(c);
+        foreach (var (uid, before) in await ImportMatch.GoneAsync(c.Tx, me, items.Where(i => i.Rid.Length == 0).ToList(), found, d.File, c.Ct))
+        {
+            if (!await EntryWrites.ImportDeleteAsync(c.Tx, by, before.Id, clock.GetUtcNow(), c.Ct)) continue;
+            var after = ImportValues.State((await EntryWrites.FirstAsync(c.Tx, me, before.Id, c.Ct))!).ToJsonString();
+            await c.Tx.ExecAsync("update import_entry set after = $3::jsonb, file = '{}' where user_id = $1 and entry_id = $2", c.Ct, me, before.Id, after);
+            await c.Tx.ExecAsync("insert into import_change (run_id, user_id, entry_id, before, after) values ($1, $2, $3, $4::jsonb, $5::jsonb)", c.Ct, await RunIdAsync(), me, before.Id, ImportValues.State(before).ToJsonString(), after);
+            // the series is as new as this file from here on, so an older one brings the date not back
+            var now = d.File.Items.First(i => i.Uid == uid && i.Rid.Length == 0);
+            await c.Tx.ExecAsync("update import_entry set sequence = $3, modified = $4 where user_id = $1 and uid = $2 and rid = ''", c.Ct, me, uid, now.Sequence, now.Modified?.ToUniversalTime());
+            d.Removed++;
+        }
         foreach (var item in items)
         {
             var f = found[(item.Uid, item.Rid)];
@@ -211,6 +245,8 @@ public sealed class ImportStep : Service<ImportDraft, ImportProgress>
                 case ImportClass.Update:
                 {
                     var before = f.Current!;
+                    // a changed date an earlier import removed comes back
+                    if (before.DeletedAt is not null) await EntryWrites.ImportReviveAsync(c.Tx, me, before.Id, c.Ct);
                     if (await EntryWrites.ImportSetAsync(c.Tx, me, before.Id, file, c.Ct) is not { } row) { d.Kept++; break; }
                     var after = ImportValues.State(row).ToJsonString();
                     await c.Tx.ExecAsync("update import_entry set sequence = $3, modified = $4, file = $5::jsonb, after = $6::jsonb where user_id = $1 and entry_id = $2", c.Ct,
@@ -226,7 +262,7 @@ public sealed class ImportStep : Service<ImportDraft, ImportProgress>
         var remaining = d.File.Items.Count - d.Next;
         if (remaining == 0) await c.Tx.ExecAsync("update import_run set done = true where user_id = $1 and calendar_id = $2 and file_hash = $3 and not done", c.Ct, me, d.CalendarId, d.FileHash);
         await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, me);
-        return new ImportProgress(remaining, d.Created, d.Updated, d.Same, d.Kept);
+        return new ImportProgress(remaining, d.Created, d.Updated, d.Same, d.Kept, d.Removed);
     }
 }
 
@@ -255,8 +291,9 @@ public sealed class UndoImport(TimeProvider clock) : Service<Guid, UndoImportPro
         foreach (var change in changes)
         {
             var current = await EntryWrites.LockedAsync(c.Tx, me, change.Entry, c.Ct);
-            if (current is null || current.DeletedAt is not null) continue;          // gone already
-            if (!JsonNode.DeepEquals(ImportValues.State(current), JsonNode.Parse(change.After))) { kept++; continue; }
+            var left = JsonNode.Parse(change.After)!.AsObject();
+            if (current is null || current.DeletedAt is not null && !(bool)left["deleted"]!) continue;          // gone already
+            if (!JsonNode.DeepEquals(ImportValues.State(current), left)) { kept++; continue; }
             if (change.Before is null)
             {
                 if (!await EntryWrites.ImportDeleteAsync(c.Tx, by, change.Entry, clock.GetUtcNow(), c.Ct)) { kept++; continue; }
@@ -265,6 +302,7 @@ public sealed class UndoImport(TimeProvider clock) : Service<Guid, UndoImportPro
             else
             {
                 var before = JsonNode.Parse(change.Before)!.AsObject();
+                if (current.DeletedAt is not null) await EntryWrites.ImportReviveAsync(c.Tx, me, change.Entry, c.Ct);
                 if (await EntryWrites.ImportSetAsync(c.Tx, me, change.Entry, before, c.Ct) is not { } row) { kept++; continue; }
                 await c.Tx.ExecAsync("update import_entry set file = $3::jsonb, after = $4::jsonb, sequence = 0, modified = null where user_id = $1 and entry_id = $2", c.Ct,
                     me, change.Entry, ImportValues.Of(row).ToJsonString(), ImportValues.State(row).ToJsonString());

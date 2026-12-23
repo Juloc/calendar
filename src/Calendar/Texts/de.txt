@@ -1034,3 +1034,6 @@ err.calendar.import_too_many = Die Datei hat mehr als 5000 Termine. Teile sie au
 err.calendar.import_empty = In der Datei steht nichts, was sich einlesen lässt.
 files.export_page = Kalender herausgeben
 files.which = Welcher Kalender
+files.p_removed = Geänderte Daten, die es nicht mehr gibt: {n}
+files.p_removed_sub = Die Datei hat sie abgesagt oder zurückgestellt: sie werden entfernt.
+files.r_removed = Entfernt: {n}

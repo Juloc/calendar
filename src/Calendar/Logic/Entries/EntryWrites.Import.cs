@@ -40,6 +40,14 @@ public static partial class EntryWrites
         return row;
     }
 
+    /// <summary>Brings back an entry an import removed (a changed date of a series); the write to Google follows.</summary>
+    public static async ValueTask ImportReviveAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    {
+        if (await tx.ExecAsync("update entry set deleted_at = null, updated_at = now() where user_id = $1 and id = $2 and not readonly and deleted_at is not null", ct, userId, id) == 0) return;
+        await RequeueRestoredAsync(tx, userId, id, ct);
+        await tx.ExecAsync("update outbox set bulk = true where user_id = $1 and entry_id = $2", ct, userId, id);
+    }
+
     /// <summary>Takes an imported entry out again (it goes to the bin like any deleted one).</summary>
     public static async ValueTask<bool> ImportDeleteAsync(SqlTx tx, Author by, Guid id, DateTimeOffset now, CancellationToken ct)
     {

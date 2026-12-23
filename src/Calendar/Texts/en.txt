@@ -1034,3 +1034,6 @@ err.calendar.import_too_many = The file holds more than 5000 entries. Split it.
 err.calendar.import_empty = The file holds nothing that can be read in.
 files.export_page = Export a calendar
 files.which = Which calendar
+files.p_removed = Changed dates that are gone: {n}
+files.p_removed_sub = The file has cancelled or reset them: they are removed.
+files.r_removed = Removed: {n}

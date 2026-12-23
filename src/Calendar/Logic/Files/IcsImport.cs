@@ -192,6 +192,7 @@ public static class IcsImport
             {
                 var zone = TimeZoneInfo.FindSystemTimeZoneById(zoneId);
                 var local = rule.UntilKind == IcsTimeKind.Utc ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(until, DateTimeKind.Utc), zone) : until;
+                if (local.Year < 2000) return null;          // ends before anything the app holds (and the date before it might not exist)
                 // the app ends a rule with a whole date: the date before when the end of the rule comes before that day's time
                 var last = allDay || local.TimeOfDay >= TimeZoneInfo.ConvertTime(start, zone).TimeOfDay ? local.Date : local.Date.AddDays(-1);
                 text = string.Join(';', text.Split(';').Select(p => p.StartsWith("UNTIL=", StringComparison.Ordinal) ? "UNTIL=" + last.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : p));

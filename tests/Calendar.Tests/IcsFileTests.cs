@@ -268,6 +268,33 @@ public class IcsFileTests
     }
 
     [Fact]
+    public async Task A_changed_date_a_newer_file_drops_or_cancels_does_not_stay_beside_the_series()
+    {
+        await using var w = await StartAsync();
+        string Series(int sequence, params string[] more) => File([Event("g", "Lesson", "20270104T100000Z", "20270104T110000Z", "RRULE:FREQ=WEEKLY;COUNT=4", "SEQUENCE:" + sequence), .. more]);
+        string Changed(string date, params string[] more) => Event("g", "Lesson moved", date + "T140000Z", date + "T150000Z", ["RECURRENCE-ID:" + date + "T100000Z", .. more]);
+        var v1 = Series(1, Changed("20270111"), Changed("20270118"));
+        await w.Import(w.Anna, v1);
+        Task<long> Moved() => w.Count("select count(*) from entry where title = 'Lesson moved' and deleted_at is null");
+        Assert.Equal(2, await Moved());
+
+        // the first date is as the series says again, the second is cancelled
+        var v2 = Series(2, Changed("20270118", "STATUS:CANCELLED"));
+        var (preview, done) = await w.Import(w.Anna, v2);
+        Assert.Equal((2, 2), (preview.Removed, done.Removed));
+        Assert.Equal(0, await Moved());
+        Assert.Equal("{2027-01-18}", await w.Text("select exdates::text from entry where title = 'Lesson' and deleted_at is null"));
+        var (again, nothing) = await w.Import(w.Anna, v2);
+        Assert.Equal((0, 0, 0), (again.New, again.Update, nothing.Removed));
+        Assert.Equal(0, (await w.Look(w.Anna, v1)).Removed);          // the older file removes nothing and brings nothing back
+        Assert.Equal(0, (await w.Look(w.Anna, v1)).New);
+
+        // taken back: both are there again
+        Assert.Equal(0, (await w.Undo(w.Anna, await w.RunOf(w.Anna))).Kept);
+        Assert.Equal(2, await Moved());
+    }
+
+    [Fact]
     public async Task The_journal_shows_one_line_and_Google_gets_an_import_behind_the_persons_own_writes()
     {
         await using var w = await StartAsync();

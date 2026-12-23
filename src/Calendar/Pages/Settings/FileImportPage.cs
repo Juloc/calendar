@@ -99,6 +99,7 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         rows.Add(Row(Ic.Plus, Say("files.p_new", ("n", N(p.New))), null));
         if (p.Same > 0) rows.Add(Row(Ic.Check, Say("files.p_same", ("n", N(p.Same))), null));
         if (p.Update > 0) rows.Add(Row(Ic.Edit, Say("files.p_update", ("n", N(p.Update))), null));
+        if (p.Removed > 0) rows.Add(Row(Ic.Trash, Say("files.p_removed", ("n", N(p.Removed))), DateWords.Plain(_texts, "files.p_removed_sub")));
         if (p.Kept > 0) rows.Add(Row(Ic.User, Say("files.p_kept", ("n", N(p.Kept))), DateWords.Plain(_texts, "files.p_kept_sub")));
         page.Add(new Card("files.preview_card", new RowList(rows)));
         if (p.Rejected.Count > 0)
@@ -106,7 +107,7 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         if (p.Shortened > 0) page.Add(new Muted(new Say("files.shortened", ("n", N(p.Shortened)))));
         if (p.RemindersDropped > 0) page.Add(new Muted(new Say("files.reminders_dropped", ("n", N(p.RemindersDropped)))));
         page.Add(new Muted("files.never"));
-        if (p.New + p.Update > 0)
+        if (p.New + p.Update + p.Removed > 0)
         {
             page.Add(new Muted("files.google_later"));
             page.Add(new Form(Here, new HiddenField("do", "apply"), new HiddenField("token", p.Token), new Button("files.read_in", ButtonKind.Primary) { IconName = Ic.Check, Wide = true }));
@@ -124,9 +125,10 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         var rows = new List<IComponent>(4) { Row(Ic.Plus, Say("files.r_new", ("n", N(done.Created))), null) };
         if (done.Updated > 0) rows.Add(Row(Ic.Edit, Say("files.r_updated", ("n", N(done.Updated))), null));
         if (done.Same > 0) rows.Add(Row(Ic.Check, Say("files.r_same", ("n", N(done.Same))), null));
+        if (done.Removed > 0) rows.Add(Row(Ic.Trash, Say("files.r_removed", ("n", N(done.Removed))), null));
         if (done.Kept > 0) rows.Add(Row(Ic.User, Say("files.r_kept", ("n", N(done.Kept))), null));
         page.Add(new Card("files.done_card", new RowList(rows)));
-        if (done.Created + done.Updated > 0)
+        if (done.Created + done.Updated + done.Removed > 0)
         {
             page.Add(new Muted("files.google_later"));
             page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("files.to_changes"), new T("files.to_changes_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/changes" }])));
