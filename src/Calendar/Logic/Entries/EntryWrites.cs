@@ -25,7 +25,7 @@ public static partial class EntryWrites
             values ($1, $2, $3, $16, $4, $5, $6, $7, $8, $9, $10, true, $11, $12, $13, $14, $15)
             """, ct, id, by.UserId, calendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, zone, e.Busy, e.Location, e.Notes, e.Color, e.Recur, EntryStore.Smallints(e.Reminders), origin);
         await EnqueueAsync(tx, id, by.UserId, "insert", ct);
-        await TellAsync(tx, by, id, null, fresh: true, ct);
+        await TellAsync(tx, by, id, null, tells: true, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct);
         return row;
@@ -56,7 +56,7 @@ public static partial class EntryWrites
         if (moved) await RehomeAsync(tx, by.UserId, before, calendarId!.Value, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         if (row.CalendarId is not null && !moved) await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        if (row.CalendarId is not null) await TellAsync(tx, by, id, moved ? null : notify, fresh: false, ct);
+        if (row.CalendarId is not null) await TellAsync(tx, by, id, moved ? null : notify, moved || EventBody.Tells(Differences(before, e)), ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, row, ct, undoes);
         return row;
     }
@@ -69,17 +69,21 @@ public static partial class EntryWrites
     /// </summary>
     private static async ValueTask RehomeAsync(SqlTx tx, Guid userId, EntryRow before, Guid target, CancellationToken ct)
     {
-        var pending = (await tx.QueryAsync("select removals::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, userId, before.Id)).FirstOrDefault();
-        var removals = pending is null ? [] : JsonSerializer.Deserialize<List<Removal>>(pending)!;
+        var row = (await tx.QueryAsync("select removals::text, google::text, sent is not null from outbox where user_id = $1 and entry_id = $2 for update",
+            r => (Removals: r.TextOrNull(0), Google: r.TextOrNull(1), Begun: r.GetBoolean(2)), ct, userId, before.Id)).FirstOrDefault();
+        var removals = row.Removals is null ? [] : JsonSerializer.Deserialize<List<Removal>>(row.Removals)!;
         var id = Calendar.Google.GoogleClient.EventId(before.Id);
+        var waiting = GoogleWrite.From(row.Google);
+        // where the entry really is at Google, noted at the first move: null when Google cannot have it anywhere
+        var home = row.Removals is not null ? waiting?.Home : before.GoogleEventId is not null || row.Begun ? new Removal(before.CalendarId!.Value, before.GoogleEventId ?? id) : null;
         // always asked to be removed, also when the insert was never confirmed: an answer that was lost would leave the event behind
         removals.Add(new Removal(before.CalendarId!.Value, before.GoogleEventId ?? id));
         removals.RemoveAll(r => r.C == target && r.E == id);          // back where it was: the insert under this id finds the event and writes it again
         await tx.ExecAsync("update entry set calendar_id = $3, google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and id = $2", ct, userId, before.Id, target);
         await tx.ExecAsync("""
-            insert into outbox (entry_id, user_id, op, removals) values ($1, $2, 'insert', $3::jsonb)
-            on conflict (entry_id) do update set op = 'insert', removals = $3::jsonb, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
-            """, ct, before.Id, userId, JsonSerializer.Serialize(removals));
+            insert into outbox (entry_id, user_id, op, removals, google) values ($1, $2, 'insert', $3::jsonb, $4::jsonb)
+            on conflict (entry_id) do update set op = 'insert', removals = $3::jsonb, google = $4::jsonb, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+            """, ct, before.Id, userId, JsonSerializer.Serialize(removals), new GoogleWrite { Kind = GoogleWrite.Own, By = waiting?.By ?? GoogleWrite.Person, Old = waiting?.Old, Home = home }.ToJson());
         await OwnCancelledAsync(tx, userId, before.Id, target, ct);
     }
 
@@ -105,7 +109,7 @@ public static partial class EntryWrites
         var n = await tx.ExecAsync("update entry set deleted_at = $3, updated_at = $3, state = case when origin in ('routine', 'task') then 'cancelled' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is null", ct, by.UserId, id, now);
         if (n == 0) return false;
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
-        if (row.CalendarId is not null) { await EnqueueAsync(tx, id, by.UserId, "delete", ct); await TellAsync(tx, by, id, notify, fresh: true, ct); }
+        if (row.CalendarId is not null) { await EnqueueAsync(tx, id, by.UserId, "delete", ct); await TellAsync(tx, by, id, notify, tells: true, ct); }
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, row, ct, undoes);
         return true;
     }
@@ -116,11 +120,15 @@ public static partial class EntryWrites
     public static async ValueTask LeaveCalendarAsync(SqlTx tx, Author by, Guid calendarId, Guid ownCalendarId, DateTimeOffset now, CancellationToken ct)
     {
         var all = await tx.QueryAsync("select id, deleted_at is null from entry where user_id = $1 and calendar_id = $2 for update", r => (Id: r.GetGuid(0), Live: r.GetBoolean(1)), ct, by.UserId, calendarId);
+        // an entry that was on its way into this calendar: its event in the one it left goes all the same (the person deletes the entry with the calendar)
+        var moves = await tx.QueryAsync("select o.entry_id, o.removals::text from outbox o join entry e on e.id = o.entry_id and e.user_id = o.user_id where o.user_id = $1 and e.calendar_id = $2 and o.removals is not null",
+            r => (Id: r.GetGuid(0), Removals: r.GetString(1)), ct, by.UserId, calendarId);
         await tx.ExecAsync("delete from outbox where user_id = $1 and entry_id in (select id from entry where user_id = $1 and calendar_id = $2)", ct, by.UserId, calendarId);
         // without a calendar while they are deleted, so nothing is queued; the ones deleted before move along. Their events went with the calendar: nothing of them is asked any more
         await tx.ExecAsync("update entry set calendar_id = null, google_event_id = null, google_etag = null, google_updated = null, g_guests = 0, g_fixed = null where user_id = $1 and calendar_id = $2", ct, by.UserId, calendarId);
         foreach (var (id, live) in all) if (live) await DeleteAsync(tx, by, id, now, ct);
         await tx.ExecAsync("update entry set calendar_id = $3 where user_id = $1 and id = any($2)", ct, by.UserId, all.Select(x => x.Id).ToArray(), ownCalendarId);
+        foreach (var (id, removals) in moves) await tx.ExecAsync("insert into outbox (entry_id, user_id, op, removals) values ($1, $2, 'delete', $3::jsonb)", ct, id, by.UserId, removals);
     }
 
     /// <summary>Takes one local date out of a series and queues the write (an EXDATE at Google). False when the series already has the most dates (500) taken out.</summary>
@@ -134,7 +142,7 @@ public static partial class EntryWrites
             """, ct, by.UserId, id, date);
         if (n == 0) return false;
         await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        await TellAsync(tx, by, id, notify, fresh: false, ct);
+        await TellAsync(tx, by, id, notify, tells: true, ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, await FirstAsync(tx, by.UserId, id, ct), ct);
         return true;
     }
@@ -149,7 +157,7 @@ public static partial class EntryWrites
         var n = await tx.ExecAsync("update entry set deleted_at = null, updated_at = now(), state = case when origin in ('routine', 'task') and state = 'cancelled' then 'planned' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is not null", ct, by.UserId, id);
         if (n == 0) return false;
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
-        if (row.CalendarId is not null) { await RequeueRestoredAsync(tx, by.UserId, id, ct); await TellAsync(tx, by, id, notify, fresh: true, ct); }
+        if (row.CalendarId is not null) { await RequeueRestoredAsync(tx, by.UserId, id, ct); await TellAsync(tx, by, id, notify, tells: true, ct); }
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Restore, id, before, row, ct, await EntryJournal.ReversedAsync(tx, by.UserId, id, EntryJournal.Delete, ct));
         return true;
     }
@@ -178,7 +186,7 @@ public static partial class EntryWrites
         var n = await tx.ExecAsync("update entry set exdates = array_remove(exdates, $3::date), updated_at = now() where user_id = $1 and id = $2 and not readonly and deleted_at is null and recur is not null and $3::date = any(exdates)", ct, by.UserId, id, date);
         if (n == 0) return false;
         await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        await TellAsync(tx, by, id, notify, fresh: false, ct);
+        await TellAsync(tx, by, id, notify, tells: true, ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Restore, id, before, await FirstAsync(tx, by.UserId, id, ct), ct, await EntryJournal.TookOutAsync(tx, by.UserId, id, date, ct));
         return true;
     }
@@ -219,7 +227,7 @@ public static partial class EntryWrites
                 insert into entry (user_id, id, title, starts_at, ends_at, all_day, busy, kind, pinned, location, notes, color, recur, exdates, reminders, google_color, remind_default, calendar_id, origin, zone, state, deleted_at)
                 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
                 """, ct, [.. args, calendar, (string)values["origin"]!, (string)values["zone"]!, state, deleted ? now : null]);
-            if (calendar is { } into && !deleted) { await EnqueueAsync(tx, id, by.UserId, "insert", ct); await TellAsync(tx, by, id, notify, fresh: true, ct); await OwnCancelledAsync(tx, by.UserId, id, into, ct); }
+            if (calendar is { } into && !deleted) { await EnqueueAsync(tx, id, by.UserId, "insert", ct); await TellAsync(tx, by, id, notify, tells: true, ct); await OwnCancelledAsync(tx, by.UserId, id, into, ct); }
         }
         else
         {
@@ -238,7 +246,8 @@ public static partial class EntryWrites
                 if (deleted) { if (existing.DeletedAt is null) await EnqueueAsync(tx, id, by.UserId, "delete", ct); }
                 else if (existing.DeletedAt is not null) await RequeueRestoredAsync(tx, by.UserId, id, ct);
                 else await EnqueueAsync(tx, id, by.UserId, "update", ct);
-                await TellAsync(tx, by, id, notify, fresh: deleted || existing.DeletedAt is not null, ct);
+                await TellAsync(tx, by, id, notify, deleted || existing.DeletedAt is not null || (string?)values["title"] != existing.Title || (string?)values["location"] != existing.Location
+                    || At(values["start"]!) != existing.StartsAt || At(values["end"]!) != existing.EndsAt || (string?)values["recur"] != existing.Recur || !exdates.SequenceEqual(existing.Exdates ?? []), ct);
             }
         }
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;

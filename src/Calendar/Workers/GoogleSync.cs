@@ -121,6 +121,8 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         }
 
         var waiting = local is { Pending: true } ? await entries.WaitingAsync(cal.UserId, local.Id, ct) : null;
+        // a move that was given up is on its way back: what is read of the entry now says nothing until the event stands in its calendar again
+        if (GoogleWrite.From(waiting?.Google)?.Kind == GoogleWrite.Return) return false;
         // a step about a whole series waits: this read neither drops it nor counts it as a lost edit
         var pending = waiting is not null && !(GoogleWrite.From(waiting.Google) is { } step && GoogleWrite.Protected.Contains(step.Kind));
         var state = local is null ? null : new LocalState(local.Id, local.Title, local.StartsAt, local.EndsAt, local.AllDay, local.Busy, local.GoogleEtag, pending, local.DeletedAt is not null, SyncRules.Words(local.Location, local.Notes));
@@ -142,7 +144,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         object? wanted = kind is null ? null : new { local!.Title, Start = local.StartsAt, End = local.EndsAt, local.AllDay, local.Location, local.Notes, local.Color, local.Reminders, local.Busy, googleTitle = ev.Title };
         if (d.DropPending)
         {
-            await entries.DropPendingAsync(cal.UserId, local!.Id, ct);
+            await entries.DropPendingAsync(cal.UserId, local!.Id, ev.Cancelled && local.DeletedAt is not null, ct);
             if (d.Action == SyncAction.Update) await entries.ClearExdatesAsync(cal.UserId, local.Id, ct);
         }
         switch (d.Action)

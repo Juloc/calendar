@@ -133,6 +133,7 @@ cal.share.all = with titles
 cal.share.off = not shared
 cal.role = Access
 cal.saved = Saved
+cal.changed_meanwhile = Changed meanwhile: this is how it is now
 client.title = Google client of the installation
 client.intro = Entered once by the administrator, from the project in the Google console. The secret is stored encrypted and is never shown again.
 client.id = Client ID

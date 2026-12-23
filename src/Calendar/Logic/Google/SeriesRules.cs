@@ -157,6 +157,15 @@ public static class SeriesRules
         return copy;
     }
 
+    /// <summary>The content of an event the app made, for a new one in its place: everything the app writes, also its own marks.</summary>
+    public static JsonObject Whole(JsonElement current)
+    {
+        var copy = new JsonObject();
+        foreach (var name in new[] { "summary", "description", "location", "colorId", "reminders", "transparency", "start", "end", "recurrence", "extendedProperties" })
+            if (current.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null) copy[name] = JsonNode.Parse(v.GetRawText());
+        return copy;
+    }
+
     /// <summary>The series' own time and length on another date.</summary>
     private static (DateTimeOffset, DateTimeOffset) Same(SeriesMaster m, DateOnly date)
     {

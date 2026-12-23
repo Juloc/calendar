@@ -13,10 +13,11 @@ namespace Calendar.Google;
 public sealed record GoogleWrite
 {
     public const string Insert = "insert", Patch = "patch", Delete = "delete", Restore = "restore",
-        Series = "series", SeriesDelete = "series-delete", SeriesRestore = "series-restore", Split = "split", Unsplit = "unsplit", Own = "own";
+        Series = "series", SeriesDelete = "series-delete", SeriesRestore = "series-restore", Split = "split", Unsplit = "unsplit", Own = "own",
+        Return = "return";          // a move between the app's calendars that was given up: the event stands in its old calendar again
 
     /// <summary>The steps that do not stand for the values of one entry: a read of the calendar never drops them, and no other change is merged onto them.</summary>
-    public static readonly string[] Protected = [Series, SeriesDelete, SeriesRestore, Split, Unsplit];
+    public static readonly string[] Protected = [Series, SeriesDelete, SeriesRestore, Split, Unsplit, Return];
 
     public const string Person = "person", Ai = "ai";
 
@@ -35,13 +36,19 @@ public sealed record GoogleWrite
     public string? NewEtag { get; init; }
     public Guid? Old { get; init; }
     public long? Change { get; init; }
+    /// <summary>Of a move between the app's calendars that waits: the calendar and the event the entry really is at Google, where it goes back when the move is given up.</summary>
+    public Calendar.Entries.Removal? Home { get; init; }
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonSerializerOptions.Web);
 
     public static GoogleWrite? From(string? json) => json is null ? null : JsonSerializer.Deserialize<GoogleWrite>(json, JsonSerializerOptions.Web);
 
-    /// <summary>What the guests are told when two changes wait together: once the person chose to tell them, they are told. A delete or a restore is its own choice (<see cref="Merge"/>).</summary>
-    public static string? Tell(string? earlier, string? later) => earlier == "all" || later == "all" ? "all" : later ?? earlier;
+    /// <summary>
+    /// Whose choice for the guests holds when two changes wait together: a choice belongs to the act it was given for. A delete, a restore or a step of a series is its own act. A change the guests would hear of (title, time, place,
+    /// repeat) brings its own choice (none given: nothing is told, and a writer that finds guests asks); a change they would not hear of leaves the choice of the change that is still sent with it.
+    /// </summary>
+    private static string? Choice(GoogleWrite waiting, GoogleWrite next) =>
+        next.Kind is Delete or Restore || Protected.Contains(next.Kind) || EventBody.Tells(next.Fields) ? next.Notify : waiting.Notify;
 
     /// <summary>
     /// What waits after <paramref name="next"/> comes on top of <paramref name="waiting"/> (one row per entry). No field and no step is lost. The latest actor decides who the row is (<c>By</c>): a person who acts on an entry after the AI
@@ -61,7 +68,7 @@ public sealed record GoogleWrite
         return next with
         {
             Kind = kind, Change = next.Change ?? waiting.Change,          // and By, of next: the latest actor
-            Notify = next.Kind is Delete or Restore ? next.Notify : Tell(waiting.Notify, next.Notify),
+            Notify = Choice(waiting, next),
             Fields = [.. waiting.Fields.Union(next.Fields)],
         };
     }

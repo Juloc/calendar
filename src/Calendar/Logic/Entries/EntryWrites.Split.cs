@@ -29,7 +29,7 @@ public static partial class EntryWrites
         var cut = Recurrence.Split(before.Recur!, before.StartsAt, before.AllDay, before.Zone, at)!.Value;
         await tx.ExecAsync("update entry set recur = $3, exdates = $4, pinned = true, updated_at = now() where user_id = $1 and id = $2", ct, by.UserId, id, Recurrence.Check(cut.Old, fromGoogle: true), (before.Exdates ?? []).Where(d => d < at).ToArray());
         await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        await TellAsync(tx, by, id, notify, fresh: false, ct);
+        await TellAsync(tx, by, id, notify, tells: true, ct);
         // listed as a delete (of this date and all following): the toast's Undo and "take back" put the old series back whole
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, await FirstAsync(tx, by.UserId, id, ct), ct);
         return true;
@@ -53,7 +53,7 @@ public static partial class EntryWrites
         var exdates = before.Exdates ?? [];
         await tx.ExecAsync("update entry set recur = $3, exdates = $4, pinned = true, updated_at = now() where user_id = $1 and id = $2", ct, by.UserId, id, Recurrence.Check(cut.Old, fromGoogle: true), exdates.Where(d => d < at).ToArray());
         await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        await TellAsync(tx, by, id, null, fresh: false, ct);
+        await TellAsync(tx, by, id, null, tells: true, ct);
         var newId = Ids.New();
         await tx.ExecAsync("""
             insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, pinned, location, notes, color, recur, reminders, exdates)

@@ -171,8 +171,10 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
                 // a calendar that became (or stopped being) the person's own is read whole again: what is kept of its events differs
                 await conn.ExecAsync(tx, "update entry set google_etag = null where user_id = $1 and calendar_id in (select id from google_calendar where user_id = $1 and google_id = $2 and not is_own and owned <> $3)", ct, userId, c.Id, owned);
                 await conn.ExecAsync(tx, "update google_calendar set sync_token = null, sync_state = 'needs_full', next_sync_at = now() where user_id = $1 and google_id = $2 and not is_own and owned <> $3", ct, userId, c.Id, owned);
+                // a calendar of the app that was kept at a disconnect gets the id it had: what waits for it still names it
                 await conn.ExecAsync(tx, """
-                    insert into google_calendar (id, user_id, google_id, summary, access_role, default_reminders, google_color_hex, owned) values ($1, $2, $3, $4, $5, $6, $7, $8)
+                    insert into google_calendar (id, user_id, google_id, summary, access_role, default_reminders, google_color_hex, owned)
+                    values (coalesce((select (kept_ids->>$3::text)::uuid from google_state where user_id = $2), $1), $2, $3, $4, $5, $6, $7, $8)
                     on conflict (user_id, google_id) do update set summary = $4, access_role = $5, default_reminders = $6, google_color_hex = coalesce($7, google_calendar.google_color_hex), hidden_at = null, owned = $8
                     """, ct, Ids.New(), userId, c.Id, c.Summary, c.AccessRole, Calendar.Entries.EntryStore.Smallints(c.DefaultReminders), c.BackgroundColor, owned);
             }
@@ -183,6 +185,9 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, "update google_calendar set hidden_at = $3, sync_token = null, sync_state = 'needs_full', owned = false where user_id = $1 and not (google_id = any($2)) and hidden_at is null and not is_own", ct, userId, ids, clock.GetUtcNow());
         }, ct);
     }
+
+    /// <summary>After the kept calendars were taken back: their old ids are not handed out again.</summary>
+    public Task ForgetKeptIdsAsync(Guid userId, CancellationToken ct = default) => db.ExecAsync("update google_state set kept_ids = null where user_id = $1", ct, userId);
 
     public Task AddOwnCalendarAsync(Guid userId, string googleId, string summary, CancellationToken ct = default) =>
         db.ExecAsync("""
@@ -283,22 +288,19 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, "insert into google_state (user_id, kept_own_calendar_id, kept_ai_calendar_id, calendars_synced_at, kept_extra_calendars) values ($1, $2, $3, null, $4) on conflict (user_id) do update set kept_own_calendar_id = $2, kept_ai_calendar_id = $3, calendars_synced_at = null, kept_extra_calendars = $4", ct, userId, keepOwnCalendarId, keepAiCalendarId, keepExtras);
             await conn.ExecAsync(tx, "delete from sync_notice where user_id = $1", ct, userId);
             // what still waits and will not be sent is told: the writes into the person's own Google calendars, and of a calendar that is kept a move that was not finished
-            await Calendar.Entries.EntryStore.DroppedAsync(conn, tx, userId, "(e.readonly or ($2 and o.removals is not null))", [!dropOwnEntries], ct);
-            // a new entry of a kept calendar whose answer is not here keeps the id it is sent under, so it is taken back and sent with the rest
-            if (!dropOwnEntries)
-                await conn.ExecAsync(tx, """
-                    update entry e set google_event_id = replace(e.id::text, '-', '') from outbox o, google_calendar g
-                    where o.entry_id = e.id and o.user_id = $1 and e.user_id = $1 and g.id = e.calendar_id and g.user_id = $1 and g.is_own and not e.readonly and e.google_event_id is null and (e.deleted_at is null or o.sent is not null)
-                      and not exists (select 1 from entry x where x.calendar_id = e.calendar_id and x.google_event_id = replace(e.id::text, '-', ''))
-                    """, ct, userId);
+            // of the app's calendars that are kept, the waiting writes stay with their entries (author, moves, tries); what belongs to none that is kept is told
+            await Calendar.Entries.EntryStore.DroppedAsync(conn, tx, userId, """
+                (e.readonly or not $2 and e.calendar_id in (select g.id from google_calendar g where g.user_id = $1 and (g.is_ai and not $3 or g.is_extra and not $4 or g.is_own and not g.is_ai and not g.is_extra and not $5)))
+                """, [dropOwnEntries, keepAiCalendarId is not null, keepExtras is not null, keepOwnCalendarId is not null], ct);
+            await conn.ExecAsync(tx, "update google_state set kept_ids = (select jsonb_object_agg(google_id, id) from google_calendar where user_id = $1 and is_own and not $2) where user_id = $1", ct, userId, dropOwnEntries);
             await conn.ExecAsync(tx, "delete from entry where user_id = $1 and readonly and fixed_source_id is null", ct, userId);     // fixed dates do not belong to Google
             if (dropOwnEntries) await conn.ExecAsync(tx, "delete from entry where user_id = $1 and calendar_id is not null", ct, userId);
             // kept: the event ids stay, with the mark which calendar they belong to; EntryStore.AdoptKeptAsync takes them back (or ForgetKeptAsync forgets them)
             else await conn.ExecAsync(tx, """
-                update entry e set kept_calendar = case when g.is_ai then 'ai' when g.is_extra then 'extra' else 'own' end, kept_google_calendar = case when g.is_extra then g.google_id end, kept_at = case when exists (select 1 from outbox o where o.entry_id = e.id) then null else now() end, calendar_id = null
+                update entry e set kept_calendar = case when g.is_ai then 'ai' when g.is_extra then 'extra' else 'own' end, kept_google_calendar = case when g.is_extra then g.google_id end, kept_at = now(), calendar_id = null
                 from google_calendar g where g.id = e.calendar_id and g.user_id = e.user_id and e.user_id = $1
                 """, ct, userId);
-            await conn.ExecAsync(tx, "delete from outbox where user_id = $1", ct, userId);
+            await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id not in (select id from entry where user_id = $1 and kept_calendar is not null)", ct, userId);
             await conn.ExecAsync(tx, "delete from google_calendar where user_id = $1", ct, userId);
         }, ct);
 

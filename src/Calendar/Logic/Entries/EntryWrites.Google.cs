@@ -47,10 +47,10 @@ public static partial class EntryWrites
     }
 
     /// <summary>
-    /// Says on the queued write of an app calendar's entry what the person chose for its guests (null: nothing was asked, nothing is sent) and whether the AI wrote. <paramref name="fresh"/> (a new entry, a delete, a restore): the choice
-    /// is that of this step alone; else what was chosen before for the same change stands (<see cref="GoogleWrite.Tell"/>).
+    /// Says on the queued write of an app calendar's entry what the person chose for its guests (null: nothing was asked, nothing is sent) and whether the AI wrote. <paramref name="tells"/>: this act is one guests would hear of (a new
+    /// entry, a delete, a restore, another title, time, place or repeat), so its choice holds and no earlier one; else the choice of the change that is still sent with it stays.
     /// </summary>
-    private static async ValueTask TellAsync(SqlTx tx, Author by, Guid entryId, string? notify, bool fresh, CancellationToken ct)
+    private static async ValueTask TellAsync(SqlTx tx, Author by, Guid entryId, string? notify, bool tells, CancellationToken ct)
     {
         var rows = await tx.QueryAsync("select google::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, by.UserId, entryId);
         if (rows.Count == 0) return;
@@ -58,7 +58,7 @@ public static partial class EntryWrites
         if (waiting is null && notify is null && by.Who != Author.Ai) return;
         var write = new GoogleWrite
         {
-            Kind = GoogleWrite.Own, By = by.Who, Notify = fresh ? notify : GoogleWrite.Tell(waiting?.Notify, notify), Old = waiting?.Old,          // the latest actor
+            Kind = GoogleWrite.Own, By = by.Who, Notify = tells ? notify : waiting?.Notify, Old = waiting?.Old, Home = waiting?.Home,          // the latest actor; the choice of the latest act guests hear of
         };
         await tx.ExecAsync("update outbox set google = $3::jsonb where user_id = $1 and entry_id = $2", ct, by.UserId, entryId, write.ToJson());
     }

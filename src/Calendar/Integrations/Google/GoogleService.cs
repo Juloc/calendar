@@ -80,6 +80,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
             }
             await RestoreAiCalendarAsync(userId, listed, ct);
             await RestoreExtraCalendarsAsync(userId, listed, ct);
+            await store.ForgetKeptIdsAsync(userId, ct);
             await store.MarkCalendarsSyncedAsync(userId, ct);
             return Result.Success;
         }

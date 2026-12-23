@@ -550,28 +550,217 @@ public partial class GoogleWriteTests
         Assert.Empty(await w.Notices());
     }
 
-    // ---------- the calendar's page saves at once ----------
+    // ---------- the calendar's page saves at once: a right for the AI goes on only by an act on its switch ----------
+
+    private static async Task<(bool App, bool Ai, string Sight)> Rights(World w, Guid calendar) =>
+        (await w.Db.Data.ScalarAsync<bool>("select app_edit from google_calendar where id = $1", Ct, calendar), await w.Db.Data.ScalarAsync<bool>("select ai_edit from google_calendar where id = $1", Ct, calendar),
+            await w.Db.Data.ScalarAsync<string>("select ai_visibility from google_calendar where id = $1", Ct, calendar) ?? "");
 
     [Fact]
-    public async Task The_two_switches_hold_with_a_page_that_saves_at_once()
+    public async Task A_page_that_is_old_never_turns_the_right_of_the_ai_on_again()
     {
         await using var w = await StartAsync();
         var work = await w.Read(Work, "all", aiEdit: true);
         var page = "/settings/calendars/" + work;
-        var html = await Page(w, page);
-        // written again when the AI's sight or "read" changes, so no switch is left standing that no longer belongs there
-        Assert.Contains("data-autosave=\"aiVisibility read\"", html);
-        Assert.Contains("name=\"appEdit\"", html);
-        Assert.Contains("name=\"aiEdit\"", html);
-        async Task<(bool App, bool Ai)> Switches() => (await w.Db.Data.ScalarAsync<bool>("select app_edit from google_calendar where id = $1", Ct, work), await w.Db.Data.ScalarAsync<bool>("select ai_edit from google_calendar where id = $1", Ct, work));
-        // "everything" taken back while the form still says the AI may change: it may not
-        var (status, _) = await Send(w, page, ("read", "1"), ("shown", "1"), ("aiVisibility", "busy"), ("share", "off"), ("appEdit", "1"), ("aiEdit", "1"));
+        // the tab was read with "everything" and the switch on; then "everything" is taken back elsewhere
+        Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(work, null, "busy", null, null)));
+        // the old tab's two taps, carried along by whatever it posts: nothing of it gives a right
+        (string, string)[] old = [("read", "1"), ("shown", "1"), ("aiVisibility", "all"), ("share", "off"), ("appEdit", "1"), ("aiEdit", "1")];
+        await Send(w, page, old);
+        await Send(w, page, old);
+        Assert.False((await Rights(w, work)).Ai);
+        // the AI's own form says what it showed: an old one changes nothing
+        var (status, _) = await Send(w, page + "/ai", ("seenVisibility", "all"), ("seenEdit", "1"), ("aiVisibility", "all"), ("aiEdit", "1"));
         Assert.Equal(HttpStatusCode.SeeOther, status);
-        Assert.Equal((true, false), await Switches());
-        Assert.DoesNotContain("name=\"aiEdit\"", await Page(w, page));
-        // "everything" again does not give the right back by itself
-        (status, _) = await Send(w, page, ("read", "1"), ("shown", "1"), ("aiVisibility", "all"), ("share", "off"), ("appEdit", "1"));
-        Assert.Equal((true, false), await Switches());
+        Assert.Equal((true, false, "busy"), await Rights(w, work));
+
+        var html = await Page(w, page);
+        Assert.Contains("action=\"" + page + "/ai\"", html);
+        Assert.Contains("data-autosave=\"aiVisibility aiEdit\"", html);
+        Assert.DoesNotContain("name=\"aiEdit\"", html);
+        // the page as things are: "everything" again does not give the right back by itself, the switch does
+        await Send(w, page + "/ai", ("seenVisibility", "busy"), ("seenEdit", ""), ("aiVisibility", "all"));
+        Assert.Equal((true, false, "all"), await Rights(w, work));
+        Assert.Contains("name=\"aiEdit\"", await Page(w, page));
+        await Send(w, page + "/ai", ("seenVisibility", "all"), ("seenEdit", "0"), ("aiVisibility", "all"), ("aiEdit", "1"));
+        Assert.Equal((true, true, "all"), await Rights(w, work));
+        await Send(w, page + "/ai", ("seenVisibility", "all"), ("seenEdit", "1"), ("aiVisibility", "all"));
+        Assert.Equal((true, false, "all"), await Rights(w, work));
+    }
+
+    // ---------- a move between the app's calendars that is given up ----------
+
+    private static async Task<(Guid Plan, Guid Sport, string SportAtGoogle)> WithSport(World w)
+    {
+        var sport = Ok(await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)"))).Id;
+        Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(sport, null, "all", null, null, null, true)));
+        return (await w.CalendarId(w.Google.OwnCalendarId(Anna)!), sport, (await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, sport))!);
+    }
+
+    [Fact]
+    public async Task The_AI_takes_nothing_out_of_a_calendar_whose_switch_is_off_by_moving_it()
+    {
+        await using var w = await StartAsync();
+        var (planId, sport, sportAtGoogle) = await WithSport(w);
+        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Run (example)", Iso(At(2, 9)), Iso(At(2, 10)), Calendar: sport)));
+        await w.Round();
+        w.Google.SetDown(true);
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Change(made) with { CalendarId = planId }));
+        await w.Round();
+        Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(sport, null, null, null, null, null, false)));
+        w.Google.SetDown(false);
+        for (var i = 0; i < 3; i++) await w.Round();
+        Assert.Equal(["Run (example)"], Titles(w, sportAtGoogle));
+        Assert.DoesNotContain("Run (example)", Titles(w, w.Google.OwnCalendarId(Anna)!));
+        Assert.Equal((Guid?)sport, (await w.Entry("Run (example)")).CalendarId);
+        Assert.Equal(["refused"], await w.Notices());
+        Assert.Equal(0, await w.Waiting());
+    }
+
+    [Theory]
+    [InlineData("the ai's switch goes off before it is sent")]
+    [InlineData("Google refuses the new event, the old one is taken out already")]
+    public async Task A_move_that_is_given_up_leaves_the_entry_where_it_was(string how)
+    {
+        await using var w = await StartAsync();
+        var plan = w.Google.OwnCalendarId(Anna)!;
+        var (planId, sport, sportAtGoogle) = await WithSport(w);
+        var made = await NewEntry(w, Plan, "Run (example)");
+        await w.Round();
+        var ai = how.StartsWith("the ai", StringComparison.Ordinal);
+        if (ai)
+        {
+            w.Google.SetDown(true);
+            Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Change(made) with { CalendarId = sport }));
+            await w.Round();
+            Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(sport, null, null, null, null, null, false)));
+            w.Google.SetDown(false);
+        }
+        else
+        {
+            Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Change(made) with { CalendarId = sport }));
+            w.Google.AfterWrite = () => { w.Google.AfterWrite = null; w.Google.RefuseNextWrite(); };
+        }
+        for (var i = 0; i < 3; i++) await w.Round();
+        Assert.Single(Titles(w, plan), t => t == "Run (example)");
+        Assert.DoesNotContain("Run (example)", Titles(w, sportAtGoogle));
+        var there = Assert.Single(await w.Entries(), e => e.Title == "Run (example)");
+        Assert.Equal((made.Id, (Guid?)planId), (there.Id, there.CalendarId));
+        Assert.Equal(["refused"], await w.Notices());
+        Assert.Equal(0, await w.Waiting());
+    }
+
+    // ---------- what waits survives a disconnect, with its author ----------
+
+    [Theory]
+    [InlineData("change")]
+    [InlineData("add")]
+    public async Task A_waiting_change_of_the_ai_is_not_sent_after_a_reconnect(string what)
+    {
+        await using var w = await StartAsync();
+        var (_, sport, sportAtGoogle) = await WithSport(w);
+        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Run (example)", Iso(At(2, 9)), Iso(At(2, 10)), Calendar: sport)));
+        await w.Round();
+        if (what == "change") Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Change(made, "By the AI (example)")));
+        else Ok(await w.Anna.RunVia(Via.Platform, w.Svc<AddEntry>(), new AddEntryInput("By the AI (example)", Iso(At(3, 9)), Iso(At(3, 10)), Calendar: sport)));
+        Ok(await w.Anna.DisconnectAsync());
+        Assert.Equal("ok", await w.Anna.ConnectAsync());
+        for (var i = 0; i < 3; i++) await w.Round();
+        Assert.Equal(["Run (example)"], Titles(w, sportAtGoogle));
+        Assert.Equal(["Run (example)"], (await w.Entries()).Where(e => e.CalendarId == sport).Select(e => e.Title!).ToArray());
+        Assert.Equal(["refused"], await w.Notices());
+        Assert.Equal(0, await w.Waiting());
+    }
+
+    // ---------- a taking back that the read of the calendar settles ----------
+
+    [Fact]
+    public async Task The_taking_back_of_a_new_series_is_settled_when_Googles_cancellation_is_read_first()
+    {
+        await using var w = await StartAsync();
+        var work = await w.Read(Work);
+        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Course (example)", Iso(At(2, 9)), Iso(At(2, 10)), Recur: "FREQ=WEEKLY;COUNT=4", Calendar: work)));
+        w.Google.LoseNextWriteAnswer();
+        await w.Round();
+        var line = Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items.SelectMany(i => i.Lines).Single(l => l.Action == "create");
+        Ok(await w.Anna.Run(w.Svc<UndoChange>(), new UndoChangeInput(line.Id)));
+        // deleted at Google meanwhile, listed as a cancelled event, and our own delete does not get through before that is read
+        var master = GoogleClient.EventId(made.Id);
+        w.Google.SetField(Anna, Work, master, "recurrence", null);
+        w.Google.DeleteEventAtGoogle(Anna, Work, master);
+        w.Google.FailNext(503);
+        await w.Round();
+        await w.Round();
+        var after = Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items.SelectMany(i => i.Lines).Single(l => l.Id == line.Id);
+        Assert.Equal((true, false), (after.Undone, after.Undoing));
+        Assert.Equal(0, await w.Waiting());
+    }
+
+    // ---------- a choice for the guests belongs to the act it was given for ----------
+
+    [Theory]
+    [InlineData(Work)]
+    [InlineData(Plan)]
+    public async Task A_choice_to_tell_the_guests_does_not_travel_to_the_next_change(string which)
+    {
+        await using var w = await StartAsync();
+        var calendar = await CalendarFor(w, which);
+        var made = await NewEntry(w, which, "Board (example)");
+        await w.Round();
+        w.Google.SetField(Anna, calendar, w.Google.Listed(Anna, calendar).Single(e => e["summary"]!.GetValue<string>() == "Board (example)")["id"]!.GetValue<string>(), "attendees", Guests(2));
+        await w.Round();
+        var entry = await w.Entry("Board (example)");
+        w.Google.SetDown(true);
+        Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Change(entry, start: entry.Start.AddHours(1), notify: "all")));
+        Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Change(await w.Entry("Board (example)"), "Board again (example)", notify: "none")));
+        w.Google.SetDown(false);
+        await w.Round();
+        Assert.Equal("none", w.Writes(calendar)[^1].SendUpdates);
+        // a note on top of a change that is still to be told leaves the choice: what is sent is still that change
+        entry = await w.Entry("Board again (example)");
+        w.Google.SetDown(true);
+        Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Change(entry, start: entry.Start.AddHours(1), notify: "all")));
+        Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Change(await w.Entry("Board again (example)"), notes: "Bring cake (example)")));
+        w.Google.SetDown(false);
+        await w.Round();
+        Assert.Equal("all", w.Writes(calendar)[^1].SendUpdates);
+    }
+
+    [Fact]
+    public async Task Nothing_is_mailed_for_a_series_without_guests_whatever_was_chosen()
+    {
+        await using var w = await StartAsync();
+        Series(w, "Team (example)", "FREQ=WEEKLY");
+        await w.Read(Work);
+        var from = (await Dates(w, "Team (example)"))[2];
+        Ok(await w.Anna.Run(w.Svc<ChangeSeries>(), new SeriesChangeInput(from.Id, "following", Values(from, "New team (example)"), KeepRepeat: true, Notify: "all")));
+        await w.Round();
+        var line = Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items[0].Lines[0];
+        Ok(await w.Anna.Run(w.Svc<UndoChange>(), new UndoChangeInput(line.Id) { Notify = "all" }));
+        await w.Round();
+        Assert.All(w.Writes(Work), p => Assert.Equal("none", p.SendUpdates));
+    }
+
+    // ---------- Google's newer version that wins over a restore is told ----------
+
+    [Fact]
+    public async Task A_restore_that_meets_a_newer_version_at_Google_says_so()
+    {
+        await using var w = await StartAsync();
+        var id = Add(w, Event("Mine (example)"));
+        await w.Read(Work);
+        var entry = await w.Entry("Mine (example)");
+        Ok(await w.Anna.Run(w.Svc<DeleteEntry>(), entry.Id));
+        w.Google.ChangeBeforeNextWrite = true;          // somebody changes it just before the delete arrives
+        w.Google.LoseNextWriteAnswer();
+        await w.Round();
+        Ok(await w.Anna.Run(w.Svc<UndoDelete>(), new UndoDeleteInput(entry.Id, null)));
+        await w.Round();
+        await w.Round();
+        Assert.Equal("changed meanwhile (example)", w.Google.Raw(Anna, Work, id)!["summary"]!.GetValue<string>());
+        Assert.Equal("changed meanwhile (example)", (await w.Entry("changed meanwhile (example)")).Title);
+        Assert.Equal(["google_won"], await w.Notices());
+        Assert.Equal("Mine (example)", await w.Db.Data.ScalarAsync<string>("select lost->>'title' from sync_notice where user_id = $1", Ct, w.Anna.Id));
     }
 
     // ---------- the merge of two waiting changes ----------
@@ -584,6 +773,10 @@ public partial class GoogleWriteTests
         Assert.Equal((GoogleWrite.Patch, "person", "all"), (merged.Kind, merged.By, merged.Notify));
         Assert.Equal("ai", GoogleWrite.Merge(W(GoogleWrite.Patch), W(GoogleWrite.Patch, "ai")).By);          // the latest actor decides
         Assert.Equal(["title", "time"], merged.Fields);
+        // the choice of the latest act guests hear of; an act they do not hear of leaves it
+        Assert.Equal("none", GoogleWrite.Merge(W(GoogleWrite.Patch, notify: "all", fields: "time"), W(GoogleWrite.Patch, notify: "none", fields: "title")).Notify);
+        Assert.Equal("all", GoogleWrite.Merge(W(GoogleWrite.Patch, notify: "all", fields: "time"), W(GoogleWrite.Patch, fields: "notes")).Notify);
+        Assert.Null(GoogleWrite.Merge(W(GoogleWrite.Patch, notify: "all", fields: "time"), W(GoogleWrite.Unsplit)).Notify);
         // a delete and a restore are their own choice for the guests: an earlier "tell them" does not carry over
         Assert.Equal("none", GoogleWrite.Merge(W(GoogleWrite.Patch, notify: "all"), W(GoogleWrite.Delete, notify: "none")).Notify);
         Assert.Equal("none", GoogleWrite.Merge(W(GoogleWrite.Delete, notify: "all"), W(GoogleWrite.Restore, notify: "none")).Notify);
