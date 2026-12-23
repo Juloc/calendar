@@ -245,10 +245,13 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     {
         var placed = Rail.Timed(_entries, _date, _zone);
         var (from, to) = Rail.Window(_settings.DayStart, _settings.DayEnd, placed);
-        return new DayRail("week.grid", [.. placed.Select(p => Block(p))]) { FromHour = from, ToHour = to, Now = _now, AllDay = AllDayOf(_date), Date = _date };
+        return new DayRail("week.grid", [.. placed.Select(p => Block(p))]) { FromHour = from, ToHour = to, Now = _now, AllDay = AllDayOf(_date), Date = _date, SlotHref = Slot };
     }
 
     private TimeBlock Block(Placed p) => Rail.Block(_texts, p, From);
+
+    /// <summary>A tap on an empty time opens the small dialog of a new entry with that day and time; only where the person may add.</summary>
+    private SlotHref? Slot => _canAdd ? new SlotHref(FromView.Add("/entries/quick?day={date}&at={time}", From)) : null;
 
     private List<AllDayItem> AllDayOf(DateOnly day)
     {
@@ -275,7 +278,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             foreach (var p in placed[i]) blocks.Add((i, Block(p)));
             allDay.Add(AllDayOf(days[i]));
         }
-        return new WeekGrid("week.grid", heads, blocks) { FromHour = from, ToHour = to, Now = _now, AllDay = allDay };
+        return new WeekGrid("week.grid", heads, blocks) { FromHour = from, ToHour = to, Now = _now, AllDay = allDay, SlotHref = Slot };
     }
 
     private IComponent Month()

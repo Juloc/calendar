@@ -196,4 +196,13 @@ public partial class SideMenuTests
         Assert.Contains("popover", html);
         Assert.Contains("KW 10", html);
     }
+
+    [Fact]
+    public async Task An_empty_time_leads_to_the_small_new_entry_only_for_who_may_add()
+    {
+        await using var w = await StartAsync();
+        var html = await Page(w.Anna, "/?view=week&date=" + Day);
+        Assert.Contains("data-slot=\"/entries/quick?day=" + Day + "&at={time}", html);
+        Assert.Contains("data-slot=\"/entries/quick?day=" + Day + "&at={time}", await Page(w.Anna, "/?view=day&date=" + Day));
+    }
 }
