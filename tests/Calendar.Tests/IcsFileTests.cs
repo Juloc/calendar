@@ -391,7 +391,7 @@ public class IcsFileTests
         Assert.DoesNotContain("@", download.Content.Headers.ContentDisposition.FileName!);
         Assert.True(download.Headers.CacheControl!.NoStore);
         Assert.Equal(HttpStatusCode.NotFound, (await Get(w.Ben, "/settings/calendar-export/file?cal=" + own)).StatusCode);
-        Assert.Contains("/settings/calendar-export/file?cal=all&amp;birthdays=1", await (await Get(w.Anna, "/settings/calendar-export?birthdays=1")).Content.ReadAsStringAsync());
+        Assert.Contains("action=\"/settings/calendar-export/file\"", await (await Get(w.Anna, "/settings/calendar-export")).Content.ReadAsStringAsync());
 
         var form = new MultipartFormDataContent
         {

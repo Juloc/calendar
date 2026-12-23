@@ -44,5 +44,4 @@
 /entries/{{select id from entry where title = 'Yoga' limit 1}}/delete
 # calendars as files: the two pages (the preview and the result of an import need a posted file) and the line of an import on the Changes page
 /settings/calendar-export
-/settings/calendar-export?birthdays=1
 /settings/calendar-import
