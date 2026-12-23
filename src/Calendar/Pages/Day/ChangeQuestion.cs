@@ -50,6 +50,7 @@ internal sealed class ChangeQuestion(string titleKey, string action, string clos
             // never more than two buttons side by side: the two answers are the foot, "Cancel" stands above them (a phone's page of a dialog has no other way back)
             body.Add(new El(Tag.Div, Cancel()).Class("cluster"));
         }
+        // the two answers carry no icon: with one, "Gäste informieren" breaks into two lines at 375 px
         IComponent[] end = Guests
             ? [new Button(Delete ? "entry.guests_silent_delete" : "entry.guests_silent", ButtonKind.Outline) { FormId = FormId, Name = "notify", Value = "none" },
                new Button("entry.guests_tell", Delete ? ButtonKind.Danger : ButtonKind.Primary) { FormId = FormId, Name = "notify", Value = "all" }]

@@ -413,7 +413,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         if (!Editable)
         {
             page.Title("entry.details").AddDialog(new DialogCard("entry.details", close,
-                [new El(Tag.H2, new Text(Rail.Title(_texts, e))).Class("ct"), .. before, ReadOnlyRows()], [], [new LinkButton(close, "entry.close", ButtonKind.Primary)]));
+                [new El(Tag.H2, new Text(Rail.Title(_texts, e))).Class("ct"), .. before, ReadOnlyRows()], [], [new LinkButton(close, "entry.close", ButtonKind.Primary) { IconName = Ic.X }]));
             return;
         }
         var isBlock = Rail.IsBlock(e);
