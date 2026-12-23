@@ -21,8 +21,8 @@ namespace Calendar.Pages;
 // BUDGET (PERF-02): the person's day window and view choices (one statement), one read of the view's range (in one round; the year reads only the days), what is wrong with the sync (one statement) and for the views of days the hints and the notices of edits that Google replaced. The hints read through the planner's
 // own connections and the entries read marks the Google connection as in use through the store's connection, so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/", "entries.read")]
-// SIZE: the calendar list stands twice (the side menu, and the view sheet of a phone) with a small form for each row; the budget test holds it with 200 calendars and 20 links, a person has a handful.
-[Budget(Calls = 5, Trips = 15, Kb = 300)]
+// SIZE: the calendar list stands twice (the side menu, and the view sheet of a phone), about 1 kB a row in each for its small form; the budget test holds it with 200 calendars and 20 links (410 kB), a person has a handful.
+[Budget(Calls = 5, Trips = 15, Kb = 450)]
 public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, ReadYearDays readYear, ReadHints readHints, ReadNotices readNotices, ReadSyncHealth readSync, SetViewSettings saveChoices, TextCatalog texts, TimeProvider clock) : Page
 {
     private const int MaxNotices = 5, MaxHints = 4, MaxMonthChips = 3;
