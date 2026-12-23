@@ -350,8 +350,8 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         // plain choices save at once; a calendar of the person's own also has a name, which is renamed at Google, so it keeps its button
         var saves = _canWrite && !cal.IsExtra;
         if (_canWrite && !saves) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
-        // the page is written again when whether the calendar is read changes: it takes from the AI what it may see
-        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId, Autosave = saves, Reload = "read" }));
+        // the page is written again when whether the calendar is read or edited here changes: the AI's choices below follow
+        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId, Autosave = saves, Reload = "read appEdit" }));
         if (!cal.IsAi) page.Add(AiChoices(cal));          // its own calendar is always open to the AI
         if (cal.IsExtra && _canWrite)
             page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Trash), new T("cal.delete_title"), new T("cal.delete_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/" + cal.Id.ToString("D") + "/delete" }])));

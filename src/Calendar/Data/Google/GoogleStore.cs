@@ -248,7 +248,10 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             return true;
         }, ct);
 
-    /// <remarks>The AI's right to write a calendar goes with what it may see: it stays only while that is "everything", and only on a calendar of the person's own that is not THE own one or the AI's (those have their own rules).</remarks>
+    /// <remarks>
+    /// The AI's right to write a calendar goes with what it may see: it stays only while that is "everything", and only on a calendar of the person's own that is not THE own one or the AI's (those have their own rules). On a Google
+    /// calendar of the person's own it also goes with "edit in the app": taken back there, it does not come back with that switch.
+    /// </remarks>
     public Task<int> SetCalendarFlagsAsync(Guid userId, Guid id, bool? chosen, string? aiVisibility, bool? shared, string? familyVisibility, CancellationToken ct = default, bool? appEdit = null, bool? aiEdit = null) =>
         db.ExecAsync("""
             update google_calendar set
@@ -258,7 +261,7 @@ public sealed class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
               family_visibility = coalesce($6, family_visibility),
               next_sync_at = case when coalesce($3, chosen) and not chosen then now() else next_sync_at end,
               app_edit = case when owned and not is_own then coalesce($7, app_edit) else app_edit end,
-              ai_edit = coalesce($8, ai_edit) and coalesce($4, ai_visibility) = 'all' and (is_extra or (owned and not is_own))
+              ai_edit = coalesce($8, ai_edit) and coalesce($4, ai_visibility) = 'all' and (is_extra or (owned and not is_own and coalesce($7, app_edit)))
             where user_id = $1 and id = $2
             """, ct, userId, id, chosen, aiVisibility, shared, familyVisibility, appEdit, aiEdit);
 

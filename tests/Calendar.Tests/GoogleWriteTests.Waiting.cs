@@ -586,6 +586,11 @@ public partial class GoogleWriteTests
         Assert.Equal((true, true, "all"), await Rights(w, work));
         await Send(w, page + "/ai", ("seenVisibility", "all"), ("seenEdit", "1"), ("aiVisibility", "all"));
         Assert.Equal((true, false, "all"), await Rights(w, work));
+        // "edit in the app" off takes the right along, and on again does not give it back
+        await Send(w, page + "/ai", ("seenVisibility", "all"), ("seenEdit", "0"), ("aiVisibility", "all"), ("aiEdit", "1"));
+        await Send(w, page, ("read", "1"), ("shown", "1"), ("share", "off"));
+        await Send(w, page, ("read", "1"), ("shown", "1"), ("share", "off"), ("appEdit", "1"));
+        Assert.Equal((true, false, "all"), await Rights(w, work));
     }
 
     // ---------- a move between the app's calendars that is given up ----------

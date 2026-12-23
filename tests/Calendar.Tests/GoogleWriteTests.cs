@@ -849,11 +849,13 @@ public partial class GoogleWriteTests
         var settings = await Page(w, "/settings/calendars/" + work);
         Assert.Contains("name=\"appEdit\"", settings);
         Assert.Contains("name=\"aiEdit\"", settings);
-        (status, _) = await Send(w, "/settings/calendars/" + work, ("read", "1"), ("shown", "1"), ("share", "off"));
-        Assert.Equal(HttpStatusCode.SeeOther, status);
         (status, _) = await Send(w, "/settings/calendars/" + work + "/ai", ("seenVisibility", "all"), ("seenEdit", "0"), ("aiVisibility", "all"), ("aiEdit", "1"));
         Assert.Equal(HttpStatusCode.SeeOther, status);
-        Assert.Equal((false, true), (await w.Db.Data.ScalarAsync<bool>("select app_edit from google_calendar where id = $1", Ct, work), await w.Db.Data.ScalarAsync<bool>("select ai_edit from google_calendar where id = $1", Ct, work)));
+        Assert.Equal((true, true), await Switches());
+        (status, _) = await Send(w, "/settings/calendars/" + work, ("read", "1"), ("shown", "1"), ("share", "off"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.Equal((false, false), await Switches());          // without "edit in the app" the AI has no right either
+        async Task<(bool, bool)> Switches() => (await w.Db.Data.ScalarAsync<bool>("select app_edit from google_calendar where id = $1", Ct, work), await w.Db.Data.ScalarAsync<bool>("select ai_edit from google_calendar where id = $1", Ct, work));
         var off = (await w.Entries()).First(e => e.Title == "Board renamed (example)");
         Assert.True(off.Readonly);
     }

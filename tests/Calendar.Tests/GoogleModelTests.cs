@@ -207,7 +207,9 @@ public class GoogleModelTests
         }
 
         private List<(Guid Calendar, string Id, JsonObject Body)> AtGoogle() =>
-            [.. Calendars.SelectMany(c => Google.Listed(Anna, c.Google).Select(e => (c.Id, e)))
+            [.. Calendars.SelectMany(c => (Google.SummaryOf(Anna, c.Google) is null
+                    ? throw new InvalidOperationException($"a calendar is gone at Google: {(c.Id == _planId ? "plan" : c.Id == _calendar ? "sport" : c.Id == _aiCalendar ? "the AI's" : "another")} {c.Google}")
+                    : Google.Listed(Anna, c.Google)).Select(e => (c.Id, e)))
                 .Where(x => DateTimeOffset.Parse((x.e["start"]!["dateTime"] ?? x.e["start"]!["date"])!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal) is var s && s > DateTimeOffset.UtcNow.AddDays(-6) && s < DateTimeOffset.UtcNow.AddDays(35))
                 .Select(x => (x.Id, x.e["id"]!.GetValue<string>(), x.e))];
 
