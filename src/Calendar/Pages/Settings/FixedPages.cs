@@ -69,7 +69,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
 
     public override void Define(PageBody page)
     {
-        page.Title("fixed.page_title").Back("/settings").Layout("columns");
+        page.Title("fixed.title").Back("/settings").Layout("columns");
         if (_canWrite)
             page.Add(new ActionBar(null, null,
                 new LinkButton(FixedLinkNewPage.Address, "fixed.add", ButtonKind.Primary) { IconName = Ic.Plus, Dialog = true },

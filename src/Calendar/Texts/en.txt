@@ -558,7 +558,6 @@ cal.role.writer = Write access
 cal.role.reader = Read only
 cal.role.freebusyreader = Busy times only
 cal.read_hint = The app reads the dates of this calendar and keeps them. Nothing is ever changed there.
-fixed.page_title = Fixed dates and birthdays
 fixed.new_link = New link
 fixed.url_placeholder = https://feeds.example.com/…
 fixed.empty_title = No links yet
