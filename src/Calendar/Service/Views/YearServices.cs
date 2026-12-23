@@ -8,6 +8,13 @@ namespace Calendar.Services;
 /// <summary>The year of the year view (2001 to 2099), the zone its days are counted in, and whether the family's busy times count too.</summary>
 public sealed record YearInput(int Year, string Zone, bool Family);
 
+/// <summary>The days whose dots the small month shows, <c>To</c> not included, and the zone they are counted in.</summary>
+public sealed record DotSpan(DateOnly First, DateOnly To, TimeZoneInfo Zone)
+{
+    public DateTimeOffset Start => Calendar.Planner.DayPlanner.ToInstant(First, TimeOnly.MinValue, Zone);
+    public DateTimeOffset End => Calendar.Planner.DayPlanner.ToInstant(To, TimeOnly.MinValue, Zone);
+}
+
 /// <summary>The local days of the year that hold something.</summary>
 public sealed record YearDays(IReadOnlySet<DateOnly> Busy);
 
@@ -18,15 +25,16 @@ public sealed record YearDays(IReadOnlySet<DateOnly> Busy);
 [NoTool("only the dots of the year view")]
 public sealed class ReadYearDays : Service<YearInput, YearDays>
 {
-    private const int MaxRows = 20_000;
+    internal const int MaxRows = 20_000;
 
-    private const string MineSql = """
+    internal static readonly string MineSql = $"""
         select e.starts_at, e.ends_at, e.all_day, e.recur, e.zone, e.exdates from entry e left join google_calendar g on g.id = e.calendar_id
-        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null and g.shown)
+        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null) and (g.id is null or g.hidden_at is null)
+          and {EntryStore.ShownSql}
         limit $4
         """;
 
-    private const string FamilySql = """
+    internal const string FamilySql = """
         select e.starts_at, e.ends_at, e.all_day, e.recur, e.zone, e.exdates from entry e join google_calendar g on g.id = e.calendar_id
         where e.user_id <> $1 and g.shared_with_family and g.family_visibility <> 'none' and g.chosen and g.hidden_at is null
           and e.busy and e.deleted_at is null and e.state <> 'cancelled' and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
@@ -52,10 +60,12 @@ public sealed class ReadYearDays : Service<YearInput, YearDays>
     }
 
     /// <summary>Every local day of the year of <paramref name="first"/> that an entry touches.</summary>
-    public static IReadOnlySet<DateOnly> Days(IReadOnlyList<EntryDto> entries, DateOnly first, TimeZoneInfo zone)
+    public static IReadOnlySet<DateOnly> Days(IReadOnlyList<EntryDto> entries, DateOnly first, TimeZoneInfo zone) => Days(entries, first, first.AddYears(1).AddDays(-1), zone);
+
+    /// <summary>Every local day from <paramref name="first"/> to <paramref name="last"/> (both included) that an entry touches.</summary>
+    public static IReadOnlySet<DateOnly> Days(IReadOnlyList<EntryDto> entries, DateOnly first, DateOnly last, TimeZoneInfo zone)
     {
         var busy = new HashSet<DateOnly>();
-        var last = first.AddYears(1).AddDays(-1);
         foreach (var e in entries)
         {
             var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(e.Start, zone).DateTime);
@@ -67,6 +77,6 @@ public sealed class ReadYearDays : Service<YearInput, YearDays>
         return busy;
     }
 
-    private static EntryDto Row(Npgsql.NpgsqlDataReader r) => new(Guid.Empty, null, r.GetFieldValue<DateTimeOffset>(0), r.GetFieldValue<DateTimeOffset>(1), r.GetBoolean(2), true, "hand", "event", true, false, false, false, false, "planned", null,
+    internal static EntryDto Row(Npgsql.NpgsqlDataReader r) => new(Guid.Empty, null, r.GetFieldValue<DateTimeOffset>(0), r.GetFieldValue<DateTimeOffset>(1), r.GetBoolean(2), true, "hand", "event", true, false, false, false, false, "planned", null,
         Recur: r.IsDBNull(3) ? null : r.GetString(3), Zone: r.GetString(4), Exdates: r.GetFieldValue<DateOnly[]>(5));
 }

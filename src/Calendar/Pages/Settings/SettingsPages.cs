@@ -17,7 +17,7 @@ namespace Calendar.Pages;
 internal static class CalendarWords
 {
     /// <summary>The colour a calendar has on the pages: its own, else what the views use without one (the app's calendars blue, a read one purple).</summary>
-    public static int Dot(CalendarDto c) => c.Colour ?? (c.IsOwn ? 0 : 6);
+    public static int Dot(CalendarDto c) => Calendar.Views.CalendarColours.OfCalendar(c.Colour, c.IsOwn);
 
     /// <summary>The choices of a colour: as in Google, then the ten category colours.</summary>
     public static readonly Choice[] Colours = [new("", "cal.colour.google"), .. Enumerable.Range(0, Calendar.Views.CalendarColours.Count).Select(i => new Choice(i.ToString(CultureInfo.InvariantCulture), "cal.colour." + i))];

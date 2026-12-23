@@ -42,3 +42,6 @@
 /entries/{{select id from entry where google_event_id = 'walk-board_0'}}/delete
 /entries/{{select id from entry where title = 'Yoga' limit 1}}
 /entries/{{select id from entry where title = 'Yoga' limit 1}}/delete
+# the calendar list, the small month turned to another month, a week of another year
+/?view=week&m=2027-02
+/?view=3day&family=1

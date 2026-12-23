@@ -34,7 +34,10 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private CalView _view;
     private DateOnly _today, _date, _from, _to;
     private int _days = CalendarViews.Step;
-    private bool _family, _nobody, _canAdd, _canPlan, _ahead;
+    private bool _family, _familyAsked, _nobody, _canAdd, _canPlan, _canTick, _ahead;
+    private ViewSetup _setup = new(PlanSettingsStore.Defaults, ViewSettings.Defaults);
+    private DateOnly _sideMonth;          // the month the small month shows (m=yyyy-MM), else that of the date
+    private IReadOnlySet<DateOnly> _dots = new HashSet<DateOnly>();
     private int _hidden;                  // done and skipped blocks the person chose not to see
     private string _here = "/";
     private int? _now;
@@ -50,20 +53,25 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canAdd = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
+        _canTick = _canPlan;
         _here = c.Here;
         var setup = await c.Run(readSetup, new None());
         if (!setup.Ok) { c.Fail(setup.Error!); return; }
+        _setup = setup.Value;
         (_settings, _choices) = (setup.Value.Plan, setup.Value.View);
         _zone = Days.Zone(_settings.Zone);
         _today = Days.Today(clock, _zone);
         _view = CalendarViews.Parse(c.Query("view"));
         // "day" is what a reminder that was sent earlier carries
         _date = Days.Parse(c.Query("date")) ?? Days.Parse(c.Query("day")) ?? _today;
-        _family = c.QueryFlag("family") == true;
+        _familyAsked = c.QueryFlag("family") == true;
+        _family = _familyAsked || _choices.Family;
         _days = CalendarViews.Days(c.Query("n"));
         (_from, _to) = CalendarViews.Range(_view, _date, _days, _choices.Days, _choices.Weekend);
         // the note of "Today" on a weekend without weekends: only when it really led to the coming week
         _ahead = _view == CalView.Week && !_choices.Weekend && c.QueryFlag("ahead") == true && IsWeekend(_today) && Days.Monday(_date) == Days.Monday(_today).AddDays(7);
+        _sideMonth = Days.Parse(c.Query("m") + "-01") ?? new DateOnly(_date.Year, _date.Month, 1);
+        var dots = DotsOf(_sideMonth);
         _now = _today >= _from && _today < _to ? Days.Now(_today, _today, clock.GetUtcNow(), _zone) : null;
         if ((await c.Run(readSync, new None())) is { Ok: true } sync) _sync = sync.Value;          // a help too: the page shows without it
 
@@ -71,14 +79,17 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         {
             var year = await c.Run(readYear, new YearInput(_date.Year, _settings.Zone, _family));
             if (!year.Ok) { c.Fail(year.Error!); return; }
-            _busy = year.Value.Busy;
+            _busy = _dots = year.Value.Busy;
+            // the small month was turned into another year: its dots are that year's
+            if (_sideMonth.Year != _date.Year && (await c.Run(readYear, new YearInput(_sideMonth.Year, _settings.Zone, _family))) is { Ok: true } other) _dots = other.Value.Busy;
             return;
         }
 
-        var range = new EntryRange(Days.Start(_from, _zone).ToString("o"), Days.Start(_to, _zone).ToString("o"), _family ? "family" : null) { Todo = new TodoSpan(_from, _to) };
+        var range = new EntryRange(Days.Start(_from, _zone).ToString("o"), Days.Start(_to, _zone).ToString("o"), _family ? "family" : null) { Todo = new TodoSpan(_from, _to), Dots = dots };
         var view = await c.Run(readEntries, range);
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine.Where(e => !e.Hidden), .. view.Value.Family];
+        _dots = view.Value.Dots;
         _nobody = _family && view.Value.Family.Count == 0;
         if (!_choices.Done)
         {
@@ -101,13 +112,15 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         static bool? Flag(string text) => text switch { "1" => true, "0" => false, _ => null };
         var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/";
         int? days = int.TryParse(form.Get("days"), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
-        var saved = await c.Run(saveChoices, new ViewChoiceInput(Flag(form.Get("weekend")), days, Flag(form.Get("done"))));
+        var saved = await c.Run(saveChoices, new ViewChoiceInput(Flag(form.Get("weekend")), days, Flag(form.Get("done")), Family: Flag(form.Get("family"))));
         return saved.Ok ? PageResult.Redirect(next) : PageResult.From(saved.Error!);
     }
 
+    private DotSpan DotsOf(DateOnly month) => new(Days.Monday(month), Days.Monday(month.AddMonths(1).AddDays(-1)).AddDays(7), _zone);
+
     private static bool IsWeekend(DateOnly day) => day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
 
-    private string Url(CalView view, DateOnly date, bool? family = null, int days = CalendarViews.Step) => CalendarViews.Url(view, date, family ?? _family, days);
+    private string Url(CalView view, DateOnly date, bool? family = null, int days = CalendarViews.Step) => CalendarViews.Url(view, date, family ?? _familyAsked, days);
 
     /// <summary>This view with its date: what an entry link carries as <c>from</c>, so the sheet brings the person back here.</summary>
     private string From => Url(_view, _date, days: _days);
@@ -127,13 +140,37 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         if (_hints.Count > 0) page.Add(Hints());
         if (_nobody) page.Add(new Muted("week.family_none"));          // F29: choosing "show family" must say something when nothing comes
 
-        switch (_view)
+        IComponent[] view = _view switch
         {
-            case CalView.Month: page.Add(new Card(null, Month())); break;
-            case CalView.Year: page.Add(new YearMonths("cal.year", _date.Year, _today, _busy, d => Url(CalView.Day, d))); break;
-            case CalView.Agenda: Overview(page); break;
-            default: page.Add(new Card(null, Grid())); break;
+            CalView.Month => [new Card(null, Month())],
+            CalView.Year => [new YearMonths("cal.year", _date.Year, _today, _busy, d => Url(CalView.Day, d))],
+            CalView.Agenda => Overview(),
+            _ => [new Card(null, Grid())],
+        };
+        page.Add(new SwapPart(ViewPart, view));
+        page.SideSlot(new SidePanel(new SwapPart(MonthPart, SmallMonth()), List("cs")));
+    }
+
+    private const string ViewPart = "cal-view", MonthPart = "cal-mini";
+
+    /// <summary>This page as it is, without the family of the address (a tick of the list says that itself).</summary>
+    private string Back => Url(_view, _date, false, _days) + (_sideMonth == new DateOnly(_date.Year, _date.Month, 1) ? "" : "&m=" + _sideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture));
+
+    private CalendarList List(string id) => SideCalendars.List(id, _texts, _setup, _sync, _family, _canTick, Back, [ViewPart, MonthPart]);
+
+    /// <summary>The small month: a day leads to that day in this view, the arrows turn only the month.</summary>
+    private MiniMonth SmallMonth()
+    {
+        string Turn(int by)
+        {
+            var month = _sideMonth.AddMonths(by);
+            return month.Year is >= 2001 and <= 2099 ? Url(_view, _date, days: _days) + "&m=" + month.ToString("yyyy-MM", CultureInfo.InvariantCulture) : Url(_view, _date, days: _days);
         }
+        return new MiniMonth(_sideMonth, _today, d => Url(_view, d, days: _days), Turn(-1), Turn(1))
+        {
+            Shown = _view is CalView.Day or CalView.ThreeDay or CalView.Week ? (_from, _to.AddDays(-1)) : null,
+            Dots = _dots,
+        };
     }
 
     private void AddActions(PageBody page)
@@ -165,7 +202,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var views = new List<MenuItem>();
         foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link(ViewKey(v), Url(v, _date), current: v == _view));
         views.Add(MenuItem.Separator());
-        views.Add(MenuItem.Link("week.family", Url(_view, _date, !_family, _days), Ic.User, current: _family));
+        views.Add(MenuItem.Post("week.family", "/", Ic.User, fields: [("family", _family ? "0" : "1"), ("next", Back)]) with { Current = _family });
         views.Add(Choice("view.weekend", "weekend", _choices.Weekend ? "0" : "1", _choices.Weekend));
         var done = Choice("view.done", "done", _choices.Done ? "0" : "1", _choices.Done);
         // hidden blocks are said where they are switched on again
@@ -179,7 +216,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var today = _view == CalView.Week && !_choices.Weekend && IsWeekend(_today) ? Url(_view, Days.Monday(_today).AddDays(7)) + "&ahead=1" : Url(_view, _today);
         return new CalendarBar(today, Url(_view, CalendarViews.Move(_view, _date, -1, _choices.Days), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1, _choices.Days), days: _days),
             CalendarViews.Label(_texts, _view, _date, false, _choices.Days, _choices.Weekend), CalendarViews.Label(_texts, _view, _date, true, _choices.Days, _choices.Weekend),
-            "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_family ? "&family=1" : ""), ViewKey(_view), [.. views])
+            "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_familyAsked ? "&family=1" : ""), ViewKey(_view), [.. views])
         { DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true } };
     }
 
@@ -196,7 +233,18 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         return new Chips("hint.title", [.. chips]) { Wrap = true };
     }
 
-    /// <summary>Day, the days view and week: the heads, the all-day row (To-Do's items first, then fixed dates, birthdays and all-day entries) and the blocks.</summary>
+    private TimeBlock Block(Placed p) => Rail.Block(_texts, p, From);
+
+    private List<AllDayItem> AllDayOf(DateOnly day)
+    {
+        var items = new List<AllDayItem>();
+        foreach (var due in _todo.Where(t => t.Day == day)) items.Add(new AllDayItem("☐ " + due.Title, 9, due.Href));          // no tick yet: a link to the item in To-Do
+        foreach (var e in Rail.AllDay(_entries, day, _zone))
+            items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null));
+        return items;
+    }
+
+    /// <summary>The days view and week: the heads, the all-day row (To-Do's items first, then fixed dates, birthdays and all-day entries) and the blocks.</summary>
     private IComponent Grid()
     {
         var days = new List<DateOnly>();
@@ -208,13 +256,9 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var allDay = new List<IReadOnlyList<AllDayItem>>(days.Count);
         for (var i = 0; i < days.Count; i++)
         {
-            heads.Add(new DayHead(Days.Weekday(days[i]), days[i].Day, days[i] == _today, Url(CalView.Day, days[i])));
-            foreach (var p in placed[i]) blocks.Add((i, Rail.Block(_texts, p, From)));
-            var items = new List<AllDayItem>();
-            foreach (var due in _todo.Where(t => t.Day == days[i])) items.Add(new AllDayItem("☐ " + due.Title, 9, due.Href));          // no tick yet: a link to the item in To-Do
-            foreach (var e in Rail.AllDay(_entries, days[i], _zone))
-                items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null));
-            allDay.Add(items);
+            heads.Add(new DayHead(Days.Weekday(days[i]), days[i].Day, days[i] == _today, Url(CalView.Day, days[i])) { Date = days[i] });
+            foreach (var p in placed[i]) blocks.Add((i, Block(p)));
+            allDay.Add(AllDayOf(days[i]));
         }
         return new WeekGrid("week.grid", heads, blocks) { FromHour = from, ToHour = to, Now = _now, AllDay = allDay };
     }
@@ -233,7 +277,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         return new MonthGrid("month.label", Period.Of(PeriodKind.Month, _date), _today, days) { MaxChips = MaxMonthChips, Add = d => Url(CalView.Day, d) };
     }
 
-    private void Overview(PageBody page)
+    private IComponent[] Overview()
     {
         var days = new List<AgendaDay>();
         foreach (var d in ScheduleDays.Group(_entries, _from, _days, _zone, _todo))
@@ -249,10 +293,9 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             }
             days.Add(new AgendaDay(d.Day, entries, Url(CalView.Day, d.Day)));
         }
-        if (days.Count == 0) page.Add(new Muted("schedule.empty"));
-        else page.Add(new Agenda("schedule.label", _today, days));
+        IComponent list = days.Count == 0 ? new Muted("schedule.empty") : new Agenda("schedule.label", _today, days);
         // first the same start with more days, at the end of what one read holds the next days
         var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: _days + CalendarViews.Step) : Url(CalView.Agenda, _date.AddDays(_days));
-        page.Add(new El(Tag.Div, new LinkButton(more, "schedule.more", ButtonKind.Outline)).Class("cluster").Class("center"));
+        return [list, new El(Tag.Div, new LinkButton(more, "schedule.more", ButtonKind.Outline)).Class("cluster").Class("center")];
     }
 }
