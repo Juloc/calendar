@@ -207,7 +207,10 @@ public sealed class DaySettingsPage(ReadPlanSettings readSettings, UpdatePlanSet
     {
         var (input, bad) = PlanSettingsForm.Read(form);
         if (input is null) return PageResult.From(bad!);
-        var result = await c.Run(update, input);
+        // a group's form sends only its own fields; the service wants zone and day window with every change, so what was not sent is taken from what is stored
+        var now = await c.Run(readSettings, new None());
+        if (!now.Ok) return PageResult.From(now.Error!);
+        var result = await c.Run(update, input with { Zone = input.Zone ?? now.Value.Zone, DayStart = input.DayStart ?? now.Value.DayStart, DayEnd = input.DayEnd ?? now.Value.DayEnd });
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
         return PageResult.Redirect("/settings/day", "plan.saved");
     }

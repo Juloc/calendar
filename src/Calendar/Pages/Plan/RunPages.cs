@@ -142,11 +142,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         var end = new List<IComponent>(2);
         if (_view.Next is { } next) end.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
         // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here
-        end.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])));
+        end.Add(new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }]));
         page.Add(Whole([.. end]));
     }
 
-    private static IComponent Whole(params IComponent[] parts) => new El(Tag.Div, parts).Class("wide").Class("stack");
+    /// <summary>A card over the whole row of the page's grid (base's part for that; an app adds no style).</summary>
+    private static IComponent Whole(params IComponent[] parts) => new Card(null, parts) { Wide = true };
 
     private string DayName(DateOnly day)
     {

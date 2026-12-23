@@ -100,7 +100,7 @@ public class ViewSettingsTests
         }
         var week = await Page("week");
         Assert.DoesNotContain("Saturday block", week);                          // the week is Monday to Friday
-        Assert.Contains("Done blocks hidden (2)", week);                        // said where it is switched on again
+        Assert.Contains("Erledigtes ausgeblendet (2)", week);                        // said where it is switched on again
         Assert.Contains("Saturday block (example)", await Page("month"));       // the month stays complete
         Assert.Contains("Saturday block (example)", (await SettingsPageTests.GetAsync(anna, "/?view=day&date=2026-12-19")).Html);
 
@@ -109,7 +109,7 @@ public class ViewSettingsTests
         foreach (var wrong in new[] { "1", "8", "x" }) await Post(("days", wrong), ("next", "/"));
         var days = await Page("3day");
         Assert.Contains("tg-cols-5", days);
-        Assert.Contains("5 days", days);
+        Assert.Contains("5 Tage", days);
         Assert.Contains("Saturday block (example)", days);                      // 15 to 19 December: complete, weekend or not
         Assert.Equal(new ViewSettings(false, 5, false), (await anna.Run(app.Svc<ReadViewSetup>(), new None())).Value.View);
 
