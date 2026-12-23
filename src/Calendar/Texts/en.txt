@@ -976,4 +976,6 @@ entry.ask.guests_title = Tell the guests?
 entry.ask.repeat_series = The repeat belongs to the series, not to a single date.
 entry.ask.calendar_following = With another calendar, “this and all following” is not possible.
 entry.guests_silent_delete = Delete quietly
-entry.when = {date}, {from} to {to}
+entry.route = Route
+entry.when_label = When
+entry.repeats = Repeats

@@ -358,6 +358,30 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         else if (e.Readonly) yield return new Muted("entry.read_only");
     }
 
+    /// <summary>What an entry that cannot be changed says: the rows of the window, not foldable, only those that hold something. The place has its "Route" too.</summary>
+    private IComponent ReadOnlyRows()
+    {
+        var e = _entry;
+        var sheet = Opened();
+        var rows = new List<IComponent>(7);
+        void Row(string icon, string label, string? value, params IComponent[] end)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) rows.Add(new ListRow(new Lead(icon), new Text(value), new T(label), end));
+        }
+        var first = EntryForm.LocalDay(e.Start, _zone);
+        var last = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone);
+        var from = DateWords.Long(_texts, _day) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.Start, _zone));
+        var to = first == last ? (e.AllDay ? "" : "–" + EntryForm.Clock(e.End, _zone)) : " – " + DateWords.Long(_texts, _day.AddDays(last.DayNumber - first.DayNumber)) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.End, _zone));
+        Row(Ic.Clock, "entry.when_label", from + to);
+        Row(Ic.Calendar, "entry.calendar", _calendar?.Summary);
+        Row(Ic.Bell, "entry.remind", EntryWords.Reminders(_texts, sheet.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries)));
+        Row(Ic.Refresh, "entry.repeat", EntryWords.Repeat(_texts, sheet) ?? (IsSeries ? DateWords.Plain(_texts, "entry.repeats") : null));
+        Row(Ic.Globe, "entry.location", e.Location, e.Location is { Length: > 0 } place ? [EntryForm.RouteButton(place)] : []);
+        Row(Ic.Draft, "entry.notes", e.Notes);
+        Row(Ic.Sliders, "entry.look", EntryWords.Look(_texts, sheet));
+        return new RowList(rows);
+    }
+
     public override void Define(PageBody page)
     {
         if (_question is { } question)
@@ -376,7 +400,6 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             if (e.State != "planned") before.Add(new El(Tag.P, new Badge("block.state." + e.State, e.State == "done" ? "ok" : "warn")));
             if (_canWrite) before.Add(new El(Tag.Div, StateButtons(e, close)).Class("cluster"));
         }
-        if (!Editable) before.Add(new Muted(new Say("entry.when", ("date", DateWords.Long(_texts, _day)), ("from", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.Start, _zone)), ("to", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.End, _zone)))));
         if (!Editable) before.AddRange(Why(e));
         if (e.Guests > 0) before.Add(new Muted(new Say("entry.guests", ("n", e.Guests.ToString(CultureInfo.InvariantCulture)))));
         if (e.Pinned && Editable && Rail.IsBlock(e)) before.Add(new Muted("entry.pinned"));
@@ -384,10 +407,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
 
         if (!Editable)
         {
-            if (e.Location is { Length: > 0 } place) before.Add(new Muted(new Text(place)));
-            if (e.Notes is { Length: > 0 } note) before.Add(new Muted(new Text(note)));
             page.Title("entry.details").AddDialog(new DialogCard("entry.details", close,
-                [new El(Tag.H2, new Text(Rail.Title(_texts, e))).Class("ct"), .. before], [], [new LinkButton(close, "entry.close", ButtonKind.Primary)]));
+                [new El(Tag.H2, new Text(Rail.Title(_texts, e))).Class("ct"), .. before, ReadOnlyRows()], [], [new LinkButton(close, "entry.close", ButtonKind.Primary)]));
             return;
         }
         var isBlock = Rail.IsBlock(e);

@@ -163,9 +163,15 @@ internal static class EntryForm
             new FormControl("until", "entry.repeat.until", state, ControlKind.Date, start: s.Until))
         { Icon = Ic.Refresh, Value = EntryWords.Repeat(set, s), EmptyKey = "entry.repeat.none", Live = true, State = state, Names = ["repeat", "every", "unit", "until"] };
 
-    private static IComponent PlaceRow(FormState state, Sheet s) =>
-        new FoldRow("entry.location", new FormControl("place", "entry.location", state, maxLength: EntryRules.MaxLocation, start: s.Place).Hints("off"))
-        { Icon = Ic.Globe, Value = s.Place, Live = true, State = state, Names = ["place"] };
+    private static IComponent PlaceRow(FormState state, Sheet s)
+    {
+        var field = new FormControl("place", "entry.location", state, maxLength: EntryRules.MaxLocation, start: s.Place).Hints("off");
+        return new FoldRow("entry.location", s.Place.Trim().Length > 0 ? [field, RouteButton(s.Place)] : [field]) { Icon = Ic.Globe, Value = s.Place, Live = true, State = state, Names = ["place"] };
+    }
+
+    /// <summary>"Route": the person's map app with the way to the place (Google Maps' general address, which a phone hands to its app). The place leaves the app only on this tap, in a new tab without a referrer; nothing of it is loaded in the page.</summary>
+    public static IComponent RouteButton(string place) =>
+        new LinkButton("https://www.google.com/maps/dir/?api=1&destination=" + Uri.EscapeDataString(place.Trim()), "entry.route", ButtonKind.Neutral) { IconName = Ic.External, NewTab = true };
 
     private static IComponent NotesRow(FormState state, Sheet s) =>
         new FoldRow("entry.notes", new FormControl("notes", "entry.notes", state, ControlKind.Multiline, EntryRules.MaxNotes, s.Notes))

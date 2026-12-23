@@ -976,4 +976,6 @@ entry.ask.guests_title = Gäste informieren?
 entry.ask.repeat_series = Die Wiederholung gilt für die Serie, nicht für einen einzelnen Termin.
 entry.ask.calendar_following = Mit einem anderen Kalender geht „dieser und alle folgenden“ nicht.
 entry.guests_silent_delete = Still löschen
-entry.when = {date}, {from} bis {to}
+entry.route = Route
+entry.when_label = Wann
+entry.repeats = Wiederholt sich
