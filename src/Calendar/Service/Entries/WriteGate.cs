@@ -51,9 +51,18 @@ internal static class WriteGate
         return null;
     }
 
+    /// <summary>
+    /// Whether a step of a series waits that this entry is part of: one queued on it, one of the series it is a date of (also the new series of a split), or the taking back of a new series. What the person would change of such a date
+    /// could be gone or written over when the step arrives, so it is refused.
+    /// </summary>
     public static async ValueTask<bool> SeriesWaitsAsync(SqlTx tx, Guid userId, Guid entryId, CancellationToken ct) =>
-        (await tx.QueryAsync("select 1 from outbox where user_id = $1 and entry_id = $2 and google->>'kind' = any ($3)", r => r.GetInt32(0), ct, userId, entryId,
-            new[] { Calendar.Google.GoogleWrite.Series, Calendar.Google.GoogleWrite.SeriesDelete, Calendar.Google.GoogleWrite.SeriesRestore, Calendar.Google.GoogleWrite.Split, Calendar.Google.GoogleWrite.Unsplit })).Count > 0;
+        (await tx.QueryAsync("""
+            select 1 from entry e join outbox o on o.user_id = e.user_id join entry x on x.id = o.entry_id and x.user_id = o.user_id
+            where e.user_id = $1 and e.id = $2 and x.calendar_id = e.calendar_id and (
+              o.google->>'kind' = any ($3) and (o.entry_id = e.id or o.google->>'target' = e.g_series or o.google->>'newId' = e.g_series)
+              or o.google->>'kind' = 'delete' and x.recur is not null and x.readonly and e.g_series = coalesce(x.google_event_id, replace(x.id::text, '-', '')))
+            limit 1
+            """, r => r.GetInt32(0), ct, userId, entryId, Calendar.Google.GoogleWrite.Protected)).Count > 0;
 
     /// <summary>The same moment to the minute stays as it was: a form says no seconds, and a time the person did not change is not sent.</summary>
     public static CheckedEntry KeepTimes(CheckedEntry next, EntryRow was)

@@ -202,7 +202,7 @@ internal static class SeriesQueue
             await using var sql = SqlTx.Over(conn, tx);
             var now = await EntryWrites.LockedAsync(sql, c.UserId, read.Id, c.Ct);
             if (now is null || !now.Editable || now.DeletedAt is not null) return WriteGate.ReadOnly;
-            if (now.Pending) return WriteGate.Pending;
+            if (now.Pending || await WriteGate.SeriesWaitsAsync(sql, c.UserId, now.Id, c.Ct)) return WriteGate.Pending;
             if (now.GoogleEtag != read.GoogleEtag) return Error.Conflict("calendar.changed_since", "Google has a newer version of this entry. Open it again.");
             var by = Writers.By(c);
             var change = await EntryJournal.WriteAsync(sql, by, action, now.Id, now, after, c.Ct, google: keep.ToJsonString());

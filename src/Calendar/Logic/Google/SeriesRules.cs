@@ -86,6 +86,8 @@ public static class SeriesRules
             };
             if (key is "start" or "end" && old is JsonObject o && value is JsonObject v)          // the form the change made goes by name
                 foreach (var (part, _) in v) if (!o.ContainsKey(part)) o[part] = null;
+            // the same for reminders: what the change added and was not there before goes by name
+            if (key == "reminders" && old is JsonObject reminders && !reminders.ContainsKey("overrides")) reminders["overrides"] = null;
             back[key] = old;
         }
         return back;

@@ -443,7 +443,8 @@ public static class EventJson
         body["description"] = extras.Notes ?? "";
         // a colour Google has and the app shows as another stays as it was while the person did not change it (GoogleColor is cleared by a change)
         body["colorId"] = extras.GoogleColor is { } g && ShownAs.ContainsKey(g) ? g : extras.Color is { } c && ColorIds.TryGetValue(c, out var id) ? id : null;
-        body["reminders"] = extras.RemindDefault ? new JsonObject { ["useDefault"] = true }
+        // a PATCH merges: own reminders are taken away by name when the default ones come back
+        body["reminders"] = extras.RemindDefault ? patch ? new JsonObject { ["useDefault"] = true, ["overrides"] = null } : new JsonObject { ["useDefault"] = true }
             : new JsonObject { ["useDefault"] = false, ["overrides"] = new JsonArray(extras.Reminders.Select(m => (JsonNode?)new JsonObject { ["method"] = "popup", ["minutes"] = m }).ToArray()) };
         body["recurrence"] = extras.Recur is { } r ? new JsonArray(Calendar.Entries.Recurrence.GoogleLines(r, extras.Exdates, start, allDay, zoneId).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()) : null;
         return body;
