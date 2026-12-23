@@ -33,6 +33,7 @@ public class GoogleModelTests
         foreach (var (app, seed) in new[] { (false, 1009), (false, 1023), (false, 1025), (true, 1056), (false, 1155), (false, 1333), (false, 1381), (false, 1424), (false, 1462), (false, 1470), (false, 11527),
             (true, 1659), (true, 1803), (true, 1940), (true, 2131), (true, 2500), (true, 2574) }) seeds.Add(app, seed, false, false);
         foreach (var seed in new[] { 10532, 10661, 10763, 11527, 20493, 21730 }) seeds.Add(false, seed, true, false);
+        foreach (var seed in new[] { 1023, 30574, 30763, 31757 }) seeds.Add(true, seed, true, true);
         return seeds;
     }
 
@@ -614,6 +615,13 @@ public class GoogleModelTests
             var inside = (await MineAsync()).Where(e => e.CalendarId == calendar.Id).Select(e => e.Id).Distinct().ToList();
             var done = await _anna.Run(_host.Svc<DeleteCalendar>(), calendar.Id);
             _log.Add($"  a calendar deleted -> {(done.Ok ? "ok" : done.Error!.Code)}");
+            if (!done.Ok && Google.SummaryOf(Anna, calendar.Google) is null)
+            {
+                // the answer was lost: the calendar is gone at Google, and the person presses delete again
+                Google.ClearFaults();
+                done = await _anna.Run(_host.Svc<DeleteCalendar>(), calendar.Id);
+                _log.Add($"  again -> {(done.Ok ? "ok" : done.Error!.Code)}");
+            }
             if (!done.Ok) return;
             _more.Remove(calendar);
             foreach (var id in inside)
