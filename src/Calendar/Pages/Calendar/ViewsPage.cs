@@ -248,7 +248,8 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         return new DayRail("week.grid", [.. placed.Select(p => Block(p))]) { FromHour = from, ToHour = to, Now = _now, AllDay = AllDayOf(_date), Date = _date, SlotHref = Slot };
     }
 
-    private TimeBlock Block(Placed p) => Rail.Block(_texts, p, From);
+    // what the person may change is dragged and stretched with a mouse (base's BlockMove)
+    private TimeBlock Block(Placed p) => _canAdd && Moves.May(p.Entry, _zone) ? Rail.Block(_texts, p, From) with { Move = Moves.Of(p.Entry, From) } : Rail.Block(_texts, p, From);
 
     /// <summary>A tap on an empty time opens the small dialog of a new entry with that day and time; only where the person may add.</summary>
     private SlotHref? Slot => _canAdd ? new SlotHref(FromView.Add("/entries/quick?day={date}&at={time}", From)) : null;
