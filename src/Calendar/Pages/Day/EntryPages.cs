@@ -200,7 +200,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private EntryDto _entry = default!;
     private DateOnly _day;
-    private bool _canWrite, _failing, _askGuests, _openReminders;
+    private bool _canWrite, _failing, _openReminders;
+    private ChangeQuestion? _question;       // what has to be answered before the save
     private string? _from;
 
     public override async ValueTask Load(PageContext c)
@@ -229,17 +230,25 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
     /// <summary>A date of a series: of the app's own (expanded here) or of a Google calendar of the person's own (Google's dates).</summary>
     private bool IsSeries => _entry.SeriesId is not null || _entry.Foreign && _entry.GoogleSeries is not null;
 
-    /// <summary>What the sheet offers for a series. A rule the app cannot read exactly, or a series it could not read now: only this date.</summary>
-    private string[]? Scopes() => !IsSeries ? null
-        : _facts is not { Exact: true } facts ? ["this"]
+    /// <summary>What a series offers. A rule the app cannot read exactly, or a series it could not read now: only this date.</summary>
+    private string[] Offered() => _facts is not { Exact: true } facts ? ["this"]
         : !_entry.Foreign && facts.Guests > 0 ? ["all"]          // one date of the app's series with guests would lose them
         : facts.NoFollowing is null ? ["this", "following", "all"] : ["this", "all"];
 
-    /// <summary>The repeat fields as the sheet starts with them: what "unchanged" means when the form comes back.</summary>
-    private (string Repeat, string Every, string Unit, string Until) Repeating(string? rule, DateOnly day) => EntryForm.Describe(_texts, rule, day);
+    /// <summary>The window as it is opened: what "unchanged" means when the form comes back.</summary>
+    private Sheet Opened()
+    {
+        var e = _entry;
+        var (repeat, every, unit, until) = EntryForm.Describe(_texts, e.Foreign ? _facts?.Rule : e.Recur, _day);
+        // the entry's own first and last day: a single entry over several days opened from its second day keeps its start; an occurrence of a series is the shown day
+        var firstDay = e.SeriesId is not null ? _day : EntryForm.LocalDay(e.Start, _zone);
+        var length = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber;
+        return new Sheet(e.Title ?? "", Days.Iso(firstDay), Days.Iso(firstDay.AddDays(length)), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
+            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "", EntryForm.StartCalendar(_calendars, e.CalendarId), ManyDays: length > 0);
+    }
 
-    private static bool SameRepeat(Sheet s, (string Repeat, string Every, string Unit, string Until) start) =>
-        s.Repeat == start.Repeat && (s.Repeat is "none" or "keep" || s.Until == start.Until && (s.Repeat != "custom" || s.Every == start.Every && s.Unit == start.Unit));
+    private static bool SameRepeat(Sheet s, Sheet was) =>
+        s.Repeat == was.Repeat && (s.Repeat is "none" or "keep" || s.Until == was.Until && (s.Repeat != "custom" || s.Every == was.Every && s.Unit == was.Unit));
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
@@ -247,19 +256,48 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         if (_entry is null) return PageResult.Fail(Error.NotFound());
         var id = _entry.Id;
         var sheet = Sheet.FromForm(form);
-        if (form.Get("act") == "remind")
+        if (form.Get("act") is "remind" or "back")
         {
-            _sheet = EntryForm.MoreReminders(sheet);
-            _openReminders = true;
+            _openReminders = form.Get("act") == "remind";
+            _sheet = _openReminders ? EntryForm.MoreReminders(sheet) : sheet;
             return PageResult.Render();
         }
         if (!Editable) return PageResult.Fail(Error.Conflict("entry.read_only", "This entry cannot be changed here."));
+        var was = Opened();
+        var kindChoice = !Rail.IsBlock(_entry);
+        var unchanged = SameRepeat(sheet, was);
+        var changed = sheet.Changed(was, unchanged, kindChoice);
         var notify = EntryForm.Notify(form);
-        var scope = Scopes() is { } offered ? offered.Contains(sheet.Scope) ? sheet.Scope : offered[0] : "this";
+        // a refused value is named before anything is asked
+        var (checkedInput, refused) = EntryForm.Read(sheet, _zone, kindChoice);
+        if (checkedInput is not null) refused = EntryRules.Check(checkedInput).V.Error;
+        if (refused is not null) return PageResult.From(EntryForm.AtFields(refused));
+        // a date of a series nobody changed is not taken out of it
+        if (IsSeries && !changed) return PageResult.Redirect(FromView.Of(c, form) ?? "/", "entry.saved");
+
+        var offered = IsSeries ? Offered() : [];
+        var lines = new List<IComponent>();
+        if (offered.Length > 1 && !unchanged)
+        {
+            offered = [.. offered.Where(x => x != "this")];          // a repeat is the series', not one date's
+            lines.Add(new Muted("entry.ask.repeat_series"));
+        }
+        if (offered.Contains("following") && !_entry.Foreign && sheet.OtherCalendar(was))
+        {
+            offered = [.. offered.Where(x => x != "following")];
+            lines.Add(new Muted("entry.ask.calendar_following"));
+        }
+        var guests = (_entry.Guests > 0 || _facts is { Guests: > 0 }) && sheet.Tells(was, unchanged);
+        var answer = form.Get("scope");
+        var askScope = offered.Length > 0 && offered is not ["this"] && !offered.Contains(answer);
+        if (askScope || guests && notify is null)
+        {
+            Ask(c, sheet, askScope ? offered : [], lines, guests && notify is null, offered.Contains(answer) ? answer : null);
+            return PageResult.Render();
+        }
+        var scope = offered.Contains(answer) ? answer : offered.Length > 0 ? offered[0] : "this";
         var oneOnly = IsSeries && scope == "this";
-        var rule = _entry.Foreign ? _facts?.Rule : _entry.Recur;
-        var unchanged = SameRepeat(sheet, Repeating(rule, _day));
-        if (oneOnly && !unchanged) { var v = new Validator(); v.Fail("repeat", "series"); return PageResult.From(v.Error!); }          // a repeat is the series', not one date's
+        if (oneOnly && !unchanged) { var v = new Validator(); v.Fail("repeat", "series"); return PageResult.From(v.Error!); }          // the series cannot be read now, or gives only this date
         var occurrence = _entry.OccurrenceDate;
         if (!_entry.Foreign && IsSeries && scope == "all" && Days.Parse(sheet.Date) is { } shown)
         {
@@ -271,7 +309,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             var moved = EntryForm.LocalDay(current.Value.Start, _zone).AddDays(shift);
             sheet = sheet with { Date = Days.Iso(moved), EndDate = string.IsNullOrWhiteSpace(sheet.EndDate) ? "" : Days.Iso(moved.AddDays(span)) };
         }
-        var (input, error) = EntryForm.Read(sheet, _zone, kindChoice: !Rail.IsBlock(_entry), oneOnly || _entry.Foreign && unchanged);
+        var (input, error) = EntryForm.Read(sheet, _zone, kindChoice, oneOnly || _entry.Foreign && unchanged);
         if (input is null) return PageResult.From(EntryForm.AtFields(error!));
         var change = new MoveEntryInput(id, input.Title, input.Start, input.End, input.AllDay, input.Busy, input.Kind, input.Location, input.Notes, input.Color, input.Recur, null, input.Reminders) { CalendarId = input.CalendarId, Notify = notify };
         Error? failed;
@@ -284,12 +322,28 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         else failed = (await c.Run(move, change with { KeepRepeat = sheet.Repeat == "keep" })).Error;
         if (failed is { Code: "entry.ask_guests" })
         {
-            _askGuests = true;
-            _sheet = Sheet.FromForm(form);          // as it was typed; the two answers post it again
+            // the service knows of guests this window did not: asked now, with the dates already chosen
+            Ask(c, Sheet.FromForm(form), [], [], true, IsSeries ? scope : null);
             return PageResult.Render();
         }
         if (failed is not null) return failed.Fields is { Count: > 0 } ? PageResult.From(EntryForm.AtFields(failed)) : PageResult.Again(failed);
         return PageResult.Redirect(FromView.Of(c, form) ?? "/", "entry.saved");
+    }
+
+    private void Ask(PageContext c, Sheet sheet, IReadOnlyList<string> scopes, List<IComponent> lines, bool guests, string? chosen)
+    {
+        _sheet = sheet;
+        if (scopes.Count > 0)
+        {
+            if (_facts is { NoFollowing: { } no } && !scopes.Contains("following")) lines.Add(new Muted("entry.series_no_following_" + no));
+            else if (_facts is { Guests: > 0 } && !_entry.Foreign) lines.Add(new Muted("entry.series_guests"));
+            if (_facts is { Changed: true }) lines.Add(new Muted("entry.series_lost"));
+        }
+        List<(string, string)> keep = [.. sheet.ToFields()];
+        if (chosen is not null) keep.Add(("scope", chosen));
+        if (_from is not null) keep.Add(("from", _from));
+        _question = new ChangeQuestion(scopes.Count > 0 ? "entry.ask.which" : "entry.ask.guests_title", "/entries/" + _entry.Id.ToString("D") + EntryForm.OnQuery(_entry),
+            _from ?? CalendarViews.Url(CalView.Day, _day), keep) { Scopes = scopes, Lines = lines, Guests = guests };
     }
 
     /// <summary>Why the entry is only shown: one sentence, and for a connection without the right to write, the way to give it.</summary>
@@ -306,18 +360,23 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
 
     public override void Define(PageBody page)
     {
+        if (_question is { } question)
+        {
+            page.Title("entry.edit").AddDialog(question);
+            return;
+        }
         var e = _entry;
         var close = _from ?? CalendarViews.Url(CalView.Day, _day);
         var here = "/entries/" + e.Id.ToString("D");
         var query = EntryForm.OnQuery(e);
         var before = new List<IComponent>();
-        if (!Editable) before.Add(new Muted(new Say("entry.when", ("date", DateWords.Long(_texts, _day)), ("from", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.Start, _zone)), ("to", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.End, _zone)))));
         if (Rail.IsBlock(e))
         {
             before.Add(new Muted("block.hint"));
             if (e.State != "planned") before.Add(new El(Tag.P, new Badge("block.state." + e.State, e.State == "done" ? "ok" : "warn")));
             if (_canWrite) before.Add(new El(Tag.Div, StateButtons(e, close)).Class("cluster"));
         }
+        if (!Editable) before.Add(new Muted(new Say("entry.when", ("date", DateWords.Long(_texts, _day)), ("from", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.Start, _zone)), ("to", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.End, _zone)))));
         if (!Editable) before.AddRange(Why(e));
         if (e.Guests > 0) before.Add(new Muted(new Say("entry.guests", ("n", e.Guests.ToString(CultureInfo.InvariantCulture)))));
         if (e.Pinned && Editable && Rail.IsBlock(e)) before.Add(new Muted("entry.pinned"));
@@ -332,7 +391,6 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             return;
         }
         var isBlock = Rail.IsBlock(e);
-        var scopes = Scopes();
         if (IsSeries)
         {
             if (_facts is null) before.Add(new Muted("entry.series_unread"));
@@ -341,18 +399,12 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             else if (_facts.NoFollowing is { } no) before.Add(new Muted("entry.series_no_following_" + no));
             if (_facts is { Changed: true, Exact: true }) before.Add(new Muted("entry.series_lost"));
         }
-        var (repeat, every, unit, until) = Repeating(e.Foreign ? _facts?.Rule : e.Recur, _day);
-        // the entry's own first and last day: a single entry over several days opened from its second day keeps its start; an occurrence of a series is the shown day
-        var series = e.SeriesId is not null;
-        var firstDay = series ? _day : EntryForm.LocalDay(e.Start, _zone);
-        var length = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber;
-        var sheet = new Sheet(e.Title ?? "", Days.Iso(firstDay), Days.Iso(firstDay.AddDays(length)), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
-            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", scopes?[0] ?? "this", EntryForm.StartCalendar(_calendars, e.CalendarId), ManyDays: length > 0);
-        sheet = _sheet ?? sheet;
-        var shape = new EntryForm.Shape(!isBlock, repeat == "keep", _calendars) { Scopes = scopes, Held = _calendar, OpenReminders = _openReminders };
+        var was = Opened();
+        var sheet = _sheet ?? was;
+        var shape = new EntryForm.Shape(!isBlock, was.Repeat == "keep", _calendars) { Held = _calendar, OpenReminders = _openReminders };
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, shape), .. FromView.Hidden(_from)],
-            before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]], _askGuests));
+            before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]]));
     }
 
     /// <summary>Opens the sheet of a new entry with these values; nothing is made here.</summary>
@@ -399,7 +451,7 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
     }
 
     private bool IsSeries => _entry.SeriesId is not null || _entry.Foreign && _entry.GoogleSeries is not null;
-    private string[] Scopes() => _facts is { Exact: true } ? ["this", "following", "all"] : _entry.Foreign ? ["this"] : ["this", "all"];
+    private string[] Offered() => _facts is { Exact: true } ? ["this", "following", "all"] : _entry.Foreign ? ["this"] : ["this", "all"];
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
@@ -431,22 +483,13 @@ public sealed class EntryDeletePage(ReadEntry read, ReadPlanSettings readSetting
         var here = "/entries/" + _entry.Id.ToString("D");
         var query = EntryForm.OnQuery(_entry);
         var back = FromView.Add(here + query, _from);
-        var guests = _entry.Guests > 0 || _facts is { Guests: > 0 };
-        var fields = new List<IComponent>(FromView.Hidden(_from));
-        var body = new List<IComponent>(4);
-        body.Add(new El(Tag.P, IsSeries ? new Say("entry.delete_series_text", ("title", _entry.Title ?? "")) : new Say("entry.delete_guests_text", ("title", _entry.Title ?? ""))));
-        if (guests) body.Add(new Notice("warn", new T("entry.guests_ask")));
-        if (IsSeries && _facts is null && _entry.Foreign) body.Add(new Muted("entry.series_unread"));
-        else if (IsSeries && _facts is { Exact: false }) body.Add(new Muted("entry.series_inexact"));
-        var buttons = new List<IComponent> { new LinkButton(back, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X } };
-        if (guests)
+        var lines = new List<IComponent>(2) { new El(Tag.P, new Say(IsSeries ? "entry.delete_series_text" : "entry.delete_guests_text", ("title", _entry.Title ?? ""))) };
+        if (IsSeries && _facts is null && _entry.Foreign) lines.Add(new Muted("entry.series_unread"));
+        else if (IsSeries && _facts is { Exact: false }) lines.Add(new Muted("entry.series_inexact"));
+        page.Title("entry.delete_title").AddDialog(new ChangeQuestion("entry.delete_title", here + "/delete" + query, back, _from is null ? [] : [("from", _from)])
         {
-            if (IsSeries) fields.Add(new FormSelect("scope", "entry.scope", Form, [.. Scopes().Select(EntryForm.Scope)], "this"));
-            buttons.AddRange(EntryForm.GuestButtons(ButtonKind.Danger));
-        }
-        else buttons.AddRange(Scopes().Select(s => (IComponent)new Button("entry.delete_" + s, ButtonKind.Danger) { FormId = EntryForm.Id, Name = "scope", Value = s, IconName = Ic.Trash }));
-        body.Add(new Form(here + "/delete" + query, [.. fields]) { Id = EntryForm.Id });
-        page.Title("entry.delete_title").AddDialog(new DialogCard("entry.delete_title", back, [.. body], [], [.. buttons]));
+            Scopes = IsSeries ? Offered() : [], Guests = _entry.Guests > 0 || _facts is { Guests: > 0 }, Delete = true, Lines = lines, Back = back,
+        });
     }
 }
 
@@ -462,9 +505,7 @@ public sealed class UndoDeletePage(UndoDelete undo) : Page
     public override void Define(PageBody page)
     {
         if (!_ask) return;
-        page.Title("entry.restore_title").AddDialog(new DialogCard("entry.restore_title", "/",
-            [new Notice("warn", new T("entry.guests_ask")), new Form(_here, []) { Id = EntryForm.Id }], [],
-            [new LinkButton("/", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, .. EntryForm.GuestButtons(ButtonKind.Primary)]));
+        page.Title("entry.restore_title").AddDialog(new ChangeQuestion("entry.restore_title", _here, "/", []) { Guests = true, Back = "/" });
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)

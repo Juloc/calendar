@@ -19,6 +19,40 @@ internal sealed record Sheet(string Title, string Date, string EndDate, string S
         f.Get("place"), string.Join(',', Enumerable.Range(0, EntryRules.MaxReminders).Select(i => f.Get("remind" + i)).Where(x => x.Length > 0)), f.Get("color"), f.Get("notes"), f.Get("scope"), f.Get("calendar"),
         int.TryParse(f.Get("remindRows"), NumberStyles.None, CultureInfo.InvariantCulture, out var rows) ? Math.Clamp(rows, 1, EntryRules.MaxReminders) : 1,
         f.Get("days") == "1" && int.TryParse(f.Get("span"), NumberStyles.None, CultureInfo.InvariantCulture, out var span) ? Math.Clamp(span, 0, EntryRules.MaxEntryDays) : 0, f.Get("days") == "1");
+
+    /// <summary>The fields to post again, for a question in between.</summary>
+    public IEnumerable<(string Name, string Value)> ToFields()
+    {
+        (string, string)[] plain =
+        [
+            ("title", Title), ("date", Date), ("endDate", EndDate), ("start", Start), ("end", End), ("kind", Kind), ("repeat", Repeat), ("every", Every), ("unit", Unit), ("until", Until), ("place", Place), ("color", Color), ("notes", Notes),
+            ("calendar", Calendar), ("remindRows", RemindRows.ToString(CultureInfo.InvariantCulture)),
+        ];
+        foreach (var field in plain) yield return field;
+        if (AllDay) yield return ("allDay", "1");
+        if (Busy) yield return ("busy", "1");
+        if (ManyDays) yield return ("days", "1");
+        var i = 0;
+        foreach (var minutes in Remind.Split(',', StringSplitOptions.RemoveEmptyEntries)) yield return ("remind" + i++.ToString(CultureInfo.InvariantCulture), minutes);
+    }
+
+    /// <summary>What a saved value would be: the same entry written twice compares equal.</summary>
+    private (string, string, string, string, bool) When() =>
+        (Date, ManyDays && EndDate.Length > 0 ? EndDate : Date, AllDay ? "" : Start, AllDay ? "" : End, AllDay);
+
+    private string Reminded() => string.Join(',', Remind.Split(',', StringSplitOptions.RemoveEmptyEntries).Distinct().Order(StringComparer.Ordinal));
+
+    private static string Words(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+
+    /// <summary>Another calendar was chosen (no choice posted: none was offered).</summary>
+    public bool OtherCalendar(Sheet was) => Calendar.Length > 0 && was.Calendar.Length > 0 && Calendar != was.Calendar;
+
+    /// <summary>Guests would hear of it: the title, the time, the place or the repeat differ (rule E).</summary>
+    public bool Tells(Sheet was, bool sameRepeat) => Words(Title) != Words(was.Title) || When() != was.When() || Words(Place) != Words(was.Place) || !sameRepeat;
+
+    /// <summary>Anything of the entry differs from how the window was opened.</summary>
+    public bool Changed(Sheet was, bool sameRepeat, bool kindChoice) =>
+        Tells(was, sameRepeat) || Busy != was.Busy || kindChoice && Kind != was.Kind || Reminded() != was.Reminded() || Color != was.Color || Words(Notes) != Words(was.Notes) || OtherCalendar(was);
 }
 
 /// <summary>The form of an entry, shared by the page of a new one and the page of an existing one.</summary>
@@ -30,8 +64,6 @@ internal static class EntryForm
     private static readonly Choice[] Repeats = [new("none", "entry.repeat.none"), new("daily", "entry.repeat.daily"), new("weekly", "entry.repeat.weekly"), new("monthly", "entry.repeat.monthly"), new("yearly", "entry.repeat.yearly"), new("custom", "entry.repeat.custom")];
     private static readonly Choice[] Units = [new("", "entry.repeat.unit.week"), new("day", "entry.repeat.unit.day"), new("month", "entry.repeat.unit.month"), new("year", "entry.repeat.unit.year")];
     private static readonly Choice[] Colours = [new("", "entry.color.none"), .. EntryRules.Colors.Select(c => new Choice(c, "entry.color." + c))];
-    /// <summary>The dates a change or a delete of a series reaches, as the sheet offers them.</summary>
-    public static Choice Scope(string scope) => new(scope, "entry.scope." + scope);
 
     /// <summary>
     /// The calendars a sheet can write into: THE own one first, then the ones the person made, and the one the entry is in already (also the AI's); a new entry (<paramref name="theirs"/>) also the person's own Google calendars that may
@@ -53,7 +85,6 @@ internal static class EntryForm
     public sealed record Shape(bool KindChoice, bool KeepRepeat, IReadOnlyList<CalendarDto> Calendars)
     {
         public CalendarDto? Held { get; init; }          // the calendar of an entry that cannot be moved
-        public IReadOnlyList<string>? Scopes { get; init; }
         public bool Reader { get; init; }
         public string? Recognised { get; init; }
         public bool OpenReminders { get; init; }
@@ -64,8 +95,6 @@ internal static class EntryForm
     public static IComponent[] Fields(FormState state, TextSet set, Sheet s, Shape o)
     {
         var first = new List<IComponent>(8);
-        if (o.Scopes is { Count: > 1 }) first.Add(new FormSelect("scope", "entry.scope", state, [.. o.Scopes.Select(Scope)], s.Scope));
-        else if (o.Scopes is [var only]) first.Add(new HiddenField("scope", only));
         var title = new FormControl("title", "entry.title", state, maxLength: 200, start: s.Title).Required().Hints("off").LabelHidden();
         if (o.FocusTitle) title.Autofocus();
         first.Add(o.Reader ? title.Hint("entry.quick.hint") : title);
@@ -290,11 +319,11 @@ internal static class EntryForm
 
     public static string OnQuery(EntryDto e) => e.OccurrenceDate is { } d ? "?on=" + Days.Iso(d) : "";
 
-    public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start, bool askGuests = false) =>
+    public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start) =>
         new(titleKey, closeHref,
-            [.. before, .. askGuests ? new IComponent[] { new Notice("warn", new T("entry.guests_ask")) } : [], new Form(action, [EnterSaves(), .. fields]) { Id = Id }],
+            [.. before, new Form(action, [EnterSaves(), .. fields]) { Id = Id }],
             start,
-            [new LinkButton(closeHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, .. askGuests ? GuestButtons(ButtonKind.Primary) : [new Button(saveKey, ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }]],
+            [new LinkButton(closeHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button(saveKey, ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }],
             'l');
 
     /// <summary>The first submit button of a form is what Enter presses, hidden or not: without it Enter would press "add a reminder" or "read the line".</summary>
