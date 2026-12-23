@@ -193,6 +193,7 @@ bd.intro = Eine Liste von Geburtstagen, die jedes Jahr als Termine erscheinen. S
 bd.empty = Noch keine Geburtstage.
 bd.add = Geburtstag hinzufügen
 bd.edit = Geburtstag bearbeiten
+bd.date = Datum
 bd.name = Name
 bd.day = Tag
 bd.month = Monat

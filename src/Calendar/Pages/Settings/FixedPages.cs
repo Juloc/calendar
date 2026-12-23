@@ -25,6 +25,9 @@ internal sealed class SourceLine(SourceView s) : IComponent
 /// <summary>"The link cannot be reached." for the code a failed read left on a link; a code this version has no text for is written as it is.</summary>
 internal static class FixedWords
 {
+    /// <summary>A refused add: at its field when the service names one, else on top of the form.</summary>
+    public static PageResult Again(Error e) => e.Fields is { Count: > 0 } ? PageResult.From(e) : PageResult.Again(e);
+
     public static string Failure(TextSet set, string code) =>
         set.Has("err." + code) ? DateWords.Plain(set, "err." + code) : set.Has("err.fixed." + code) ? DateWords.Plain(set, "err.fixed." + code) : code;
 
@@ -37,15 +40,14 @@ internal static class FixedWords
 }
 
 /// <summary>
-/// The Fixed dates page: the links with how each read lately (read it again, remove it), the form for a new link, the birthdays (remove one) and the form for a new birthday. Both forms post to this page; the hidden <c>_form</c> field says which one
-/// was sent, so a wrong field is named in its own form (FORM-02). Adding a link tries it first (the service says why one does not give a calendar). Not here: a birthday is changed by removing and adding it again.
+/// The Fixed dates page: the links with how each read lately (read it again, remove it) and the birthdays (remove one), side by side on a wide screen. "Add a link" and "Add a birthday" are the page's actions and open their form as a dialog
+/// (<see cref="FixedLinkNewPage"/>, <see cref="FixedBirthdayNewPage"/>). Not here: a birthday is changed by removing and adding it again.
 /// </summary>
-// BUDGET (PERF-02): two reads (the links, the birthdays). The links' store opens a connection of its own, and the services of adding a link or a birthday work through stores of the fixed package (package 3), so the page declares what it asks for.
+// BUDGET (PERF-02): two reads (the links, the birthdays). The links' store opens a connection of its own, so the page declares what it asks for.
 [Page("/settings/fixed", "fixed.read")]
 [Budget(Calls = 2, Trips = 5)]
-public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, AddFixedSource addSource, AddFixedBirthday addBirthday, TextCatalog texts) : Page
+public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays readBirthdays, TextCatalog texts) : Page
 {
-    private const string LinkForm = "fixed-link", BirthdayForm = "fixed-birthday";
     private const int MaxBirthdayRows = 100;      // PERF-02: the page stays under 100 kB; the service allows 500 birthdays, the rest is counted, not drawn
 
     private TextSet _texts = TextSet.Empty;
@@ -65,25 +67,94 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         _birthdays = birthdays.Value;
     }
 
-    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    public override void Define(PageBody page)
     {
-        if (form.Get(StateField) == BirthdayForm)
-        {
-            var v = new Validator();
-            int? day = Int(v, form, "day"), month = Int(v, form, "month"), year = Int(v, form, "year", optional: true);
-            if (v.Error is { } bad) return PageResult.From(bad);
-            var added = await c.Run(addBirthday, new BirthdayInput(form.Get("name"), month, day, year));
-            if (!added.Ok) return Again(added.Error!);
-            return PageResult.Redirect("/settings/fixed#birthdays", "bd.saved");
-        }
-        var link = await c.Run(addSource, new SourceInput(form.Get("title"), form.Get("url")));
-        if (!link.Ok) return Again(link.Error!);
-        return PageResult.Redirect("/settings/fixed", "fixed.added");
+        page.Title("fixed.page_title").Back("/settings").Layout("columns");
+        if (_canWrite)
+            page.Add(new ActionBar(null, null,
+                new LinkButton(FixedLinkNewPage.Address, "fixed.add", ButtonKind.Primary) { IconName = Ic.Plus, Dialog = true },
+                new LinkButton(FixedBirthdayNewPage.Address, "bd.add", ButtonKind.Quiet) { IconName = Ic.Calendar, Dialog = true }));
+        page.Add(Links());
+        page.Add(Birthdays());
     }
 
-    private const string StateField = FormState.FormField;
+    private IComponent Links()
+    {
+        var rows = new List<IComponent>(_sources.Count);
+        foreach (var s in _sources)
+        {
+            var id = s.Id.ToString("D");
+            var failed = s.Error is { Length: > 0 };
+            IComponent[] end = _canWrite
+                ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
+                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }]
+                : [];
+            rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
+        }
+        return new Card("fixed.title", new Muted("fixed.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
+    }
 
-    private static PageResult Again(Error e) => e.Fields is { Count: > 0 } ? PageResult.From(e) : PageResult.Again(e);
+    /// <summary>A table, so a long list stays readable: name and day in one line each on a wide screen.</summary>
+    private IComponent Birthdays()
+    {
+        var parts = new List<IComponent>(3) { new Muted("bd.intro") };
+        if (_birthdays.Count == 0) parts.Add(new EmptyState(Ic.Calendar, "bd.empty_title", "bd.empty"));
+        else
+            parts.Add(new Table<BirthdayRow>([.. _birthdays.Take(MaxBirthdayRows)],
+                [
+                    new Column<BirthdayRow>("bd.name", static (ref Html h, BirthdayRow b) => h.Text(b.Name)),
+                    new Column<BirthdayRow>("bd.date", (ref Html h, BirthdayRow b) => h.Text(FixedWords.Birthday(_texts, b))),
+                ], "bd.empty")
+            {
+                LabelKey = "bd.title", Variant = ListVariant.Table, ShowActionsOnPhone = true,
+                Actions = _canWrite ? static (ref Html h, BirthdayRow b) => RowAction.Link(ref h, "/settings/fixed/birthdays/", b.Id, "/delete", "common.delete", Ic.Trash, RowKind.Danger) : null,
+            });
+        if (_birthdays.Count > MaxBirthdayRows) parts.Add(new Muted(new Say("bd.more", ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture)))));
+        return new Card("bd.title", [.. parts]) { Id = "birthdays" };
+    }
+}
+
+/// <summary>"Add a link" as a dialog page. Adding tries the link first (the service says why one does not give a calendar), a wrong field is named in the dialog (FORM-02).</summary>
+// BUDGET (PERF-02): the service of adding a link works through a store of the fixed package with a connection of its own.
+[Page(Address, "fixed.write")]
+[Budget(Calls = 2, Trips = 5)]
+public sealed class FixedLinkNewPage(AddFixedSource add) : Page
+{
+    public const string Address = "/settings/fixed/links/new";
+
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var added = await c.Run(add, new SourceInput(form.Get("title"), form.Get("url")));
+        return added.Ok ? PageResult.Redirect("/settings/fixed", "fixed.added") : FixedWords.Again(added.Error!);
+    }
+
+    public override void Define(PageBody page) =>
+        page.Title("fixed.new_link").AddDialog(new FormDialog<None>("fixed.new_link", Address, "/settings/fixed", default, _ =>
+            [new FormControl("title", "fixed.field.title", Form, maxLength: 100).Required().Hints("off"),
+             new FormControl("url", "fixed.field.url", Form, maxLength: 2000).Required().Hint("fixed.field.url_hint").Placeholder("fixed.url_placeholder").Hints("off", "url")])
+        { FormId = "fixed-link", SubmitKey = "fixed.add_button", SubmitIcon = Ic.Plus });
+}
+
+/// <summary>"Add a birthday" as a dialog page.</summary>
+// BUDGET (PERF-02): as <see cref="FixedLinkNewPage"/>.
+[Page(Address, "fixed.write")]
+[Budget(Calls = 2, Trips = 5)]
+public sealed class FixedBirthdayNewPage(AddFixedBirthday add) : Page
+{
+    public const string Address = "/settings/fixed/birthdays/new";
+
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var v = new Validator();
+        int? day = Int(v, form, "day"), month = Int(v, form, "month"), year = Int(v, form, "year", optional: true);
+        if (v.Error is { } bad) return PageResult.From(bad);
+        var added = await c.Run(add, new BirthdayInput(form.Get("name"), month, day, year));
+        return added.Ok ? PageResult.Redirect("/settings/fixed#birthdays", "bd.saved") : FixedWords.Again(added.Error!);
+    }
 
     private static int? Int(Validator v, FormData form, string field, bool optional = false)
     {
@@ -98,59 +169,14 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         return null;
     }
 
-    public override void Define(PageBody page)
-    {
-        page.Title("fixed.page_title").Back("/settings").Layout("columns");
-        page.Add(Links());
-        if (_canWrite) page.Add(NewLink());
-        page.Add(Birthdays());
-        if (_canWrite) page.Add(NewBirthday());
-    }
-
-    private IComponent Links()
-    {
-        var rows = new List<IComponent>(_sources.Count + 1);
-        foreach (var s in _sources)
-        {
-            var id = s.Id.ToString("D");
-            var failed = s.Error is { Length: > 0 };
-            IComponent[] end = _canWrite
-                ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
-                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }]
-                : [];
-            rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
-        }
-        if (_canWrite) rows.Add(new AddRow("#new-link", "fixed.add"));
-        return new Card("fixed.title", new Muted("fixed.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
-    }
-
-    private IComponent NewLink() =>
-        new Card("fixed.new_link",
-            new Form("/settings/fixed",
-                new FormControl("title", "fixed.field.title", Form, maxLength: 100).Required().Hints("off"),
-                new FormControl("url", "fixed.field.url", Form, maxLength: 2000).Required().Hint("fixed.field.url_hint").Placeholder("fixed.url_placeholder").Hints("off", "url"),
-                new Button("fixed.add_button", ButtonKind.Primary) { IconName = Ic.Plus, Wide = true }) { Id = LinkForm }) { Id = "new-link" };
-
-    private IComponent Birthdays()
-    {
-        var rows = new List<IComponent>(_birthdays.Count + 1);
-        foreach (var b in _birthdays.Take(MaxBirthdayRows))
-            rows.Add(new ListRow(new Lead(Ic.Calendar), new Text(b.Name), new Text(FixedWords.Birthday(_texts, b)),
-                _canWrite ? [new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }] : []));
-        if (_birthdays.Count > MaxBirthdayRows) rows.Add(new ListRow(null, new Say("bd.more", ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture))), null));
-        if (_canWrite) rows.Add(new AddRow("#new-birthday", "bd.add"));
-        return new Card("bd.title", new Muted("bd.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "bd.empty_title", "bd.empty") : new RowList(rows)) { Id = "birthdays" };
-    }
-
-    private IComponent NewBirthday() =>
-        new Card("bd.new",
-            new Form("/settings/fixed",
-                new FormControl("name", "bd.name", Form, maxLength: 100).Required().Hints("off"),
-                new El(Tag.Div,
-                    new FormControl("day", "bd.day", Form, ControlKind.Number).Required().Range("1", "31").Hints(null, "numeric"),
-                    new FormControl("month", "bd.month", Form, ControlKind.Number).Required().Range("1", "12").Hints(null, "numeric"),
-                    new FormControl("year", "bd.year", Form, ControlKind.Number).Range("1900", "2100").Hint("bd.year_hint").Hints(null, "numeric")).Class("cluster"),
-                new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true }) { Id = BirthdayForm }) { Id = "new-birthday" };
+    public override void Define(PageBody page) =>
+        page.Title("bd.new").AddDialog(new FormDialog<None>("bd.new", Address, "/settings/fixed#birthdays", default, _ =>
+            [new FormControl("name", "bd.name", Form, maxLength: 100).Required().Hints("off"),
+             new FieldPair(
+                 new FormControl("day", "bd.day", Form, ControlKind.Number).Required().Range("1", "31").Hints(null, "numeric"),
+                 new FormControl("month", "bd.month", Form, ControlKind.Number).Required().Range("1", "12").Hints(null, "numeric")),
+             new FormControl("year", "bd.year", Form, ControlKind.Number).Range("1900", "2100").Hint("bd.year_hint").Hints(null, "numeric")])
+        { FormId = "fixed-birthday" });
 }
 
 /// <summary>The question before a link is removed (its dates disappear with it, nothing else is changed). "Cancel" leads back to the list.</summary>

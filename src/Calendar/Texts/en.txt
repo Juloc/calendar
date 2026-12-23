@@ -193,6 +193,7 @@ bd.intro = A list of birthdays that show up every year as dates. They stay here 
 bd.empty = No birthdays yet.
 bd.add = Add a birthday
 bd.edit = Edit birthday
+bd.date = Date
 bd.name = Name
 bd.day = Day
 bd.month = Month

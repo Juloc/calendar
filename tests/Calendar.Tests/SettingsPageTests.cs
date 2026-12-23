@@ -175,11 +175,11 @@ public partial class SettingsPageTests
         Assert.Equal("all", await db.Data.ScalarAsync<string>("select family_visibility from google_calendar where id = $1", Ct, cal));
 
         // a birthday on the 31st of February is told at its field, and nothing is stored
-        (status, var html) = await PostAsync(anna, "/settings/fixed", "/settings/fixed", ("_form", "fixed-birthday"), ("name", "Sam (example)"), ("day", "31"), ("month", "2"), ("year", ""));
+        (status, var html) = await PostAsync(anna, "/settings/fixed/birthdays/new", "/settings/fixed/birthdays/new", ("name", "Sam (example)"), ("day", "31"), ("month", "2"), ("year", ""));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
         Assert.Contains("Sam (example)", html);                                  // what was typed comes back
         Assert.Equal(0L, await db.Data.ScalarAsync<long>("select count(*) from birthday where user_id = $1", Ct, anna.Id));
-        (status, _) = await PostAsync(anna, "/settings/fixed", "/settings/fixed", ("_form", "fixed-birthday"), ("name", "Sam (example)"), ("day", "29"), ("month", "2"), ("year", ""));
+        (status, _) = await PostAsync(anna, "/settings/fixed/birthdays/new", "/settings/fixed/birthdays/new", ("name", "Sam (example)"), ("day", "29"), ("month", "2"), ("year", ""));
         Assert.Equal(HttpStatusCode.SeeOther, status);
         Assert.Equal(1L, await db.Data.ScalarAsync<long>("select count(*) from birthday where user_id = $1", Ct, anna.Id));
     }
