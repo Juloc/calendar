@@ -17,7 +17,7 @@ public class EntryFieldTests
     {
         public async ValueTask DisposeAsync() { App.Dispose(); await Db.DisposeAsync(); }
         public T Svc<T>() where T : class, IService => App.Svc<T>();
-        public Task<Result<EntryDto>> Add(Person p, EntryInput i) => p.Run(Svc<AddEntry>(), i);
+        public Task<Result<EntryDto>> Add(Person p, EntryInput i) => p.Run(Svc<AddEntry>(), AddEntryInput.From(i));
         public async Task<List<EntryDto>> List(Person p, DateTimeOffset from, DateTimeOffset to) => [.. (await p.Run(Svc<ReadEntries>(), new EntryRange(from.ToString("o"), to.ToString("o")))).Value.Mine];
     }
 
@@ -33,7 +33,7 @@ public class EntryFieldTests
     }
 
     private static DateTimeOffset Day(int offset, int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(offset).AddHours(hour), TimeSpan.Zero);
-    private static EntryInput Input(string title, DateTimeOffset start, int minutes = 60, string? location = null, string? notes = null, string? color = null, string? recur = null, int? remind = null) =>
+    private static AddEntryInput Input(string title, DateTimeOffset start, int minutes = 60, string? location = null, string? notes = null, string? color = null, string? recur = null, int? remind = null) =>
         new(title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), null, null, null, location, notes, color, recur, remind);
 
     private static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);

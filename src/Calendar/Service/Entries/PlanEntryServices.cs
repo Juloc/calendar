@@ -30,9 +30,13 @@ internal static class AiCalendar
     public static async ValueTask<Error?> RefusalAsync<T>(Call<T> c, Guid id, Error use)
     {
         if (!c.Caller.SeesAsAi()) return null;
-        var found = await c.Tx.QueryAsync($"select coalesce(g.is_ai, false), {EntryStore.AiOpen} from entry e left join google_calendar g on g.id = e.calendar_id where e.user_id = $1 and e.id = $2",
-            r => (Ai: r.GetBoolean(0), Open: r.GetBoolean(1)), c.Ct, c.UserId, id);
-        return found.Count == 0 ? null : found[0].Ai ? use : found[0].Open ? null : Error.NotFound();
+        var found = await c.Tx.QueryAsync($"select coalesce(g.is_ai, false), {EntryStore.AiOpen}, coalesce(g.is_extra and not g.ai_edit, false), e.g_guests from entry e left join google_calendar g on g.id = e.calendar_id where e.user_id = $1 and e.id = $2",
+            r => (Ai: r.GetBoolean(0), Open: r.GetBoolean(1), Closed: r.GetBoolean(2), Guests: r.GetInt32(3)), c.Ct, c.UserId, id);
+        if (found.Count == 0) return null;
+        if (!found[0].Open && !found[0].Ai) return Error.NotFound();
+        // never an entry with guests (rule E); a calendar the person made takes the AI's writing only with their switch
+        if (found[0].Guests > 0) return WriteGate.HasGuests;
+        return found[0].Ai ? use : found[0].Closed ? WriteGate.NotFreed : null;
     }
 }
 
@@ -70,6 +74,8 @@ public sealed class MovePlanEntry(GoogleStore google, PlanStore plans) : Service
         if (await google.AiCalendarAsync(c.UserId, c.Ct) is null) return AiCalendar.Missing;
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
+        if (existing.Guests > 0) return WriteGate.HasGuests;
+        if (existing.GFixed is { } why) return WriteGate.Fixed(why);
         var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct);
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -112,6 +118,8 @@ public sealed class DeletePlanEntry(GoogleStore google, PlanStore plans, TimePro
         if (await google.AiCalendarAsync(c.UserId, c.Ct) is null) return AiCalendar.Missing;
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
+        if (existing.Guests > 0) return WriteGate.HasGuests;
+        if (existing.GFixed is { } why) return WriteGate.Fixed(why);
         if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("delete", AiRecords.EntryEntity, existing.Id.ToString("D"), AiRecords.Shown(existing), null);

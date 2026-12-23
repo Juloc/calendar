@@ -80,7 +80,7 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
         }
         else
         {
-            var added = await c.Run(add, input);
+            var added = await c.Run(add, AddEntryInput.From(input));
             if (!added.Ok) return PageResult.From(added.Error!);
             start = added.Value.Start;
         }

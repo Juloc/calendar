@@ -228,3 +228,17 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 - A calendar the person made is open to the AI like the own one (its entries are the person's words in a calendar of the app). The choice "What the AI may see" on its page has no effect, as on the own one.
 - Deleting a calendar cannot be undone at Google; the app keeps its entries 30 days in the bin, to be brought back into the own calendar, because nothing the person wrote should be lost.
 - A calendar's colour is kept by the app only: writing it to Google needs a wider scope.
+
+## 22 Dec: writing the person's own Google calendars (the owner: "Ja, KI nach Freigabe", "wie bei Google")
+
+- **The fourth scope is `calendar.events.owned`**, never `calendar.events` or `calendar`. **Ownership is stricter than Google's role**: `owner` and data owner (or the primary calendar), because a calendar of somebody else shared with the right to manage sharing lists as `owner`.
+- **Entries of those calendars stay `readonly` in the table** and become editable only through one SQL rule. Reason: every path that existed before (the planner, fixed dates, restores, tools) refuses `readonly`, so a new write ability cannot leak in by accident.
+- **They are read as single events** (`singleEvents=true`), Google does the expanding; a series is never re-expanded by the app for them. The app's own calendars stay series.
+- **"Edit in the app" is on by default** for a calendar of the person's own (the owner edits his own himself); **the AI's right is off** and only the person switches it, only while the AI may see everything. The person's own extra calendars need the switch too now (before, the AI could move and delete there with approval).
+- **Guests:** only their number is stored. `sendUpdates` is named in every write, `none` unless chosen. An app series with guests: single dates are not changed here (an "only this one" would make a new entry without the guests).
+- **"This and all following" is refused** when a new series could not take everything along (guests, attachments, video call, any field the app does not know): nothing may be lost silently.
+- **A write is made only after the event is read again**, and a `412` or a changed version is never overwritten; the person's values go to a notice.
+- **A note or place longer than the app shows is not rewritten**, and a repeat is added to a single Google event only through the series step (so it can be taken back).
+- Base gap (not edited here): the base compares the granted scopes exactly, so a new connect cannot be read-only. Smallest change: `OutsideProvider` gets `OptionalScopes` (a grant may lack them; `outside_accounts.scopes` then stores what was granted).
+- With "everything", the AI now also sees note and place of entries in the person's own Google calendars (before, only titles of read calendars were kept).
+

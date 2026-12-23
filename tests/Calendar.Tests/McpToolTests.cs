@@ -25,7 +25,7 @@ public class McpToolTests
     public async Task Person_B_gets_not_found_for_A_entry_on_read_entry_move_entry_delete_entry_and_search_entries()
     {
         await using var w = await PlanWorld.StartAsync();
-        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Annas dentist (example)", Iso(PlanWorld.At(1, 10)), Iso(PlanWorld.At(1, 11)), Location: "Annas street (example)", Notes: "Annas note (example)")));
+        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Annas dentist (example)", Iso(PlanWorld.At(1, 10)), Iso(PlanWorld.At(1, 11)), Location: "Annas street (example)", Notes: "Annas note (example)")));
 
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<ReadEntry>(), made.Id)).Error!.Kind);
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Bens now (example)", Iso(PlanWorld.At(2, 10)), Iso(PlanWorld.At(2, 11))))).Error!.Kind);
@@ -48,7 +48,7 @@ public class McpToolTests
         Assert.Equal(("Annas dentist (example)", made.Start), (after.Title, after.Start));
         // the other new tool doors, same answer
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(made.Id, "2030-01-01"))).Error!.Kind);
-        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(made.Id, "2030-01-01"), new EntryInput("x", Iso(PlanWorld.At(2, 10)), Iso(PlanWorld.At(2, 11)))))).Error!.Kind);
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(made.Id, "2030-01-01"), new AddEntryInput("x", Iso(PlanWorld.At(2, 10)), Iso(PlanWorld.At(2, 11)))))).Error!.Kind);
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<ReadPlanRun>(), Guid.NewGuid())).Error!.Kind);
     }
 
@@ -57,9 +57,9 @@ public class McpToolTests
     {
         await using var w = await PlanWorld.StartAsync();
         var ids = new List<Guid>();
-        for (var i = 1; i <= 5; i++) ids.Add(Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput($"Choir {i} (example)", Iso(PlanWorld.At(i, 18)), Iso(PlanWorld.At(i, 19))))).Id);
-        Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Plumber 100% (example)", Iso(PlanWorld.At(7, 9)), Iso(PlanWorld.At(7, 10)))));
-        Ok(await w.Ben.Run(w.Svc<AddEntry>(), new EntryInput("Choir of Ben (example)", Iso(PlanWorld.At(3, 18)), Iso(PlanWorld.At(3, 19)))));
+        for (var i = 1; i <= 5; i++) ids.Add(Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput($"Choir {i} (example)", Iso(PlanWorld.At(i, 18)), Iso(PlanWorld.At(i, 19))))).Id);
+        Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Plumber 100% (example)", Iso(PlanWorld.At(7, 9)), Iso(PlanWorld.At(7, 10)))));
+        Ok(await w.Ben.Run(w.Svc<AddEntry>(), new AddEntryInput("Choir of Ben (example)", Iso(PlanWorld.At(3, 18)), Iso(PlanWorld.At(3, 19)))));
         Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), ids[0])).Ok);
 
         var first = Ok(await w.Anna.Run(w.Svc<SearchEntries>(), new EntrySearch("choir", 2)));
@@ -83,7 +83,7 @@ public class McpToolTests
         await using var w = await PlanWorld.StartAsync();
         var day = PlanWorld.TodayLocal().AddDays(2);
         var from = day.ToString("yyyy-MM-dd");
-        Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Secret meeting (example)", Iso(PlanWorld.At(2, 12)), Iso(PlanWorld.At(2, 13)))));
+        Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Secret meeting (example)", Iso(PlanWorld.At(2, 12)), Iso(PlanWorld.At(2, 13)))));
         var view = Ok(await w.Anna.Run(w.Svc<FindFreeTime>(), new FreeTimeRange(from, from, 60)));
         Assert.NotEmpty(view.Slots);
         Assert.All(view.Slots, s => Assert.True(s.Minutes >= 60));
@@ -166,7 +166,7 @@ public class McpToolTests
         await using var w = await PlanWorld.StartAsync();
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteOccurrence>().Info.Danger);
         Assert.Equal(typeof(RestoreOccurrence), w.Svc<DeleteOccurrence>().Info.Restore);
-        var series = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new EntryInput("Choir (example)", Iso(PlanWorld.At(-7, 18)), Iso(PlanWorld.At(-7, 19)), Recur: "FREQ=WEEKLY")));
+        var series = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Choir (example)", Iso(PlanWorld.At(-7, 18)), Iso(PlanWorld.At(-7, 19)), Recur: "FREQ=WEEKLY")));
         var date = (await w.Entries(w.Anna)).Mine.First(e => e.SeriesId == series.Id).OccurrenceDate!.Value;
         var (deleted, journal) = await w.Anna.RunRecorded(w.Svc<DeleteOccurrence>(), new OccurrenceRef(series.Id, date.ToString("yyyy-MM-dd")));
         Ok(deleted);

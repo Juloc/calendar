@@ -63,16 +63,18 @@ public static class EntryJournal
     }
 
     /// <summary>
-    /// One row. A write that changed nothing leaves none. <paramref name="undoes"/> is the row this write takes back: it is marked taken back.
+    /// One row. A write that changed nothing leaves none. <paramref name="undoes"/> is the row this write takes back: it is marked taken back. <paramref name="google"/> (a series step or a split) is what taking it back needs
+    /// besides the entry's values; such a row is written also when the entry here did not change. Answers the row's id, or null when none was written.
     /// </summary>
-    public static async ValueTask WriteAsync(SqlTx tx, Author by, string action, Guid entryId, EntryRow? before, EntryRow? after, CancellationToken ct, long? undoes = null)
+    public static async ValueTask<long?> WriteAsync(SqlTx tx, Author by, string action, Guid entryId, EntryRow? before, EntryRow? after, CancellationToken ct, long? undoes = null, string? google = null)
     {
         var b = before is null ? null : Snapshot(before);
         var a = after is null ? null : Snapshot(after);
-        if (b is not null && a is not null && JsonNode.DeepEquals(b, a)) return;
-        await tx.ExecAsync("insert into entry_change (user_id, who, client, action, entry_id, before_json, after_json, undoes) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)", ct,
-            by.UserId, by.Who, by.Client, action, entryId, b?.ToJsonString(), a?.ToJsonString(), undoes);
+        if (google is null && b is not null && a is not null && JsonNode.DeepEquals(b, a)) return null;
+        var id = (await tx.QueryAsync("insert into entry_change (user_id, who, client, action, entry_id, before_json, after_json, undoes, google) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9::jsonb) returning id", r => r.GetInt64(0), ct,
+            by.UserId, by.Who, by.Client, action, entryId, b?.ToJsonString(), a?.ToJsonString(), undoes, google))[0];
         if (undoes is { } row) await tx.ExecAsync("update entry_change set undone_at = now() where user_id = $1 and id = $2", ct, by.UserId, row);
+        return id;
     }
 
     /// <summary>

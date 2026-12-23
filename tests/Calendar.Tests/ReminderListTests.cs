@@ -16,7 +16,7 @@ public class ReminderListTests
     private static readonly CancellationToken Ct = CancellationToken.None;
     private static T Ok<T>(Result<T> r) => PlanWorld.Ok(r);
     private static DateTimeOffset At(int days, int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(days).AddHours(hour), TimeSpan.Zero);
-    private static EntryInput Input(string title, int[] reminders) => new(title, At(1, 9).ToString("o"), At(1, 10).ToString("o"), Reminders: reminders);
+    private static AddEntryInput Input(string title, int[] reminders) => new(title, At(1, 9).ToString("o"), At(1, 10).ToString("o"), Reminders: reminders);
 
     [Fact]
     public async Task Five_reminders_go_to_Google_and_come_back_and_six_are_refused()
@@ -45,7 +45,7 @@ public class ReminderListTests
         Assert.Equal(five, sent.Select(o => o!["minutes"]!.GetValue<int>()).ToArray());
 
         // the old single field is still taken
-        var old = Ok(await anna.Run(add, new EntryInput("Old (example)", At(1, 9).ToString("o"), At(1, 10).ToString("o"), RemindMinutes: 30)));
+        var old = Ok(await anna.Run(add, new AddEntryInput("Old (example)", At(1, 9).ToString("o"), At(1, 10).ToString("o"), RemindMinutes: 30)));
         Assert.Equal([30], old.Reminders!);
     }
 

@@ -134,6 +134,9 @@ public class AiSightTests
         foreach (var id in new[] { closed, planned, kept })
             Assert.Equal(ErrorKind.NotFound, (await As(w, w.Anna, Via.Platform, w.Svc<DeleteEntry>(), id)).Error!.Kind);
         Assert.Equal(0L, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and deleted_at is not null", Ct, w.Anna.Id));
+        // seeing a calendar the person made is not writing it: that takes their switch
+        Assert.Equal("calendar.not_free", (await As(w, w.Anna, Via.Platform, w.Svc<DeleteEntry>(), open)).Error!.Code);
+        await w.Db.Data.ExecAsync("update google_calendar set ai_edit = true where id = (select calendar_id from entry where id = $1)", Ct, open);
         Assert.True((await As(w, w.Anna, Via.Platform, w.Svc<DeleteEntry>(), open)).Ok);
         await w.Db.Data.ExecAsync("update entry set deleted_at = now() where id = any($1)", Ct, new[] { closed, planned, kept });          // the bin tells no more than the calendar did
         var bin = Ok(await As(w, w.Anna, Via.Hub, w.Svc<ReadChanges>(), new ChangesInput(Deleted: true)));

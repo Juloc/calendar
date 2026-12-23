@@ -2,7 +2,14 @@
 
 Every session updates this page at the end of its work. Short on purpose (about 5 KB); older notes, the security review points and the full log are in [history](history/).
 
-## Now (23 Dec, branch `build/lift-72`, not merged)
+## Now (23 Dec)
+
+- View menu: weekend, done blocks, 2 to 7 days (migration 032). Changes, Search, Routines, the settings areas "Time and day" and "Fixed dates" use a wide screen. Not checked against the real Google.
+- The person's **own Google calendars are written** (add, change, move, delete, repeats as at Google: this one, this and all following, all; guests asked; each change taken back); calendars of others never; the AI only where allowed per calendar (ARCHITECTURE 2.1, 2.2; migrations 029, 030). **Not checked against the real Google** (stand-in only); no browser pictures yet (lines in scripts/walkthrough-pages.txt). A connected person must connect again for the new scope, and the console needs the scope added (FIRST-RUN).
+- A write that waits is never taken for one that was never sent (migration 031; ARCHITECTURE 3.2): `outbox.sent`, every step looks first, given-up writes are notices, the disconnect page says what has not arrived. A given-up move between the app's calendars goes back where it was, a disconnect keeps what waits (with its author) for the calendars it keeps, a choice to tell guests stays with its act. Proof: `GoogleModelTests` (random sequences with moves, extra calendars, reconnect and the AI's rights; a failing seed is added to its fixed list). Not clicked in a browser: the new notices, the badge "wird zurückgenommen", the disconnect page's count, the AI choices on a calendar's page.
+  The latest actor decides whose rules a waiting write follows (ARCHITECTURE 2.2). What the AI may see and change of a calendar is a form of its own that says what it showed; "edit in the app" off takes the AI's right with it. Wide model runs: 2000 sequences per mode, seeds 1000, 10000, 20000 and 30000 onwards, all failures fixed.
+
+## Before (23 Dec, branch `build/lift-72`, merged into `dev`)
 
 - On base 2.0.1-dev.72: feeds are read by base's `Base.Core.Ics` (ARCHITECTURE 1.6), the settings are areas that save at once (ARCHITECTURE 8), the two AI tasks are told to the gateway. Pictures not taken yet.
 

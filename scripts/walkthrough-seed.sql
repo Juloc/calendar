@@ -87,7 +87,7 @@ select gen_random_uuid(), p.id, 'hand', 'appointment', 'Dentist check for Alex a
 from p, d;
 
 -- A Google connection with a calendar that Google has refused since yesterday (the notice on the calendar and the badge in the settings). The account and the calendar are made up; no token is stored, so nothing is asked anywhere.
-insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', '', 'connected' from users limit 1;
+insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', 'https://www.googleapis.com/auth/calendar.events.owned', 'connected' from users limit 1;
 -- the calendar list counts as just read and the calendar is not due, so no token is asked for (without one the connection would count as lost)
 insert into google_state (user_id, calendars_synced_at) select id, now() from users limit 1;
 insert into google_calendar (id, user_id, google_id, summary, access_role, chosen, sync_state, synced_at, next_sync_at)
@@ -145,3 +145,22 @@ select gen_random_uuid(), p.id, g.id, 'walk-' || r.title, case when r.readonly t
        ((d.today + make_interval(days => r.day_off, hours => r.h + 1)) at time zone 'Europe/Berlin'),
        'Europe/Berlin', r.readonly, case when r.title = 'Swimming' then '{10,60,1440}'::smallint[] else '{}'::smallint[] end
 from rows r join p on true join google_calendar g on g.user_id = p.id and g.google_id = r.gid, d;
+
+-- A Google calendar of the person's own that can be edited, with a weekly entry that has three guests (only their number is kept), and a weekly entry of the app's own calendar (the sheet offers all three choices for it).
+insert into google_calendar (id, user_id, google_id, summary, access_role, owned, chosen, ai_visibility, ai_edit, google_color_hex, sync_state, synced_at, next_sync_at)
+select gen_random_uuid(), id, 'club@example.com', 'Verein', 'owner', true, true, 'all', false, '#fa573c', 'idle', now(), now() + interval '1 day' from users limit 1;
+
+with d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today)
+insert into entry (id, user_id, calendar_id, google_event_id, google_etag, origin, title, starts_at, ends_at, zone, readonly, location, g_series, g_original, g_guests)
+select gen_random_uuid(), g.user_id, g.id, 'walk-board_' || w, '"1"', 'google', 'Vorstandsrunde',
+       ((d.today + make_interval(days => 7 * w, hours => 19)) at time zone 'Europe/Berlin'),
+       ((d.today + make_interval(days => 7 * w, hours => 20)) at time zone 'Europe/Berlin'),
+       'Europe/Berlin', true, 'Clubhaus', 'walk-board', ((d.today + make_interval(days => 7 * w, hours => 19)) at time zone 'Europe/Berlin'), 3
+from google_calendar g, d, generate_series(0, 2) w where g.google_id = 'club@example.com';
+
+with d as (select (date_trunc('day', now() at time zone 'Europe/Berlin'))::timestamp as today)
+insert into entry (id, user_id, calendar_id, google_event_id, origin, title, starts_at, ends_at, zone, recur)
+select gen_random_uuid(), g.user_id, g.id, 'walk-yoga', 'hand', 'Yoga',
+       ((d.today + make_interval(hours => 7)) at time zone 'Europe/Berlin'), ((d.today + make_interval(hours => 8)) at time zone 'Europe/Berlin'), 'Europe/Berlin', 'FREQ=WEEKLY'
+from google_calendar g, d where g.google_id = 'sport@example.com';
+

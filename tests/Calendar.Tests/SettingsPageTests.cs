@@ -149,7 +149,8 @@ public partial class SettingsPageTests
 
         // what he posts at her things changes nothing (the form of his own page carries his token; the address is hers)
         var own = await CalendarAsync(db, ben, "Bens other (example)");
-        await PostToAsync(ben, "/settings/calendars/" + own, "/settings/calendars/" + own, "/settings/calendars/" + annaCal, ("aiVisibility", "all"), ("share", "all"), ("read", "1"));
+        await PostToAsync(ben, "/settings/calendars/" + own, "/settings/calendars/" + own, "/settings/calendars/" + annaCal, ("share", "all"), ("read", "1"));
+        await PostToAsync(ben, "/settings/calendars/" + own, "/settings/calendars/" + own + "/ai", "/settings/calendars/" + annaCal + "/ai", ("aiVisibility", "all"));
         var bensLink = "/settings/fixed/links/" + (await LinkAsync(db, ben, "Bens third (example)")) + "/delete";
         await PostToAsync(ben, bensLink, bensLink, "/settings/fixed/links/" + annaLink + "/delete");
         var bensBirthday = "/settings/fixed/birthdays/" + (await BirthdayAsync(db, ben, "Bens third (example)")) + "/delete";
@@ -168,18 +169,21 @@ public partial class SettingsPageTests
         var cal = await CalendarAsync(db, anna, "Choir (example)");
         var page = "/settings/calendars/" + cal;
 
-        var (status, _) = await PostAsync(anna, page, page, ("aiVisibility", "busy"), ("share", "all"), ("read", "1"));
+        var (status, _) = await PostAsync(anna, page, page, ("share", "all"), ("read", "1"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        // what the AI may see has a form of its own
+        (status, _) = await PostAsync(anna, page, page + "/ai", ("aiVisibility", "busy"));
         Assert.Equal(HttpStatusCode.SeeOther, status);
         Assert.Equal("busy", await db.Data.ScalarAsync<string>("select ai_visibility from google_calendar where id = $1", Ct, cal));
         Assert.True(await db.Data.ScalarAsync<bool>("select shared_with_family from google_calendar where id = $1", Ct, cal));
         Assert.Equal("all", await db.Data.ScalarAsync<string>("select family_visibility from google_calendar where id = $1", Ct, cal));
 
         // a birthday on the 31st of February is told at its field, and nothing is stored
-        (status, var html) = await PostAsync(anna, "/settings/fixed", "/settings/fixed", ("_form", "fixed-birthday"), ("name", "Sam (example)"), ("day", "31"), ("month", "2"), ("year", ""));
+        (status, var html) = await PostAsync(anna, "/settings/fixed/birthdays/new", "/settings/fixed/birthdays/new", ("name", "Sam (example)"), ("day", "31"), ("month", "2"), ("year", ""));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
         Assert.Contains("Sam (example)", html);                                  // what was typed comes back
         Assert.Equal(0L, await db.Data.ScalarAsync<long>("select count(*) from birthday where user_id = $1", Ct, anna.Id));
-        (status, _) = await PostAsync(anna, "/settings/fixed", "/settings/fixed", ("_form", "fixed-birthday"), ("name", "Sam (example)"), ("day", "29"), ("month", "2"), ("year", ""));
+        (status, _) = await PostAsync(anna, "/settings/fixed/birthdays/new", "/settings/fixed/birthdays/new", ("name", "Sam (example)"), ("day", "29"), ("month", "2"), ("year", ""));
         Assert.Equal(HttpStatusCode.SeeOther, status);
         Assert.Equal(1L, await db.Data.ScalarAsync<long>("select count(*) from birthday where user_id = $1", Ct, anna.Id));
     }

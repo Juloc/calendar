@@ -125,6 +125,82 @@ public static class Recurrence
         return occ.FirstOrDefault(o => o.Date == date);
     }
 
+    // ---------- rewriting a series (rule F) ----------
+
+    private static Dictionary<string, string> Parts(string rule) => rule.Split(';').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+
+    /// <summary>
+    /// Whether the app expands the rule exactly as Google does. Only then is a series of such a rule rewritten (its time, its rule, "this and all following"): a rule the app might read differently is left alone, and only single dates of it are changed.
+    /// </summary>
+    public static bool Exact(string rule, DateTimeOffset start, bool allDay, string zoneId)
+    {
+        if (Check(rule, fromGoogle: true) is not { } canonical) return false;
+        var p = Parts(canonical);
+        var zone = TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var z) ? z : TimeZoneInfo.Utc;
+        var local = TimeZoneInfo.ConvertTime(start, zone).DateTime;
+        var days = p.TryGetValue("BYDAY", out var bd) ? bd.Split(',') : [];
+        var ordinals = days.Any(d => d.Length > 2);
+        var weekStart = Parts(rule.StartsWith("RRULE:", StringComparison.OrdinalIgnoreCase) ? rule[6..] : rule).GetValueOrDefault("WKST", "MO");
+        var interval = p.TryGetValue("INTERVAL", out var iv) ? int.Parse(iv, CultureInfo.InvariantCulture) : 1;
+        var understood = p["FREQ"] switch
+        {
+            "DAILY" => !ordinals,
+            // another start of the week moves the weeks of "every second week" when Sunday takes part
+            "WEEKLY" => !ordinals && !p.ContainsKey("BYMONTHDAY") && !p.ContainsKey("BYMONTH")
+                        && (interval == 1 || weekStart == "MO" || weekStart == "SU" && local.DayOfWeek != DayOfWeek.Sunday && !days.Contains("SU")),
+            "MONTHLY" => true,
+            // without a month these parts mean the days of the whole year, which the app does not read so
+            "YEARLY" => p.ContainsKey("BYMONTH") || !p.ContainsKey("BYDAY") && !p.ContainsKey("BYMONTHDAY"),
+            _ => false,
+        };
+        // Google takes the start as the first date also when the rule would not name it: then the two count differently
+        return understood && Expand(start, start.AddMinutes(1), allDay, zoneId, canonical, [], start.AddDays(-1), start.AddDays(1), 10).Any(o => o.Date == DateOnly.FromDateTime(local));
+    }
+
+    /// <summary>
+    /// The rule of a series cut before the date <paramref name="at"/> (an occurrence of it): the old one ends the day before, the rest keeps its end (a COUNT less the dates before). Null when that date is the first, or the dates before it
+    /// cannot be counted.
+    /// </summary>
+    public static (string Old, string Kept)? Split(string rule, DateTimeOffset start, bool allDay, string zoneId, DateOnly at)
+    {
+        if (Check(rule, fromGoogle: true) is not { } canonical) return null;
+        var zone = TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var z) ? z : TimeZoneInfo.Utc;
+        var first = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, zone).DateTime);
+        if (at <= first) return null;
+        var kept = canonical.Split(';').Where(x => !x.StartsWith("COUNT=", StringComparison.Ordinal) && !x.StartsWith("UNTIL=", StringComparison.Ordinal)).ToList();
+        var until = at.AddDays(-1).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        var old = string.Join(';', kept) + ";UNTIL=" + until;
+        var rest = canonical;
+        if (Parts(canonical).TryGetValue("COUNT", out var cv))
+        {
+            var midnight = at.ToDateTime(TimeOnly.MinValue);
+            var before = Expand(start, start.AddMinutes(1), allDay, zoneId, canonical, [], start.AddDays(-1), new DateTimeOffset(midnight, zone.GetUtcOffset(midnight)), MaxPerWindow).Count;
+            var left = int.Parse(cv, CultureInfo.InvariantCulture) - before;
+            if (before == 0 || before >= MaxPerWindow || left <= 0) return null;
+            rest = string.Join(';', kept) + ";COUNT=" + left.ToString(CultureInfo.InvariantCulture);
+        }
+        return (old, rest);
+    }
+
+    /// <summary>
+    /// The rule of a series whose dates move by <paramref name="days"/> days, onto <paramref name="to"/>: a plain rule follows its start, one weekday of a week becomes the new one. Null for a rule that names days another way: it cannot be
+    /// moved without guessing.
+    /// </summary>
+    public static string? Moved(string rule, int days, DayOfWeek to)
+    {
+        if (days == 0) return rule;
+        var p = Parts(rule);
+        if (p.ContainsKey("BYMONTHDAY") || p.ContainsKey("BYMONTH")) return null;
+        if (p.TryGetValue("BYDAY", out var bd))
+        {
+            if (p["FREQ"] != "WEEKLY" || bd.Contains(',') || bd.Length != 2) return null;
+            rule = rule.Replace("BYDAY=" + bd, "BYDAY=" + Code(to), StringComparison.Ordinal);
+        }
+        if (p.TryGetValue("UNTIL", out var u) && DateOnly.TryParseExact(u[..8], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end))
+            rule = rule.Replace("UNTIL=" + u, "UNTIL=" + end.AddDays(days).ToString("yyyyMMdd", CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        return rule;
+    }
+
     // ---------- the lines Google takes ----------
 
     /// <summary>The <c>recurrence</c> of an event: the RRULE and, when dates are taken out, one EXDATE line. UNTIL of a timed event is a UTC time (Google wants the same kind as the start).</summary>

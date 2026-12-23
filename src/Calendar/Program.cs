@@ -119,7 +119,7 @@ var worker = app.Services.GetRequiredService<GoogleSyncWorker>();
 app.Services.GetRequiredService<WriteNotifier>().Subscribe(done =>
 {
     if (done.Service == typeof(Calendar.Services.AddEntry) || done.Service == typeof(Calendar.Services.MoveEntry) || done.Service == typeof(Calendar.Services.DeleteEntry)
-        || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete)) worker.Nudge();
+        || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete) || done.Service == typeof(Calendar.Services.UndoAddEntry) || done.Service == typeof(Calendar.Services.DeleteAsked)) worker.Nudge();
 });
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();

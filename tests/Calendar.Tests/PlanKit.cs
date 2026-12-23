@@ -65,7 +65,7 @@ internal sealed record PlanWorld(TestDb Db, TestApp App, Person Anna, Person Ben
         return Ok(r);
     }
 
-    public Task<Result<EntryDto>> AddEntry(Person p, string title, DateTimeOffset start, DateTimeOffset end, string? kind = null) => p.Run(Svc<AddEntry>(), new EntryInput(title, start.ToString("o"), end.ToString("o"), Busy: true, Kind: kind));
+    public Task<Result<EntryDto>> AddEntry(Person p, string title, DateTimeOffset start, DateTimeOffset end, string? kind = null) => p.Run(Svc<AddEntry>(), new AddEntryInput(title, start.ToString("o"), end.ToString("o"), Busy: true, Kind: kind));
 
     public Task SetSettings(Person p, Func<PlanSettings, PlanSettings> change) => App.Services.GetRequiredService<PlanSettingsStore>().GetAsync(p.Id, Ct).ContinueWith(t => App.Services.GetRequiredService<PlanSettingsStore>().SetAsync(p.Id, change(t.Result), Ct)).Unwrap();
 }

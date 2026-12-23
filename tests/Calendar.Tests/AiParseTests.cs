@@ -101,7 +101,7 @@ public class AiParseTests
         Assert.Equal(before, await w.Count("entry"));                                                           // nothing was made by the preview
         Assert.Single(w.Gateway.Received);
 
-        var made = await w.Anna.Run(w.Svc<AddEntry>(), r);                                                      // what the page does on confirm
+        var made = await w.Anna.Run(w.Svc<AddEntry>(), AddEntryInput.From(r));                                  // what the page does on confirm
         Assert.True(made.Ok);
         Assert.Equal(before + 1, await w.Count("entry"));
         Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and title = 'Dentist (example)' and origin = 'hand'", Ct, w.Anna.Id));

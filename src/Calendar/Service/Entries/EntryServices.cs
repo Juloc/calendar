@@ -77,20 +77,29 @@ public sealed class ReadEntry : Service<Guid, EntryDto>
 /// <c>google.not_connected</c>. The plan is made again after the change.
 /// </summary>
 [Tool(Main = true)]
-public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, PlanStore plans) : Service<EntryInput, EntryDto>
+public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, PlanStore plans) : Service<AddEntryInput, EntryDto>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoAddEntry) };
 
-    protected override Error? Validate(EntryInput input) => EntryRules.Check(input).V.Error;
+    protected override Error? Validate(AddEntryInput input) => EntryRules.Check(input).V.Error;
 
-    protected override async ValueTask<Result<EntryDto>> Run(Call<EntryInput> c)
+    protected override async ValueTask<Result<EntryDto>> Run(Call<AddEntryInput> c)
     {
         var (_, entry) = EntryRules.Check(c.In);
         var own = await google.OwnCalendarAsync(c.UserId, c.Ct);
         if (own is null) return Error.Conflict("google.not_connected", "Connect Google first: entries live in your own calendar.");
-        if (c.In.CalendarId is { } wanted && wanted != own.Id)
+        var ai = c.Caller.SeesAsAi();
+        if ((c.In.Calendar ?? c.In.CalendarId) is { } wanted && wanted != own.Id)
         {
-            if (await google.FindCalendarAsync(c.UserId, wanted, c.Ct) is not { IsOwn: true } picked) return Error.NotFound();
+            if (await google.FindCalendarAsync(c.UserId, wanted, c.Ct) is not { } picked) return Error.NotFound();
+            if (ai)
+            {
+                // the AI writes besides THE own calendar only where the person's switch says so (and its own calendar has its own tool)
+                if (picked.IsAi) return Error.Conflict("calendar.use_add_plan_entry", "This is the calendar for the AI. Add into it with add_plan_entry.");
+                if (!picked.AiEdit || !picked.IsExtra && !picked.Editable) return WriteGate.NotFreed;
+            }
+            else if (!picked.IsOwn && !picked.Editable)
+                return picked.Owned && !picked.MayWrite ? Error.Conflict("google.reconnect_to_edit", "Connect Google again to edit your own calendars.") : WriteGate.ReadOnly;
             own = picked;
         }
         var zone = (await settings.GetAsync(c.UserId, c.Ct)).Zone;
@@ -99,6 +108,15 @@ public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, Pla
         if (c.Recording) c.Changed("create", AiRecords.EntryEntity, row.Id.ToString("D"), null, AiRecords.Shown(row));          // TOOL-06; its undo is UndoAddEntry
         return EntryDtos.Own(row);
     }
+}
+
+/// <summary>A new entry, with the calendar it goes into (none: the person's own one). <c>read_calendars</c> says in which of the others the AI may add (<c>aiMayEdit</c>).</summary>
+public sealed record AddEntryInput(string Title, string Start, string End, bool? AllDay = null, bool? Busy = null, string? Kind = null,
+    string? Location = null, string? Notes = null, string? Color = null, string? Recur = null, int? RemindMinutes = null, int[]? Reminders = null, Guid? Calendar = null)
+    : EntryInput(Title, Start, End, AllDay, Busy, Kind, Location, Notes, Color, Recur, RemindMinutes, Reminders)
+{
+    /// <summary>The values of the entry sheet (and the calendar it chose).</summary>
+    public static AddEntryInput From(EntryInput e) => new(e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, e.RemindMinutes, e.Reminders) { CalendarId = e.CalendarId };
 }
 
 /// <summary>An entry with its new values. Only the id, the title and the two moments are needed.</summary>
@@ -110,6 +128,9 @@ public sealed record MoveEntryInput(Guid Id, string Title, string Start, string 
 
     /// <summary>Another of the person's calendars of the app to move it into (the sheet's choice). Never part of a tool's input.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Guid? CalendarId { get; init; }
+
+    /// <summary>What the person chose for the guests ("all" or "none"), asked by the page. Never part of a tool's input: the AI does not change an entry with guests.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string? Notify { get; init; }
 
     public EntryInput Entry => new(Title, Start, End, AllDay, Busy, Kind, Location, Notes, Color, Recur, RemindMinutes, Reminders);
 }
@@ -140,9 +161,27 @@ public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<Mov
         if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseMove) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
-        if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
-        if (c.In.CalendarId is { } wanted && wanted != existing.CalendarId && await google.FindCalendarAsync(c.UserId, wanted, c.Ct) is not { IsOwn: true }) return Error.NotFound();
-        var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct, c.In.CalendarId);          // moving it pins it
+        // in a Google calendar of the person's own, what a tool leaves out stays as it is (an empty text removes it): a real appointment must not lose its note because a model did not repeat it
+        if (existing.Readonly && c.Caller.SeesAsAi())
+            entry = entry with
+            {
+                Location = c.In.Location is null ? existing.Location : entry.Location, Notes = c.In.Notes is null ? existing.Notes : entry.Notes, Color = c.In.Color is null ? existing.Color : entry.Color,
+                Reminders = c.In.Reminders is null && c.In.RemindMinutes is null ? existing.Reminders : entry.Reminders,
+                Busy = c.In.Busy is null ? existing.Busy : entry.Busy, AllDay = c.In.AllDay is null ? existing.AllDay : entry.AllDay, Kind = c.In.Kind is null ? existing.Kind : entry.Kind,
+            };
+        entry = WriteGate.KeepTimes(entry, existing);
+        var wantsRepeat = c.In.KeepRepeat ? existing.Recur : entry.Recur;
+        var tells = Calendar.Google.EventBody.Tells(EntryWrites.Differences(existing, entry with { Recur = wantsRepeat }));
+        if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells, c.In.Notify, c.Ct) is { } closed) return closed;
+        if (existing.Readonly)
+        {
+            if (c.In.CalendarId is { } other && other != existing.CalendarId) return WriteGate.SameCalendar;
+            // a repeat of a Google event is set for the whole series (ChangeSeries), not by a change of one entry
+            if (wantsRepeat is not null) return Error.Conflict("entry.one_date", "A repeat is set for the whole series, on the page of the entry.");
+        }
+        else if (c.In.CalendarId is { } wanted && wanted != existing.CalendarId && await google.FindCalendarAsync(c.UserId, wanted, c.Ct) is var target && target is not { IsOwn: true })
+            return target is { Editable: true } ? WriteGate.SameCalendar : Error.NotFound();          // an entry is not moved into a Google calendar; anybody else's is not there
+        var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct, c.In.CalendarId, c.In.Notify);          // moving it pins it
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(existing), AiRecords.Shown(row));          // TOOL-06: before and after (no undo: the base's undo works from an id alone)
@@ -173,11 +212,15 @@ public sealed class MoveOccurrence(GoogleStore google, PlanStore plans) : Servic
         if (await AiCalendar.RefusalAsync(c, c.In.At.Id, AiCalendar.UseMove) is { } refused) return refused;
         var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.At.Id, c.Ct);
         if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
-        if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        if (series.Readonly || series.CalendarId is null) return WriteGate.ReadOnly;
+        if (series.GFixed is { } why) return WriteGate.Fixed(why);
+        // "this one only" makes an entry of its own without the guests: they would lose this date
+        if (series.Guests > 0) return Error.Conflict("entry.series_guests", "This series has guests: one date of it is not changed here. Change all dates, or change this one at Google.");
         if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.At.Day!.Value) is null) return Error.NotFound();
         if (!await EntryWrites.AddExdateAsync(c.Tx, Writers.By(c), series.Id, c.In.At.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
         var into = c.In.Entry.CalendarId ?? series.CalendarId.Value;
-        if (into != series.CalendarId && await google.FindCalendarAsync(c.UserId, into, c.Ct) is not { IsOwn: true }) return Error.NotFound();
+        if (into != series.CalendarId && await google.FindCalendarAsync(c.UserId, into, c.Ct) is var target && target is not { IsOwn: true })
+            return target is { Editable: true } ? WriteGate.SameCalendar : Error.NotFound();
         var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), into, entry with { Recur = null }, series.Zone, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return EntryDtos.Own(row);
@@ -197,7 +240,8 @@ public sealed class DeleteOccurrence(PlanStore plans) : Service<OccurrenceRef, N
         if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseDelete) is { } refused) return refused;
         var series = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (series is null || series.DeletedAt is not null || series.Recur is null) return Error.NotFound();
-        if (series.Readonly || series.CalendarId is null) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        if (series.Readonly || series.CalendarId is null) return WriteGate.ReadOnly;
+        if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), series, tells: true, notify: null, c.Ct) is { } closed) return closed;
         if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.Day!.Value) is null) return Error.NotFound();
         if (!await EntryWrites.AddExdateAsync(c.Tx, Writers.By(c), series.Id, c.In.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -242,7 +286,8 @@ public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<G
         if (await AiCalendar.RefusalAsync(c, c.In, AiCalendar.UseDelete) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
-        if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        // an entry with guests is deleted after the person chose whether they are told (DeleteAsked)
+        if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells: true, notify: null, c.Ct) is { } closed) return closed;
         if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Archive(AiRecords.EntryEntity, existing.Id.ToString("D"), AiRecords.Archived(existing));          // TOOL-06: the AI's delete is never final (false for a page); RestoreEntry puts it back
@@ -318,9 +363,17 @@ public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<
     {
         if (await AiCalendar.RefusalAsync(c, c.In, AiCalendar.UseDelete) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
-        if (existing is null || existing.DeletedAt is not null || existing.Origin != "hand") return Error.NotFound();
-        if (existing.Readonly) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        // a repeating entry added into a Google calendar of the person's own stays at Google as a series: its way back is the series'
+        if (await SeriesUndo.LastAsync(c.Tx, c.UserId, c.In, EntryJournal.Create, c.Ct) is { } series)
+        {
+            if (await SeriesUndo.RunAsync(c.Tx, Writers.By(c), series, null, c.Ct) is { } not) return not;
+            await plans.MarkDirtyAsync(c.UserId, c.Ct);
+            return new None();
+        }
         var added = await EntryJournal.ReversedAsync(c.Tx, c.UserId, c.In, EntryJournal.Create, c.Ct);
+        // made by hand in the app: in a calendar of the person's own at Google it is told by the journal's "create"
+        if (existing is null || existing.DeletedAt is not null || existing.Origin != "hand" && (!existing.Readonly || added is null)) return Error.NotFound();
+        if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells: true, notify: null, c.Ct) is { } closed) return closed;
         if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct, added)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();
@@ -342,7 +395,7 @@ public sealed class RestoreEntry(PlanStore plans, TimeProvider clock) : Service<
         if (c.In.Entity != AiRecords.EntryEntity || JsonNode.Parse(c.In.Json) is not JsonObject row || !Guid.TryParse(c.In.Id, out var id)) return Error.Conflict("entry.not_restorable", "This entry cannot be put back.");
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, id, c.Ct);
         if (existing is not null && existing.DeletedAt is null) return Error.Conflict("entry.exists", "This entry exists again.");
-        if (existing is { Readonly: true }) return Error.Conflict("entry.read_only", "This entry belongs to a calendar that is only read.");
+        if (existing is { Closed: true }) return WriteGate.ReadOnly;
         // the extras of an archive made before they were kept are missing: what the row has stays (a row the bin removed gets none)
         row["deleted"] = false;
         var deleted = await EntryJournal.ReversedAsync(c.Tx, c.UserId, id, EntryJournal.Delete, c.Ct);
@@ -356,6 +409,9 @@ public sealed class RestoreEntry(PlanStore plans, TimeProvider clock) : Service<
 /// <summary>What the toast of a delete takes back: the entry (<c>Date</c> null) or one date of a series that "delete this one" took out.</summary>
 public sealed record UndoDeleteInput(Guid Id, string? Date)
 {
+    /// <summary>What the person chose for the guests, asked by the page; never part of a tool's input.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string? Notify { get; init; }
+
     public DateOnly? Day => Date is null ? null : new OccurrenceRef(Id, Date).Day;
 }
 
@@ -373,9 +429,32 @@ public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
     protected override async ValueTask<Result<None>> Run(Call<UndoDeleteInput> c)
     {
         if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseUndoDelete) is { } refused) return refused;
-        var restored = c.In.Day is { } day
-            ? await EntryWrites.RemoveExdateAsync(c.Tx, Writers.By(c), c.In.Id, day, c.Ct)
-            : await EntryWrites.RestoreAsync(c.Tx, Writers.By(c), c.In.Id, c.Ct);
+        if (!WriteGate.NotifyOk(c.In.Notify)) return Error.Invalid("validation_failed", "The choice for the guests is \"all\" or \"none\".");
+        var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
+        if (c.In.Date is null)
+        {
+            // "delete all" or "this and all following" of a series: the step is taken back, not the one date the person had open
+            if (await SeriesUndo.LastAsync(c.Tx, c.UserId, c.In.Id, EntryJournal.Delete, c.Ct) is { } step)
+            {
+                if (await SeriesUndo.RunAsync(c.Tx, Writers.By(c), step, c.In.Notify, c.Ct) is { } not) return not;
+                await plans.MarkDirtyAsync(c.UserId, c.Ct);
+                return new None();
+            }
+        }
+        if (existing is { Guests: > 0 } && c.In.Notify is null) return WriteGate.AskGuests;
+        bool restored;
+        if (c.In.Day is { } day) restored = await EntryWrites.RemoveExdateAsync(c.Tx, Writers.By(c), c.In.Id, day, c.Ct, c.In.Notify);
+        else if (existing is { DeletedAt: null, Readonly: false })
+        {
+            // a series of the app that was ended before a date: it is as before, only while it is still as that left it
+            var ended = (await c.Tx.QueryAsync("select id, before_json::text, after_json::text from entry_change where user_id = $1 and entry_id = $2 and action = 'delete' and undone_at is null and undoes is null order by id desc limit 1",
+                r => (Id: r.GetInt64(0), Before: r.GetString(1), After: r.GetString(2)), c.Ct, c.UserId, c.In.Id)).FirstOrDefault();
+            if (ended.Before is null || !EntryJournal.Same(EntryJournal.Snapshot(existing), JsonNode.Parse(ended.After)!.AsObject())) return Error.NotFound();
+            var before = JsonNode.Parse(ended.Before)!.AsObject();
+            before.Remove("calendarId");
+            restored = await EntryWrites.PutAsync(c.Tx, Writers.By(c), c.In.Id, before, DateTimeOffset.UtcNow, c.Ct, undoes: ended.Id, notify: c.In.Notify) is not null;
+        }
+        else restored = await EntryWrites.RestoreAsync(c.Tx, Writers.By(c), c.In.Id, c.Ct, c.In.Notify);
         if (!restored) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return new None();
