@@ -1038,3 +1038,6 @@ files.p_removed = Changed dates that are gone: {n}
 files.p_removed_sub = The file has cancelled or reset them: they are removed.
 files.r_removed = Removed: {n}
 files.reason.unreadable_change = repeats of which a changed date cannot be read
+files.p_back = Were deleted, come back: {n}
+files.p_back_sub = Those in the bin too: there stays one of each.
+files.r_back = Back again: {n}

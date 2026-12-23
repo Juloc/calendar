@@ -181,7 +181,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
             r => (Id: r.GetGuid(0), By: r.GetString(1), At: r.Time(2), Undone: r.GetBoolean(3)), c.UserId, runIds);
         var importIds = page.Where(h => h.Kind == "i").Select(h => Guid.Parse(h.Key)).ToArray();
         var importRows = importIds.Length == 0 ? null : details.Add("""
-            select r.id, r.at, r.calendar_name, r.undone_at is not null, r.kept, count(c.id) filter (where c.before is null), count(c.id) filter (where c.before is not null)
+            select r.id, r.at, r.calendar_name, r.undone_at is not null, r.kept, count(c.id) filter (where c.before is null or (c.before->>'deleted')::boolean), count(c.id) filter (where not (c.before->>'deleted')::boolean)
             from import_run r left join import_change c on c.run_id = r.id and c.user_id = r.user_id where r.user_id = $1 and r.id = any($2) group by r.id
             """, r => (Id: r.GetGuid(0), Item: new ChangeItem(r.Time(1), "person", null, null, r.GetBoolean(3), false, [])
         {

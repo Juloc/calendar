@@ -40,11 +40,18 @@ public static partial class EntryWrites
         return row;
     }
 
-    /// <summary>Brings back an entry an import removed (a changed date of a series); the write to Google follows.</summary>
-    public static async ValueTask ImportReviveAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    /// <summary>Brings a deleted entry back (the same one, so the bin cannot bring a second), into <paramref name="calendarId"/> when it lived elsewhere; the write to Google follows.</summary>
+    public static async ValueTask ImportReviveAsync(SqlTx tx, Guid userId, Guid id, Guid? calendarId, CancellationToken ct)
     {
         if (await tx.ExecAsync("update entry set deleted_at = null, updated_at = now() where user_id = $1 and id = $2 and not readonly and deleted_at is not null", ct, userId, id) == 0) return;
         await RequeueRestoredAsync(tx, userId, id, ct);
+        var row = (await FirstAsync(tx, userId, id, ct))!;
+        if (calendarId is { } target && row.CalendarId != target)
+        {
+            if (row.CalendarId is null) await tx.ExecAsync("update entry set calendar_id = $3 where user_id = $1 and id = $2", ct, userId, id, target);
+            else await RehomeAsync(tx, userId, row, target, ct);
+            if (row.CalendarId is null) await EnqueueAsync(tx, id, userId, "insert", ct);
+        }
         await tx.ExecAsync("update outbox set bulk = true where user_id = $1 and entry_id = $2", ct, userId, id);
     }
 
@@ -80,6 +87,13 @@ public static class ImportValues
 
     /// <summary>Everything a person can change that an import must not undo: the values, the colour, whether it is deleted and which calendar it is in.</summary>
     public static JsonObject State(EntryRow e) => Pick(EntryJournal.Snapshot(e), [.. Keys, "color", "deleted", "calendarId"]);
+
+    /// <summary>Whether a deleted entry is as the import left it in everything but the deletion.</summary>
+    public static bool UnchangedButDeleted(JsonObject now, JsonObject left)
+    {
+        static JsonObject Without(JsonObject o) { var copy = (JsonObject)o.DeepClone(); copy.Remove("deleted"); copy.Remove("calendarId"); return copy; }
+        return JsonNode.DeepEquals(Without(now), Without(left));
+    }
 
     private static JsonObject Pick(JsonObject from, string[] keys) => new(keys.Select(k => KeyValuePair.Create(k, from[k]?.DeepClone())));
 

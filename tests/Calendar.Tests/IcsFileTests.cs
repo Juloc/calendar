@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Calendar.Tests;
 
 /// <summary>Calendars as files (ARCHITECTURE.md 3.12). Persons Anna (A) and Ben (B), the stand-in for Google, made-up names only.</summary>
-public class IcsFileTests
+public partial class IcsFileTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
 
@@ -264,7 +264,8 @@ public class IcsFileTests
         Assert.Equal(1, (await w.Undo(w.Anna, runs[0])).Kept);          // a second time changes nothing
         // what was taken back can be read in again
         var (p5, fifth) = await w.Import(w.Anna, v1);
-        Assert.Equal((2, 2), (p5.New, fifth.Created));
+        Assert.Equal((2, 2), (p5.Back, fifth.Back));
+        Assert.Equal(3, await w.Count("select count(*) from entry where user_id = $1 and origin = 'hand'", w.Anna.Id));
     }
 
     [Fact]

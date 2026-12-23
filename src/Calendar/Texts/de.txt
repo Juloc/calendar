@@ -1038,3 +1038,6 @@ files.p_removed = Geänderte Daten, die es nicht mehr gibt: {n}
 files.p_removed_sub = Die Datei hat sie abgesagt oder zurückgestellt: sie werden entfernt.
 files.r_removed = Entfernt: {n}
 files.reason.unreadable_change = Wiederholungen, bei denen ein geändertes Datum nicht lesbar ist
+files.p_back = Waren gelöscht, kommen wieder: {n}
+files.p_back_sub = Auch solche aus dem Papierkorb: es bleibt bei einem.
+files.r_back = Wieder da: {n}
