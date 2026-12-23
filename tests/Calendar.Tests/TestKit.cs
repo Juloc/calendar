@@ -209,14 +209,14 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
     /// <summary>The base's stand-in provider: which account the next consent signs in, what it grants, what it refuses once.</summary>
     public Base.Web.OutsideStandInState Stand => app.Services.GetRequiredService<Base.Web.OutsideStandInState>();
 
-    /// <summary>The session's form token, from a form of the Settings page (the page shows the connect form to a person who may connect).</summary>
+    /// <summary>The session's form token, from a form of "Google and calendars" (the page shows the connect form to a person who may connect).</summary>
     public async Task<string> FormTokenAsync()
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, "/settings");
+        var req = new HttpRequestMessage(HttpMethod.Get, "/settings/google");
         req.Headers.Add("Cookie", Cookie);
         var html = await (await Http.SendAsync(req)).Content.ReadAsStringAsync();
         var m = System.Text.RegularExpressions.Regex.Match(html, "name=\"_token\"[^>]*value=\"([^\"]*)\"|value=\"([^\"]*)\"[^>]*name=\"_token\"");
-        Assert.True(m.Success, "no form token on /settings");
+        Assert.True(m.Success, "no form token on /settings/google");
         return System.Net.WebUtility.HtmlDecode(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
     }
 

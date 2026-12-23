@@ -239,12 +239,12 @@ public class AiCalendarTests
     }
 
     [Fact]
-    public async Task Settings_offers_the_row_until_the_calendar_is_made()
+    public async Task The_AI_area_offers_the_row_until_the_calendar_is_made()
     {
         await using var w = await StartAsync();
         async Task<string> Page()
         {
-            var req = new HttpRequestMessage(HttpMethod.Get, "/settings");
+            var req = new HttpRequestMessage(HttpMethod.Get, "/settings/ai-calendar");
             req.Headers.Add("Cookie", w.Anna.Cookie);
             var res = await w.Anna.Http.SendAsync(req);
             Assert.Equal(HttpStatusCode.OK, res.StatusCode);

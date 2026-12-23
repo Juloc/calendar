@@ -1,3 +1,4 @@
+using Base.Core.Ics;
 using Base.Core;
 using Base.Service;
 using Calendar.Entries;
@@ -62,7 +63,7 @@ public sealed class UpdateTaskV1(AppKeys keys, AppDoor door) : Service<PutTaskV1
         // an area is only taken when it exists already (an app cannot create areas); else the key's default area for a new task; an update keeps the person's choice
         Guid? byName = null;
         if (c.In.AreaName is { Length: > 0 } areaName && await c.Tx.QueryAsync(TaskStore.AreaByNameSql, r => r.GetGuid(0), c.Ct, who.UserId, areaName) is { Count: > 0 } found) byName = found[0];
-        var input = new TaskInput(null, TextClean.Clean(title, 200), note, minutes, Math.Min(30, minutes), false, due, notBefore, 2);
+        var input = new TaskInput(null, IcsText.Clean(title, 200), note, minutes, Math.Min(30, minutes), false, due, notBefore, 2);
         if (input.Title.Length == 0) return Error.Invalid("validation_failed", "The title is empty.");
         if (due is { } dd && notBefore is { } nn && dd < nn) return Error.Invalid("validation_failed", "The due date is before the earliest date.");
         if (await AppTaskWrites.UpsertAsync(c.Tx, who.UserId, who.App, c.In.Reference!, input, byName, who.AreaId, AppKeys.MaxOpenTasksPerApp, c.Ct) is not { } id) return Error.Conflict("task.too_many", "That is enough open tasks.");

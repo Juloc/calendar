@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json.Nodes;
 using Base.Core;
 using Base.Data;
@@ -547,6 +548,30 @@ public partial class GoogleWriteTests
         var there = w.Google.Raw(Anna, Work, id)!["reminders"];
         Assert.True(there is null || there["overrides"] is null);
         Assert.Empty(await w.Notices());
+    }
+
+    // ---------- the calendar's page saves at once ----------
+
+    [Fact]
+    public async Task The_two_switches_hold_with_a_page_that_saves_at_once()
+    {
+        await using var w = await StartAsync();
+        var work = await w.Read(Work, "all", aiEdit: true);
+        var page = "/settings/calendars/" + work;
+        var html = await Page(w, page);
+        // written again when the AI's sight or "read" changes, so no switch is left standing that no longer belongs there
+        Assert.Contains("data-autosave=\"aiVisibility read\"", html);
+        Assert.Contains("name=\"appEdit\"", html);
+        Assert.Contains("name=\"aiEdit\"", html);
+        async Task<(bool App, bool Ai)> Switches() => (await w.Db.Data.ScalarAsync<bool>("select app_edit from google_calendar where id = $1", Ct, work), await w.Db.Data.ScalarAsync<bool>("select ai_edit from google_calendar where id = $1", Ct, work));
+        // "everything" taken back while the form still says the AI may change: it may not
+        var (status, _) = await Send(w, page, ("read", "1"), ("shown", "1"), ("aiVisibility", "busy"), ("share", "off"), ("appEdit", "1"), ("aiEdit", "1"));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.Equal((true, false), await Switches());
+        Assert.DoesNotContain("name=\"aiEdit\"", await Page(w, page));
+        // "everything" again does not give the right back by itself
+        (status, _) = await Send(w, page, ("read", "1"), ("shown", "1"), ("aiVisibility", "all"), ("share", "off"), ("appEdit", "1"));
+        Assert.Equal((true, false), await Switches());
     }
 
     // ---------- the merge of two waiting changes ----------

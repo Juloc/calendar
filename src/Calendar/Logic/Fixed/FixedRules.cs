@@ -1,3 +1,4 @@
+using Base.Core.Ics;
 using Base.Core;
 
 namespace Calendar.Fixed;
@@ -52,7 +53,7 @@ public static class FixedRules
     public static (Validator V, string Name, int Month, int Day, int? Year) Birthday(string? rawName, int? rawMonth, int? rawDay, int? rawYear)
     {
         var v = new Validator();
-        var name = IcsParser.Clean(v.Text("name", rawName, 100));
+        var name = IcsText.Clean(v.Text("name", rawName, 100), IcsParser.MaxTitle);
         if (v.Ok && name.Length == 0) v.Fail("name", Validator.Required);
         var month = v.Int("month", rawMonth, 1, 12);
         var day = v.Int("day", rawDay, 1, 31);

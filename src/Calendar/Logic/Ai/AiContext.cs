@@ -9,7 +9,7 @@ using Npgsql;
 namespace Calendar.Ai;
 
 /// <summary>What an AI request is for; it decides which parts of the person's data go into the prompt (only what that purpose needs).</summary>
-public enum AiPurpose { Parse, Week, Day }
+public enum AiContextPurpose { Parse, Week, Day }
 
 /// <summary>The range of the request, as instants. It is cut to 45 days.</summary>
 public sealed record AiRange(DateTimeOffset From, DateTimeOffset To);
@@ -28,7 +28,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
     public const int MaxEntries = 200, MaxTasks = 100, MaxTitle = 100;
     private static readonly string[] Days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-    public async Task<AiContextResult> BuildAsync(Guid userId, AiRange range, AiPurpose purpose, CancellationToken ct)
+    public async Task<AiContextResult> BuildAsync(Guid userId, AiRange range, AiContextPurpose purpose, CancellationToken ct)
     {
         var s = await plan.GetAsync(userId, ct);
         var zone = GoogleWriter.Zone(s.Zone);
@@ -104,7 +104,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
             data.Append($"f{i + 1}|{Time(family[i].AllDay, family[i].Start, Local, Day)}|{Time(family[i].AllDay, family[i].End, Local, Day)}|{(family[i].AllDay ? "yes" : "no")}|{(family[i].Title is null ? "Busy" : AiText.Plain(family[i].Title, MaxTitle))}\n");
         }
 
-        if (purpose == AiPurpose.Parse)
+        if (purpose == AiContextPurpose.Parse)
         {
             // a short summary of the first day of the range: when the person is free inside the day window (dates of every list above, planner blocks included; skipped blocks do not count)
             var date = DayPlanner.LocalDate(from, zone);
@@ -118,7 +118,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
             data.Append("# areas of the person's tasks (names)\n" + string.Join("; ", areas.Select(a => AiText.Plain(a, 50))) + "\n");
         }
 
-        if (purpose == AiPurpose.Week)
+        if (purpose == AiContextPurpose.Week)
         {
             var routines = await db.QueryAsync("""
                 select title, kind, minutes, per_period, times, days_of_week, to_char(window_from, 'HH24:MI'), to_char(window_to, 'HH24:MI')
@@ -129,7 +129,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
                 data.Append($"{AiText.Plain(r.Title, MaxTitle)}|{r.Kind}|{r.Minutes}|{r.Times}|{r.Per}|{string.Join(',', Days.Where((_, d) => (r.Mask & (1 << d)) != 0))}|{r.From}-{r.To}\n");
         }
 
-        if (purpose is AiPurpose.Week or AiPurpose.Day)
+        if (purpose is AiContextPurpose.Week or AiContextPurpose.Day)
         {
             var tasks = await db.QueryAsync("""
                 select t.title, a.name, t.minutes - t.minutes_done, t.due_on, t.skip_count

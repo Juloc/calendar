@@ -1,3 +1,4 @@
+using Base.Core.Ics;
 using System.Globalization;
 using Base.Core;
 using Base.Data;
@@ -34,7 +35,7 @@ public static class TaskImports
     {
         if ((await tx.QueryAsync(TaskStore.OpenCountSql, r => r.GetInt64(0), ct, me))[0] >= TaskStore.MaxOpenTasks) return Error.Conflict("task.too_many", "That is enough open tasks.");
         var v = new Validator();
-        var title = TextClean.Clean(v.Text("title", b.Title ?? row.Title, 200), 200);
+        var title = IcsText.Clean(v.Text("title", b.Title ?? row.Title, 200), 200);
         var minutes = v.Int("minutes", b.Minutes ?? 30, 5, 600);
         var priority = v.Int("priority", b.Priority ?? 2, 1, 3);
         DateOnly? due = row.DueOn;
@@ -47,7 +48,7 @@ public static class TaskImports
         }
         else if (!string.IsNullOrWhiteSpace(b.AreaName))
         {
-            var name = TextClean.Clean(b.AreaName, 50);
+            var name = IcsText.Clean(b.AreaName, 50);
             area = (await tx.QueryAsync(TaskStore.AreaByNameSql, r => r.IsDBNull(0) ? (Guid?)null : r.GetGuid(0), ct, me, name)).FirstOrDefault();
             if (createAreas && area is null && name.Length > 0 && (await tx.QueryAsync(TaskStore.AreaCountSql, r => r.GetInt64(0), ct, me))[0] < TaskStore.MaxAreas)
             {

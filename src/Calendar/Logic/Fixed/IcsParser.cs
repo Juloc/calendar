@@ -1,9 +1,11 @@
 using System.Globalization;
+using Base.Core.Ics;
+using IcsEvent = Base.Core.Ics.IcsEvent;
 
 namespace Calendar.Fixed;
 
 /// <summary>One event of a feed, not yet expanded. Times are wall-clock times in <see cref="Zone"/> (so a daily event stays at the same local time over a change of summer time). <see cref="ExDates"/> are wall-clock times in <see cref="Zone"/> too (converted when read); <see cref="RecurrenceId"/> is a wall-clock time in <see cref="RecurrenceZone"/> (the zone it was written in; <see cref="Zone"/> when null).</summary>
-public sealed record IcsEvent(string Uid, string Title, DateTime Start, TimeZoneInfo Zone, bool AllDay, TimeSpan Duration, IReadOnlyDictionary<string, string>? Rule, HashSet<DateTime> ExDates, DateTime? RecurrenceId, bool Cancelled, TimeZoneInfo? RecurrenceZone = null);
+public sealed record FeedEvent(string Uid, string Title, DateTime Start, TimeZoneInfo Zone, bool AllDay, TimeSpan Duration, IReadOnlyDictionary<string, string>? Rule, HashSet<DateTime> ExDates, DateTime? RecurrenceId, bool Cancelled, TimeZoneInfo? RecurrenceZone = null);
 
 /// <summary>The feed needs more work than a calendar feed should (see <see cref="ParseBudget"/>).</summary>
 public sealed class IcsTooComplexException() : Exception("too_complex");
@@ -27,110 +29,57 @@ public sealed class ParseBudget(int steps, CancellationToken ct)
 public sealed record Occurrence(string Uid, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay);
 
 /// <summary>
-/// A small reader for the part of iCalendar that subscription feeds use (RFC 5545): VEVENT with UID, SUMMARY, DTSTART, DTEND or DURATION, RRULE, EXDATE and
-/// RECURRENCE-ID. Pure: text in, events out; it never throws for bad input (a bad event is skipped) and keeps to its bounds.
+/// A subscription feed: the events as the base's reader of calendar files gives them (<see cref="IcsReader"/>), narrowed to what is expanded here, then expanded inside a window, and the birthdays. Pure: it never throws for bad input
+/// (a bad event is skipped) and keeps to its bounds.
 /// </summary>
 public static class IcsParser
 {
     public const int MaxEvents = 5000, MaxOccurrencesPerEvent = 1000, MaxIterations = 50_000, MaxCountedIterations = 20_000, MaxTitle = 200;
 
-    public static List<IcsEvent> Parse(string text, TimeZoneInfo personZone, out int skipped)
+    /// <summary>The limits of base's reader for a feed: nothing a feed of the allowed size (FeedFetcher.MaxBytes) holds is cut before the old bounds.</summary>
+    private static readonly IcsLimits Limits = new() { MaxBytes = 4 * FeedFetcher.MaxBytes, MaxLineBytes = 4 * FeedFetcher.MaxBytes, MaxEvents = MaxEvents, MaxTitleLength = MaxTitle, MaxPropertiesPerEvent = 5000, MaxDates = 25_000 };
+
+    /// <summary>
+    /// The events of a feed, read by the base (<see cref="IcsReader"/>) and narrowed to what is expanded here: an event without a UID and a rule this code does not
+    /// apply are skipped (and counted), an event is at most 31 days long.
+    /// </summary>
+    public static List<FeedEvent> Read(string text, TimeZoneInfo personZone, out int skipped)
     {
-        skipped = 0;
-        var events = new List<IcsEvent>();
-        List<(string Name, Dictionary<string, string> Params, string Value)>? current = null;
-        foreach (var line in Unfold(text))
+        var file = IcsReader.Read(text, personZone, Limits);
+        skipped = file.Skipped;
+        var events = new List<FeedEvent>();
+        foreach (var e in file.Events)
         {
-            if (line.Equals("BEGIN:VEVENT", StringComparison.OrdinalIgnoreCase)) { current = []; continue; }
-            if (line.Equals("END:VEVENT", StringComparison.OrdinalIgnoreCase))
-            {
-                if (current is not null)
-                {
-                    if (events.Count >= MaxEvents) { skipped++; current = null; continue; }
-                    try { if (ToEvent(current, personZone) is { } ev) events.Add(ev); else skipped++; }
-                    catch (Exception e) when (e is FormatException or ArgumentException or OverflowException or InvalidOperationException) { skipped++; }
-                }
-                current = null;
-                continue;
-            }
-            if (current is null || ParseLine(line) is not { } p) continue;
-            if (current.Count < 200) current.Add(p);              // a hostile event with endless properties is cut off
+            if (ToEvent(e, personZone) is { } ev) events.Add(ev); else skipped++;
         }
         return events;
     }
 
-    /// <summary>Lines folded by a space or tab at the start continue the line before.</summary>
-    private static IEnumerable<string> Unfold(string text)
+    private static FeedEvent? ToEvent(IcsEvent e, TimeZoneInfo personZone)
     {
-        var sb = new System.Text.StringBuilder();
-        foreach (var raw in text.Split('\n'))
+        if (e.Uid.Length == 0) return null;
+        DateTime? recId = e.RecurrenceId?.Local;
+        var recZone = e.RecurrenceId?.Zone;
+        // a cancelled instance of a series names the instance it removes
+        if (e.Status == IcsStatus.Cancelled) return new(e.Uid, "", default, personZone, false, TimeSpan.Zero, null, [], recId, true, recZone);
+        var zone = e.Start.Zone;
+        try
         {
-            var line = raw.TrimEnd('\r');
-            if (line.Length > 0 && (line[0] == ' ' || line[0] == '\t')) { if (sb.Length < 20_000) sb.Append(line, 1, line.Length - 1); continue; }
-            if (sb.Length > 0) yield return sb.ToString();
-            sb.Clear(); sb.Append(line);
-        }
-        if (sb.Length > 0) yield return sb.ToString();
-    }
-
-    private static (string, Dictionary<string, string>, string)? ParseLine(string line)
-    {
-        // the first colon outside quotes ends the name and parameters
-        var inQuote = false; var colon = -1;
-        for (var i = 0; i < line.Length; i++) { if (line[i] == '"') inQuote = !inQuote; else if (line[i] == ':' && !inQuote) { colon = i; break; } }
-        if (colon <= 0) return null;
-        var head = line[..colon].Split(';');
-        var ps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var part in head.Skip(1)) { var eq = part.IndexOf('='); if (eq > 0) ps[part[..eq]] = part[(eq + 1)..].Trim('"'); }
-        return (head[0].ToUpperInvariant(), ps, line[(colon + 1)..]);
-    }
-
-    private static IcsEvent? ToEvent(List<(string Name, Dictionary<string, string> Params, string Value)> props, TimeZoneInfo personZone)
-    {
-        string? Value(string n) => props.FirstOrDefault(p => p.Name == n).Value;
-        var uid = Value("UID") ?? "";
-        if (uid.Length is 0 or > 500) return null;
-        if (string.Equals(Value("STATUS"), "CANCELLED", StringComparison.OrdinalIgnoreCase))
-        {
-            // a cancelled instance of a series names the instance it removes
-            DateTime? gone = null; TimeZoneInfo? goneZone = null;
-            if (props.FirstOrDefault(p => p.Name == "RECURRENCE-ID") is { Name: not null } rid) { var (l, z, _) = ParseTime(rid.Value, rid.Params, personZone); gone = l; goneZone = z; }
-            return new(uid, "", default, personZone, false, TimeSpan.Zero, null, [], gone, true, goneZone);
-        }
-        var startProp = props.FirstOrDefault(p => p.Name == "DTSTART");
-        if (startProp.Name is null) return null;
-        var (start, zone, allDay) = ParseTime(startProp.Value, startProp.Params, personZone);
-        if (start.Year is < 1900 or > 2200) return null;                                 // not a date of everyday life, and some of them cannot be turned into an instant
-        TimeSpan duration;
-        var endProp = props.FirstOrDefault(p => p.Name == "DTEND");
-        if (endProp.Name is not null) { var (end, _, _) = ParseTime(endProp.Value, endProp.Params, personZone); duration = end - start; }
-        else if (Value("DURATION") is { } d) duration = ParseDuration(d);
-        else duration = allDay ? TimeSpan.FromDays(1) : TimeSpan.Zero;
-        if (duration <= TimeSpan.Zero) duration = allDay ? TimeSpan.FromDays(1) : TimeSpan.FromMinutes(1);
-        if (duration > TimeSpan.FromDays(31)) duration = TimeSpan.FromDays(31);
-        var title = Clean(Unescape(Value("SUMMARY") ?? ""));
-        Dictionary<string, string>? rule = null;
-        if (Value("RRULE") is { Length: <= 500 } r)
-        {
-            rule = r.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('=', 2)).Where(x => x.Length == 2).GroupBy(x => x[0].ToUpperInvariant()).ToDictionary(x => x.Key, x => x.First()[1].ToUpperInvariant());
-            // a rule this reader does not know is refused, not half-read (the event is skipped): other frequencies than day to year, parts it does not apply, and values it cannot read
-            if (!rule.TryGetValue("FREQ", out var f) || f is not ("DAILY" or "WEEKLY" or "MONTHLY" or "YEARLY") || !RuleUnderstood(rule, f)) return null;
-        }
-        else if (Value("RRULE") is not null) return null;
-        var ex = new HashSet<DateTime>();
-        foreach (var p in props.Where(p => p.Name == "EXDATE").Take(50))
-            foreach (var v in p.Value.Split(',').Take(500))
+            var duration = InZone(e.End.Local, e.End.Zone, zone) - e.Start.Local;
+            if (duration <= TimeSpan.Zero) duration = e.AllDay ? TimeSpan.FromDays(1) : TimeSpan.FromMinutes(1);
+            if (duration > TimeSpan.FromDays(31)) duration = TimeSpan.FromDays(31);
+            // a rule this code does not apply is refused, not half-applied (the event is skipped): other frequencies than day to year and parts it does not know
+            var rule = e.Rule?.Parts;
+            if (rule is not null && (e.Rule!.Text.Length > 500 || rule["FREQ"] is not ("DAILY" or "WEEKLY" or "MONTHLY" or "YEARLY") || !RuleUnderstood(rule, rule["FREQ"]))) return null;
+            var ex = new HashSet<DateTime>();
+            foreach (var t in e.ExDates)
             {
-                try
-                {
-                    var (l, z, d) = ParseTime(v, p.Params, personZone);
-                    ex.Add(d ? l : InZone(l, z, zone));                      // the same instant, written as the start's wall time (a UTC EXDATE for a start with a TZID)
-                }
-                catch (Exception e) when (e is FormatException or ArgumentOutOfRangeException) { }
+                try { ex.Add(t.Kind == IcsTimeKind.Date ? t.Local : InZone(t.Local, t.Zone, zone)); }      // the same instant, written as the start's wall time (a UTC EXDATE for a start with a TZID)
+                catch (ArgumentOutOfRangeException) { }
             }
-        DateTime? recId = null; TimeZoneInfo? recZone = null;
-        if (props.FirstOrDefault(p => p.Name == "RECURRENCE-ID") is { Name: not null } rp) { var (l, z, _) = ParseTime(rp.Value, rp.Params, personZone); recId = l; recZone = z; }
-        return new(uid, title, start, zone, allDay, duration, rule, ex, recId, false, recZone);
+            return new(e.Uid, e.Summary, e.Start.Local, zone, e.AllDay, duration, rule, ex, recId, false, recZone);
+        }
+        catch (ArgumentException) { return null; }              // a date at the edge of what an instant can hold
     }
 
     /// <summary>The wall-clock time in <paramref name="to"/> of a wall-clock time in <paramref name="from"/> (the same instant).</summary>
@@ -139,7 +88,7 @@ public static class IcsParser
     private static readonly string[] NotSupported = ["BYSETPOS", "BYYEARDAY", "BYWEEKNO", "BYHOUR", "BYMINUTE", "BYSECOND"];
 
     /// <summary>False when the rule has a part this reader does not apply, a part the frequency does not allow (RFC 5545 3.3.10), or a list it cannot read in full: such a rule would show wrong dates.</summary>
-    private static bool RuleUnderstood(Dictionary<string, string> rule, string freq)
+    private static bool RuleUnderstood(IReadOnlyDictionary<string, string> rule, string freq)
     {
         if (NotSupported.Any(rule.ContainsKey)) return false;
         if (rule.TryGetValue("BYDAY", out var bd))
@@ -157,40 +106,15 @@ public static class IcsParser
         return true;
     }
 
-    /// <returns>The local wall-clock time, the zone it is in, and whether it is a date without a time.</returns>
-    private static (DateTime Local, TimeZoneInfo Zone, bool AllDay) ParseTime(string value, Dictionary<string, string> ps, TimeZoneInfo personZone)
-    {
-        value = value.Trim();
-        if (value.Length == 8) return (DateTime.ParseExact(value, "yyyyMMdd", CultureInfo.InvariantCulture), personZone, true);
-        if (value.EndsWith('Z')) return (DateTime.ParseExact(value, "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal), TimeZoneInfo.Utc, false);
-        var local = DateTime.ParseExact(value, "yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture);
-        var zone = ps.TryGetValue("TZID", out var tz) && tz.Length <= 64 && TimeZoneInfo.TryFindSystemTimeZoneById(tz, out var z) ? z : personZone;   // an unknown name or a floating time: the person's zone
-        return (local, zone, false);
-    }
-
-    private static TimeSpan ParseDuration(string d)
-    {
-        var m = System.Text.RegularExpressions.Regex.Match(d, @"^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(50));
-        if (!m.Success) throw new FormatException("duration");
-        int G(int i) => m.Groups[i].Success ? Math.Min(int.Parse(m.Groups[i].Value, CultureInfo.InvariantCulture), 100_000) : 0;
-        var span = TimeSpan.FromDays(G(2) * 7 + G(3)) + TimeSpan.FromHours(G(4)) + TimeSpan.FromMinutes(G(5)) + TimeSpan.FromSeconds(G(6));
-        return m.Groups[1].Value == "-" ? -span : span;
-    }
-
-    public static string Unescape(string s) => s.Replace("\\n", " ").Replace("\\N", " ").Replace("\\,", ",").Replace("\\;", ";").Replace("\\\\", "\\");
-
-    /// <summary>Text from a feed: control, format (also the characters that turn text around) and separator characters removed, cut at <see cref="MaxTitle"/> UTF-16 units without splitting a character.</summary>
-    public static string Clean(string s) => TextClean.Clean(s, MaxTitle);
-
     // ---------- expansion inside a window ----------
 
     /// <summary>
     /// The occurrences of the events that touch [from, to). Recurrences are expanded only inside the window (a daily event since years is jumped to the window),
     /// at most <see cref="MaxOccurrencesPerEvent"/> per event and <see cref="MaxIterations"/> steps per rule.
     /// </summary>
-    public static List<Occurrence> Expand(IReadOnlyList<IcsEvent> events, DateTimeOffset from, DateTimeOffset to) => Expand(events, from, to, new ParseBudget());
+    public static List<Occurrence> Expand(IReadOnlyList<FeedEvent> events, DateTimeOffset from, DateTimeOffset to) => Expand(events, from, to, new ParseBudget());
 
-    public static List<Occurrence> Expand(IReadOnlyList<IcsEvent> events, DateTimeOffset from, DateTimeOffset to, ParseBudget budget)
+    public static List<Occurrence> Expand(IReadOnlyList<FeedEvent> events, DateTimeOffset from, DateTimeOffset to, ParseBudget budget)
     {
         // the instances an override or a cancellation names, as instants (the series may be written in another zone than the instance)
         var overridden = events.Where(e => e.RecurrenceId is not null && !e.Cancelled).GroupBy(e => e.Uid).ToDictionary(g => g.Key, g => g.Select(Named).OfType<DateTimeOffset>().ToHashSet());
@@ -224,7 +148,7 @@ public static class IcsParser
         return result;
     }
 
-    private static DateTimeOffset? Named(IcsEvent e) => Instant(e.RecurrenceId!.Value, e.RecurrenceZone ?? e.Zone);
+    private static DateTimeOffset? Named(FeedEvent e) => Instant(e.RecurrenceId!.Value, e.RecurrenceZone ?? e.Zone);
 
     private static DateTimeOffset? Instant(DateTime local, TimeZoneInfo zone) { try { return ToInstant(local, zone); } catch (ArgumentOutOfRangeException) { return null; } }
 
@@ -235,7 +159,7 @@ public static class IcsParser
     }
 
     /// <summary>The local start times of an event: the one start, or the rule's candidates, in order.</summary>
-    private static IEnumerable<DateTime> Starts(IcsEvent ev, DateTimeOffset from, DateTimeOffset to, ParseBudget budget)
+    private static IEnumerable<DateTime> Starts(FeedEvent ev, DateTimeOffset from, DateTimeOffset to, ParseBudget budget)
     {
         if (ev.Rule is null || !ev.Rule.TryGetValue("FREQ", out var freq)) { yield return ev.Start; yield break; }
         var rule = ev.Rule;
@@ -403,33 +327,10 @@ public static class IcsParser
             if (d > DateTime.DaysInMonth(y, month)) continue;
             var date = new DateTime(y, month, d);
             if (date < fromDate || date >= toDate) continue;
-            var title = Clean(name) + (year is { } by && y > by ? $" ({y - by})" : "");
+            var title = IcsText.Clean(name, MaxTitle) + (year is { } by && y > by ? $" ({y - by})" : "");
             var a = ToInstant(date, zone);
             result.Add(new($"birthday:{y}", title, a, ToInstant(date.AddDays(1), zone), true));
         }
         return result;
     }
-}
-
-/// <summary>Text that comes from outside (a feed, Google): nothing that controls the display, and cut by whole characters, not in the middle of a surrogate pair or a combining sequence.</summary>
-public static class TextClean
-{
-    public static string Clean(string? text, int max)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        var sb = new System.Text.StringBuilder(Math.Min(text.Length, max + 8));
-        var e = System.Globalization.StringInfo.GetTextElementEnumerator(text);
-        while (e.MoveNext())
-        {
-            var element = ((string)e.Current).Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');         // line breaks and tabs become a space
-            if (element.Any(Bad)) { element = new string(element.Where(c => !Bad(c)).ToArray()); if (element.Length == 0) continue; }
-            if (sb.Length + element.Length > max) break;
-            sb.Append(element);
-        }
-        return sb.ToString().Trim();
-    }
-
-    private static bool Bad(char c) => char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
-        or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator or System.Globalization.UnicodeCategory.PrivateUse
-        ;
 }

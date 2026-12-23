@@ -129,6 +129,26 @@ public sealed class PageContext
     internal const string SpeakKey = "base.speak";
 
     /// <summary>
+    /// The person has just opened the floating window (<see cref="IFloatWindow"/>, decision 930): the next page shows it open with the cursor in its first field, whatever state an earlier one left.
+    /// Call it in the post that opens it, before the redirect.
+    /// </summary>
+    public void ShowWindow() => KeepState(FloatState.Open, "", focus: true);
+
+    /// <summary>Keeps the state of the window as it was posted to <see cref="FloatWindows.Address"/>. False for an unknown state or key: nothing is kept.</summary>
+    public bool KeepWindow(string state, string key, bool focus)
+    {
+        if (FloatWindows.State(state) is not { } known || !FloatWindows.IsKey(key)) return false;
+        KeepState(known, key, focus && known != FloatState.Small);
+        return true;
+    }
+
+    private void KeepState(FloatState state, string key, bool focus)
+    {
+        if (_app is not { } app) return;
+        _request.HttpContext.Response.Cookies.Append(FloatWindows.CookieName(app, _request.IsHttps), FloatWindows.Encode(state, key, focus), Cookies.Options(_request, FloatWindows.Kept));
+    }
+
+    /// <summary>
     /// Writes THIS answer in <paramref name="language"/> (one of the app's languages, else nothing changes) and keeps it for this device as the language cookie, for a page nobody is signed in on: the welcome step of the first start, whose language choice is the first thing the person
     /// does, so the next steps speak it (decision 802). A signed-in person's language is their own setting and wins.
     /// </summary>
@@ -385,6 +405,15 @@ public sealed class PageBody
         return this;
     }
 
+    /// <summary>This page's own bar at the bottom of the frame, in place of the app's (<c>BaseAppOptions.FrameBar</c>): the catalogue's demo of it. A soft page change keeps a bar only between pages that both write one.</summary>
+    public PageBody FrameBar(IComponent bar)
+    {
+        OwnBar = bar;
+        return this;
+    }
+
+    internal IComponent? OwnBar { get; private set; }
+
     internal bool FramedBySelf { get; private set; }
     internal string? Scheme { get; private set; }
 
@@ -517,6 +546,21 @@ public sealed class PageBody
     {
         if (!Children.Exists(static c => c is UnseenHeading)) Children.Insert(0, new UnseenHeading(this));
         return WithoutHead();
+    }
+
+    /// <summary>The page's title stands in the phone's bar only (<see cref="HeadInBar"/>): the shell marks it so the stylesheet leaves it out from 900 px.</summary>
+    internal bool BarTitleOnPhoneOnly { get; private set; }
+
+    /// <summary>
+    /// A page whose wide screen starts with its first card: like <see cref="HeadUnseen"/> (no page head, the title once as an unseen <c>h1</c>) and no title in the top row of a wide screen, but a phone's bar shows the page's title,
+    /// also on a place of the menu without a way back (where <see cref="HeadUnseen"/> leaves the app's name). Actions go into an <see cref="ActionBar"/>: there is no head to hold <see cref="Action"/>.
+    /// </summary>
+    public PageBody HeadInBar()
+    {
+        HeadUnseen();
+        NoBarTitle = false;
+        BarTitleOnPhoneOnly = true;
+        return this;
     }
 
     private sealed class UnseenHeading(PageBody page) : IComponent

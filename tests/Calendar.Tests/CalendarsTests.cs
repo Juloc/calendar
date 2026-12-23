@@ -92,7 +92,7 @@ public class CalendarsTests
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<SetCalendarColour>(), new CalendarColourInput(family, 6))).Error!.Kind);
         Ok(await w.Anna.Run(w.Svc<SetCalendarColour>(), new CalendarColourInput(family, 6)));
         Assert.Equal(6, CalendarColours.OfEntry(Ok(await w.Anna.Run(w.Svc<ReadEntries>(), Range())).Mine.Single(e => e.CalendarId == family)));
-        Assert.Contains("cat-6", await w.Html(w.Anna, "/?view=agenda"));
+        Assert.Contains("cat-6", await w.Html(w.Anna, "/?view=agenda&date=" + At(0, 0).ToString("yyyy-MM-dd")));
         Ok(await w.Anna.Run(w.Svc<SetCalendarColour>(), new CalendarColourInput(family, null)));
         Assert.Equal(2, (await w.Calendars(w.Anna)).Single(c => c.Id == family).Colour);
 

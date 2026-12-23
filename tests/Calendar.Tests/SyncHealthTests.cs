@@ -163,16 +163,16 @@ public class SyncHealthTests
         Assert.Contains("“Family dates” has not been read since", day);
         Assert.Contains("name=\"next\" value=\"/?view=week&date=2026-03-02\"", day);
         Assert.DoesNotContain("family-dates@example.com", day);                       // never an id of Google's
-        Assert.Contains("Not read since", await Page(w, w.Anna, "/settings"));
+        Assert.Contains("Not read since", await Page(w, w.Anna, "/settings/google"));
         Assert.DoesNotContain("has not been read", await Page(w, w.Ben, "/?view=day"));
-        Assert.DoesNotContain("Not read since", await Page(w, w.Ben, "/settings"));
+        Assert.DoesNotContain("Not read since", await Page(w, w.Ben, "/settings/google"));
 
         await w.Sql("update outside_accounts set state = 'needs_reconnect' where user_id = $1", w.Anna.Id);
         var lost = await Page(w, w.Anna, "/?view=month");
         Assert.Contains("Google is no longer connected.", lost);
         Assert.Contains("Connect again", lost);
         Assert.DoesNotContain("Try again", lost);
-        Assert.Contains("Google is no longer connected.", await Page(w, w.Anna, "/settings"));
+        Assert.Contains("Google is no longer connected.", await Page(w, w.Anna, "/settings/google"));
     }
 
     [Fact]

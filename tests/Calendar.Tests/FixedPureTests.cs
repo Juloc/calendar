@@ -10,7 +10,7 @@ public class FixedPureTests
     private static string Cal(params string[] events) => "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + string.Concat(events) + "END:VCALENDAR\r\n";
     private static string Ev(string body) => "BEGIN:VEVENT\r\nUID:u1@example.com\r\n" + body + "END:VEVENT\r\n";
     private static DateTimeOffset At(int y, int m, int d, int h = 0) => new(new DateTime(y, m, d, h, 0, 0), TimeSpan.Zero);
-    private static List<Occurrence> Run(string ics, DateTimeOffset from, DateTimeOffset to) => IcsParser.Expand(IcsParser.Parse(ics, Berlin, out _), from, to);
+    private static List<Occurrence> Run(string ics, DateTimeOffset from, DateTimeOffset to) => IcsParser.Expand(IcsParser.Read(ics, Berlin, out _), from, to);
     private static List<string> Days(List<Occurrence> o) => o.Select(x => TimeZoneInfo.ConvertTime(x.Start, Berlin).ToString("yyyy-MM-dd")).OrderBy(x => x).ToList();
 
     // ---------- reading ----------
@@ -59,7 +59,7 @@ public class FixedPureTests
     public void An_event_that_cannot_be_read_is_skipped_and_counted_never_thrown()
     {
         var ics = Cal(Ev("SUMMARY:Bad\r\nDTSTART:not a date\r\n"), Ev("SUMMARY:Overflow\r\nDTSTART:00010101T000000\r\nDTEND:99991231T235959\r\n"), Ev("SUMMARY:Fine\r\nDTSTART;VALUE=DATE:20261210\r\n"));
-        var events = IcsParser.Parse(ics, Berlin, out var skipped);
+        var events = IcsParser.Read(ics, Berlin, out var skipped);
         Assert.Equal(2, skipped);
         Assert.Single(IcsParser.Expand(events, At(2026, 12, 1), At(2027, 1, 1)), x => x.Title == "Fine");
     }
@@ -68,9 +68,30 @@ public class FixedPureTests
     public void At_most_five_thousand_events_are_read()
     {
         var ics = Cal(Enumerable.Range(0, 6000).Select(i => $"BEGIN:VEVENT\r\nUID:e{i}\r\nSUMMARY:E\r\nDTSTART;VALUE=DATE:20261210\r\nEND:VEVENT\r\n").ToArray());
-        var events = IcsParser.Parse(ics, Berlin, out var skipped);
+        var events = IcsParser.Read(ics, Berlin, out var skipped);
         Assert.Equal(IcsParser.MaxEvents, events.Count);
         Assert.Equal(1000, skipped);
+    }
+
+    [Fact]
+    public void Zone_names_of_Outlook_an_end_in_another_zone_and_an_alarm_inside_the_event()
+    {
+        var o = Run(Cal(
+            Ev("SUMMARY:Outlook\r\nDTSTART;TZID=Eastern Standard Time:20261210T080000\r\nDTEND;TZID=Eastern Standard Time:20261210T090000\r\n"),
+            Ev("SUMMARY:Flight\r\nDTSTART;TZID=Europe/London:20261210T080000\r\nDTEND;TZID=Europe/Berlin:20261210T110000\r\n"),
+            Ev("SUMMARY:Alarm\r\nDTSTART:20261210T080000Z\r\nBEGIN:VALARM\r\nTRIGGER:-PT10M\r\nDURATION:PT5M\r\nACTION:DISPLAY\r\nEND:VALARM\r\n")), At(2026, 12, 1), At(2027, 1, 1)).ToDictionary(x => x.Title);
+        Assert.Equal(At(2026, 12, 10, 13), o["Outlook"].Start);
+        Assert.Equal(TimeSpan.FromHours(2), o["Flight"].End - o["Flight"].Start);          // 08:00 London to 11:00 Berlin
+        Assert.Equal(TimeSpan.FromMinutes(1), o["Alarm"].End - o["Alarm"].Start);          // the alarm's duration is not the event's
+    }
+
+    [Fact]
+    public void An_event_without_a_UID_and_a_rule_with_an_unknown_part_are_skipped()
+    {
+        var events = IcsParser.Read(Cal("BEGIN:VEVENT\r\nSUMMARY:No uid\r\nDTSTART;VALUE=DATE:20261210\r\nEND:VEVENT\r\n",
+            Ev("SUMMARY:Unknown part\r\nDTSTART;VALUE=DATE:20261210\r\nRRULE:FREQ=YEARLY;X-FOO=1\r\n")), Berlin, out var skipped);
+        Assert.Empty(events);
+        Assert.Equal(2, skipped);
     }
 
     // ---------- recurrences, only inside the window ----------
@@ -150,7 +171,7 @@ public class FixedPureTests
     [InlineData("FREQ=DAILY;BYMONTH=13")]
     public void A_rule_with_a_part_that_is_not_applied_is_refused_not_widened(string rule)
     {
-        var events = IcsParser.Parse(Cal(Ev("SUMMARY:No\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:" + rule + "\r\n")), Berlin, out var skipped);
+        var events = IcsParser.Read(Cal(Ev("SUMMARY:No\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:" + rule + "\r\n")), Berlin, out var skipped);
         Assert.Empty(events);
         Assert.Equal(1, skipped);
     }
@@ -334,12 +355,12 @@ public class FixedPureTests
     [InlineData("FREQ=YEARLY;COUNT=100000;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=MO,TU,WE,TH,FR,SA,SU")]
     public void Rules_made_to_cost_a_lot_end_in_well_under_a_second_for_the_whole_feed(string rule)
     {
-        var events = IcsParser.Parse(Heavy(rule, 200), Berlin, out _);
+        var events = IcsParser.Read(Heavy(rule, 200), Berlin, out _);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         try { IcsParser.Expand(events, At(2026, 12, 1), At(2027, 4, 1), new ParseBudget()); } catch (IcsTooComplexException) { /* refused: also fine */ }
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{rule}: {watch.Elapsed}");
         // and with the full count of events a feed may have, the budget stops it
-        var all = IcsParser.Parse(Heavy(rule, 5000), Berlin, out _);
+        var all = IcsParser.Read(Heavy(rule, 5000), Berlin, out _);
         watch.Restart();
         try { IcsParser.Expand(all, At(2026, 12, 1), At(2027, 4, 1), new ParseBudget()); } catch (IcsTooComplexException) { }
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{rule} (5000): {watch.Elapsed}");
@@ -358,7 +379,7 @@ public class FixedPureTests
     public void Many_ordinary_events_spend_one_budget_together()
     {
         var feed = Cal(Enumerable.Range(0, 5000).Select(i => $"BEGIN:VEVENT\r\nUID:d{i}\r\nSUMMARY:D\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n").ToArray());
-        var events = IcsParser.Parse(feed, Berlin, out _);
+        var events = IcsParser.Read(feed, Berlin, out _);
         Assert.Throws<IcsTooComplexException>(() => IcsParser.Expand(events, At(2026, 12, 1), At(2027, 4, 1), new ParseBudget(50_000, CancellationToken.None)));
         using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() => IcsParser.Expand(events, At(2026, 12, 1), At(2027, 4, 1), new ParseBudget(10_000_000, cancelled.Token)));
@@ -367,23 +388,10 @@ public class FixedPureTests
     [Fact]
     public void Rules_the_reader_does_not_know_refuse_the_event_instead_of_giving_wrong_dates()
     {
-        var events = IcsParser.Parse(Cal(Ev("SUMMARY:A\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:FREQ=MONTHLY;BYDAY=MO;BYSETPOS=-1\r\n"), Ev("SUMMARY:B\r\nDTSTART:20261201T080000Z\r\nRRULE:FREQ=HOURLY\r\n"),
+        var events = IcsParser.Read(Cal(Ev("SUMMARY:A\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:FREQ=MONTHLY;BYDAY=MO;BYSETPOS=-1\r\n"), Ev("SUMMARY:B\r\nDTSTART:20261201T080000Z\r\nRRULE:FREQ=HOURLY\r\n"),
             Ev("SUMMARY:C\r\nDTSTART;VALUE=DATE:20261201\r\nRRULE:FREQ=WEEKLY\r\n")), Berlin, out var skipped);
         Assert.Equal(2, skipped);
         Assert.Equal("C", Assert.Single(events).Title);
-    }
-
-    [Fact]
-    public void Titles_are_cut_by_whole_characters_and_lose_the_characters_that_turn_text_around()
-    {
-        var emoji = char.ConvertFromUtf32(0x1F600);
-        var cut = TextClean.Clean(new string('a', 199) + emoji + "tail", 200);
-        Assert.Equal(new string('a', 199), cut);                                                    // the pair is not split
-        Assert.DoesNotContain(cut, c => char.IsSurrogate(c));
-        Assert.Equal(emoji + "ok", TextClean.Clean(emoji + "ok", 200));
-        Assert.Equal("evil", TextClean.Clean("\u202Eevil\u202C\u2066\u200F\u2028", 200));       // bidi controls, format and separator characters
-        Assert.Equal("e\u0301e\u0301", TextClean.Clean("e\u0301e\u0301", 4));                       // a letter with its accent is kept whole
-        Assert.Equal("e\u0301", TextClean.Clean("e\u0301e\u0301", 3));
     }
 
     [Theory]

@@ -8,15 +8,15 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The form of the plan settings (time zone, the day, the limit, the buffers, how far ahead), shared by the Plan page and the Settings page so both say the same thing at the same fields. The fields are named as the service names them, so an
+/// The form of the plan settings (time zone, the day, the limit, the buffers, how far ahead), of the area "Time and day". The fields are named as the service names them, so an
 /// error of the service lands at its field (FORM-02).
 /// </summary>
 internal static class PlanSettingsForm
 {
     public const string Id = "plan-settings";
 
-    /// <summary>The fields; with <paramref name="saveInForm"/> true Save sits inside the card; false: the page brings its own bar.</summary>
-    public static IComponent[] Fields(FormState state, PlanSettings s, bool canWrite, bool saveInForm = true)
+    /// <summary>The fields.</summary>
+    public static IComponent[] Fields(FormState state, PlanSettings s)
     {
         IComponent Number(string name, string label, int value, string min, string max) =>
             new FormControl(name, label, state, ControlKind.Number, start: value.ToString(CultureInfo.InvariantCulture)).Required().Range(min, max).Hints(null, "numeric");
@@ -29,7 +29,6 @@ internal static class PlanSettingsForm
             new FieldPair(Number("bufferAppointmentBefore", "plan.buf_appt_before", s.BufferAppointmentBefore, "0", "240"), Number("bufferAppointmentAfter", "plan.buf_appt_after", s.BufferAppointmentAfter, "0", "240")),
             Number("horizonDays", "plan.horizon", s.HorizonDays, "1", "42"),
         };
-        if (canWrite && saveInForm) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
         return [.. fields];
     }
 

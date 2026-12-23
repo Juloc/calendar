@@ -1,3 +1,4 @@
+using Base.Core.Ics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Base.Core;
@@ -48,7 +49,7 @@ public static class AppDoorRules
     public static (Validator V, string Title, DateTimeOffset Start, DateTimeOffset End, bool AllDay) DateCheck(PutDateV1Input b)
     {
         var v = new Validator();
-        var title = TextClean.Clean(v.Text("title", b.Title, 200), 200);
+        var title = IcsText.Clean(v.Text("title", b.Title, 200), 200);
         var start = Instant(v, "start", b.Start);
         var allDay = b.AllDay ?? false;
         var end = b.End is null ? start + (allDay ? TimeSpan.FromDays(1) : TimeSpan.FromHours(1)) : Instant(v, "end", b.End);

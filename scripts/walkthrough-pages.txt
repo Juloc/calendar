@@ -21,8 +21,12 @@
 /widgets/next?size=1x1
 /widgets/plan?size=2x2
 /people/{{select id from users limit 1}}
-# the calendars: the list in the settings, one of the person's own, a new one, the question before a delete
+# the settings: the list of areas, each area, then one of the person's own calendars, a new one, the question before a delete
 /settings
+/settings/google
+/settings/fixed
+/settings/day
+/settings/ai-calendar
 /settings/calendars/new
 /settings/calendars/{{select id from google_calendar where google_id = 'sport@example.com'}}
 /settings/calendars/{{select id from google_calendar where google_id = 'sport@example.com'}}/delete
