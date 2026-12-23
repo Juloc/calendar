@@ -28,7 +28,7 @@ internal static class PageDocument
     /// <summary>Whether the client asks for a page: a browser's <c>Accept</c> names <c>text/html</c>. A script or a tool that does not keeps the short plain text.</summary>
     public static bool AcceptsHtml(HttpRequest request) => request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
 
-    public static void WriteHead(Html h, string? titleKey, string? titleText, string? appName, TextSet set, Caller? caller, Assets assets, PageUses uses, bool installable = false, Look? look = null, string? styleNonce = null, string? deskOrigin = null, bool designedIcons = false, string? scheme = null)
+    public static void WriteHead(Html h, string? titleKey, string? titleText, string? appName, TextSet set, Caller? caller, Assets assets, PageUses uses, bool installable = false, Look? look = null, string? styleNonce = null, string? deskOrigin = null, bool designedIcons = false, string? scheme = null, bool keyboardResizes = false)
     {
         h.Raw("<!doctype html>"u8);
         h.Open(Tag.Html); h.Set(Attr.Lang, set.Language);
@@ -44,7 +44,7 @@ internal static class PageDocument
         if (steps.Side == Side.Narrow) h.Set(Attr.DataSide, Look.Word(steps.Side));      // opt-in: written only for an app that names it
         h.Open(Tag.Head);
         h.Open(Tag.Meta); h.Set(Attr.Charset, "utf-8");
-        h.Open(Tag.Meta); h.Set(Attr.NameOf, "viewport"); h.Set(Attr.Content, "width=device-width, initial-scale=1");
+        h.Open(Tag.Meta); h.Set(Attr.NameOf, "viewport"); h.Set(Attr.Content, keyboardResizes ? "width=device-width, initial-scale=1, interactive-widget=resizes-content" : "width=device-width, initial-scale=1");
         // the nonce of a page that declared StyleNonce, for its script to read (SEC-02); no other page has the element
         if (styleNonce is not null) { h.Open(Tag.Meta); h.Set(Attr.NameOf, "style-nonce"); h.Set(Attr.Content, styleNonce); }
         // an app that opted in to the dock (decision 475) names the origin of the desk that frames it, taken from its own settings by the server (the one it allows in frame-ancestors), never from a request; dock.js posts to that origin only
@@ -106,6 +106,9 @@ internal static class PageDocument
     /// <summary>The name of the header that lists the stylesheets of the parts an answer holds (addresses, comma separated).</summary>
     public const string StylesHeader = "X-Base-Styles";
 
+    /// <summary>The name of the header that lists the scripts of the parts an answer holds (addresses, comma separated).</summary>
+    public const string ScriptsHeader = "X-Base-Scripts";
+
     /// <summary>
     /// A part that arrives after the page (a deferred part, a swap, a stream, a dialog fetched by script) brings its stylesheets: the answer names them in this header, and the script of the part waits for them before it
     /// shows the part (<c>styled()</c> in dom.js), so nothing ever appears without its look. A file the page has linked is not linked twice (the script looks), a page that holds the part itself links it in its head.
@@ -116,6 +119,11 @@ internal static class PageDocument
         foreach (var file in uses.Files)
             if (IsStyle(file) && assets.Has(file)) list = list is null ? assets.Url(file) : list + "," + assets.Url(file);
         if (list is not null) response.Headers[StylesHeader] = list;
+        // its modules too: a part the page did not hold (a button of a dialog that copies) would otherwise never start. Not a "*.first.js" file: that runs before the first paint or not at all
+        string? scripts = null;
+        foreach (var file in uses.Files)
+            if (file.EndsWith(".js", StringComparison.Ordinal) && !file.EndsWith(".first.js", StringComparison.Ordinal) && assets.Has(file)) scripts = scripts is null ? assets.Url(file) : scripts + "," + assets.Url(file);
+        if (scripts is not null) response.Headers[ScriptsHeader] = scripts;
     }
 
     private static bool IsStyle(string file) => file.EndsWith(".css", StringComparison.Ordinal);

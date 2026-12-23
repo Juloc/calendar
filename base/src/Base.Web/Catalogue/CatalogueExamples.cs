@@ -566,6 +566,17 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Messages", "Notification buttons", "An app's own notification may carry up to two buttons (decision 949): each is a form of its own that posts to a page of the app with the session's token, in the list of the bell, the centre of the desk, the sheet of the phone and the toast. A card with buttons is not a link as a whole; its title is.", typeof(NoticeAction))]
+    private static IComponent NoticeButtonsExample()
+    {
+        // show
+        var now = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+        var ask = new NoticeEntry(7, "Remote", "Test Ann asks to use this computer", "For 30 minutes, to install an update.", "/base/catalog", "info", now.AddMinutes(-2), false,
+            [new("Allow", "/base/catalog", true, Ic.Check), new("Refuse", "/base/catalog", false, Ic.X)]);
+        return new El(Tag.Div, new NoticeList([ask], "/base/catalog") { Bulk = false }, new NoticeTray([], [], [ask]), new El(Tag.Div, new NoticeToast(ask)).Class("toast-demo")).Class("stack");
+        // end
+    }
+
     [Example("Messages", "State tag", "The state of an entry in a list: a soft tag with an icon, so the colour is never the only sign. Five states with their icon (active, attention, blocked, hidden, waiting); the words and the icon can be replaced.", typeof(StateTag))]
     private static IComponent StateTagExample()
     {
@@ -672,7 +683,7 @@ internal static partial class CatalogueExamples
 
     // ---- Icons and marks ----
 
-    [Example("Icons and marks", "Icons", "One icon per name from the sprite, in two packs (outline and filled); an app picks one for the whole app. Larger with the class l. Names are checked: an unknown one stops the start.", typeof(Icon), typeof(Ic), typeof(IconSprite), typeof(IconSet))]
+    [Example("Icons and marks", "Icons", "One icon per name from the sprite, drawn in two sizes: the 24 px drawing and one for 18 px and less. Larger with the class l. Names are checked: an unknown one stops the start.", typeof(Icon), typeof(Ic), typeof(IconSprite), typeof(IconSet))]
     private static IComponent IconsExample()
     {
         // show
@@ -800,20 +811,20 @@ internal sealed class CatalogueNumbersPart : Part
             new NumberBox(Ic.List, 17, "catalog.nav.all", "/base/catalog"));
 }
 
-/// <summary>Every icon of the sprite with its name, in the outline pack and in the filled one. A part of the catalogue, not of the kit.</summary>
+/// <summary>Every icon of the sprite with its name, as the 24 px drawing and as the small one. A part of the catalogue, not of the kit.</summary>
 internal sealed class IconGrid : IComponent
 {
     public void Write(ref Html h)
     {
         var names = IconSprite.Names.Where(n => !n.EndsWith("-filled", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
-        foreach (var filled in new[] { false, true })
+        foreach (var small in new[] { false, true })
         {
-            h.Open(Tag.H3); h.Class("cat-sub"u8); h.T(filled ? "catalog.icons.filled" : "catalog.icons.outline"); h.Close(Tag.H3);
+            h.Open(Tag.H3); h.Class("cat-sub"u8); h.T(small ? "catalog.icons.small" : "catalog.icons.large"); h.Close(Tag.H3);
             h.Open(Tag.Div); h.Class("icon-grid"u8);
             foreach (var name in names)
             {
                 h.Open(Tag.Div); h.Class("icon-cell"u8);
-                Icon.Write(ref h, name, "l", filled);
+                if (small) Icon.WriteSmall(ref h, name, "s16"); else Icon.Write(ref h, name, "l");
                 h.Open(Tag.Span); h.Text(name); h.Close(Tag.Span);
                 h.Close(Tag.Div);
             }

@@ -174,6 +174,9 @@ public readonly record struct Column<TRow>(string HeaderKey, Cell<TRow> Write)
     /// <summary>The column holds a <see cref="StateTag"/> (<c>StateTag.Write</c>): on a wide table it is as wide as the fixed tag plus the cell's padding, so a tag is never cut by a narrow column (UI-08, decision 429).</summary>
     public bool State { get; init; }
 
+    /// <summary>Opt-in, with <see cref="State"/> or any last column of a phone row: it stands at the right end of the second line instead of after the other facts with a dot (a state badge at the right, as the lists of rows show it). Wide, nothing changes.</summary>
+    public bool PhoneEnd { get; init; }
+
     /// <summary>A fixed width on a wide explorer table (decision 431); the columns left on <see cref="ColumnWidth.Auto"/> share the rest. Also for the first column.</summary>
     public ColumnWidth Width { get; init; }
 
@@ -474,6 +477,7 @@ public sealed class Table<TRow> : IComponent
         if (scripted) h.Use("c/Table.js");
         if (Panel is not null && _under is null) h.Use("c/SidePanel.js");
         if (Explorer && Pinned) h.Use("c/TablePinned.css");
+        if (columns.Any(static c => c.PhoneEnd)) h.Use("c/TableEnd.css");
         h.Open(root); h.Class("panel"u8); h.Class("table-panel"u8);
         if (Variant is { } v) h.Class(Look.ListClasses[(int)v]);
         if (Explorer) { h.Class("t-explorer"u8); }
@@ -541,7 +545,7 @@ public sealed class Table<TRow> : IComponent
                 // a plain link: the list again, in the order of this column (the other way when it is the column in order now)
                 if (Explorer) { h.Open(Tag.Span); h.Class("t-hl"u8); }
                 h.Open(Tag.A); h.Class("t-sort"u8); h.Set(Attr.Href, SortHref(sort, sortKey, current && !sort.Descending ? "desc" : "asc"));
-                h.T(col.HeaderKey); Icon.Write(ref h, Ic.Down);
+                h.T(col.HeaderKey); Icon.WriteSmall(ref h, Ic.Down);
                 h.Close(Tag.A); if (Explorer) h.Close(Tag.Span);
             }
             else { h.Set(Attr.Scope, "col"); if (Explorer) { h.Open(Tag.Span); h.Class("t-hl"u8); } h.T(col.HeaderKey); if (Explorer) h.Close(Tag.Span); }
@@ -721,7 +725,7 @@ public sealed class Table<TRow> : IComponent
         h.Open(Tag.Input); h.Class("t-fold-in"u8); h.Set(Attr.Type, "checkbox");
         if (labelKey is not null) h.AttrT(Attr.AriaLabel, labelKey); else h.Set(Attr.AriaLabel, label ?? "");
         if (open) h.Flag(Attr.Checked);
-        Icon.Write(ref h, Ic.Down);
+        Icon.WriteSmall(ref h, Ic.Down);
         h.Close(Tag.Label);
     }
 
@@ -785,7 +789,7 @@ public sealed class Table<TRow> : IComponent
         h.Set(AriaExpanded, open ? "true" : "false");
         if (open) h.Set(AriaControls, UnderId + id);
         h.AttrT(Attr.AriaLabel, "table.details"); h.AttrT(Attr.Title, "table.details");
-        Icon.Write(ref h, Ic.Down);
+        Icon.WriteSmall(ref h, Ic.Down);
         h.Close(Tag.A);
     }
 
@@ -925,6 +929,7 @@ public sealed class Table<TRow> : IComponent
             if (!opened) { h.Open(Tag.Div); h.Class("t-sub-m"u8); opened = true; }
             h.Open(Tag.Span);
             if (columns[c].State) h.Class("c-state"u8);     // the tag keeps its word; the other parts give way (decision 430)
+            if (columns[c].PhoneEnd) h.Class("c-end"u8);
             if (Live is not null && columns[c].LiveKey is { } subKey) h.Set(DataLive, subKey);
             WriteSecondCell(ref h, columns[c], row);
             h.Close(Tag.Span);
@@ -960,7 +965,7 @@ public static class RowAction
     {
         if (kind != RowKind.Main || IsTick(kind, icon)) { h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey); }
         else h.AttrT(Attr.Title, labelKey);                    // on a phone the main action is its icon (the text is for a screen reader there): a long press tells what it is
-        Icon.Write(ref h, icon);
+        Icon.WriteSmall(ref h, icon);
         if (kind == RowKind.Main && !IsTick(kind, icon)) { h.Open(Tag.Span); h.Class("btn-text"u8); h.T(labelKey); h.Close(Tag.Span); }
     }
 

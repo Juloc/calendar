@@ -368,6 +368,19 @@ public sealed class PageBody
         return this;
     }
 
+    /// <summary>The page's own part of the side menu (<see cref="SideSlot"/>).</summary>
+    internal IComponent? SidePart { get; private set; }
+
+    /// <summary>
+    /// The page's own part in the side menu of a wide screen (decision 910), below the places and above the foot: a small month, the calendars. The places and the part scroll together; without it the menu is as ever.
+    /// A phone has no side menu, so what the part holds must be reachable there another way (a calendar: <see cref="CalendarBar.InTopBar"/>). Under the settings the menu holds the areas and the part is not drawn.
+    /// </summary>
+    public PageBody SideSlot(IComponent part)
+    {
+        SidePart = part;
+        return this;
+    }
+
     /// <summary>Puts a part into the top bar of an app with <see cref="AppFrame.TopBar"/> (decision 438), between the app's name and the bell; the menu frame ignores it.</summary>
     public PageBody TopBarSlot(IComponent part)
     {
@@ -602,6 +615,7 @@ public sealed class PageBody
     public PageBody Add(IComponent component)
     {
         Children.Add(component);
+        if (component is CalendarBar { InTopBar: true } bar) TopSlot = bar.Top;      // the bar's phone form (decision 910)
         return this;
     }
 }

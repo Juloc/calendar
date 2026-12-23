@@ -63,7 +63,7 @@ public sealed class SplitList(string address, string labelKey, IEnumerable<Split
             foreach (var m in r.Marks ?? [])
             {
                 h.Open(Tag.Span); h.Class("split-mark"u8); h.AttrT(Attr.Title, m.LabelKey);
-                Icon.Write(ref h, m.Icon);
+                Icon.WriteSmall(ref h, m.Icon);
                 h.Open(Tag.Span); h.Class("sr-only"u8); h.T(m.LabelKey); h.Close(Tag.Span);
                 h.Close(Tag.Span);
             }

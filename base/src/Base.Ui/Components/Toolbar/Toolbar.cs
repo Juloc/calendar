@@ -53,7 +53,7 @@ public sealed class Toolbar(string labelKey, string action) : IComponent, IFilte
         {
             ref readonly var f = ref Filters[i];
             h.Open(Tag.A); h.Class("btn"u8); h.Set(Attr.Href, f.Href);
-            if (f.IconName is not null) Icon.Write(ref h, f.IconName);
+            if (f.IconName is not null) Icon.WriteSmall(ref h, f.IconName);
             h.Open(Tag.Span); h.T(f.TextKey); h.Close(Tag.Span);
             if (f.Count > 0) { h.Open(Tag.Span); h.Class("list-bar-count"u8); h.Number(f.Count); h.Close(Tag.Span); }
             h.Close(Tag.A);
@@ -97,7 +97,7 @@ public sealed class Toolbar(string labelKey, string action) : IComponent, IFilte
                 else { h.T(c.TextKey); words = h.Plain(c.TextKey); }
                 h.Close(Tag.Span);
                 h.Open(Tag.A); h.Class("chip-x"u8); h.Set(Attr.Href, c.RemoveHref);
-                Icon.Write(ref h, Ic.X);
+                Icon.WriteSmall(ref h, Ic.X);
                 h.Open(Tag.Span); h.Class("sr-only"u8); h.T("toolbar.remove", "name", words); h.Close(Tag.Span);
                 h.Close(Tag.A);
                 h.Close(Tag.Span);

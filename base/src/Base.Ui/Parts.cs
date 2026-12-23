@@ -41,7 +41,7 @@ public sealed class Notice : IComponent
         var kind = _kind;
         var quiet = kind.Length == 0 || kind == "info";
         h.Open(Tag.Div); h.Class("notice"u8); if (!quiet) h.Class(kind); h.Set(Attr.Role, kind == "danger" ? "alert" : "note");
-        Icon.Write(ref h, IconName ?? kind switch { "ok" => Ic.CheckCircle, "warn" or "danger" => Ic.Alert, _ => Ic.Info });
+        Icon.WriteSmall(ref h, IconName ?? kind switch { "ok" => Ic.CheckCircle, "warn" or "danger" => Ic.Alert, _ => Ic.Info });
         h.Open(Tag.Div); h.Class("notice-text"u8);
         foreach (var c in _content) c.Write(ref h);
         h.Close(Tag.Div);
@@ -115,14 +115,20 @@ public sealed class Badge : IComponent
     /// <summary>Every badge of this kind has the same width, so a column of badges is even (decision 422).</summary>
     public bool Fixed { get; init; }
 
+    /// <summary>A tag in a table column or another narrow place: one line that ends in dots inside the whole tag when the room is too small (never cut by the cell), and in full when there is room. A row writer that writes the tag itself gives it the class <c>fit</c> and links <see cref="FitCss"/>.</summary>
+    public bool Fit { get; init; }
+
+    /// <summary>The part file of <see cref="Fit"/>; a writer of its own that writes the class links it: <c>h.Use(Badge.FitCss)</c>.</summary>
+    public const string FitCss = "c/BadgeFit.css";
+
     private IComponent? Content { get; init; }
 
     public void Write(ref Html h)
     {
-        if (Content is null) { Write(ref h, _textKey, _text, _kind, IconName, Fixed, soft: _soft); return; }
+        if (Content is null) { Write(ref h, _textKey, _text, _kind, IconName, Fixed, soft: _soft, fit: Fit); return; }
         h.Gap();
-        h.Open(Tag.Span); h.Class("badge"u8); h.Class(ClassOf(_kind)); if (Fixed) h.Class("fixed"u8);
-        if ((IconName ?? IconOf(_kind)) is { Length: > 0 } name) Icon.Write(ref h, name);
+        h.Open(Tag.Span); h.Class("badge"u8); h.Class(ClassOf(_kind)); if (Fixed) h.Class("fixed"u8); if (Fit) { h.Class("fit"u8); h.Use(FitCss); }
+        if ((IconName ?? IconOf(_kind)) is { Length: > 0 } name) Icon.WriteSmall(ref h, name);
         Content.Write(ref h);
         h.Close(Tag.Span);
         h.Gap();
@@ -165,7 +171,7 @@ public sealed class Badge : IComponent
     {
         h.Gap();
         h.Open(Tag.Span); h.Class("badge"u8); h.Class(tone); if (titled) h.AttrT(Attr.Title, textKey);
-        Icon.Write(ref h, icon);
+        Icon.WriteSmall(ref h, icon);
         h.T(textKey);
         h.Close(Tag.Span);
         h.Gap();
@@ -182,12 +188,12 @@ public sealed class Badge : IComponent
         h.Gap();
     }
 
-    private static void Write(ref Html h, string? textKey, string? text, string kind, string? icon, bool fixedWidth, bool guess = false, bool soft = false)
+    private static void Write(ref Html h, string? textKey, string? text, string kind, string? icon, bool fixedWidth, bool guess = false, bool soft = false, bool fit = false)
     {
         h.Gap();
-        h.Open(Tag.Span); h.Class("badge"u8); h.Class(ClassOf(kind)); if (soft) h.Class("cat-soft"u8); if (fixedWidth) h.Class("fixed"u8); if (guess) h.Class("guess"u8);
+        h.Open(Tag.Span); h.Class("badge"u8); h.Class(ClassOf(kind)); if (soft) h.Class("cat-soft"u8); if (fixedWidth) h.Class("fixed"u8); if (guess) h.Class("guess"u8); if (fit) { h.Class("fit"u8); h.Use(FitCss); }
         var name = icon ?? IconOf(kind);
-        if (!string.IsNullOrEmpty(name)) Icon.Write(ref h, name);
+        if (!string.IsNullOrEmpty(name)) Icon.WriteSmall(ref h, name);
         PartWords.Put(ref h, textKey, text);
         h.Close(Tag.Span);
         h.Gap();
@@ -252,7 +258,7 @@ public sealed class StateTag(string state) : IComponent
         var (kind, defaultIcon) = Of(state);
         h.Gap();
         h.Open(Tag.Span); h.Class("badge"u8); h.Class(kind); if (even) h.Class("fixed"u8);
-        Base.Ui.Icon.Write(ref h, icon ?? defaultIcon);
+        Base.Ui.Icon.WriteSmall(ref h, icon ?? defaultIcon);
         if (text is not null) h.Text(text); else h.T(textKey ?? "state." + state);
         h.Close(Tag.Span);
         h.Gap();
@@ -282,7 +288,7 @@ public sealed class EmptyState(string icon, string titleKey, string? textKey = n
         {
             h.Open(Tag.A); h.Class("btn"u8); h.Class("go"u8); h.Set(Attr.Href, actionHref);
             if (Dialog) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); }
-            Icon.Write(ref h, actionIcon); h.T(actionKey);
+            Icon.WriteSmall(ref h, actionIcon); h.T(actionKey);
             h.Close(Tag.A);
         }
         h.Close(Tag.Div);
@@ -469,7 +475,7 @@ public sealed class ActionBar(string? textKey, string? iconName, params ICompone
     public void Write(ref Html h)
     {
         h.Open(Tag.Div); h.Class("action-bar"u8); h.Class("float-bar"u8); if (Pill) h.Class("action-pill"u8); if (InHeadWide) h.Class("in-head-wide"u8); h.Set(Attr.Role, "region"); h.AttrT(Attr.AriaLabel, textKey ?? "bar.actions");
-        if (iconName is not null) Icon.Write(ref h, iconName);
+        if (iconName is not null) Icon.WriteSmall(ref h, iconName);
         if (textKey is not null) { h.Open(Tag.Span); h.Class("action-bar-text"u8); h.T(textKey); h.Close(Tag.Span); }
         foreach (var a in actions) Key(ref h, a);
         if (ShowOnChangeOf is { } changing) { h.Use("c/ActionPill.js"); h.Open(Tag.BChanged); h.Set(Attr.DataSelectForm, changing); h.Close(Tag.BChanged); }
@@ -574,7 +580,7 @@ public sealed class LinkButton(string href, string labelKey, ButtonKind kind) : 
         if (Dialog) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); }
         if (menu) { ButtonLook.MenuInside(ref h, labelKey, IconName, Words); h.Close(Tag.A); return; }
         ButtonLook.Content(ref h, labelKey, IconName, iconOnly);
-        ButtonLook.Inside(ref h, labelKey, IconName, iconOnly, Words, slot);
+        ButtonLook.Inside(ref h, labelKey, IconName, iconOnly, Words, slot, ButtonLook.Large(iconOnly, Mini ? ButtonSize.Small : Size, extra));
         h.Close(Tag.A);
     }
 
@@ -792,7 +798,7 @@ public sealed class ColorChoice(string labelKey, string hintKey, FormState state
         h.Open(Tag.Label); h.Class("swatch-pick"u8); if (!preset) h.Class("on"u8); h.AttrT(Attr.Title, "color.custom");
         h.Open(Tag.Input); h.Set(Attr.Type, "color"); h.Set(Attr.NameOf, Custom); h.Set(Attr.Value, preset ? FreeStart : shown); h.AttrT(Attr.AriaLabel, "color.custom");
         h.Open(Tag.Span); h.Class("swatch-dot"u8); h.Class("free"u8); if (!preset) h.Class("chosen"u8);
-        Icon.Write(ref h, preset ? Ic.Plus : Ic.Edit);
+        Icon.WriteSmall(ref h, preset ? Ic.Plus : Ic.Edit);
         h.Close(Tag.Span);
         h.Close(Tag.Label);
         h.Close(Tag.Div);
