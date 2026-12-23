@@ -171,7 +171,8 @@ public class EntryWindowTests
         var course = "/entries/" + series + "?on=" + Iso(second);
         (code, html) = await Post(w.Anna, course, course, Sheet("Course renamed (example)", second, ("repeat", "weekly")));
         Assert.Equal(HttpStatusCode.OK, code);
-        foreach (var value in new[] { "value=\"all\"", "name=\"notify\"", "Alle Termine" }) Assert.Contains(value, html);
+        foreach (var value in new[] { "value=\"all\"", "name=\"notify\"", "Das ändert alle Termine der Serie." }) Assert.Contains(value, html);
+        Assert.DoesNotContain("type=\"radio\" name=\"scope\"", html);          // one possible answer: a sentence, nothing to choose
         Assert.DoesNotContain("value=\"this\"", html);
 
         // delete: "Still löschen", never "Still ändern"

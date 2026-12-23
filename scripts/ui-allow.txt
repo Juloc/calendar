@@ -1,5 +1,4 @@
 class	src/Calendar/Components/Parts.cs	rm
-class	src/Calendar/Pages/Day/EntryPages.cs	ct
 class	src/Calendar/Pages/Plan/RoutinePages.cs	field
 class	src/Calendar/Pages/Plan/RoutinePages.cs	field-label
 css	src/Calendar/Assets/app.css	#dialog-form:has(select[name="repeat"] > option[value="none"]:checked) .field:has([name="until"])
