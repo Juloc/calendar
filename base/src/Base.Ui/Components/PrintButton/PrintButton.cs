@@ -5,7 +5,7 @@ namespace Base.Ui;
 /// </summary>
 public sealed class PrintButton(string labelKey = "print.label") : IComponent
 {
-    public string IconName { get; init; } = Ic.Printer;
+    public string IconName { get; init; } = Ic.Print;
     public ButtonKind Kind { get; init; } = ButtonKind.Neutral;
 
     /// <summary>The id of the button, so a key of <see cref="PageKeys"/> can press it.</summary>

@@ -685,7 +685,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             if (frames.Count > 0) { ctx.Items[Base.Service.SecurityHeaders.FrameSrcKey] = frames; Base.Service.SecurityHeaders.Apply(ctx); }
         }
         PageDocument.WriteHead(new Html(head, set), body.TitleKey, body.TitleText, shell?.AppName, set, caller, assets, uses, (shell?.Installable ?? false) && !body.FramedBySelf, shell?.Look, ctx.Items[Base.Service.SecurityHeaders.StyleNonceKey] as string,
-            shell is { Dock: true } && caller is not null ? ctx.Items[Base.Service.SecurityHeaders.FrameKey] as string : null, shell?.DesignedIcons ?? false, body.Scheme);
+            shell is { Dock: true } && caller is not null ? ctx.Items[Base.Service.SecurityHeaders.FrameKey] as string : null, shell?.DesignedIcons ?? false, body.Scheme, shell?.KeyboardResizes ?? false);
         var t3 = Stopwatch.GetTimestamp();
 
         var bytes = head.WrittenCount + content.WrittenCount;

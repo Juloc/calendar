@@ -62,12 +62,12 @@ public sealed class NoticeTray(IReadOnlyList<ActivityView> running, IReadOnlyLis
 
     private static void Tile(ref Html h, string tone, string icon)
     {
-        h.Open(Tag.Span); h.Class("dot"u8); h.Class("tone"u8); h.Class(tone); Icon.Write(ref h, icon); h.Close(Tag.Span);
+        h.Open(Tag.Span); h.Class("dot"u8); h.Class("tone"u8); h.Class(tone); Icon.WriteSmall(ref h, icon); h.Close(Tag.Span);
     }
 
     private static void Tag_(ref Html h, string kind, string icon, string textKey, bool turn = false)
     {
-        h.Open(Tag.Span); h.Class("badge"u8); h.Class(kind); Icon.Write(ref h, icon, turn ? "turn" : null); h.T(textKey); h.Close(Tag.Span);
+        h.Open(Tag.Span); h.Class("badge"u8); h.Class(kind); Icon.WriteSmall(ref h, icon, turn ? "turn" : null); h.T(textKey); h.Close(Tag.Span);
     }
 
     private static void Job(ref Html h, ActivityView a)

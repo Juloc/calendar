@@ -49,7 +49,7 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
         Begin(ref h, AlignStart);
         h.Open(Tag.Summary); ButtonLook.Classes(ref h, Kind, iconOnly: true, wide: false); if (KeyClasses is not null) h.Class(KeyClasses);
         h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey);
-        Icon.Write(ref h, IconName);
+        if (KeyClasses is null) Icon.Write(ref h, IconName); else Icon.WriteSmall(ref h, IconName);      // the normal key draws 20 px, the keys of a row or the desk less
         h.Close(Tag.Summary);
         Items(ref h, items);
         h.Close(Tag.Details);
@@ -116,9 +116,9 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
 
     private static void Inside(ref Html h, in MenuItem it)
     {
-        if (it.IconName is not null) Icon.Write(ref h, it.IconName);
+        if (it.IconName is not null) Icon.WriteSmall(ref h, it.IconName);
         h.Open(Tag.Span); h.Class("grow"u8); PartWords.Put(ref h, it.TextKey, it.Text); h.Close(Tag.Span);
         if (it.Key is { } key && !h.KeysOff) { h.Use("c/PageKeys.css"); h.Open(Tag.Kbd); h.Class("menu-key"u8); h.Set(Attr.AriaHidden, "true"); h.Text(PageKey.Cap(key)); h.Close(Tag.Kbd); }
-        if (it.Current) Icon.Write(ref h, Ic.Check);
+        if (it.Current) Icon.WriteSmall(ref h, Ic.Check);
     }
 }

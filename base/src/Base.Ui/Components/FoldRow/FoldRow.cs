@@ -63,7 +63,7 @@ public sealed class FoldRow(string labelKey, params IComponent[] fields) : IComp
         h.Open(Tag.Details); h.Class("fr"u8); if (wrong) h.Class("invalid"u8); if (Open || wrong) h.Flag(Attr.Open);
         h.Open(Tag.Summary);
         Head(ref h, wrong);
-        Base.Ui.Icon.Write(ref h, Ic.Down, "fr-c");
+        Base.Ui.Icon.WriteSmall(ref h, Ic.Down, "fr-c");
         h.Close(Tag.Summary);
         h.Open(Tag.Div); h.Class("fr-b"u8);
         // the first field does not say the row's own name a second time (it stays for a screen reader)
