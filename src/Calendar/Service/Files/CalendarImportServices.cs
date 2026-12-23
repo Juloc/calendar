@@ -80,13 +80,18 @@ internal static class ImportMatch
 {
     public sealed record Found(ImportClass Class, Imported? Imported = null, EntryRow? Current = null);
 
+    /// <summary>
+    /// For a caller that writes: the rows are held until its transaction ends and are read as they are then. So an edit the person makes meanwhile is either seen here (and left alone) or comes after the write and wins.
+    /// </summary>
+    private static string Hold(bool hold) => hold ? " for update of e" : "";
+
     private static bool Older(ImportItem item, Imported had) => item.Sequence < had.Sequence || item.Sequence == had.Sequence && item.Modified < had.Modified;
 
     /// <summary>
     /// The changed dates an earlier import made of these series that the file does not hold any more (the date is cancelled there, or it is as the series says again): the entries would stand beside what the file now says.
     /// Only those still as the import left them; a changed one stays. Nothing for a series that was left alone or whose file is older than what is here.
     /// </summary>
-    public static async ValueTask<List<(string Uid, EntryRow Row)>> GoneAsync(ISqlRead sql, Guid userId, IReadOnlyList<ImportItem> masters, IReadOnlyDictionary<(string Uid, string Rid), Found> found, ImportFile file, CancellationToken ct)
+    public static async ValueTask<List<(string Uid, EntryRow Row)>> GoneAsync(ISqlRead sql, Guid userId, IReadOnlyList<ImportItem> masters, IReadOnlyDictionary<(string Uid, string Rid), Found> found, ImportFile file, CancellationToken ct, bool hold = false)
     {
         var uids = masters.Where(m => m.Rid.Length == 0 && found[(m.Uid, "")] is { Class: not ImportClass.Kept, Imported: { } had } && !Older(m, had))
             .Select(m => m.Uid).ToHashSet();
@@ -95,18 +100,18 @@ internal static class ImportMatch
         var had = (await sql.QueryAsync("select entry_id, uid, rid, after::text from import_entry where user_id = $1 and uid = any($2) and rid <> ''",
             r => (Id: r.GetGuid(0), Uid: r.GetString(1), Rid: r.GetString(2), After: r.GetString(3)), ct, userId, uids.ToArray())).Where(x => !still.Contains((x.Uid, x.Rid))).ToDictionary(x => x.Id);
         if (had.Count == 0) return [];
-        var rows = await sql.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = any($2) and e.deleted_at is null and not e.readonly", EntryStore.Read, ct, userId, had.Keys.ToArray());
+        var rows = await sql.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = any($2) and e.deleted_at is null and not e.readonly" + Hold(hold), EntryStore.Read, ct, userId, had.Keys.ToArray());
         return rows.Where(r => JsonNode.DeepEquals(ImportValues.State(r), JsonNode.Parse(had[r.Id].After))).Select(r => (had[r.Id].Uid, r)).ToList();
     }
 
-    public static async ValueTask<Dictionary<(string Uid, string Rid), Found>> ClassifyAsync(ISqlRead sql, Guid userId, IReadOnlyList<ImportItem> items, ImportFile all, IReadOnlyDictionary<string, Guid> own, CancellationToken ct)
+    public static async ValueTask<Dictionary<(string Uid, string Rid), Found>> ClassifyAsync(ISqlRead sql, Guid userId, IReadOnlyList<ImportItem> items, ImportFile all, IReadOnlyDictionary<string, Guid> own, CancellationToken ct, bool hold = false)
     {
         var series = all.Items.Where(i => i.Rid.Length == 0).ToDictionary(i => i.Uid);
         var imported = (await sql.QueryAsync("select entry_id, uid, rid, sequence, modified, file::text, after::text from import_entry where user_id = $1 and uid = any($2)",
             r => new Imported(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.IsDBNull(4) ? null : r.Time(4), JsonNode.Parse(r.GetString(5))!.AsObject(), JsonNode.Parse(r.GetString(6))!.AsObject()),
             ct, userId, items.Select(i => i.Uid).Distinct().ToArray())).GroupBy(i => (i.Uid, i.Rid)).ToDictionary(g => g.Key, g => g.First());
         var ids = imported.Values.Select(i => i.EntryId).Concat(items.Where(i => i.Rid.Length == 0 && own.ContainsKey(i.Uid)).Select(i => own[i.Uid])).Distinct().ToArray();
-        var rows = (await sql.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = any($2)", EntryStore.Read, ct, userId, ids)).ToDictionary(r => r.Id);
+        var rows = (await sql.QueryAsync($"select {EntryStore.Cols} from entry e where e.user_id = $1 and e.id = any($2)" + Hold(hold), EntryStore.Read, ct, userId, ids)).ToDictionary(r => r.Id);
         var found = new Dictionary<(string, string), Found>(items.Count);
         foreach (var item in items)
         {
@@ -195,9 +200,9 @@ public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, Import
         var target = await c.Tx.QueryAsync("select summary from google_calendar where user_id = $1 and id = $2 and is_own and hidden_at is null", r => r.GetString(0), c.Ct, me, d.CalendarId);
         if (target.Count == 0) return Error.NotFound();
         var items = d.File.Items.Skip(d.Next).Take(Step).ToList();
-        var found = await ImportMatch.ClassifyAsync(c.Tx, me, items, d.File, d.Own, c.Ct);
+        var found = await ImportMatch.ClassifyAsync(c.Tx, me, items, d.File, d.Own, c.Ct, hold: true);
         // a new changed date of a series that was left alone would stand beside the date the series still shows
-        var masters = items.Any(i => i.Rid.Length > 0) ? await ImportMatch.ClassifyAsync(c.Tx, me, d.File.Items.Where(i => i.Rid.Length == 0 && items.Any(x => x.Rid.Length > 0 && x.Uid == i.Uid)).ToList(), d.File, d.Own, c.Ct) : [];
+        var masters = items.Any(i => i.Rid.Length > 0) ? await ImportMatch.ClassifyAsync(c.Tx, me, d.File.Items.Where(i => i.Rid.Length == 0 && items.Any(x => x.Rid.Length > 0 && x.Uid == i.Uid)).ToList(), d.File, d.Own, c.Ct, hold: true) : [];
 
         Guid? run = null;
         async ValueTask<Guid> RunIdAsync()
@@ -211,7 +216,7 @@ public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, Import
         }
 
         var by = Writers.By(c);
-        foreach (var (uid, before) in await ImportMatch.GoneAsync(c.Tx, me, items.Where(i => i.Rid.Length == 0).ToList(), found, d.File, c.Ct))
+        foreach (var (uid, before) in await ImportMatch.GoneAsync(c.Tx, me, items.Where(i => i.Rid.Length == 0).ToList(), found, d.File, c.Ct, hold: true))
         {
             if (!await EntryWrites.ImportDeleteAsync(c.Tx, by, before.Id, clock.GetUtcNow(), c.Ct)) continue;
             var after = ImportValues.State((await EntryWrites.FirstAsync(c.Tx, me, before.Id, c.Ct))!).ToJsonString();
