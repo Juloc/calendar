@@ -44,7 +44,7 @@ public class GoogleModelTests
     [InlineData(true)]
     public async Task Random_sequences_end_with_the_same_at_both_ends(bool app)
     {
-        var (from, to) = (10000, 11999);
+        var (from, to) = (1000, 1000 + Seeds - 1);
         if (Environment.GetEnvironmentVariable("MODEL_SEEDS")?.Split('-') is [var a, var b]) (from, to) = (int.Parse(a, CultureInfo.InvariantCulture), int.Parse(b, CultureInfo.InvariantCulture));
         var seeds = new ConcurrentQueue<int>(Enumerable.Range(from, to - from + 1));
         var problems = new ConcurrentBag<(int Seed, string Text)>();
