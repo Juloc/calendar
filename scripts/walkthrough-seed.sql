@@ -164,3 +164,9 @@ select gen_random_uuid(), g.user_id, g.id, 'walk-yoga', 'hand', 'Yoga',
        ((d.today + make_interval(hours => 7)) at time zone 'Europe/Berlin'), ((d.today + make_interval(hours => 8)) at time zone 'Europe/Berlin'), 'Europe/Berlin', 'FREQ=WEEKLY'
 from google_calendar g, d where g.google_id = 'sport@example.com';
 
+
+-- A calendar file read in (its one line on the Changes page); the entries themselves are not needed for the line.
+insert into import_run (id, user_id, calendar_id, calendar_name, file_hash, done)
+select gen_random_uuid(), user_id, id, summary, repeat('a', 64), true from google_calendar where google_id = 'sport@example.com';
+insert into import_change (run_id, user_id, entry_id, after)
+select r.id, r.user_id, gen_random_uuid(), '{}' from import_run r, generate_series(1, 240);

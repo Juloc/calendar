@@ -303,6 +303,7 @@ public class ChangeTests
             "EntryStore.cs",   // what Google answered and the planner's housekeeping: not a person's write
             "EntryWrites.cs",  // the person and the tools: journalled
             "EntryWrites.Google.cs",  // the same, into a Google calendar of the person's own
+            "EntryWrites.Import.cs",  // a calendar file read in: one line of the journal for the whole of it (import_run, import_change)
             "EntryWrites.Split.cs",   // the same, "this and all following"
             "FixedStore.cs",   // fixed dates (feeds, birthdays, other apps): read only entries of a source
             "GoogleStore.cs",  // connect and disconnect
