@@ -770,6 +770,8 @@ search.routine = Routine
 search.birthday = Birthday
 search.routines = Routines
 search.birthdays = Birthdays
+search.col.title = Title
+search.col.when = When and where
 search.nothing = Nothing found
 search.entries = Entries
 # the app has no desk, so base's search field and hint are those of the calendar search page
