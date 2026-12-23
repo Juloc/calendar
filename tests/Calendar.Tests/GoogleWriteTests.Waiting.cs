@@ -693,8 +693,10 @@ public partial class GoogleWriteTests
         var master = GoogleClient.EventId(made.Id);
         w.Google.SetField(Anna, Work, master, "recurrence", null);
         w.Google.DeleteEventAtGoogle(Anna, Work, master);
-        w.Google.FailNext(503);
-        await w.Round();
+        // the calendar is read while the delete is not due yet: the read finds nothing left to do and drops the row
+        await w.Db.Data.ExecAsync("update outbox set next_try_at = now() + interval '1 hour' where user_id = $1", Ct, w.Anna.Id);
+        await w.Db.Data.ExecAsync("update google_calendar set next_sync_at = now() where user_id = $1", Ct, w.Anna.Id);
+        await w.App.Worker.SyncPersonAsync(w.Anna.Id, Ct, wait: true);
         await w.Round();
         var after = Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items.SelectMany(i => i.Lines).Single(l => l.Id == line.Id);
         Assert.Equal((true, false), (after.Undone, after.Undoing));
