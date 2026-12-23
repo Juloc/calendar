@@ -18,6 +18,8 @@ bottom-sheet
 buttons
 buttons-in-every-place
 calendar-bar
+calendar-in-the-frame
+calendar-list
 capsule-and-tabs
 card
 card-variants
@@ -65,6 +67,7 @@ document-view-inline
 dropdown-with-search
 el--text--t--say-and-sayat
 empty-state
+entry-rows
 episode-card
 episode-grid
 error-card
@@ -138,6 +141,7 @@ money
 monotext
 month-grid
 more-link
+move-and-new-in-a-time-grid
 notices-and-badges
 notifications
 notifications-tray
@@ -184,6 +188,7 @@ side-menu-with-groups
 side-panel
 single-choice-list
 small-bars
+small-month
 sortable-list
 sound
 span-chooser
@@ -201,6 +206,7 @@ state-tiles-and-a-row-of-panels
 step-card
 step-timeline
 suggestion-card
+swipe-to-the-next-page
 table
 table-as-a-tree
 table-with-a-line-of-its-own-on-a-phone
