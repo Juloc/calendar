@@ -2824,8 +2824,8 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
                 await Task.Delay(500);
                 await ScrollFor(TableRows, 120);
                 expect(await Eval(TableRows) == "120", $"{width}: not every row came");
-                // the rows stand under their heads, as wide as these, from the first to the last
-                expect(await Eval("(() => { const heads = [...document.querySelectorAll('thead th')]; return ['1', '100'].every((at) => [...document.querySelectorAll('tbody tr.t-row')][at].getClientRects().length > 0 && heads.every((th, i) => { const td = [...document.querySelectorAll('tbody tr.t-row')][at].children[i]; return !th.offsetWidth || !td?.offsetWidth || Math.abs(td.getBoundingClientRect().left - th.getBoundingClientRect().left) < 1; })); })()") == "true", $"{width}: an added row does not stand under the heads");
+                // the rows stand under their heads, as wide as these, from the first to the last (a phone's rows are cards without a head)
+                expect(width < 640 || await Eval("(() => { const heads = [...document.querySelectorAll('thead th')]; return ['1', '100'].every((at) => [...document.querySelectorAll('tbody tr.t-row')][at].getClientRects().length > 0 && heads.every((th, i) => { const td = [...document.querySelectorAll('tbody tr.t-row')][at].children[i]; return !th.offsetWidth || !td?.offsetWidth || Math.abs(td.getBoundingClientRect().left - th.getBoundingClientRect().left) < 1; })); })()") == "true", $"{width}: an added row does not stand under the heads");
                 expect(await Eval("[...document.querySelectorAll('tbody.t-grp .t-gname')].map((e) => e.textContent).join()") == "Group 1,Group 2,Group 3", $"{width}: a group was begun twice");
                 expect(await Eval("[...document.querySelectorAll('tbody.t-grp')].map((g) => g.querySelectorAll('tr.t-row').length).join()") == "40,40,40", $"{width}: a row stands in the wrong group");
                 expect(await Eval("document.querySelectorAll('tbody tr.t-detail').length") == "120", $"{width}: the details of the rows did not come with them");

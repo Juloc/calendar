@@ -872,7 +872,7 @@ internal static class ShellFrame
             foreach (var p in info.Places)
             {
                 if (!p.Foot || p.MenuOnly || p.IsArea || !Visible(scope, p)) continue;
-                EndTab(ref h, p.Path, p.Icon, p.TextKey, inSettings && !inAdmin || Fits(path, p.Path));
+                EndTab(ref h, p.Path, p.Icon, p.TextKey, !inAdmin && (inSettings || Fits(path, p.Path)));       // a page of the administration may lie under the settings: one mark, not two
                 break;
             }
         }
