@@ -42,7 +42,7 @@ One milestone is open at a time. Each ends in something the owner can open.
 
 They come on top of the rulebook of the base and the working rules in [CLAUDE.md](../CLAUDE.md).
 
-1. **Read everything chosen, write only the own calendar.** The Google permission asked for is the smallest that allows exactly that; the design names it and proves it against Google's documentation.
+1. **Read everything chosen, write only the own calendar.** (Changed 22 Dec: also the Google calendars the person owns, DECISIONS "writing the person's own Google calendars".) The Google permission asked for is the smallest that allows exactly that; the design names it and proves it against Google's documentation.
 2. **Each person connects his or her own Google account**, sees only his or her own connection, and can disconnect it at once, which deletes the stored token. Tokens are encrypted at rest and never logged.
 3. **What the AI is shown is chosen per calendar** (everything, only "busy", or nothing). A calendar is not sent to the AI until its owner said so.
 4. **Every change of the AI can be taken back,** and the app never deletes an entry the person made by hand.

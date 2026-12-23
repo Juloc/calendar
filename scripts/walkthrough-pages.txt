@@ -36,3 +36,9 @@
 # the two add dialogs of the fixed dates
 /settings/fixed/links/new
 /settings/fixed/birthdays/new
+# Google write: the settings of an own Google calendar (the two switches), its entry with guests in a series, the question of its delete; a series of the app with all three choices and its delete
+/settings/calendars/{{select id from google_calendar where google_id = 'club@example.com'}}
+/entries/{{select id from entry where google_event_id = 'walk-board_0'}}
+/entries/{{select id from entry where google_event_id = 'walk-board_0'}}/delete
+/entries/{{select id from entry where title = 'Yoga' limit 1}}
+/entries/{{select id from entry where title = 'Yoga' limit 1}}/delete

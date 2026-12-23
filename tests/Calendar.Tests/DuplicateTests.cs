@@ -19,7 +19,7 @@ public class DuplicateTests
         await using var w = await PlanWorld.StartAsync();
         var (db, anna, ben) = (w.Db, w.Anna, w.Ben);
         var start = DateTimeOffset.UtcNow.Date.AddDays(3).AddHours(12);
-        var made = PlanWorld.Ok(await anna.Run(w.App.Svc<AddEntry>(), new EntryInput("Original (example)", new DateTimeOffset(start, TimeSpan.Zero).ToString("o"), new DateTimeOffset(start.AddDays(1).AddHours(1), TimeSpan.Zero).ToString("o"),
+        var made = PlanWorld.Ok(await anna.Run(w.App.Svc<AddEntry>(), new AddEntryInput("Original (example)", new DateTimeOffset(start, TimeSpan.Zero).ToString("o"), new DateTimeOffset(start.AddDays(1).AddHours(1), TimeSpan.Zero).ToString("o"),
             Location: "Hall (example)", Notes: "note (example)", Color: "grape", Recur: "FREQ=WEEKLY", Reminders: [10, 60])));
         var copy = "/entries/new?copy=" + made.Id.ToString("D");
 
@@ -56,7 +56,7 @@ public class DuplicateTests
         Assert.Contains("name=\"remind1\"", html);
         Assert.Equal(0, await Count(w.Db, w.Anna));
 
-        var made = PlanWorld.Ok(await w.Anna.Run(w.App.Svc<AddEntry>(), new EntryInput("Kept (example)", DateTimeOffset.UtcNow.AddDays(2).ToString("o"), DateTimeOffset.UtcNow.AddDays(2).AddHours(1).ToString("o"), Reminders: [30])));
+        var made = PlanWorld.Ok(await w.Anna.Run(w.App.Svc<AddEntry>(), new AddEntryInput("Kept (example)", DateTimeOffset.UtcNow.AddDays(2).ToString("o"), DateTimeOffset.UtcNow.AddDays(2).AddHours(1).ToString("o"), Reminders: [30])));
         var edit = "/entries/" + made.Id.ToString("D");
         (status, html) = await SettingsPageTests.PostAsync(w.Anna, edit, edit, ("title", "Kept (example)"), ("remind0", "30"), ("act", "remind"));
         Assert.Equal(HttpStatusCode.OK, status);

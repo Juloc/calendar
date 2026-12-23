@@ -46,8 +46,11 @@ public sealed class SearchEntries : Service<EntrySearch, EntrySearchView>
         return (v, [.. words.Select(w => "%" + w.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%")], limit, start, id);
     }
 
-    private const string Sql = $"""
-        select {EntryStore.Cols}, {EntryStore.CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
+    // what is "read only" differs for the AI ($6): it needs the person's switch for it
+    private static readonly string Columns = EntryStore.Cols.Replace(EntryStore.EditableSql, "case when $6 then " + EntryStore.AiEditableSql + " else " + EntryStore.EditableSql + " end");
+
+    private static readonly string Sql = $"""
+        select {Columns}, {EntryStore.CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
         where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
           and not exists (select 1 from unnest($2::text[]) w where not (e.title ilike w or coalesce(e.location, '') ilike w or coalesce(e.notes, '') ilike w))
           and ($3::timestamptz is null or (e.starts_at, e.id) < ($3::timestamptz, $4::uuid))

@@ -117,8 +117,8 @@ public class PureTests
     [Fact]
     public void The_scopes_asked_for_are_the_three_and_nothing_more()
     {
-        Assert.Equal(3, GoogleScopes.Wanted.Length);
-        Assert.Equal([GoogleScopes.CalendarList, GoogleScopes.EventsRead, GoogleScopes.AppCreated], GoogleScopes.Wanted);       // the base compares the grant with these at the connect (outside.scope)
+        Assert.Equal(4, GoogleScopes.Wanted.Length);
+        Assert.Equal([GoogleScopes.CalendarList, GoogleScopes.EventsRead, GoogleScopes.AppCreated, GoogleScopes.EventsOwned], GoogleScopes.Wanted);       // the base compares the grant with these at the connect (outside.scope)
         Assert.DoesNotContain(GoogleScopes.Wanted, s => s.EndsWith("/auth/calendar") || s.EndsWith("/auth/calendar.events"));
     }
 

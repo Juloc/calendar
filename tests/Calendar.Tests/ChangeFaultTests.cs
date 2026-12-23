@@ -37,7 +37,7 @@ public class ChangeFaultTests
 
     private static T Ok<T>(Result<T> r) => PlanWorld.Ok(r);
     private static DateTimeOffset Tomorrow(int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(hour), TimeSpan.Zero);
-    private static EntryInput Input(string title, int hour) => new(title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
+    private static AddEntryInput Input(string title, int hour) => new(title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
     private static MoveEntryInput Move(Guid id, string title, int hour) => new(id, title, Tomorrow(hour).ToString("o"), Tomorrow(hour + 1).ToString("o"));
 
     /// <summary>The archive row of an AI delete, as the app writes it.</summary>

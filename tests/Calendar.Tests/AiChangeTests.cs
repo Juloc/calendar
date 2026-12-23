@@ -19,7 +19,7 @@ public class AiChangeTests
     private static DateTimeOffset Tomorrow(int hour) => new(DateTimeOffset.UtcNow.Date.AddDays(1).AddHours(hour), TimeSpan.Zero);
 
     private static Task<(Result<EntryDto> Result, AiChangeJournal Journal)> Add(PlanWorld w, string title, DateTimeOffset start) =>
-        w.Anna.RunRecorded(w.Svc<AddEntry>(), new EntryInput(title, start.ToString("o"), start.AddHours(1).ToString("o"), Busy: true));
+        w.Anna.RunRecorded(w.Svc<AddEntry>(), new AddEntryInput(title, start.ToString("o"), start.AddHours(1).ToString("o"), Busy: true));
 
     /// <summary>The columns an entry is made of, as text, to compare a restored entry with the original.</summary>
     private static async Task<string> Snapshot(PlanWorld w, Guid id) => (await w.Db.Data.ScalarAsync<string?>(
@@ -106,7 +106,7 @@ public class AiChangeTests
     {
         await using var w = await PlanWorld.StartAsync();
         var start = Tomorrow(10);
-        var made = Ok((await w.Anna.RunRecorded(w.Svc<AddEntry>(), new EntryInput("Choir (example)", start.ToString("o"), start.AddHours(1).ToString("o"), Busy: true,
+        var made = Ok((await w.Anna.RunRecorded(w.Svc<AddEntry>(), new AddEntryInput("Choir (example)", start.ToString("o"), start.AddHours(1).ToString("o"), Busy: true,
             Location: "Hall (example)", Notes: "bring the sheets", Color: "tomato", Recur: "FREQ=WEEKLY", RemindMinutes: 30))).Result);
         await w.Db.Data.ExecAsync("update entry set exdates = '{2031-03-04,2031-03-11}' where id = $1", Ct, made.Id);
         var original = await Snapshot(w, made.Id);

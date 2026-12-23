@@ -139,6 +139,8 @@ public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalend
                     }
                     body.Add(new Notice("warn", [.. lines]));
                 }
+                // a connection made before the right to write the own calendars keeps reading; connecting again gives it
+                if (_calendars.Any(x => x.Owned && !x.MayWrite)) { body.Add(new Notice("info", new T("google.edit_again"))); if (_canWrite) body.Add(SyncWords.Connect("google.again_go")); }
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/sync", "google.sync_now") { Mini = false, IconName = Ic.Refresh }, new PostButton("/settings/google/calendars", "google.refresh_calendars") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));
                 if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/disconnect", "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = "/settings/google/disconnect" }).Class("cluster"));
                 break;
@@ -312,11 +314,27 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         if (!painted.Ok) return PageResult.From(painted.Error!);
         var seen = await c.Run(show, new CalendarShownInput(id, form.Get("shown") == "1"));
         if (!seen.Ok) return PageResult.From(seen.Error!);
-        var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", cal.IsAi ? null : form.Get("aiVisibility"), share != "off", share == "off" ? null : share);
+        // never what the AI may see or change: that has a form of its own (CalendarAiPage), so that no other choice carries it along
+        var input = new CalendarChoiceInput(id, cal.IsOwn ? null : form.Get("read") == "1", null, share != "off", share == "off" ? null : share,
+            cal.Owned && cal.MayWrite ? form.Get("appEdit") == "1" : null);          // a switch the page did not show is left as it is
         var result = await c.Run(update, input);
         if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
         return PageResult.Redirect("/settings/google", "cal.saved");
     }
+
+    /// <summary>The AI's two choices, in a form of their own (<see cref="CalendarAiPage"/>): it carries what it shows, and the page is written again after each change.</summary>
+    private Card AiChoices(CalendarDto cal)
+    {
+        var fields = new List<IComponent>(6) { new HiddenField("seenVisibility", cal.AiVisibility), new HiddenField("seenEdit", OffersAiEdit(cal) ? cal.AiMayEdit ? "1" : "0" : "") };
+        fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));
+        // only the person gives this right, and only while the AI may see everything of the calendar
+        if (OffersAiEdit(cal)) { fields.Add(new FormSwitch("aiEdit", "cal.ai_edit", Form, cal.AiMayEdit)); fields.Add(new Muted("cal.ai_edit_hint")); }
+        else if (cal.IsExtra || cal.Owned && cal.MayWrite) fields.Add(new Muted("cal.ai_edit_needs_all"));
+        return new Card("set.ai_sight", new Form("/settings/calendars/" + cal.Id.ToString("D") + "/ai", [.. fields]) { Autosave = _canWrite, Reload = "aiVisibility aiEdit" });
+    }
+
+    /// <summary>The switch "the AI may change entries here": for calendars the person made and their own Google ones, once the AI may see everything of them.</summary>
+    internal static bool OffersAiEdit(CalendarDto c) => (c.IsExtra || c.Editable) && c.AiVisibility == "all";
 
     public override void Define(PageBody page)
     {
@@ -328,14 +346,56 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         fields.Add(new FormSwitch("shown", "cal.shown", Form, cal.Shown));
         fields.Add(new Muted("cal.shown_hint"));
         fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours, cal.ColourChoice?.ToString(CultureInfo.InvariantCulture) ?? ""));
-        if (!cal.IsAi) fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));          // its own calendar is always open to the AI
+        if (cal.Owned)
+        {
+            if (cal.MayWrite) { fields.Add(new FormSwitch("appEdit", "cal.app_edit", Form, cal.AppEdit)); fields.Add(new Muted("cal.app_edit_hint")); }
+            else fields.Add(new Muted("cal.reconnect_to_edit"));
+        }
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));
         // plain choices save at once; a calendar of the person's own also has a name, which is renamed at Google, so it keeps its button
         var saves = _canWrite && !cal.IsExtra;
         if (_canWrite && !saves) fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
-        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId, Autosave = saves }));
+        // the page is written again when whether the calendar is read or edited here changes: the AI's choices below follow
+        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId, Autosave = saves, Reload = "read appEdit" }));
+        if (!cal.IsAi) page.Add(AiChoices(cal));          // its own calendar is always open to the AI
         if (cal.IsExtra && _canWrite)
             page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Trash), new T("cal.delete_title"), new T("cal.delete_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/" + cal.Id.ToString("D") + "/delete" }])));
+    }
+}
+
+/// <summary>
+/// What the AI may see of one calendar and whether it may change entries there. A form of its own that says what it showed (<c>seen…</c>): the right goes on only by an act on exactly that switch, on the page as things are. A page that is
+/// old (another tab, the back button, two taps before the first was answered) changes nothing and is shown as things are now.
+/// </summary>
+[Page("/settings/calendars/{id:guid}/ai", "plans.write", PostOnly = true, MaxBody = 4096)]
+[Budget(Calls = 2, Trips = 8)]
+public sealed class CalendarAiPage(ReadCalendars read, UpdateCalendar update) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        var calendars = await c.Run(read, new None());
+        if (!calendars.Ok) return PageResult.Fail(calendars.Error!);
+        if (calendars.Value.FirstOrDefault(x => x.Id == id && !x.IsAi) is not { } cal) return PageResult.Fail(Error.NotFound());
+        var here = "/settings/calendars/" + id.ToString("D");
+        var sight = form.Get("aiVisibility");
+        if (sight is not ("none" or "busy" or "all")) { var v = new Validator(); v.Fail("aiVisibility", Validator.NotValid); return PageResult.From(v.Error!); }
+        var seenSight = form.Get("seenVisibility");
+        var seenEdit = form.Get("seenEdit") is { Length: > 0 } shown ? shown : null;          // null: the page showed no switch
+        var offered = CalendarPage.OffersAiEdit(cal);
+        if (seenSight != cal.AiVisibility || (seenEdit is not null) != offered || offered && seenEdit != (cal.AiMayEdit ? "1" : "0"))
+            return PageResult.Redirect(here, "cal.changed_meanwhile");
+        var edit = form.Get("aiEdit") == "1";
+        // only what the person changed on this page is written
+        var input = new CalendarChoiceInput(id, null, sight != seenSight ? sight : null, null, null, null, offered && edit != (seenEdit == "1") ? edit : null);
+        if (input.AiVisibility is null && input.AiEdit is null) return PageResult.Redirect(here);
+        var result = await c.Run(update, input);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        return PageResult.Redirect(here, "cal.saved");
     }
 }
 
