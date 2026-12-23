@@ -31,6 +31,7 @@ a.row:active, button.row:active, .row.link:active { background: var(--accent-sof
 a.row:focus-visible, button.row:focus-visible, .row.link:focus-visible { outline: none; box-shadow: var(--focus-soft); }
 .dot:not(.nav-badge):where(:not(.btn)) { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 0; border-radius: var(--r-m); --own: var(--tile); background: var(--own); color: var(--cat-0); box-shadow: var(--raised); }
 .dot:not(.nav-badge) .icon { width: 16px; height: 16px; }
+.dot.cat-soft:not(.nav-badge) { --own: color-mix(in oklab, var(--cat, var(--text-2)) 18%, var(--surface)); background: var(--own); color: color-mix(in oklab, var(--cat, var(--text-2)) 48%, var(--text)); }
 .dot.f { color: var(--cat-6); background: color-mix(in oklab, var(--cat-6) 14%, var(--surface)); }
 .dot.c { color: var(--ok); background: color-mix(in oklab, var(--ok) 14%, var(--surface)); }
 .dot.d { color: var(--danger); background: var(--tile-danger); }
@@ -201,7 +202,7 @@ a.row:hover > .chev { transform: translateX(3px); }
 .sheet.as-page { border-radius: calc(30px * var(--r-k)); box-shadow: var(--sh); border: 0; }
 @media (max-width: 599px) {
   .sheet.as-page, .sheet.as-page.size-s, .sheet.as-page.size-l { border-radius: calc(30px * var(--r-k)) calc(30px * var(--r-k)) 0 0; }
-/* the foot is sticky, not fixed (1.4.1, the owner's kit point 6): it stands in the flow after the body, so it never covers the last field however high it is (a foot of two rows, four buttons in a stack), and it keeps to the bottom of the window while the body is longer; its own padding holds the safe-area inset */
+/* the foot is sticky, not fixed (1.4.1), so it never covers the last field */
     .sheet.as-page .sheet-foot { position: sticky; bottom: 0; z-index: 25; border-top-color: var(--hair); background: var(--surface); }
 }
 
@@ -211,7 +212,7 @@ a.row:hover > .chev { transform: translateX(3px); }
 .dd-list, .float-bar, .action-bar { border: 0; }
 .selection-bar { -webkit-user-select: none; user-select: none; border: 0; }
 .menu { -webkit-user-select: none; user-select: none; border: 0; }
-.dd-option.active:not([aria-selected="true"]) { background: color-mix(in oklab, var(--accent-ink) 6%, transparent); }     /* the entry the keys or the pointer are on; the chosen one keeps its own mark (accent-soft, bold, tick) */
+.dd-option.active:not([aria-selected="true"]) { background: color-mix(in oklab, var(--accent-ink) 6%, transparent); }     /* under keys or pointer; the chosen one keeps its own mark */
 
 /* ---- bars and tracks that must show: the empty part is a soft tint of the colour ---- */
 .steps i { background: var(--track); }
@@ -220,7 +221,7 @@ a.row:hover > .chev { transform: translateX(3px); }
 .timeline-item::before { content: ""; position: absolute; left: 17px; top: 36px; bottom: -4px; width: 2px; border-radius: 1px; background: var(--track); }
 .brand-img { background: var(--tile); }
 .tile-lead.danger { background: var(--tile-danger); color: var(--danger); }
-.avatar { background: var(--tile); color: var(--accent-ink); }
+.avatar:where(:not(.cat-soft)) { background: var(--tile); color: var(--accent-ink); }
 .avatar.av-image { overflow: hidden; background: var(--surface-2); }
 
 /* ---- danger: ONE style for every dangerous action, a soft red surface with red text and icon (Button kind danger, Confirm, the delete row) ---- */
@@ -755,6 +756,7 @@ a.ws-day:focus-visible { outline: none; box-shadow: var(--focus-soft); }
 .ws-day.on .ws-num { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 .ws-dots { display: flex; justify-content: center; gap: 3px; height: 6px; }
 .ws-dots > i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-ink); }
+.ws-dots > .icon { width: 12px; height: 12px; margin-block: -3px; color: var(--ok); stroke-width: 3; }
 /* the year: a square for each week, five shades */
 .ygrid { display: flex; flex-wrap: wrap; gap: 4px; }
 .ygrid > i { width: 20px; height: 20px; border-radius: var(--r-xs); background: var(--surface-2); }
