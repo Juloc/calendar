@@ -519,8 +519,26 @@ internal static class ShellFrame
         h.Close(Tag.A);
     }
 
+    /// <summary>
+    /// What stands later in the document than the parts it moves (the dock, the selection bar, a side panel, the page's search and title rules) is named on the frame's first element, from the first byte: a browser that paints
+    /// before it has read the whole page shows the same as after it. A stylesheet asks for these classes, never with <c>:has()</c> for what comes later (the :has() rules that stay are for what a script adds).
+    /// </summary>
+    private static void Marks(ref Html h, ShellInfo info, PageActions? bars, PageMarks marks)
+    {
+        if (bars is not null)
+        {
+            if (info.DocksActions) { h.Class("docked"u8); if (bars.HasActions) h.Class("docked-acts"u8); }
+            if (bars.HasBulk) h.Class("docked-bulk"u8);
+        }
+        if ((marks & PageMarks.Panel) != 0) h.Class("with-panel"u8);
+        if ((marks & PageMarks.Search) != 0) h.Class("with-search"u8);
+        if ((marks & PageMarks.SplitTitle) != 0) h.Class("with-split-title"u8);
+        if ((marks & PageMarks.KeepsTitle) != 0) h.Class("keeps-title"u8);
+        if ((marks & PageMarks.Tray) != 0) h.Class("with-tray"u8);
+    }
+
     /// <summary>Everything before the content of the page: the skip link, the side menu, the head, and the opening of <c>main</c>.</summary>
-    public static void Begin(ref Html h, ShellInfo info, RequestScope scope, Caller caller, string path, string? back, string? titleKey, string? titleText, List<(string Path, MenuBadge Badge)>? badges = null, IComponent? slot = null, MenuItem[]? headMenu = null, bool inDesk = false, string? place = null, IReadOnlyList<ActionBar>? bars = null, Toolbar? toolbar = null, string? from = null, bool headSlot = false, bool hubFramed = false, bool titleOnPhoneOnly = false, bool searchInPage = false, bool fitTitle = false, IComponent? sideSlot = null)
+    public static void Begin(ref Html h, ShellInfo info, RequestScope scope, Caller caller, string path, string? back, string? titleKey, string? titleText, List<(string Path, MenuBadge Badge)>? badges = null, IComponent? slot = null, MenuItem[]? headMenu = null, bool inDesk = false, string? place = null, IReadOnlyList<ActionBar>? bars = null, Toolbar? toolbar = null, string? from = null, bool headSlot = false, bool hubFramed = false, bool titleOnPhoneOnly = false, bool searchInPage = false, bool fitTitle = false, IComponent? sideSlot = null, PageMarks marks = PageMarks.None)
     {
         var current = Current(info, scope, path, place);
         var home = FirstPath(info, scope);
@@ -531,6 +549,7 @@ internal static class ShellFrame
         back ??= SettingsBack(info, path);
         var top = info.Frame == AppFrame.TopBar;
         h.Open(Tag.Div); h.Class("shell"u8); if (top) h.Class("topbar"u8); if (inDesk) h.Class("in-desk"u8); if (hubFramed) h.Class("hub-framed"u8);
+        Marks(ref h, info, PageActions.Of(bars), marks);
         h.Open(Tag.A); h.Class("skip"u8); h.Set(Attr.Href, "#main"); h.T("shell.skip"); h.Close(Tag.A);
         // the top bar (decision 438) stands above everything on every width
         var acts = inDesk ? null : PageActions.Of(bars);
@@ -992,3 +1011,10 @@ internal static class ShellFrame
         h.Close(Tag.Form);
     }
 }
+
+/// <summary>What the frame knows of a page's content before it writes it (the parts standing directly in the page; one nested deeper is still found by the stylesheet's <c>:has()</c>).</summary>
+[Flags]
+internal enum PageMarks { None = 0, Panel = 1, Search = 2, SplitTitle = 4, KeepsTitle = 8, Tray = 16 }
+
+/// <summary>A part that says which <see cref="PageMarks"/> it brings.</summary>
+internal interface IMarksFrame { PageMarks Marks { get; } }

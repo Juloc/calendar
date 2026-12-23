@@ -115,9 +115,12 @@ public sealed class RowList : IComponent
 
     public ListVariant? Variant { get; init; }
 
+    /// <summary>The id an endless pager finds the list by (<see cref="Pager.Endless"/>).</summary>
+    internal string? Id { get; init; }
+
     public void Write(ref Html h)
     {
-        h.Open(Tag.Ul); h.Class("list"u8); if (Variant is { } v) h.Class(Look.ListClasses[(int)v]);
+        h.Open(Tag.Ul); h.Class("list"u8); if (Variant is { } v) h.Class(Look.ListClasses[(int)v]); if (Id is not null) h.Set(Attr.Id, Id);
         foreach (var r in _rows) r.Write(ref h);
         h.Close(Tag.Ul);
     }

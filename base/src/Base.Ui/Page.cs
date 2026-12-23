@@ -179,6 +179,9 @@ public sealed class PageContext
     /// <summary>Whether the caller has this permission (in memory). A page uses it to show or hide what only some people may do; the service still checks.</summary>
     public bool Allows(string permission) => _scope.Allows(permission);
 
+    /// <summary>The name of a cookie of this app; null outside an app (a test).</summary>
+    internal string? CookieName(string kind) => _app is { } app ? Cookies.Name(app, kind, _request.IsHttps) : null;
+
     /// <summary>Set by <see cref="Fail"/>: the answer is then this error and nothing is rendered.</summary>
     public Error? Error { get; private set; }
 

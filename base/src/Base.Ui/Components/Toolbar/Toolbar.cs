@@ -14,8 +14,10 @@ public readonly record struct ToolbarChip(string Text, string RemoveHref, string
 /// lands in the address (<see cref="SearchName"/>, <c>q</c>) and a reload shows the same list. <see cref="Keep"/> carries the other parts of the address (a sort, a filter) as hidden fields so a search does
 /// not lose them. The filter buttons and the chips are links. On a phone the filter buttons show their symbol and count, the search keeps the room. Pressing Enter in the field searches (the phone's key is marked as a search key).
 /// </summary>
-public sealed class Toolbar(string labelKey, string action) : IComponent, IFilterHead
+public sealed class Toolbar(string labelKey, string action) : IComponent, IFilterHead, IMarksFrame
 {
+    PageMarks IMarksFrame.Marks => Search ? PageMarks.Search : PageMarks.None;
+
     public bool Search { get; init; } = true;
     public string SearchName { get; init; } = "q";
     public string SearchValue { get; init; } = "";

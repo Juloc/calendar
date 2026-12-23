@@ -36,8 +36,10 @@ public sealed record MediaView(MediaViewMode Mode, int? Size, string TilesHref, 
 /// <param name="action">Where the search form goes (GET, <c>?q=</c> by <see cref="SearchName"/>).</param>
 /// <param name="tabsLabelKey">The text key naming the tabs for a screen reader.</param>
 /// <param name="tabs">The list tabs (links; the page marks the current one).</param>
-public sealed class MediaListBar(string action, string tabsLabelKey, params NavLink[] tabs) : IComponent
+public sealed class MediaListBar(string action, string tabsLabelKey, params NavLink[] tabs) : IComponent, IMarksFrame
 {
+    PageMarks IMarksFrame.Marks => TopBarSearch ? PageMarks.Search : PageMarks.None;
+
     public string SearchName { get; init; } = "q";
 
     /// <summary>What the search field holds; null for the empty field.</summary>
