@@ -120,6 +120,9 @@ internal static class ImportMatch
         }
     }
 
+    /// <summary>The line an earlier reading of the same file into the same calendar left unfinished ($1 owner, $2 calendar, $3 the file's hash): not one that is being or was taken back.</summary>
+    public const string OpenRunSql = "select id from import_run where user_id = $1 and calendar_id = $2 and file_hash = $3 and undo_started is null and undone_at is null and not done order by at desc limit 1";
+
     private static bool Older(ImportItem item, Imported had) => item.Sequence < had.Sequence || item.Sequence == had.Sequence && item.Modified < had.Modified;
 
     /// <summary>
@@ -210,13 +213,16 @@ public sealed class PreviewImport(ImportDrafts drafts) : Service<PreviewImportIn
         {
             Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), CalendarId = c.In.CalendarId, CalendarName = target[0], File = file, FileHash = Convert.ToHexStringLower(SHA256.HashData(c.In.File)), Own = own,
         };
+        // the line it would go on writing into: taken back from now on, a step of this draft writes nothing (pressing "Einlesen" settles it again)
+        draft.RunId = (await c.Sql.QueryAsync(ImportMatch.OpenRunSql, r => (Guid?)r.GetGuid(0), c.Ct, c.UserId, c.In.CalendarId, draft.FileHash)).FirstOrDefault();
         drafts.Put(c.UserId, draft);
         return new ImportPreview(draft.Token, target[0], file.Items.Count, file.Series, file.Items.Count == 0 ? null : file.Items.Min(i => i.E.Start), file.Items.Count == 0 ? null : file.Items.Max(i => i.E.Start),
             Count(ImportClass.New), Count(ImportClass.Same), Count(ImportClass.Update), Count(ImportClass.Kept), gone.Count, Count(ImportClass.Back), file.Shortened, file.RemindersDropped, file.Rejected, zone);
     }
 }
 
-public sealed record ImportProgress(int Remaining, int Created, int Updated, int Same, int Kept, int Removed, int Back);
+/// <summary><c>Stopped</c>: the line of the journal was taken back meanwhile, so the import ended before the end of the file.</summary>
+public sealed record ImportProgress(int Remaining, int Created, int Updated, int Same, int Kept, int Removed, int Back, bool Stopped = false);
 
 /// <summary>
 /// "Einlesen": writes the next <see cref="Step"/> entries of a draft (more when a series and its changed dates would be parted) in one transaction (through <see cref="EntryWrites"/>); <see cref="ImportRunner"/> calls it until
@@ -238,12 +244,11 @@ public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, Import
         var target = await c.Tx.QueryAsync("select summary from google_calendar where user_id = $1 and id = $2 and is_own and hidden_at is null", r => r.GetString(0), c.Ct, me, d.CalendarId);
         if (target.Count == 0) return Error.NotFound();
         // the line this import goes on writing into: that of an earlier reading of the same file that did not finish
-        d.RunId ??= (await c.Tx.QueryAsync("select id from import_run where user_id = $1 and calendar_id = $2 and file_hash = $3 and undo_started is null and undone_at is null and not done order by at desc limit 1",
-            r => (Guid?)r.GetGuid(0), c.Ct, me, d.CalendarId, d.FileHash)).FirstOrDefault();
+        d.RunId ??= (await c.Tx.QueryAsync(ImportMatch.OpenRunSql, r => (Guid?)r.GetGuid(0), c.Ct, me, d.CalendarId, d.FileHash)).FirstOrDefault();
         if (d.RunId is { } mine && (await c.Tx.QueryAsync("select undo_started is not null or undone_at is not null from import_run where user_id = $1 and id = $2 for update", r => r.GetBoolean(0), c.Ct, me, mine)).FirstOrDefault())
         {
             d.Next = d.File.Items.Count;          // it is being taken back: the import ends here
-            return new ImportProgress(0, d.Created, d.Updated, d.Same, d.Kept, d.Removed, d.Back);
+            return new ImportProgress(0, d.Created, d.Updated, d.Same, d.Kept, d.Removed, d.Back, Stopped: true);
         }
         var all = d.File.Items;
         var take = Math.Min(Math.Max(1, d.Batch), all.Count - d.Next);
@@ -263,6 +268,7 @@ public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, Import
         }
 
         var by = Writers.By(c);
+        var touched = items.Select(i => i.Uid).ToHashSet(StringComparer.Ordinal);          // whose dates to look at afterwards
         foreach (var (uid, gone, before) in await ImportMatch.GoneAsync(c.Tx, me, items.Where(i => i.Rid.Length == 0).ToList(), found, d.File, c.Ct, hold: true))
         {
             if (!await EntryWrites.ImportDeleteAsync(c.Tx, by, before.Id, clock.GetUtcNow(), c.Ct)) continue;
@@ -298,6 +304,11 @@ public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, Import
                 {
                     var before = f.Current!;
                     var was = ImportValues.State(before);
+                    // an entry of the person's own export can be one an import knows under another UID (a changed date exported without its series): what that import noted stays, and it decides whose date it is
+                    var known = f.Imported is not null ? default : (await c.Tx.QueryAsync("select uid, rid, after::text from import_entry where user_id = $1 and entry_id = $2",
+                        r => (Uid: r.GetString(0), Rid: r.GetString(1), After: r.GetString(2)), c.Ct, me, before.Id)).FirstOrDefault();
+                    var (uid, rid) = known.Uid is null ? (item.Uid, item.Rid) : (known.Uid, known.Rid);
+                    touched.Add(uid);
                     // as the import left it but for the deletion: the file's values. Changed by the person before they deleted it, or an entry of their own: as it was
                     var untouched = f.Imported is { } left && ImportValues.UnchangedButDeleted(was, left.After);
                     await EntryWrites.ImportReviveAsync(c.Tx, me, before.Id, d.CalendarId, c.Ct);
@@ -305,12 +316,13 @@ public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, Import
                     var after = ImportValues.State(row!).ToJsonString();
                     // what the import last wrote is not moved to what the person had: else the next newer file would take it for untouched and write over it
                     var noted = untouched ? after : f.Imported?.After.ToJsonString() ?? "{}";
-                    if (f.Imported is { } earlier) was["mapping"] = earlier.After.DeepClone();
+                    // for the take back: an entry of the person's own has nothing an import wrote, and stays theirs afterwards too
+                    was["mapping"] = f.Imported?.After.DeepClone() ?? (known.After is null ? new JsonObject() : JsonNode.Parse(known.After));
                     await c.Tx.ExecAsync("""
                         insert into import_entry (entry_id, user_id, uid, rid, rid_at, sequence, modified, file, after) values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)
-                        on conflict (entry_id) do update set sequence = $6, modified = $7, file = $8::jsonb, after = $9::jsonb
-                        """, c.Ct, before.Id, me, item.Uid, item.Rid, item.RidAt, item.Sequence, item.Modified?.ToUniversalTime(), file.ToJsonString(), noted);
-                    await c.Tx.ExecAsync("insert into import_change (run_id, user_id, entry_id, before, after, uid, rid) values ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7)", c.Ct, await RunIdAsync(), me, before.Id, was.ToJsonString(), after, item.Uid, item.Rid);
+                        on conflict (entry_id) do update set sequence = $6, modified = $7, file = $8::jsonb, after = $9::jsonb where $10
+                        """, c.Ct, before.Id, me, item.Uid, item.Rid, item.RidAt, item.Sequence, item.Modified?.ToUniversalTime(), file.ToJsonString(), noted, known.Uid is null);
+                    await c.Tx.ExecAsync("insert into import_change (run_id, user_id, entry_id, before, after, uid, rid) values ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7)", c.Ct, await RunIdAsync(), me, before.Id, was.ToJsonString(), after, uid, rid);
                     d.Back++;
                     break;
                 }
@@ -331,7 +343,7 @@ public sealed class ImportStep(TimeProvider clock) : Service<ImportDraft, Import
                 }
             }
         }
-        await ImportMatch.ReconcileAsync(c.Tx, me, items.Select(i => i.Uid).Distinct().ToArray(), c.Ct);
+        await ImportMatch.ReconcileAsync(c.Tx, me, [.. touched], c.Ct);
         d.Next += items.Count;
         var remaining = d.File.Items.Count - d.Next;
         if ((d.RunId ??= made) is { } line) await c.Tx.ExecAsync("update import_run set total = $3, processed = $4, done = $5 where user_id = $1 and id = $2", c.Ct, me, line, d.File.Items.Count, d.Next, remaining == 0);

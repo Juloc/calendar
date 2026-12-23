@@ -28,6 +28,8 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
     private string _calendar = "";
     private StepJobView? _running;
     private long _job;
+    private ImportRunner.Work? _broken;
+    private string? _again;          // the token of a preview that was not started because something else runs
 
     public override async ValueTask Load(PageContext c)
     {
@@ -37,7 +39,14 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         _targets = calendars.Value.Where(x => x.IsOwn).ToList();          // only calendars the app made, never one read from Google
         if (!HttpMethods.IsGet(c.Request.Method) || runner.Import(c.Caller!.UserId) is not { } work) return;
         if (work.Running) await ShowRunningAsync(work, c.Ct);
-        else if (c.Query("job") == work.Job.ToString(CultureInfo.InvariantCulture)) _done = work.Result;
+        else if (c.Query("job") == work.Job.ToString(CultureInfo.InvariantCulture)) Show(work);
+    }
+
+    /// <summary>A finished import: its result, or, when it did not reach the end of the file, how far it came and why.</summary>
+    private void Show(ImportRunner.Work work)
+    {
+        if (work.Why is not null || work.Result is null or { Stopped: true }) _broken = work;
+        else _done = work.Result;
     }
 
     private async Task ShowRunningAsync(ImportRunner.Work work, CancellationToken ct)
@@ -56,13 +65,17 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
                 return PageResult.Redirect(Here);
             case "apply":
             {
-                var work = await runner.StartImportAsync(c.Caller!, clients.Read(c.Request.HttpContext), drafts, form.Get("token"), DateWords.Plain(_texts, "files.job_import"));
-                if (work is null) { _error = "files.gone"; return PageResult.Render(); }
+                var (work, refused) = await runner.StartImportAsync(c.Caller!, clients.Read(c.Request.HttpContext), drafts, form.Get("token"), DateWords.Plain(_texts, "files.job_import"));
+                if (work is null)
+                {
+                    _error = refused;
+                    if (refused != "files.gone") _again = form.Get("token");
+                    return PageResult.Render();
+                }
                 // a short import is answered with its result; a long one (and a second tap) goes to the page that shows how far it is
                 await Task.WhenAny(work.Task, Task.Delay(TimeSpan.FromSeconds(3), c.Ct));
                 if (work.Running) return PageResult.Redirect(Here + "?job=" + work.Job.ToString(CultureInfo.InvariantCulture));
-                if (work.Failed || work.Result is null) { _error = "files.failed"; return PageResult.Render(); }
-                _done = work.Result;
+                Show(work);
                 return PageResult.Render();
             }
             default:
@@ -91,6 +104,14 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         page.Title("files.import_title").Back("/settings/google").Layout("columns");
         if (_running is { } running) { page.Add(new JobPanel(running, "/settings/calendar-import/progress?job=" + _job.ToString(CultureInfo.InvariantCulture)) { StepPrefix = "files.step." }); return; }
         if (_done is { } done) { Result(page, done); return; }
+        if (_broken is { } broken) { Broken(page, broken); return; }
+        if (_again is { } token)
+        {
+            // the preview is kept: pressing again later reads it in
+            page.Add(new Card("files.choose_card", new El(Tag.Div, new Notice("warn", new T(_error!)),
+                new Form(Here, new HiddenField("do", "apply"), new HiddenField("token", token), new Button("files.read_in", ButtonKind.Primary) { IconName = Ic.Check, Wide = true })).Class("stack")));
+            return;
+        }
         if (_preview is { } p) { Preview(page, p); return; }
         if (_targets.Count == 0) { page.Add(new EmptyState(Ic.Calendar, "files.no_target_title", "files.no_target_text")); return; }
         var choices = _targets.Select(x => new Choice(x.Id.ToString("D"), "", Text: x.Summary)).ToArray();
@@ -133,6 +154,20 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         if (p.Rejected.Count > 0) left.Add(new RowList(p.Rejected.Select(r => (IComponent)Row(Ic.Alert, Reason(r), r.Titles.Count > 0 ? string.Join(", ", r.Titles) : null)).ToList()));
         left.Add(new Muted("files.never"));
         page.Add(new Card("files.rejected_card", new El(Tag.Div, [.. left]).Class("stack")));
+    }
+
+    /// <summary>"Not finished: 500 of 5000", why, and what to do. Nothing that looks like a result.</summary>
+    private void Broken(PageBody page, ImportRunner.Work work)
+    {
+        var stopped = work.Result is { Stopped: true } && work.Why is null;
+        var head = stopped ? DateWords.Plain(_texts, "files.broken_undone") : work.Done == 0 ? DateWords.Plain(_texts, "files.broken_none")
+            : Say("files.broken_part", ("done", work.Done.ToString(CultureInfo.InvariantCulture)), ("total", work.Total.ToString(CultureInfo.InvariantCulture)));
+        var body = new List<IComponent>(4) { new Notice("warn", new El(Tag.B, new Text(head)), new Text(" "), new Text(stopped ? "" : DateWords.Plain(_texts, work.Why ?? "files.why.error"))) };
+        if (!stopped) body.Add(new Muted(work.Done == 0 ? "files.broken_again" : "files.broken_do"));
+        var rows = new List<IComponent>(2) { new ListRow(new Lead(Ic.Plus), new T("files.import_title"), new T("files.import_sub"), [new Icon(Ic.Right, "chev")]) { Href = Here } };
+        if (work.Done > 0 || stopped) rows.Add(new ListRow(new Lead(Ic.Activity), new T("files.to_changes"), new T("files.to_changes_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/changes" });
+        body.Add(new RowList(rows));
+        page.Add(new Card("files.broken_card", new El(Tag.Div, [.. body]).Class("stack")));
     }
 
     private string Reason(ImportRejected r) => N(r.Count) + " × " + DateWords.Plain(_texts, _texts.Has("files.reason." + r.Reason) ? "files.reason." + r.Reason : "files.reason.unreadable_other");

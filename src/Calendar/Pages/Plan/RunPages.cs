@@ -96,11 +96,11 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
             if (!Guid.TryParse(form.Get("import"), out var run)) return PageResult.Redirect(next);
             if (!_canWrite && !c.Allows("entries.write")) return PageResult.Fail(Error.Forbidden());
             var set = texts.For(c.Caller!.Language, c.Request.Headers.AcceptLanguage);
-            var work = await runner.StartUndoAsync(c.Caller, clients.Read(c.Request.HttpContext), run, DateWords.Plain(set, "files.job_undo"));
+            if (await runner.StartUndoAsync(c.Caller, clients.Read(c.Request.HttpContext), run, DateWords.Plain(set, "files.job_undo")) is not { } work) return PageResult.Redirect(next, "files.busy_import_undo");
             // it runs to its end whether this page waits or not; a short one is answered with what it did
             await Task.WhenAny(work.Task, Task.Delay(TimeSpan.FromSeconds(3), c.Ct));
             if (work.Running) return PageResult.Redirect(next);
-            return PageResult.Redirect(next, work.Failed ? "err.failed" : work.Kept > 0 ? "files.undone_partly" : "change.hint.undone");
+            return PageResult.Redirect(next, work.Why is not null ? "err.failed" : work.Kept > 0 ? "files.undone_partly" : "change.hint.undone");
         }
         if (form.Get("do") == "restore")
         {

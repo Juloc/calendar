@@ -1,39 +1,58 @@
+using Base.Core;
+using Base.Data;
 using Base.Service;
 using Base.Web;
+using Npgsql;
 using Microsoft.Extensions.Hosting;
 
 namespace Calendar.Services;
 
 /// <summary>
-/// "Einlesen" and taking an import back, once started, run to their end in the app, not on the person's request: a page left or a lost connection changes nothing, only the app's own stopping does (ARCHITECTURE.md 3.12). One import
-/// and one take back per run at a time for a person; a second tap finds the running one. Each batch is a call of its service like any other (its own scope and transaction, the person's session and right checked), and the progress is
-/// a job of base's (<see cref="JobRuns"/>), which the page shows. What was done is in the database batch by batch, so a stop in the middle is told as it is.
+/// "Einlesen" and taking an import back, once started, run to their end in the app, not on the person's request: a page left or a lost connection changes nothing, the app's own stopping does (ARCHITECTURE.md 3.12). One import at a
+/// time for a person, and no take back of another line while it runs (nor an import while a take back runs): a later batch would bring back what was just taken. Each batch is a call of its service like any other (its own scope and
+/// transaction), with the session the work was started in: a sign-out, a blocked person or a changed role stops it at the next batch, and the line says how far it came. The progress is a job of base's (<see cref="JobRuns"/>).
 /// </summary>
-public sealed class ImportRunner(IServiceScopeFactory scopes, IHostApplicationLifetime life, JobRuns jobs, ILogger<ImportRunner> log)
+public sealed class ImportRunner(IServiceScopeFactory scopes, IHostApplicationLifetime life, JobRuns jobs, NpgsqlDataSource db, TimeProvider clock, ILogger<ImportRunner> log)
 {
     public const string JobKind = "calendar.import", StepKey = "write";
+    /// <summary>How long a finished work is remembered, for the page that shows its result.</summary>
+    public static readonly TimeSpan Remember = TimeSpan.FromMinutes(30);
 
     public sealed class Work
     {
         public required long Job { get; init; }
         /// <summary>Of an import: the token of its preview. Of a take back: empty.</summary>
         public string Token { get; init; } = "";
-        public ImportDraft? Draft { get; init; }
+        /// <summary>The entries of the file while they are being written; dropped when the work is over.</summary>
+        public ImportDraft? Draft { get; set; }
         public Guid? UndoRun { get; init; }
+        /// <summary>The line of the journal an import writes into; none before its first write.</summary>
+        public Guid? ImportRun { get; set; }
         public Task Task { get; set; } = Task.CompletedTask;
         public ImportProgress? Result { get; set; }
+        /// <summary>Entries gone through by batches that stand, of how many.</summary>
+        public long Done { get; set; }
+        public long Total { get; set; }
         public int Kept { get; set; }
-        public bool Failed { get; set; }
-        public bool Running => !Task.IsCompleted;
-        /// <summary>The run of the journal this work writes or takes back; an import has none before its first write.</summary>
-        public Guid? Run => UndoRun ?? Draft?.RunId;
+        /// <summary>Why it did not reach the end, as the key of a text; null while it runs and when it did.</summary>
+        public string? Why { get; set; }
+        public DateTimeOffset? Finished { get; set; }
+        public bool Running => Finished is null;
+        public Guid? Run => UndoRun ?? Draft?.RunId ?? ImportRun;
     }
 
     private readonly Dictionary<(Guid User, string What), Work> _work = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    /// <summary>Under the lock of <c>_work</c>: what is over for long is forgotten.</summary>
+    private void Forget()
+    {
+        var before = clock.GetUtcNow() - Remember;
+        foreach (var key in _work.Where(w => w.Value.Finished < before).Select(w => w.Key).ToList()) _work.Remove(key);
+    }
+
     /// <summary>The person's import, running or the last one.</summary>
-    public Work? Import(Guid userId) { lock (_work) return _work.GetValueOrDefault((userId, "import")); }
+    public Work? Import(Guid userId) { lock (_work) { Forget(); return _work.GetValueOrDefault((userId, "import")); } }
 
     /// <summary>The runs of the journal the person has work on right now.</summary>
     public (HashSet<Guid> Importing, HashSet<Guid> Undoing) Busy(Guid userId)
@@ -45,58 +64,71 @@ public sealed class ImportRunner(IServiceScopeFactory scopes, IHostApplicationLi
         }
     }
 
-    /// <summary>Starts the import of a preview, or answers the one that runs (then nothing is started). Null: the preview is gone.</summary>
-    public async Task<Work?> StartImportAsync(Caller caller, ClientInfo client, ImportDrafts drafts, string token, string title)
+    /// <summary>
+    /// Starts the import of a preview, or answers the one of the same preview that runs or ran. <c>Refused</c> (the key of a text): something else runs, the preview is kept for later; or the preview is gone.
+    /// </summary>
+    public async Task<(Work? Work, string? Refused)> StartImportAsync(Caller caller, ClientInfo client, ImportDrafts drafts, string token, string title)
     {
         await _gate.WaitAsync();
         try
         {
             var last = Import(caller.UserId);
-            if (last is { Running: true }) return last;
-            if (drafts.Take(caller.UserId, token) is not { } draft) return last?.Token == token ? last : null;
-            var work = new Work { Job = await jobs.StartAsync(JobKind, title, [new(StepKey, 1)], actor: caller.UserId.ToString()), Token = token, Draft = draft };
+            if (last?.Token == token) return (last, null);
+            if (last is { Running: true }) return (null, "files.busy_import");
+            if (Busy(caller.UserId).Undoing.Count > 0) return (null, "files.busy_undo");
+            if (drafts.Take(caller.UserId, token) is not { } draft) return (null, "files.gone");
+            // the line it goes on writing into is settled now: taken back from here on, the import ends; taken back before, it is a new reading
+            draft.RunId = (await db.QueryAsync(ImportMatch.OpenRunSql, r => (Guid?)r.GetGuid(0), default, caller.UserId, draft.CalendarId, draft.FileHash)).FirstOrDefault();
+            var work = new Work { Job = await jobs.StartAsync(JobKind, title, [new(StepKey, 1)], actor: caller.UserId.ToString()), Token = token, Draft = draft, Total = draft.File.Items.Count };
             Start(caller.UserId, "import", work, caller, client, async (rs, provider, ct) =>
             {
                 var result = await rs.Run(provider.GetRequiredService<ImportStep>(), draft, ct);
-                if (!result.Ok) return null;
+                if (!result.Ok) return result.Error!;
                 work.Result = result.Value;
-                return (result.Value.Remaining, draft.Next, draft.File.Items.Count);
+                work.ImportRun = draft.RunId;
+                work.Done = draft.File.Items.Count - result.Value.Remaining;
+                return null;
             });
-            return work;
+            return (work, null);
         }
         finally { _gate.Release(); }
     }
 
-    /// <summary>Starts taking a run back (also one that was broken off: it goes on), or answers the take back of it that runs.</summary>
-    public async Task<Work> StartUndoAsync(Caller caller, ClientInfo client, Guid run, string title)
+    /// <summary>
+    /// Starts taking a run back (also one that was broken off: it goes on), or answers the take back of it that runs. Null: a file is being read into another line; take back afterwards. The line that is being written is taken back
+    /// at once: its import ends at the next batch.
+    /// </summary>
+    public async Task<Work?> StartUndoAsync(Caller caller, ClientInfo client, Guid run, string title)
     {
         await _gate.WaitAsync();
         try
         {
             var what = "undo:" + run.ToString("N");
             lock (_work) if (_work.GetValueOrDefault((caller.UserId, what)) is { Running: true } running) return running;
+            if (Import(caller.UserId) is { Running: true } importing && importing.Run != run) return null;
             var work = new Work { Job = await jobs.StartAsync(JobKind, title, [new(StepKey, 1)], actor: caller.UserId.ToString()), UndoRun = run };
-            var total = 0;
             Start(caller.UserId, what, work, caller, client, async (rs, provider, ct) =>
             {
                 var result = await rs.Run(provider.GetRequiredService<UndoImport>(), new UndoImportInput(run), ct);
-                if (!result.Ok) return null;
+                if (!result.Ok) return result.Error!;
                 work.Kept = result.Value.Kept;
-                total = Math.Max(total, result.Value.Total);
-                return (result.Value.Remaining, total - result.Value.Remaining, total);
+                work.Total = Math.Max(work.Total, result.Value.Total);
+                work.Done = work.Total - result.Value.Remaining;
+                return null;
             });
             return work;
         }
         finally { _gate.Release(); }
     }
 
-    private delegate Task<(int Remaining, long Done, long Total)?> Batch(RequestScope scope, IServiceProvider services, CancellationToken ct);
+    /// <summary>One batch: null when it stands (and the work says how far it is), else why it was refused.</summary>
+    private delegate Task<Error?> Batch(RequestScope scope, IServiceProvider services, CancellationToken ct);
 
     private void Start(Guid userId, string what, Work work, Caller caller, ClientInfo client, Batch batch)
     {
+        lock (_work) { Forget(); _work[(userId, what)] = work; }
         // nothing of the request flows into the work: it outlives it
         using (ExecutionContext.SuppressFlow()) work.Task = Task.Run(() => RunAsync(work, caller, client, batch));
-        lock (_work) _work[(userId, what)] = work;
     }
 
     private async Task RunAsync(Work work, Caller caller, ClientInfo client, Batch batch)
@@ -112,19 +144,30 @@ public sealed class ImportRunner(IServiceScopeFactory scopes, IHostApplicationLi
                 rs.Enter();
                 rs.SetClient(client);
                 rs.UseCaller(caller);
-                if (await batch(rs, scope.ServiceProvider, stopping) is not { } done) { work.Failed = true; await jobs.EndAsync(work.Job, "failed", stopping); return; }
-                await jobs.ProgressAsync(work.Job, StepKey, done.Done, done.Total, ct: stopping);
-                if (done.Remaining == 0) break;
+                if (await batch(rs, scope.ServiceProvider, stopping) is { } refused)
+                {
+                    work.Why = refused.Kind switch { ErrorKind.NotFound => "files.why.calendar", ErrorKind.Unauthorized or ErrorKind.Forbidden => "files.why.access", _ => "files.why.error" };
+                    await jobs.EndAsync(work.Job, "failed", stopping);
+                    return;
+                }
+                await jobs.ProgressAsync(work.Job, StepKey, work.Done, work.Total, ct: stopping);
+                if (work.Done >= work.Total) break;
             }
             await jobs.StepAsync(work.Job, StepKey, "done", stopping);
             await jobs.EndAsync(work.Job, ct: stopping);
         }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { work.Failed = true; }          // the job is marked as interrupted at the next start
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { work.Why = "files.why.stopped"; }          // the job is marked as interrupted at the next start
         catch (Exception e)
         {
-            work.Failed = true;
+            work.Why = "files.why.error";
             log.LogError("An import stopped: {Type}", e.GetType().Name);
             await jobs.EndAsync(work.Job, "failed", CancellationToken.None);
+        }
+        finally
+        {
+            work.ImportRun ??= work.Draft?.RunId;
+            work.Draft = null;          // the file's entries are not kept beyond the work
+            work.Finished = clock.GetUtcNow();
         }
     }
 }

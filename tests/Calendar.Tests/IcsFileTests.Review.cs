@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Base.Data;
 using Calendar.Entries;
 using Calendar.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
 
@@ -86,6 +87,160 @@ public partial class IcsFileTests
         Assert.Contains("Zurücknehmen fortsetzen", page);
         // nobody else sees the progress of a job of Anna's
         Assert.Equal(HttpStatusCode.NotFound, (await Get(w.Ben, "/settings/calendar-import/progress?job=1")).StatusCode);
+    }
+
+    // ---------- the second review ----------
+
+    /// <summary>"Einlesen" as the page does it, and the page that answers once the work is over.</summary>
+    private static async Task<string> Confirm(World w, Person p, string token)
+    {
+        var (status, html) = await Press(p, token);
+        var job = w.App.Services.GetRequiredService<ImportRunner>().Import(p.Id)!;
+        await job.Task;
+        if (status == HttpStatusCode.SeeOther) html = await (await Get(p, "/settings/calendar-import?job=" + job.Job)).Content.ReadAsStringAsync();
+        return WebUtility.HtmlDecode(html);
+    }
+
+    private static async Task<(HttpStatusCode, string)> Press(Person p, string token) =>
+        await Post(p, "/settings/calendar-import", new FormUrlEncodedContent([new("_token", await p.FormTokenAsync()), new("do", "apply"), new("token", token)]));
+
+    private static async Task<(HttpStatusCode, string)> PressUndo(Person p, Guid run) =>
+        await Post(p, "/changes", new FormUrlEncodedContent([new("_token", await p.FormTokenAsync()), new("do", "undoimport"), new("import", run.ToString()), new("next", "/changes")]));
+
+    /// <summary>Holds the lock every batch of an import or a take back asks for first, so the work waits where the test wants it.</summary>
+    private static async Task<IAsyncDisposable> HoldAsync(World w, Person p)
+    {
+        var conn = await w.Db.Data.OpenConnectionAsync(Ct);
+        var tx = await conn.BeginTransactionAsync(Ct);
+        await using (var cmd = new Npgsql.NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1::text, 7))", conn, tx) { Parameters = { new() { Value = p.Id.ToString() } } }) await cmd.ExecuteNonQueryAsync(Ct);
+        return new Held(conn, tx);
+    }
+
+    private sealed class Held(Npgsql.NpgsqlConnection conn, Npgsql.NpgsqlTransaction tx) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() { await tx.RollbackAsync(); await tx.DisposeAsync(); await conn.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task An_import_that_fails_says_how_far_it_came_and_why()
+    {
+        await using var w = await StartAsync();
+        // the calendar is gone before the first batch: nothing is read in, in words
+        var preview = await w.Look(w.Anna, Many(1000));
+        await w.Db.Data.ExecAsync("update google_calendar set hidden_at = now() where user_id = $1", Ct, w.Anna.Id);
+        var none = await Confirm(w, w.Anna, preview.Token);
+        Assert.Contains("Nichts eingelesen", none);
+        Assert.Contains("Den Kalender gibt es nicht mehr", none);
+        await w.Db.Data.ExecAsync("update google_calendar set hidden_at = null where user_id = $1", Ct, w.Anna.Id);
+
+        // the third batch fails
+        await w.Db.Data.ExecAsync("create function boom() returns trigger language plpgsql as $f$ begin if new.title = 'M600' then raise exception 'boom'; end if; return new; end $f$", Ct);
+        await w.Db.Data.ExecAsync("create trigger boom before insert on entry for each row execute function boom()", Ct);
+        var half = await Confirm(w, w.Anna, (await w.Look(w.Anna, Many(1000))).Token);
+        Assert.Contains("Nicht fertig: 500 von 1000 eingelesen", half);
+        Assert.DoesNotContain("Neu eingelesen", half);
+        Assert.Contains("href=\"/changes\"", half);
+        Assert.Equal(500, await w.Count("select count(*) from entry where user_id = $1 and origin = 'hand'", w.Anna.Id));
+    }
+
+    [Fact]
+    public async Task An_own_entry_keeps_the_persons_words_through_export_delete_import_and_take_back()
+    {
+        await using var w = await StartAsync();
+        var mine = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Old words", "2027-03-01T10:00:00Z", "2027-03-01T11:00:00Z")));
+        var exported = await w.Export(w.Anna);
+        await w.Db.Data.ExecAsync("update entry set title = 'New words' where id = $1", Ct, mine.Id);
+        Ok(await w.Anna.Run(w.Svc<DeleteEntry>(), mine.Id));
+        for (var round = 0; round < 3; round++)
+        {
+            await w.Import(w.Anna, exported);
+            Assert.Equal("New words", await w.Text("select title from entry where id = $1", mine.Id));
+            await w.Undo(w.Anna, await w.RunOf(w.Anna));
+            Assert.Equal("New words", await w.Text("select title from entry where id = $1", mine.Id));
+        }
+    }
+
+    [Fact]
+    public async Task While_a_file_is_read_in_another_run_is_not_taken_back()
+    {
+        await using var w = await StartAsync();
+        await w.Import(w.Anna, File(Event("x", "X", "20270201T100000Z", "20270201T110000Z")));
+        var older = await w.RunOf(w.Anna);
+        var preview = await w.Look(w.Anna, Many(600));
+        string page;
+        await using (await HoldAsync(w, w.Anna))
+        {
+            await Press(w.Anna, preview.Token);
+            var undo = PressUndo(w.Anna, older);
+            await Task.WhenAny(undo, Task.Delay(8000, Ct));
+            Assert.True(undo.IsCompleted, "the take back waits for the lock: it was started");
+            page = WebUtility.HtmlDecode(await (await Get(w.Anna, "/changes")).Content.ReadAsStringAsync());
+        }
+        await w.App.Services.GetRequiredService<ImportRunner>().Import(w.Anna.Id)!.Task;
+        Assert.Equal(1, await w.Count("select count(*) from import_run where id = $1 and undo_started is null", older));
+        Assert.Equal(1L, await Alive(w, "X"));
+    }
+
+    [Fact]
+    public async Task A_run_taken_back_before_the_first_batch_of_the_same_file_stays_taken_back()
+    {
+        await using var w = await StartAsync();
+        var first = await w.Look(w.Anna, Many(600));
+        Ok(await w.Anna.Run(w.Svc<ImportStep>(), w.Drafts.Take(w.Anna.Id, first.Token)!));          // broken off after 250
+        var run = await w.RunOf(w.Anna);
+        var again = await w.Look(w.Anna, Many(600));
+        var draft = w.Drafts.Take(w.Anna.Id, again.Token)!;
+        await w.Undo(w.Anna, run);
+        Ok(await w.Anna.Run(w.Svc<ImportStep>(), draft));
+        Assert.Equal(0, await w.Count("select count(*) from entry where user_id = $1 and origin = 'hand' and deleted_at is null", w.Anna.Id));
+
+        // taken back before "Einlesen" is pressed: pressing it reads the file in anew
+        var preview = await w.Look(w.Anna, Many(600));
+        Ok(await w.Anna.Run(w.Svc<ImportStep>(), w.Drafts.Take(w.Anna.Id, preview.Token)!));
+        var third = await w.Look(w.Anna, Many(600));
+        await w.Undo(w.Anna, await w.RunOf(w.Anna));
+        await Confirm(w, w.Anna, third.Token);
+        Assert.Equal(600, await w.Count("select count(*) from entry where user_id = $1 and origin = 'hand' and deleted_at is null", w.Anna.Id));
+    }
+
+    [Fact]
+    public async Task A_second_file_while_one_runs_is_said_and_kept_and_the_draft_is_dropped_after()
+    {
+        await using var w = await StartAsync();
+        var runner = w.App.Services.GetRequiredService<ImportRunner>();
+        var one = await w.Look(w.Anna, Many(600));
+        ImportPreview two;
+        string said;
+        await using (await HoldAsync(w, w.Anna))
+        {
+            await Press(w.Anna, one.Token);
+            two = await w.Look(w.Anna, File(Event("z", "Z", "20270201T100000Z", "20270201T110000Z")));
+            var (_, html) = await Press(w.Anna, two.Token);
+            said = WebUtility.HtmlDecode(html);
+        }
+        Assert.Contains("Es wird gerade eine andere Datei eingelesen", said);
+        Assert.Contains("value=\"" + two.Token + "\"", said);
+        await runner.Import(w.Anna.Id)!.Task;
+        Assert.Null(runner.Import(w.Anna.Id)!.Draft);
+        await Confirm(w, w.Anna, two.Token);
+        Assert.Equal(1L, await Alive(w, "Z"));
+    }
+
+    [Fact]
+    public async Task A_changed_date_read_back_from_the_persons_own_export_does_not_show_twice()
+    {
+        await using var w = await StartAsync();
+        await w.Import(w.Anna, Weekly(1, Moved("20270111")));
+        Task<Guid> Id(string title) => w.Db.Data.ScalarAsync<Guid>("select id from entry where title = $1", Ct, title);
+        var (series, changed) = (await Id("Lesson"), await Id("Lesson moved"));
+        Ok(await w.Anna.Run(w.Svc<DeleteEntry>(), series));
+        var alone = await w.Export(w.Anna);          // the changed date without its series: a date of its own in the file
+        Ok(await w.Anna.Run(w.Svc<DeleteEntry>(), changed));
+        // a newer file brings the series back without the change, then the own export brings the changed date back
+        await w.Import(w.Anna, Weekly(2));
+        await w.Import(w.Anna, alone);
+        Assert.Equal((1L, 1L), (await Alive(w, "Lesson"), await Alive(w, "Lesson moved")));
+        Assert.Equal("{2027-01-11}", await w.Text("select exdates::text from entry where id = $1", series));
     }
 
     [Fact]

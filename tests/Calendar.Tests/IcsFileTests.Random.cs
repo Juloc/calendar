@@ -63,11 +63,38 @@ public partial class IcsFileTests
         var trace = new List<string>();
         var typed = 0;
 
-        for (var act = 0; act < 8; act++)
+        var own = new HashSet<Guid>();          // entries the person typed here
+        var exports = 0;
+
+        for (var act = 0; act < 10; act++)
         {
             var rows = await Rows(w);
-            var pick = act == 0 ? 0 : r.Next(10);
-            if (pick <= 3)
+            var pick = act == 0 ? 0 : r.Next(13);
+            if (pick == 10)
+            {
+                var title = "own " + (++typed);
+                var day = "2027-03-" + (1 + r.Next(28)).ToString("00");
+                trace.Add("add " + title);
+                var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput(title, day + "T10:00:00Z", day + "T11:00:00Z")));
+                own.Add(made.Id);
+                mine[made.Id] = title;
+            }
+            else if (pick == 11 && rows.Any(x => x.Alive))
+            {
+                // a file of the person's own: it is read in later like any other; the dates it takes out count as a file's
+                if (rows.FirstOrDefault(x => x.Alive && x.Uid == "s" && x.Rid.Length == 0) is { } out_) excluded.UnionWith(out_.Exdates.Where(d => !rows.Any(x => x.Alive && x.Uid == "s" && x.Rid == d)));
+                versions.Add(new Version(await w.Export(w.Anna), []));
+                exports++;
+                trace.Add("export as v" + versions.Count);
+            }
+            else if (pick == 12 && exports > 0)
+            {
+                var last = versions.Count - 1;
+                var k = versions.FindLastIndex(v => v.Text.Contains("@calendar") || v.Text.Contains("-//Calendar//Export"));
+                trace.Add($"read the export v{k + 1}");
+                await w.Import(w.Anna, versions[k].Text);
+            }
+            else if (pick <= 3)
             {
                 if (versions.Count == 0 || r.Next(2) == 0) versions.Add(Make(r, versions.Count + 1));
                 var k = r.Next(3) == 0 ? r.Next(versions.Count) : versions.Count - 1;
@@ -132,8 +159,8 @@ public partial class IcsFileTests
         {
             var rows = await Rows(w);
             var alive = rows.Where(x => x.Alive).ToList();
-            foreach (var row in alive) Check(row.Uid.Length > 0, "an entry nobody knows by UID: " + row.Title);
-            foreach (var g in alive.GroupBy(x => (x.Uid, x.Rid))) Check(g.Count() == 1, $"twice: {g.Key.Uid} {g.Key.Rid}");
+            foreach (var row in alive) Check(row.Uid.Length > 0 || own.Contains(row.Id), "an entry nobody knows by UID: " + row.Title);
+            foreach (var g in alive.Where(x => x.Uid.Length > 0).GroupBy(x => (x.Uid, x.Rid))) Check(g.Count() == 1, $"twice: {g.Key.Uid} {g.Key.Rid}");
             if (alive.FirstOrDefault(x => x.Uid == "s" && x.Rid.Length == 0 && x.Recur is not null) is { } series)
             {
                 var changed = alive.Where(x => x.Uid == "s" && x.Rid.Length > 0).Select(x => x.Rid).ToHashSet();
