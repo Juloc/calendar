@@ -242,3 +242,9 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 - Base gap (not edited here): the base compares the granted scopes exactly, so a new connect cannot be read-only. Smallest change: `OutsideProvider` gets `OptionalScopes` (a grant may lack them; `outside_accounts.scopes` then stores what was granted).
 - With "everything", the AI now also sees note and place of entries in the person's own Google calendars (before, only titles of read calendars were kept).
 
+
+## 23 Dec: calendars as files (the owner, 22 Dec: "Import und Export: Kalender als Datei (.ics) einlesen und herausgeben")
+
+- **A file holds the person's own view only**: nothing of somebody else, no account address, no Google id, no guests, no subscribed link. Subscribed calendars are not exported (they are subscribed, not the person's).
+- **The UID of an exported entry is a hash** of its id (stable, and it gives away no Google event id); an entry read from a file keeps the file's UID, so out and in again makes nothing twice.
+- **No colour in a file**: base's calendar writer and reader have no colour field.

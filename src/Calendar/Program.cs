@@ -35,7 +35,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new("/changes", "nav.changes", "activity", "plans.read"),
         new("/settings", "nav.settings", "sliders", "plans.read", Foot: true),      // the list of the areas; the base's own settings pages lead back here
         // the app's settings areas (decision 859), before the base's own in the group of the person
-        new("/settings/google", "set.google", "calendar", "plans.read", Also: ["/settings/calendars"], MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.google_sub"),
+        new("/settings/google", "set.google", "calendar", "plans.read", Also: ["/settings/calendars", "/settings/calendar-export", "/settings/calendar-import"], MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.google_sub"),
         new("/settings/fixed", "fixed.title", "bookmark", "fixed.read", MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.fixed_sub"),
         new("/settings/day", "set.day", "clock", "plans.read", MenuOnly: true, SettingsGroup: "settings.group.person", SubKey: "set.day_sub"),
     ],

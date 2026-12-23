@@ -543,6 +543,12 @@ An entry has up to five reminders (Google's limit), each the minutes before the 
 
 The sheet's "Duplicate" (entries the person may change, not the planner's blocks) is a link to `/entries/new?copy={id}`: the new-entry sheet with the same values, the date empty and focused; nothing is saved before "Save". An entry over several days keeps its length; a repeat is copied (an end before the new date is left out), dates taken out are not, guests never (the app keeps none).
 
+### 3.12 Calendars as files (`033_calendar_import.sql`)
+
+Settings, "Google and calendars", card "As a file (.ics)".
+
+**Out** (`ExportCalendar`, `[NoTool]`, `entries.read`): one of the person's calendars, or all together, as one `.ics` file written by base's `IcsWriter`. It holds what the app holds of them (of a calendar only read, only what the person sees): title, times, all-day, place, note, repeat with removed dates, changed dates (of series that came from a file; a changed date of a Google series is a date of its own), reminders, busy or free. Birthdays (yearly all-day) and the planner's blocks only when switched on; birthdays come with "all" only. Never: account addresses (also a calendar named by one gets a neutral name), ids of Google, guests, other people's entries, subscribed links or their entries. No colour: the writer has no field for one (a base gap). The UID is the file's own for an entry that came from a file, else a hash of the entry's id (the id itself would give Google's event id). At most 20000 entries; the answer is `no-store` behind session and right, the file name is made of letters, digits, blank, dash and underscore.
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.
