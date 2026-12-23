@@ -44,71 +44,6 @@ public static class FromView
 }
 
 /// <summary>
-/// The small dialog of a new entry (pattern sheet P2, UI-22): title, day, from/to and all day, nothing else. "More options" leads to the full page <see cref="EntryNewPage"/> (repeat, place, reminder, colour, note, kind) with the same view
-/// (<c>from</c>) and the day. It reads the title as a quick line the same way the full page does. A dialog with script, a page without.
-/// </summary>
-[Page("/entries/quick", "entries.write")]
-[Budget(Calls = 3, Trips = 6)]          // the plan settings, then the calendars (the store of the Google package opens a connection of its own)
-public sealed class EntryQuickPage(ReadPlanSettings readSettings, ReadCalendars readCalendars, AddEntry add, TextCatalog texts, TimeProvider clock) : Page
-{
-    private List<CalendarDto> _calendars = [];
-    private TextSet _texts = TextSet.Empty;
-    private DateOnly _day;
-    private string? _from;
-
-    public override async ValueTask Load(PageContext c)
-    {
-        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
-        _from = FromView.Of(c);
-        var settings = await c.Run(readSettings, new None());
-        if (!settings.Ok) { c.Fail(settings.Error!); return; }
-        _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
-        if ((await c.Run(readCalendars, new None())) is { Ok: true } calendars) _calendars = EntryForm.Writable(calendars.Value);
-    }
-
-    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
-    {
-        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
-        var settings = await c.Run(readSettings, new None());
-        if (!settings.Ok) return PageResult.Fail(settings.Error!);
-        var zone = Days.Zone(settings.Value.Zone);
-        var today = Days.Today(clock, zone);
-        _from = FromView.Of(c, form);
-        var typed = Sheet.FromForm(form);
-        var quick = QuickEntry.Parse(typed.Title, Days.Parse(typed.Date) ?? today);
-        var fresh = EntryForm.New(_texts, Days.Parse(typed.Date) ?? today);
-        var sheet = fresh with { Title = typed.Title, Date = typed.Date, EndDate = typed.EndDate, Start = typed.Start, End = typed.End, AllDay = typed.AllDay, Calendar = typed.Calendar };
-        // the line is read now when the fields were not touched ("Dentist Fri 3 pm" and Save is enough)
-        if (quick.Recognised && sheet with { Title = "" } == fresh with { Title = "", Date = sheet.Date, Calendar = sheet.Calendar }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
-        var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
-        if (input is null) return PageResult.From(EntryForm.AtFields(error!));
-        var result = await c.Run(add, AddEntryInput.From(input));
-        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(EntryForm.AtFields(result.Error!)) : PageResult.Again(result.Error!);
-        return PageResult.Redirect(_from ?? "/", "entry.added");
-    }
-
-    public override void Define(PageBody page)
-    {
-        var close = _from ?? CalendarViews.Url(CalView.Day, _day);
-        var s = EntryForm.New(_texts, _day);
-        var full = FromView.Add("/entries/new?day=" + Days.Iso(_day), _from);
-        // "More options" is a quiet button at the start of the foot: base dev.74 keeps a foot with start buttons in one row at 375 (decision 527); on a phone it shows as its icon.
-        IComponent[] fields =
-        [
-            new FormControl("title", "entry.title", Form, maxLength: 200, start: s.Title).Required().Hints("off"),
-            new FormControl("date", "entry.date", Form, ControlKind.Date, start: s.Date).Required(),
-            new FieldPair(new FormControl("start", "entry.start", Form, ControlKind.Time, start: s.Start), new FormControl("end", "entry.end", Form, ControlKind.Time, start: s.End)),
-            new FormSwitch("allDay", "entry.all_day", Form, s.AllDay),
-            .. EntryForm.CalendarChoice(Form, _calendars, EntryForm.StartCalendar(_calendars)),
-            .. FromView.Hidden(_from),
-        ];
-        page.Title("entry.new").AddDialog(new DialogCard("entry.new", close, [new Form("/entries/quick?day=" + Days.Iso(_day), fields) { Id = EntryForm.Id }],
-            [new LinkButton(full, "entry.more_options", ButtonKind.Quiet) { IconName = Ic.Sliders }],
-            [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("entry.add", ButtonKind.Primary) { FormId = EntryForm.Id, IconName = Ic.Check }], 's'));
-    }
-}
-
-/// <summary>
 /// "New entry" as a dialog page, also the copy of an entry (<c>?copy={id}</c>, the sheet's "Duplicate"): filled with the same values, only the date is to be chosen, and nothing is saved before the person says so. A repeat is copied, guests never
 /// (the app keeps none). The title line (it can be read as a quick entry), time, repeat, place, reminder, colour, note. It is written into the own calendar (a person without Google gets the error "Connect Google first" at the top of the form).</summary>
 [Page("/entries/new", "entries.write")]
@@ -180,6 +115,14 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         var fresh = EntryForm.New(_texts, Days.Parse(sheet.Date) ?? today);
         await OfferTaskAsync(c, form.Get("ref"));
         await LoadCalendarsAsync(c);
+        if (form.Get("act") == "more")
+        {
+            // "More" of the small window: the whole window with what was typed there; what it does not show starts as for a new entry
+            var carried = fresh with { Title = sheet.Title, Date = sheet.Date, Start = sheet.Start, End = sheet.End, Calendar = sheet.Calendar };
+            if (quick.Recognised && EntryQuickPage.Untouched(form)) carried = EntryForm.Apply(carried, quick, _texts, today);
+            (_sheet, _day) = (carried, Days.Parse(carried.Date) ?? today);
+            return PageResult.Render();
+        }
         if (Guid.TryParse(form.Get("copy"), out var of)) { _copy = of; _span = sheet.Span; }
         if (form.Get("act") == "remind")
         {
