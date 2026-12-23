@@ -55,7 +55,7 @@ public static class ChangeColumns
 /// </summary>
 [Page("/changes", "plans.read", MaxBody = 4096)]
 [Budget(Calls = 2, Trips = 5)]          // the plan settings (the zone), then what changed: its rows first, then what they hold (a fixed number of trips, not one per row)
-public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
+public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoImport undoImport, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
 {
     // a page stays small: this many items, and of a run this many changes before "show all"
     private const int PageItems = 15, RunLines = 5;
@@ -89,6 +89,16 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         Error? error;
         var notify = EntryForm.Notify(form);
         (string, string)[] asked;
+        if (form.Get("do") == "undoimport")
+        {
+            if (!Guid.TryParse(form.Get("import"), out var run)) return PageResult.Redirect(next);
+            while (true)
+            {
+                var step = await c.Run(undoImport, run);          // each call is one transaction of at most 250 entries
+                if (!step.Ok) return PageResult.From(step.Error!);
+                if (step.Value.Remaining == 0) return PageResult.Redirect(next, step.Value.Kept > 0 ? "files.undone_partly" : "change.hint.undone");
+            }
+        }
         if (form.Get("do") == "restore")
         {
             if (!Guid.TryParse(form.Get("entry"), out var entry)) return PageResult.Redirect(next);
@@ -183,6 +193,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         foreach (var item in _view.Items)
         {
             var day = Day(item.At);
+            if (item.Import is { } read)
+            {
+                if (open is null || open.Day != day) cards.Add(open = new ChangeCard(day, [], false));
+                open.Rows.Add(ImportRow(item, read));
+                continue;
+            }
             if (item.RunId is { } run)
             {
                 var rows = new List<IComponent> { RunHead(item, run) };
@@ -197,6 +213,18 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
             open.Rows.AddRange(item.Lines.Select(l => Line(item, l)));
         }
         return cards;
+    }
+
+    /// <summary>A calendar file read in: one row for the whole of it, taken back as one.</summary>
+    private ListRow ImportRow(ChangeItem item, ImportLine read)
+    {
+        var parts = new List<string> { EntryForm.Clock(item.At, _zone), By(item) };
+        if (read.Created > 0 && read.Updated > 0) parts.Add(Say("change.import_updated", ("n", RunWords.N(read.Updated))));
+        if (read.Kept > 0) parts.Add(Say("change.import_kept", ("n", RunWords.N(read.Kept))));
+        var head = read.Created > 0 ? Say("change.import", ("n", RunWords.N(read.Created)), ("calendar", read.Calendar)) : Say("change.import_only_updated", ("n", RunWords.N(read.Updated)), ("calendar", read.Calendar));
+        IComponent[] end = read.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
+            : _canWrite ? [new PostButton("/changes", "change.undo_import") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("do", "undoimport"), ("import", read.Id.ToString("D")), ("next", _here)] }] : [];
+        return new ListRow(new Lead(Ic.Download), new Text(head), new Text(string.Join(" · ", parts)), end);
     }
 
     private string By(ChangeItem item) => item.By switch

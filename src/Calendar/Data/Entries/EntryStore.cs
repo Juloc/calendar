@@ -268,7 +268,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // a split's new half is sent after the series it was cut from
     public Task<List<OutboxRow>> DueOutboxAsync(Guid userId, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("select entry_id, user_id, op, attempts, version, removals::text, google::text, sent::text from outbox o where user_id = $1 and next_try_at <= $2 and " + NotKept + " order by (google->>'old') is not null, created_at limit $3",
+        db.QueryAsync("select entry_id, user_id, op, attempts, version, removals::text, google::text, sent::text from outbox o where user_id = $1 and next_try_at <= $2 and " + NotKept + " order by bulk, (google->>'old') is not null, created_at limit $3",
             r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.TextOrNull(5), r.TextOrNull(6), r.TextOrNull(7)), ct, userId, clock.GetUtcNow(), limit);
 
     /// <summary>
@@ -478,7 +478,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task<int> OutboxCountAsync(Guid userId, CancellationToken ct = default) => db.ScalarAsync<long>("select count(*) from outbox where user_id = $1", ct, userId).ContinueWith(t => (int)t.Result);
 
     public Task<bool> HasOldOutboxAsync(CancellationToken ct = default) =>
-        db.ScalarAsync<bool>("select exists (select 1 from outbox o where created_at < now() - interval '1 hour' and " + NotKept + ")", ct);
+        db.ScalarAsync<bool>("select exists (select 1 from outbox o where created_at < now() - interval '1 hour' and (not bulk or attempts > 0) and " + NotKept + ")", ct);
 
     // ---------- applying what came from Google (no outbox) ----------
 

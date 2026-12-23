@@ -99,7 +99,7 @@ public static partial class EntryWrites
         UpdateAsync(tx, by, existing.Id, e with { Kind = existing.Origin is "routine" or "task" ? existing.Kind : e.Kind, Recur = keepRepeat ? existing.Recur : e.Recur }, ct, calendarId, notify);
 
     /// <summary>Marks an entry deleted. <paramref name="undoes"/>: the journal row this delete takes back (an undo of an add).</summary>
-    public static async ValueTask<bool> DeleteAsync(SqlTx tx, Author by, Guid id, DateTimeOffset now, CancellationToken ct, long? undoes = null, string? notify = null)
+    public static async ValueTask<bool> DeleteAsync(SqlTx tx, Author by, Guid id, DateTimeOffset now, CancellationToken ct, long? undoes = null, string? notify = null, bool journal = true)
     {
         var before = await LockedAsync(tx, by.UserId, id, ct);
         if (before is null) return false;
@@ -110,7 +110,7 @@ public static partial class EntryWrites
         if (n == 0) return false;
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         if (row.CalendarId is not null) { await EnqueueAsync(tx, id, by.UserId, "delete", ct); await TellAsync(tx, by, id, notify, tells: true, ct); }
-        await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, row, ct, undoes);
+        if (journal) await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, row, ct, undoes);          // an import taken back is one line of its own
         return true;
     }
 
@@ -279,7 +279,7 @@ public static partial class EntryWrites
         if (op == "none") { await tx.ExecAsync(EntryStore.DropUnbegunSql, ct, userId, entryId); return; }
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op) values ($1, $2, $3)
-            on conflict (entry_id) do update set op = $3, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+            on conflict (entry_id) do update set op = $3, bulk = false, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
             """, ct, entryId, userId, op);
     }
 }

@@ -1,0 +1,135 @@
+using System.Globalization;
+using Base.Core;
+using Base.Service;
+using Base.Ui;
+using Base.Web;
+using Base.Web.Pages;
+using Calendar.Files;
+using Calendar.Services;
+
+namespace Calendar.Pages;
+
+/// <summary>
+/// Reading a calendar file into a calendar of the app, three steps on one address and without script (ARCHITECTURE.md 3.12): choose the file and the calendar; see what it holds (nothing is written); "Einlesen".
+/// The file is read at the first post and not kept: what waits for the second post is the parsed entries (<see cref="ImportDrafts"/>), named by a token in the form.
+/// </summary>
+[Page("/settings/calendar-import", "entries.write", MaxBody = IcsImport.MaxBytes + 64 * 1024)]
+[Budget(Calls = 2, Trips = 8)]          // the calendars, then the file read and compared (the writing of "Einlesen" is one call for every 250 entries)
+public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview, ImportStep step, ImportDrafts drafts, TextCatalog texts) : Page
+{
+    private const string Here = "/settings/calendar-import";
+
+    private TextSet _texts = TextSet.Empty;
+    private IReadOnlyList<CalendarDto> _targets = [];
+    private ImportPreview? _preview;
+    private ImportProgress? _done;
+    private string? _error;
+    private string _calendar = "";
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
+        var calendars = await c.Run(read, new None());
+        if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
+        _targets = calendars.Value.Where(x => x.IsOwn).ToList();          // only calendars the app made, never one read from Google
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        await Load(c);
+        switch (form.Get("do"))
+        {
+            case "cancel":
+                drafts.Drop(c.Caller!.UserId);
+                return PageResult.Redirect(Here);
+            case "apply":
+            {
+                if (drafts.Take(c.Caller!.UserId, form.Get("token")) is not { } draft) { _error = "files.gone"; return PageResult.Render(); }
+                while (true)
+                {
+                    var result = await c.Run(step, draft);          // each call is one transaction of at most 250 entries
+                    if (!result.Ok) return PageResult.Fail(result.Error!);
+                    _done = result.Value;
+                    if (_done.Remaining == 0) return PageResult.Render();
+                }
+            }
+            default:
+            {
+                _calendar = form.Get("calendar");
+                if (!Guid.TryParse(_calendar, out var target)) { _error = "files.no_calendar"; return PageResult.Render(); }
+                var file = c.Request.HasFormContentType ? c.Request.Form.Files.GetFile("file") : null;
+                if (file is null || file.Length == 0) { _error = "files.no_file"; return PageResult.Render(); }
+                if (file.Length > IcsImport.MaxBytes) { _error = "err.calendar.import_too_large"; return PageResult.Render(); }
+                var bytes = new byte[file.Length];
+                await using (var stream = file.OpenReadStream()) await stream.ReadExactlyAsync(bytes, c.Ct);
+                var made = await c.Run(preview, new PreviewImportInput(target, bytes, DateWords.Plain(_texts, "files.untitled")));
+                if (made.Ok) _preview = made.Value;
+                else if (made.Error!.Kind == ErrorKind.Invalid) _error = "err." + made.Error.Code;
+                else return PageResult.Fail(made.Error);
+                return PageResult.Render();
+            }
+        }
+    }
+
+    private static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
+    private string Say(string key, params (string Name, string Value)[] values) => DateWords.Say(_texts, key, values);
+
+    public override void Define(PageBody page)
+    {
+        page.Title("files.import_title").Back("/settings/google").Layout("narrow stack");
+        if (_done is { } done) { Result(page, done); return; }
+        if (_preview is { } p) { Preview(page, p); return; }
+        if (_error is { } error) page.Add(new Notice("warn", new T(error)));
+        if (_targets.Count == 0) { page.Add(new EmptyState(Ic.Calendar, "files.no_target_title", "files.no_target_text")); return; }
+        var choices = _targets.Select(x => new Choice(x.Id.ToString("D"), "", Text: x.Summary)).ToArray();
+        page.Add(new Card("files.choose_card", new Form(Here,
+            new HiddenField("do", "preview"),
+            FilePick.Field("file", "files.file", multiple: false, accept: ".ics,text/calendar"),
+            new Muted("files.file_hint"),
+            new FormSelect("calendar", "files.target", Form, choices, _calendar.Length > 0 ? _calendar : choices[0].Value),
+            new Button("files.look", ButtonKind.Primary) { IconName = Ic.Eye, Wide = true }) { Multipart = true }));
+    }
+
+    private void Preview(PageBody page, ImportPreview p)
+    {
+        var zone = Days.Zone(p.Zone);
+        string Day(DateTimeOffset at) => DateWords.Long(_texts, DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime));
+        var rows = new List<IComponent>(6) { Row(Ic.Calendar, Say("files.p_entries", ("n", N(p.Entries)), ("calendar", p.Calendar)), p.From is { } from && p.To is { } to ? Say("files.p_range", ("a", Day(from)), ("b", Day(to))) : null) };
+        if (p.Series > 0) rows.Add(Row(Ic.Refresh, Say("files.p_series", ("n", N(p.Series))), null));
+        rows.Add(Row(Ic.Plus, Say("files.p_new", ("n", N(p.New))), null));
+        if (p.Same > 0) rows.Add(Row(Ic.Check, Say("files.p_same", ("n", N(p.Same))), null));
+        if (p.Update > 0) rows.Add(Row(Ic.Edit, Say("files.p_update", ("n", N(p.Update))), null));
+        if (p.Kept > 0) rows.Add(Row(Ic.User, Say("files.p_kept", ("n", N(p.Kept))), DateWords.Plain(_texts, "files.p_kept_sub")));
+        page.Add(new Card("files.preview_card", new RowList(rows)));
+        if (p.Rejected.Count > 0)
+            page.Add(new Card("files.rejected_card", new RowList(p.Rejected.Select(r => (IComponent)Row(Ic.Alert, Reason(r), r.Titles.Count > 0 ? string.Join(", ", r.Titles) : null)).ToList())));
+        if (p.Shortened > 0) page.Add(new Muted(new Say("files.shortened", ("n", N(p.Shortened)))));
+        if (p.RemindersDropped > 0) page.Add(new Muted(new Say("files.reminders_dropped", ("n", N(p.RemindersDropped)))));
+        page.Add(new Muted("files.never"));
+        if (p.New + p.Update > 0)
+        {
+            page.Add(new Muted("files.google_later"));
+            page.Add(new Form(Here, new HiddenField("do", "apply"), new HiddenField("token", p.Token), new Button("files.read_in", ButtonKind.Primary) { IconName = Ic.Check, Wide = true }));
+        }
+        else page.Add(new Notice("info", new T("files.nothing")));
+        page.Add(new Form(Here, new HiddenField("do", "cancel"), new Button("common.cancel", ButtonKind.Quiet) { IconName = Ic.X, Wide = true }));
+    }
+
+    private string Reason(ImportRejected r) => N(r.Count) + " × " + DateWords.Plain(_texts, _texts.Has("files.reason." + r.Reason) ? "files.reason." + r.Reason : "files.reason.unreadable_other");
+
+    private static ListRow Row(string icon, string title, string? sub) => new(new Lead(icon), new Text(title), sub is null ? null : new Text(sub));
+
+    private void Result(PageBody page, ImportProgress done)
+    {
+        var rows = new List<IComponent>(4) { Row(Ic.Plus, Say("files.r_new", ("n", N(done.Created))), null) };
+        if (done.Updated > 0) rows.Add(Row(Ic.Edit, Say("files.r_updated", ("n", N(done.Updated))), null));
+        if (done.Same > 0) rows.Add(Row(Ic.Check, Say("files.r_same", ("n", N(done.Same))), null));
+        if (done.Kept > 0) rows.Add(Row(Ic.User, Say("files.r_kept", ("n", N(done.Kept))), null));
+        page.Add(new Card("files.done_card", new RowList(rows)));
+        if (done.Created + done.Updated > 0)
+        {
+            page.Add(new Muted("files.google_later"));
+            page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("files.to_changes"), new T("files.to_changes_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/changes" }])));
+        }
+    }
+}

@@ -97,6 +97,7 @@ builder.Services.AddAiPurposes(
     new AiPurpose("calendar.parse", AiPurposeKind.Text, "Schnelleingabe lesen", "Read a quick entry"),
     new AiPurpose("calendar.sort", AiPurposeKind.Text, "Aufgaben einsortieren", "Sort tasks into areas"));
 builder.Services.AddSingleton<GoogleStore>();
+builder.Services.AddSingleton<Calendar.Services.ImportDrafts>();          // a calendar file read and waiting for "Einlesen": the parsed entries in memory, never the file
 builder.Services.AddSingleton<Throttle>();
 builder.Services.AddSingleton<GoogleAccess>();
 builder.Services.AddSingleton<GoogleService>();
@@ -119,7 +120,8 @@ var worker = app.Services.GetRequiredService<GoogleSyncWorker>();
 app.Services.GetRequiredService<WriteNotifier>().Subscribe(done =>
 {
     if (done.Service == typeof(Calendar.Services.AddEntry) || done.Service == typeof(Calendar.Services.MoveEntry) || done.Service == typeof(Calendar.Services.DeleteEntry)
-        || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete) || done.Service == typeof(Calendar.Services.UndoAddEntry) || done.Service == typeof(Calendar.Services.DeleteAsked)) worker.Nudge();
+        || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete) || done.Service == typeof(Calendar.Services.UndoAddEntry) || done.Service == typeof(Calendar.Services.DeleteAsked)
+        || done.Service == typeof(Calendar.Services.ImportStep) || done.Service == typeof(Calendar.Services.UndoImport)) worker.Nudge();
 });
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();

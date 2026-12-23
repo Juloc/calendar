@@ -248,3 +248,6 @@ Sources read: https://developers.google.com/workspace/tasks/reference/rest/v1/ta
 - **A file holds the person's own view only**: nothing of somebody else, no account address, no Google id, no guests, no subscribed link. Subscribed calendars are not exported (they are subscribed, not the person's).
 - **The UID of an exported entry is a hash** of its id (stable, and it gives away no Google event id); an entry read from a file keeps the file's UID, so out and in again makes nothing twice.
 - **No colour in a file**: base's calendar writer and reader have no colour field.
+- **What cannot be kept exactly is not read in** (a repeat, a zone, a length): a wrong date in a calendar is worse than a missing one.
+- **The read file is not stored.** Between "look" and "Einlesen" only the parsed entries are kept, in memory, 10 minutes; a restart loses them and the person sends the file again.
+- **An import is one line of the journal** with its own table, not one line per entry.
