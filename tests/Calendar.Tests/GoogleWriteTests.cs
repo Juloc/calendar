@@ -165,7 +165,7 @@ public partial class GoogleWriteTests
         Assert.True(cal is { Owned: true, MayWrite: false, Editable: false });
         Assert.Equal("entry.read_only", (await w.Anna.Run(w.Svc<MoveEntry>(), Change(entry, "Changed"))).Error!.Code);
         Assert.Equal("google.reconnect_to_edit", (await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("New (example)", Iso(At(2, 9)), Iso(At(2, 10)), Calendar: entry.CalendarId))).Error!.Code);
-        foreach (var url in new[] { "/settings", "/entries/" + entry.Id.ToString("D") })
+        foreach (var url in new[] { "/settings/google", "/entries/" + entry.Id.ToString("D") })
         {
             var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Add("Cookie", w.Anna.Cookie);
