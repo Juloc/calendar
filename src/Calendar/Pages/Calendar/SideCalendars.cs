@@ -34,7 +34,7 @@ internal static class SideCalendars
         var groups = new List<CalendarGroup>(2);
         // one group for each account; today a person has one
         var google = sources.Calendars.Where(c => !c.Made).Select(Of).ToList();
-        if (sources.Account is { } account) groups.Add(new CalendarGroup(account, google) { SettingsHref = "/settings/google", Mark = lost });
+        if (sources.Account is not null || google.Count > 0) groups.Add(new CalendarGroup(sources.Account ?? "Google", google) { SettingsHref = "/settings/google", Mark = lost });
 
         var own = new List<CalendarRow>(sources.Calendars.Where(c => c.Made).Select(Of));
         foreach (var feed in sources.Feeds)
