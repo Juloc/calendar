@@ -24,7 +24,8 @@ public sealed record ChangeCard(DateOnly Day, List<IComponent> Rows, bool Run);
 public static class ChangeColumns
 {
     /// <summary>
-    /// How many cards stand in the first column. Between two days when that leaves neither column above two thirds, else between any two cards. One card of single changes (at least four rows) is cut in two first; a run is never cut.
+    /// How many cards stand in the first column. Between two days, as even as that allows, so a phone (one column) reads exactly as before. Only when everything is of one day, between any two cards (the day's title then stands over both
+    /// columns); one card of single changes (at least four rows) is cut in two first, a run is never cut.
     /// </summary>
     public static int Split(List<ChangeCard> cards)
     {
@@ -43,7 +44,7 @@ public static class ChangeColumns
             if (high < bestHigh) (best, bestHigh) = (i, high);
             if (cards[i].Day != cards[i - 1].Day && high < dayHigh) (day, dayHigh) = (i, high);
         }
-        return day > 0 && dayHigh * 3 <= total * 2 ? day : best;
+        return day > 0 ? day : best;
     }
 }
 

@@ -15,9 +15,10 @@ public class ChangeColumnsTests
     }
 
     [Fact]
-    public void A_heavy_day_parts_between_its_cards()
+    public void A_heavy_day_is_not_cut_while_another_day_is_there_and_one_day_parts_between_its_cards()
     {
-        Assert.Equal(1, ChangeColumns.Split([Of(22, 6, true), Of(22, 5), Of(21, 1)]));
+        Assert.Equal(2, ChangeColumns.Split([Of(22, 6, true), Of(22, 5), Of(21, 1)]));
+        Assert.Equal(1, ChangeColumns.Split([Of(22, 6, true), Of(22, 5)]));
     }
 
     [Fact]
