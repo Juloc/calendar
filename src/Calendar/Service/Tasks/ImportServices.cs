@@ -21,9 +21,9 @@ public sealed class ReadTaskImportState(GoogleStore google) : Service<None, Impo
 
     protected override async ValueTask<Result<ImportStateView>> Run(Call<None> c)
     {
-        var conn = await google.GetConnectionAsync(c.UserId, c.Ct);
+        var conn = await google.DefaultAccountAsync(c.UserId, c.Ct);
         var counts = await c.Sql.QueryAsync(TaskImportStore.CountsSql, r => (r.GetString(0), (int)r.GetInt64(1)), c.Ct, c.UserId);
-        return new ImportStateView(conn is { Status: "connected" }, conn is not null && GoogleScopes.HasTasks(conn.Scopes), counts.ToDictionary(x => x.Item1, x => x.Item2));
+        return new ImportStateView(conn is { Connected: true }, conn is not null && GoogleScopes.HasTasks(conn.Scopes), counts.ToDictionary(x => x.Item1, x => x.Item2));
     }
 }
 

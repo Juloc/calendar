@@ -274,7 +274,15 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         return r.Ok ? "ok" : r.Error!.Code;
     }
 
-    public Task<Result<None>> DisconnectAsync(bool deleteOwnCalendar = false) => Run(app.Svc<Calendar.Services.DisconnectGoogle>(), new Calendar.Services.DisconnectGoogleInput(deleteOwnCalendar));
+    /// <summary>Disconnects the account with this address; none: the only one there is.</summary>
+    public Task<Result<None>> DisconnectAsync(bool deleteOwnCalendar = false, string? account = null) => Run(app.Svc<Calendar.Services.DisconnectGoogle>(), new Calendar.Services.DisconnectGoogleInput(deleteOwnCalendar, account));
+
+    /// <summary>The person's account with this address (none: the default one).</summary>
+    public async Task<AccountKey> AccountAsync(string? email = null)
+    {
+        var accounts = await app.Services.GetRequiredService<GoogleStore>().AccountsAsync(Id);
+        return accounts.Single(a => email is null ? a.IsDefault : a.Label == email).Key;
+    }
 }
 
 internal static class TestPeople

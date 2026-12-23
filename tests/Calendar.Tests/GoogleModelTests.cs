@@ -112,7 +112,7 @@ public class GoogleModelTests
             {
                 run._calendar = Ok(await run._anna.Run(run._host.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)"))).Id;
                 run._google = await run._db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, run._calendar) ?? "";
-                Ok(await run._anna.Run(run._host.Svc<MakeAiCalendar>(), new None()));
+                Ok(await run._anna.Run(run._host.Svc<MakeAiCalendar>(), new MakeAiCalendarInput()));
                 run._aiCalendar = await run._db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_ai", Ct, run._anna.Id);
                 run._aiGoogle = await run._db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, run._aiCalendar) ?? "";
                 run._planId = await run._db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and google_id = $2", Ct, run._anna.Id, run._plan);

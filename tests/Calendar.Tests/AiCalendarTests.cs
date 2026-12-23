@@ -29,7 +29,7 @@ public class AiCalendarTests
         public async Task<EntryRow> Row(Person p, Guid id) => (await App.Services.GetRequiredService<EntryStore>().FindAsync(p.Id, id, Ct))!;
         public IReadOnlyList<(string Id, string Title, DateTimeOffset Start)> Events(Person p, string? calendar) => Google.EventsOf(p.Email, calendar!);
         public async Task<EntryDto> Plan(Person p, EntryInput input) => Ok(await p.RunVia(Via.Platform, Svc<AddPlanEntry>(), input));
-        public async Task Make(Person p) => Ok(await p.Run(Svc<MakeAiCalendar>(), new None()));
+        public async Task Make(Person p) => Ok(await p.Run(Svc<MakeAiCalendar>(), new MakeAiCalendarInput()));
     }
 
     private static async Task<World> StartAsync()

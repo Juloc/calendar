@@ -23,5 +23,10 @@ public static class GoogleProvider
         {
             try { return (await new GoogleClient(r.Http, urls).ListCalendarsAsync(r.AccessToken, ct)).FirstOrDefault(c => c.Primary)?.Id is { Length: > 0 } id ? new OutsideIdentity(id) : null; }
             catch (GoogleException) { return null; }
-        }, permission: "plans.write");
+        }, permission: "plans.write") with
+        {
+            MaxAccounts = GoogleStore.MaxAccounts,
+            // whatever ends a connection (disconnect, the client removed, the hub's order) takes what the app keeps of that account with it, in the same transaction
+            OnDisconnect = (gone, ct) => GoogleStore.ForgottenByTheBaseAsync(gone.Tx, gone.UserId, gone.Account, ct),
+        };
 }

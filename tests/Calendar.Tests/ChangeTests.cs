@@ -37,7 +37,7 @@ public class ChangeTests
         await app.Services.GetRequiredService<Base.Accounts.OutsideStore>().SetClientAsync("google", GoogleStandIn.ClientId, Base.Web.OutsideStandInGuard.Secret, Ct);
         foreach (var p in new[] { anna, ben }) Assert.Equal("ok", await p.ConnectAsync());
         var w = new World(db, app, anna, ben);
-        if (aiCalendar) Ok(await anna.Run(w.Svc<MakeAiCalendar>(), new None()));
+        if (aiCalendar) Ok(await anna.Run(w.Svc<MakeAiCalendar>(), new MakeAiCalendarInput()));
         return w;
     }
 
@@ -306,6 +306,7 @@ public class ChangeTests
             "EntryWrites.Import.cs",  // a calendar file read in: one line of the journal for the whole of it (import_run, import_change)
             "EntryWrites.Split.cs",   // the same, "this and all following"
             "FixedStore.cs",   // fixed dates (feeds, birthdays, other apps): read only entries of a source
+            "GoogleStore.Accounts.cs",  // one account's disconnect and which account a shared calendar is read through
             "GoogleStore.cs",  // connect and disconnect
             "PlanStore.cs",    // the planner's runs (plan_change); taking one back is journalled
             "TaskBlocks.cs",   // a block's state, only through EntryWrites

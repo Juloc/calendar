@@ -40,7 +40,9 @@ public static partial class EntryWrites
         var before = await LockedAsync(tx, by.UserId, id, ct);
         if (before is null) return null;
         if (before.Readonly) return calendarId is { } other && other != before.CalendarId ? null : await UpdateTheirsAsync(tx, by, before, e, notify, ct, undoes);
-        if (before.GFixed is not null || before.Guests > 0 && (by.Who == Author.Ai || notify is null && EventBody.Tells(Differences(before, e)))) return null;
+        // a move to a calendar of another account is a new event there and a removal here: guests hear of it like of a delete
+        var leaves = calendarId is { } to && before.CalendarId is { } now && to != now && await OtherAccountAsync(tx, by.UserId, now, to, ct);
+        if (before.GFixed is not null || before.Guests > 0 && (by.Who == Author.Ai || notify is null && (leaves || EventBody.Tells(Differences(before, e))))) return null;
         // a series that moves to other days takes the dates taken out along, so they stay taken out
         var shift = before.Recur is not null && e.Recur is not null ? LocalDay(e.Start, before.Zone) - LocalDay(before.StartsAt, before.Zone) : 0;
         var n = await tx.ExecAsync("""
@@ -56,10 +58,14 @@ public static partial class EntryWrites
         if (moved) await RehomeAsync(tx, by.UserId, before, calendarId!.Value, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         if (row.CalendarId is not null && !moved) await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        if (row.CalendarId is not null) await TellAsync(tx, by, id, moved ? null : notify, moved || EventBody.Tells(Differences(before, e)), ct);
+        if (row.CalendarId is not null) await TellAsync(tx, by, id, moved && !leaves ? null : notify, moved || EventBody.Tells(Differences(before, e)), ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, row, ct, undoes);
         return row;
     }
+
+    /// <summary>Whether two calendars of the person are in different Google accounts.</summary>
+    public static async ValueTask<bool> OtherAccountAsync(SqlTx tx, Guid userId, Guid from, Guid to, CancellationToken ct) =>
+        (await tx.QueryAsync("select 1 from google_calendar a join google_calendar b on b.user_id = a.user_id and b.id = $3 where a.user_id = $1 and a.id = $2 and a.account_id is distinct from b.account_id", r => r.GetInt32(0), ct, userId, from, to)).Count > 0;
 
     /// <summary>The local date of a moment as a day number, in the zone of an entry.</summary>
     private static int LocalDay(DateTimeOffset at, string zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, GoogleWriter.Zone(zone)).DateTime).DayNumber;
@@ -79,6 +85,7 @@ public static partial class EntryWrites
         // always asked to be removed, also when the insert was never confirmed: an answer that was lost would leave the event behind
         removals.Add(new Removal(before.CalendarId!.Value, before.GoogleEventId ?? id));
         removals.RemoveAll(r => r.C == target && r.E == id);          // back where it was: the insert under this id finds the event and writes it again
+        await tx.ExecAsync("delete from google_removal where user_id = $1 and calendar_id = $2 and event_id = $3", ct, userId, target, id);          // nor is it removed there any more
         await tx.ExecAsync("update entry set calendar_id = $3, google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and id = $2", ct, userId, before.Id, target);
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op, removals, google) values ($1, $2, 'insert', $3::jsonb, $4::jsonb)

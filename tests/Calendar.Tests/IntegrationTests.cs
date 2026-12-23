@@ -342,7 +342,7 @@ public class IntegrationTests
 
         // the worker's steps one by one: it takes the row and sends it, the person moves the entry again, then the first send is acknowledged
         Assert.True((await w.Move(w.Anna, id, "Lunch at two (example)", Tomorrow(14))).Ok);
-        var sending = (await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single();
+        var sending = (await entries.DueOutboxAsync(await w.Anna.AccountAsync(), 25, Ct)).Single();
         Assert.Equal(WriteResult.Done, (await writer.SendAsync(sending, Ct)).Result);
         Assert.True((await w.Move(w.Anna, id, "Lunch at four (example)", Tomorrow(16))).Ok);
         Assert.Equal(0, await entries.CompleteOutboxAsync(sending, Ct));                                     // the acknowledgement is for the first change only...
@@ -406,7 +406,7 @@ public class IntegrationTests
 
         // sent, not yet acknowledged, then deleted: the queued insert must not just vanish, the event exists at Google
         var first = (await w.Make(w.Anna, "Short-lived (example)", Tomorrow(9))).Id;
-        var sending = (await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single();
+        var sending = (await entries.DueOutboxAsync(await w.Anna.AccountAsync(), 25, Ct)).Single();
         Assert.Equal(WriteResult.Done, (await writer.SendAsync(sending, Ct)).Result);
         Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), first)).Ok);
         await entries.CompleteOutboxAsync(sending, Ct);
@@ -764,7 +764,7 @@ public class IntegrationTests
         var writer = w.App.Services.GetRequiredService<GoogleWriter>();
 
         w.Google.LoseNextWriteAnswer();                                                                        // the event is made at Google, the answer does not arrive
-        var sent = (await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single();
+        var sent = (await entries.DueOutboxAsync(await w.Anna.AccountAsync(), 25, Ct)).Single();
         Assert.Equal((WriteResult.Retry, "Unavailable"), await writer.SendAsync(sent, Ct));
         Assert.Single(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Lost answer (example)");
         Assert.Equal(1, await w.Count("select count(*) from outbox where entry_id = $1", made.Id));
@@ -880,14 +880,14 @@ public class IntegrationTests
         Assert.True((await w.Move(w.Anna, gone.Id, "Event gone v2 (example)", Tomorrow(10))).Ok);
         var entries = w.App.Services.GetRequiredService<EntryStore>();
         var writer = w.App.Services.GetRequiredService<GoogleWriter>();
-        Assert.Equal((WriteResult.Conflict, "NotFound"), await writer.SendAsync((await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single(), Ct));      // the calendar is there: one event is missing, the read decides
+        Assert.Equal((WriteResult.Conflict, "NotFound"), await writer.SendAsync((await entries.DueOutboxAsync(await w.Anna.AccountAsync(), 25, Ct)).Single(), Ct));      // the calendar is there: one event is missing, the read decides
 
         var other = await w.Make(w.Anna, "Calendar gone (example)", Tomorrow(11));
         await w.Round();                                                                                      // (reads the deletion, then sends the new one)
         Assert.Single(w.Google.EventsOf("anna@example.com", own), e => e.Title == "Calendar gone (example)");
         Assert.True((await w.Move(w.Anna, other.Id, "Calendar gone v2 (example)", Tomorrow(12))).Ok);
         w.Google.RemoveCalendarFromList("anna@example.com", own);
-        Assert.Equal((WriteResult.OwnGone, "NotFound"), await writer.SendAsync((await entries.DueOutboxAsync(w.Anna.Id, 25, Ct)).Single(e => e.EntryId == other.Id), Ct));
+        Assert.Equal((WriteResult.OwnGone, "NotFound"), await writer.SendAsync((await entries.DueOutboxAsync(await w.Anna.AccountAsync(), 25, Ct)).Single(e => e.EntryId == other.Id), Ct));
     }
 
     [Fact]

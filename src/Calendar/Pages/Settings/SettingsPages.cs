@@ -46,6 +46,14 @@ internal static class CalendarWords
         DateWords.Say(set, c.IsAi ? "cal.ai_line" : c.IsExtra ? "cal.extra_line" : c.IsOwn ? "cal.own_line" : "cal.line", ("role", Role(set, c)), ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility)), ("family", DateWords.Plain(set, "cal.share." + Share(c))));
 }
 
+/// <summary>The accounts a new calendar can be made in, as the choices of a field: the address, the default one chosen at first.</summary>
+internal static class AccountChoices
+{
+    public static Choice[] Of(IReadOnlyList<AccountRow> accounts) => [.. accounts.Select(a => new Choice(a.Id.ToString("D"), "", Text: a.Label))];
+
+    public static string Start(IReadOnlyList<AccountRow> accounts) => (accounts.FirstOrDefault(a => a.IsDefault) ?? accounts[0]).Id.ToString("D");
+}
+
 /// <summary>
 /// The list of the settings areas (decision 859): a phone shows it, a wide screen goes on to the first area. The areas are places of the app (<c>Program.cs</c>) beside the base's own. Google sent the person back here before the areas were
 /// there, so that address leads on to "Google and calendars".
@@ -68,35 +76,35 @@ public sealed class SettingsPage : Page
 }
 
 /// <summary>
-/// The area "Google and calendars": the connection and the person's calendars (each opens its own page for what is read, what the AI may see and what the family sees). Google is connected on the base's Connections page; where no calendar is there yet,
-/// the card says so. The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded before the first byte is written.
+/// The area "Google and calendars": the Google accounts and the person's calendars (each opens its own page for what is read, what the AI may see and what the family sees). With one account the page is one card for the connection and one for the
+/// calendars; with several, one card for each account with its address, its state in words and its calendars, and "Trennen" apart at its end. The person is the caller; every service reads only their own rows (DATA-03). PAGE-02: everything is loaded
+/// before the first byte is written.
 /// </summary>
-// BUDGET (PERF-02): five reads (the Google connection, the calendars, the time zone, what is wrong with the sync, what did not reach Google). The calendar reads go through the store of the Google package, which opens a connection of its own
-// (docs/migration-1.0.md, package 7); so the page declares what it asks for, with the numbers the budget test holds.
+// BUDGET (PERF-02): five reads (the accounts, the calendars, the time zone, what is wrong with the sync, what did not reach Google). The accounts and calendar reads open connections of the Google store (docs/migration-1.0.md, package 7); so the page
+// declares what it asks for, with the numbers the budget test holds.
 [Page("/settings/google", "plans.read")]
-[Budget(Calls = 5, Trips = 8)]
-public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, ReadSendFailures readFailures, ReadPlanSettings readSettings, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
+[Budget(Calls = 5, Trips = 9)]
+public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCalendars readCalendars, ReadSendFailures readFailures, ReadPlanSettings readSettings, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
 {
     private TextSet _texts = TextSet.Empty;
-    private OutsideAccountView _google = OutsideStore.NoView(GoogleProvider.Name);
+    private GoogleAccountsView _view = new([], new Dictionary<Guid, int>(), [], null);
     private string? _outcome;
     private IReadOnlyList<CalendarDto> _calendars = [];
     private SendFailures _failures = new(0, false);
     private SyncHealth _sync = SyncHealth.Fine;
     private PlanSettings _plan = PlanSettingsStore.Defaults;
-    private bool _canWrite, _canOutside, _canImport;
+    private bool _canWrite, _canOutside;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
-        _canImport = c.Allows("entries.write");
         _canOutside = c.Allows(BasePermissions.Settings);      // the base's page for the keys of outside accounts asks for this one
         // the base's callback sends the person back here with one of four words (a fixed set, never a word of Google's)
         _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" ? c.Query("result") : null;
-        var google = await c.Run(readGoogle, new OutsideProviderInput(GoogleProvider.Name));
-        if (!google.Ok) { c.Fail(google.Error!); return; }
-        _google = google.Value;
+        var accounts = await c.Run(readAccounts, new None());
+        if (!accounts.Ok) { c.Fail(accounts.Error!); return; }
+        _view = accounts.Value;
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _calendars = calendars.Value;
@@ -110,94 +118,186 @@ public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalend
     public override void Define(PageBody page)
     {
         page.Title("set.google").Layout("narrow stack");
-        page.Add(Google());
-        page.Add(Calendars());
-        page.Add(Files());
+        if (_view.Accounts.Count <= 1)
+        {
+            page.Add(Single(_view.Accounts.Count == 0 ? null : _view.Accounts[0]));
+            page.Add(Calendars());
+            return;
+        }
+        page.Add(Overview());
+        foreach (var account in _view.Accounts) page.Add(AccountCard(account));
+        page.Add(More());
+    }
+
+    private bool AnyConnected => _view.Accounts.Any(a => a.Connected);
+
+    /// <summary>What the base's callback said, one step left after Google sent the person back, and where the own calendar is to be made.</summary>
+    private IEnumerable<IComponent> Said()
+    {
+        if (_outcome == "ready") yield return new Notice("ok", new El(Tag.B, new T("google.finish_title")), new Text(" "), new T("google.finish_text"), new El(Tag.Div, new PostButton("/settings/google/finish", "google.finish_go") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check }).Class("cluster"));
+        else if (_outcome is "denied" or "failed" or "noclient") yield return new Notice("warn", new T(_outcome switch { "denied" => "google.denied", "noclient" => "google.not_set", _ => "google.failed" }));
+        if (_outcome == "noclient" && _canOutside) yield return new RowList(new ListRow(new Lead(Ic.External), new T("google.open_outside"), new T("google.open_outside_sub"), []) { Href = "/settings/outside" });
+        // the own calendar left with an account: nothing is made a second time by itself, the person says where
+        if (_view.OwnWas is { } was && (_view.Accounts.FirstOrDefault(a => a.Connected && a.IsDefault) ?? _view.Accounts.FirstOrDefault(a => a.Connected)) is { } here)
+        {
+            var lines = new List<IComponent> { new Say("google.own_ask", ("was", was), ("here", here.Label)) };
+            if (_canWrite) lines.Add(new El(Tag.Div, new PostButton("/settings/google/own-here?account=" + here.Id.ToString("D"), "google.own_here") { Mini = false, IconName = Ic.Plus }).Class("cluster"));
+            yield return new Notice("warn", [.. lines]);
+        }
+    }
+
+    /// <summary>F37: writes that keep failing, and the button that makes a calendar of the app again when Google lost it.</summary>
+    private IComponent? Failures()
+    {
+        if (_failures.Count == 0) return null;
+        var lines = new List<IComponent> { new Say("google.send_failed", ("n", _failures.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))) };
+        if (_failures.OwnCalendarMissing)
+        {
+            lines.Add(new El(Tag.P, new T("google.own_missing")));
+            if (_canWrite) lines.Add(new El(Tag.Div, new PostButton("/settings/google/own", "google.own_remake") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));
+        }
+        return new Notice("warn", [.. lines]);
+    }
+
+    private static IComponent Syncing() => new El(Tag.Div, new PostButton("/settings/google/sync", "google.sync_now") { Mini = false, IconName = Ic.Refresh }, new PostButton("/settings/google/calendars", "google.refresh_calendars") { Mini = false, IconName = Ic.Refresh }).Class("cluster");
+
+    /// <summary>One more account, at the base's door (<c>add=1</c>: the provider shows its account chooser).</summary>
+    private static IComponent AddAccount() => new El(Tag.Div, new Form(OutsidePaths.Connect(GoogleProvider.Name), new HiddenField("add", "1"), new Button("google.add_account") { IconName = Ic.Plus }) { Layout = "" }).Class("cluster");
+
+    private IComponent Disconnect(AccountRow account)
+    {
+        var at = "/settings/google/disconnect?account=" + account.Id.ToString("D");
+        return new El(Tag.Div, new PostButton(at, "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = at }).Class("cluster");
+    }
+
+    /// <summary>A connection made before the right to write the own calendars keeps reading; connecting that account again gives it.</summary>
+    private IEnumerable<IComponent> EditAgain(AccountRow account)
+    {
+        if (!_calendars.Any(x => x.AccountId == account.Id && x.Owned && !x.MayWrite)) yield break;
+        yield return new Notice("info", new T("google.edit_again"));
+        if (_canWrite) yield return SyncWords.Connect("google.again_go", account.Id);
     }
 
     /// <summary>
-    /// The Google row: not connected (connect), one step left after Google sent the person back (finish), connected (the account and disconnect behind a confirm page), or must connect again (a notice and connect again). The connect is the
-    /// base's door, a form of its own (the session's token and the own origin are checked there). The account label is the person's own and shown only here. The administrator enters the client of the installation with the base's service
+    /// The Google card with one account or none: not connected (connect), one step left after Google sent the person back (finish), connected (the account and disconnect behind a confirm page), or must connect again (a notice and connect again). The
+    /// connect is the base's door, a form of its own (the session's token and the own origin are checked there). The account label is the person's own and shown only here. The administrator enters the client of the installation with the base's service
     /// (<c>SaveOutsideClient</c>); until then the connect answers "not set up".
     /// </summary>
-    private IComponent Google()
+    private IComponent Single(AccountRow? account)
     {
-        var body = new List<IComponent>(4);
-        body.Add(new Muted("google.intro"));
-        if (_outcome == "ready") body.Add(new Notice("ok", new El(Tag.B, new T("google.finish_title")), new Text(" "), new T("google.finish_text"), new El(Tag.Div, new PostButton("/settings/google/finish", "google.finish_go") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check }).Class("cluster")));
-        else if (_outcome is "denied" or "failed" or "noclient") body.Add(new Notice("warn", new T(_outcome switch { "denied" => "google.denied", "noclient" => "google.not_set", _ => "google.failed" })));
-        if (_outcome == "noclient" && _canOutside) body.Add(new RowList(new ListRow(new Lead(Ic.External), new T("google.open_outside"), new T("google.open_outside_sub"), []) { Href = "/settings/outside" }));
-        switch (_google.State)
+        var body = new List<IComponent>(8);
+        body.AddRange(Said());
+        if (account is null)
         {
-            case "connected":
-                body.Add(new RowList(new ListRow(new Lead(Ic.Calendar), new T("google.connected"), new Say("google.account_line", ("account", _google.Label ?? "")), [new Badge("google.status_connected", "ok")])));
-                if (_failures.Count > 0)
-                {
-                    var lines = new List<IComponent> { new Say("google.send_failed", ("n", _failures.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))) };
-                    if (_failures.OwnCalendarMissing)
-                    {
-                        lines.Add(new El(Tag.P, new T("google.own_missing")));
-                        if (_canWrite) lines.Add(new El(Tag.Div, new PostButton("/settings/google/own", "google.own_remake") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));
-                    }
-                    body.Add(new Notice("warn", [.. lines]));
-                }
-                // a connection made before the right to write the own calendars keeps reading; connecting again gives it
-                if (_calendars.Any(x => x.Owned && !x.MayWrite)) { body.Add(new Notice("info", new T("google.edit_again"))); if (_canWrite) body.Add(SyncWords.Connect("google.again_go")); }
-                if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/sync", "google.sync_now") { Mini = false, IconName = Ic.Refresh }, new PostButton("/settings/google/calendars", "google.refresh_calendars") { Mini = false, IconName = Ic.Refresh }).Class("cluster"));
-                if (_canWrite) body.Add(new El(Tag.Div, new PostButton("/settings/google/disconnect", "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = "/settings/google/disconnect" }).Class("cluster"));
-                break;
-            case "needs_reconnect":
-                var again = new List<IComponent> { new El(Tag.B, new T("google.again_title")), new Text(" "), new T("google.again_text") };
-                if (_sync.ConnectionLost) again.Add(new El(Tag.P, new Text(SyncWords.Lost(_texts, _sync.LostSince, Today, Zone))));
-                body.Add(new Notice("warn", [.. again]));
-                if (_canWrite) body.Add(SyncWords.Connect("google.again_go"));
-                break;
-            default:
-                if (_outcome != "ready" && _canWrite) body.Add(SyncWords.Connect("google.connect"));
-                break;
+            if (_outcome != "ready" && _canWrite) body.Add(SyncWords.Connect("google.connect"));
+        }
+        else if (account.Connected)
+        {
+            body.Add(new RowList(new ListRow(new Lead(Ic.Calendar), new T("google.connected"), new Say("google.account_line", ("account", account.Label)), [new Badge("google.status_connected", "ok")])));
+            if (Failures() is { } failed) body.Add(failed);
+            body.AddRange(EditAgain(account));
+            if (_canWrite)
+            {
+                body.Add(Syncing());
+                body.Add(AddAccount());
+                body.Add(Disconnect(account));
+            }
+        }
+        else
+        {
+            var again = new List<IComponent> { new El(Tag.B, new T("google.again_title")), new Text(" "), new T("google.again_text") };
+            if (_sync.ConnectionLost) again.Add(new El(Tag.P, new Text(SyncWords.Lost(_texts, _sync.LostSince, Today, Zone))));
+            body.Add(new Notice("warn", [.. again]));
+            if (_canWrite)
+            {
+                body.Add(SyncWords.Connect("google.again_go", account.Id));
+                body.Add(AddAccount());
+            }
         }
         return new Card("google.card_title", [.. body]);
+    }
+
+    /// <summary>What is said for all accounts together: the steps after a connect, the writes that fail and "read now".</summary>
+    private IComponent Overview()
+    {
+        var body = new List<IComponent>(6);
+        body.AddRange(Said());
+        if (Failures() is { } failed) body.Add(failed);
+        if (_canWrite && AnyConnected) body.Add(Syncing());
+        return new Card("google.card_title", [.. body]);
+    }
+
+    /// <summary>One account: its address, its state in one line, what waits, its calendars (also those it sees that are read through another one) and, apart and red, "Trennen".</summary>
+    private IComponent AccountCard(AccountRow account)
+    {
+        var since = _sync.Lost.FirstOrDefault(l => l.Id == account.Id)?.Since;
+        IComponent state = account.Connected ? new T("google.state_connected")
+            : since is { } at ? new Say("google.state_broken_since", ("since", SyncWords.Since(_texts, at, Today, Zone))) : new T("google.state_broken");
+        var body = new List<IComponent>(6)
+        {
+            new RowList(new ListRow(new Lead(Ic.Calendar), new Text(account.Label), state, account.Connected ? [] : [new Badge("google.status.needs_reconnect", "danger")])),
+        };
+        if (!account.Connected)
+        {
+            // one line per state; a hint only where something is wrong and the person has to act
+            if (_view.Waiting.GetValueOrDefault(account.Id) is > 0 and var waiting) body.Add(new Notice("warn", new Say("google.waiting_here", ("n", waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)))));
+            if (_canWrite) body.Add(SyncWords.Connect("google.again_go", account.Id));
+        }
+        else body.AddRange(EditAgain(account));
+        var rows = new List<IComponent>(_calendars.Count);
+        rows.AddRange(_calendars.Where(x => x.AccountId == account.Id).Select(x => CalendarRow(x, account)));
+        rows.AddRange(_view.Twins.Where(t => t.Calendar.AccountId == account.Id).Select(TwinRow));
+        if (rows.Count > 0) body.Add(new RowList(rows));
+        if (_canWrite) body.Add(Disconnect(account));
+        return new Card("google.account_card", [.. body]) { Id = "account-" + account.Id.ToString("N") };
+    }
+
+    /// <summary>A calendar this account sees that is read through another one: said, and (but for a calendar the app made) this one can be chosen instead.</summary>
+    private IComponent TwinRow(TwinCalendar twin) =>
+        new ListRow(new TintDot(CalendarWords.Dot(twin.Calendar)), new Text(twin.Calendar.Summary), new Say("cal.twin_line", ("account", twin.Through)),
+            _canWrite && !twin.Kept ? [new PostButton("/settings/google/use?calendar=" + twin.Calendar.Id.ToString("D"), "cal.use_here")] : []);
+
+    private IComponent CalendarRow(CalendarDto cal, AccountRow? account)
+    {
+        var tags = new List<IComponent>(2);
+        if (cal.IsAi) tags.Add(new Badge("cal.badge_ai", "ok"));
+        else if (cal.IsOwn) tags.Add(new Badge("cal.badge_own", "ok"));
+        else if (!cal.Chosen) tags.Add(new Badge("cal.badge_off", "no"));
+        if (!cal.Shown) tags.Add(new Badge("cal.badge_hidden", "no"));
+        var line = CalendarWords.Line(_texts, cal);
+        if (_sync.Calendars.FirstOrDefault(x => x.Id == cal.Id) is { } problem)          // the same words as the notice on the calendar; first, a phone cuts the end of the line
+        {
+            tags.Add(new Badge("cal.badge_unread", "danger"));
+            line = (problem.Since is { } at ? DateWords.Say(_texts, "cal.unread_since", ("since", SyncWords.Since(_texts, at, Today, Zone))) : DateWords.Plain(_texts, "cal.unread_never")) + " · " + line;
+        }
+        return new ListRow(new TintDot(CalendarWords.Dot(cal)), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") };
     }
 
     private TimeZoneInfo Zone => Days.Zone(_plan.Zone);
     private DateOnly Today => Days.Today(clock, Zone);
 
-    /// <summary>The calendars as files (ARCHITECTURE.md 3.12): out for everybody who may read, in only for who may write.</summary>
-    private IComponent Files()
-    {
-        var rows = new List<IComponent>(2)
-        {
-            new ListRow(new Lead(Ic.Download), new T("files.export_title"), new T("files.export_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendar-export" },
-        };
-        if (_canImport) rows.Add(new ListRow(new Lead(Ic.Plus), new T("files.import_title"), new T("files.import_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendar-import" });
-        return new Card("files.card", new RowList(rows));
-    }
+    private bool MayMakeCalendar => _canWrite && AnyConnected && _calendars.Count(x => x.IsExtra) < GoogleStore.MaxExtraCalendars;
+
+    private static IComponent NewCalendar() => new RowList(new ListRow(new Lead(Ic.Plus), new T("cal.new_title"), null, [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/new" });
 
     private IComponent Calendars()
     {
-        var rows = new List<IComponent>(_calendars.Count);
-        for (var i = 0; i < _calendars.Count; i++)
-        {
-            var cal = _calendars[i];
-            var tags = new List<IComponent>(2);
-            if (cal.IsAi) tags.Add(new Badge("cal.badge_ai", "ok"));
-            else if (cal.IsOwn) tags.Add(new Badge("cal.badge_own", "ok"));
-            else if (!cal.Chosen) tags.Add(new Badge("cal.badge_off", "no"));
-            if (!cal.Shown) tags.Add(new Badge("cal.badge_hidden", "no"));
-            var line = CalendarWords.Line(_texts, cal);
-            if (_sync.Calendars.FirstOrDefault(x => x.Id == cal.Id) is { } problem)          // the same words as the notice on the calendar; first, a phone cuts the end of the line
-            {
-                tags.Add(new Badge("cal.badge_unread", "danger"));
-                line = (problem.Since is { } at ? DateWords.Say(_texts, "cal.unread_since", ("since", SyncWords.Since(_texts, at, Today, Zone))) : DateWords.Plain(_texts, "cal.unread_never")) + " · " + line;
-            }
-            rows.Add(new ListRow(new TintDot(CalendarWords.Dot(cal)), new Text(cal.Summary), new Text(line), [.. tags]) { Href = "/settings/calendars/" + cal.Id.ToString("D") });
-        }
-        var body = new List<IComponent>(4) { new Muted("settings.calendars_intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows) };
-        if (_canWrite && _google.State == "connected" && _calendars.Count(x => x.IsExtra) < GoogleStore.MaxExtraCalendars)
-            body.Add(new RowList(new ListRow(new Lead(Ic.Plus), new T("cal.new_title"), new T("cal.new_text"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/new" }));
+        var account = _view.Accounts.Count == 0 ? null : _view.Accounts[0];
+        var rows = _calendars.Select(cal => CalendarRow(cal, account)).ToList();
+        var body = new List<IComponent>(3) { rows.Count == 0 ? new EmptyState(Ic.Calendar, "settings.calendars_empty_title", "settings.calendars_empty_text") : new RowList(rows) };
+        if (MayMakeCalendar) body.Add(NewCalendar());
         return new Card("settings.calendars_title", [.. body]);
     }
 
+    /// <summary>Below the accounts: another calendar, and another account while there are fewer than five.</summary>
+    private IComponent More()
+    {
+        var body = new List<IComponent>(2);
+        if (MayMakeCalendar) body.Add(NewCalendar());
+        if (_view.Accounts.Count >= GoogleStore.MaxAccounts) body.Add(new Muted("google.five_accounts"));
+        else if (_canWrite) body.Add(AddAccount());
+        return new Card("google.more_card", [.. body]);
+    }
 }
 
 /// <summary>
@@ -244,22 +344,23 @@ public sealed class DaySettingsPage(ReadPlanSettings readSettings, UpdatePlanSet
 /// calendars is chosen on each calendar.
 /// </summary>
 [Page(AiCalendarPage.Address, "plans.read")]
-[Budget(Calls = 2, Trips = 5)]          // the connection and the calendars (a connection of the Google store)
-public sealed class AiCalendarPage(ReadOutsideAccount readGoogle, ReadCalendars readCalendars, BaseAppOptions options, TextCatalog texts) : Page
+[Budget(Calls = 2, Trips = 5)]          // the accounts and the calendars (a connection of the Google store)
+public sealed class AiCalendarPage(ReadGoogleAccounts readAccounts, ReadCalendars readCalendars, BaseAppOptions options, TextCatalog texts) : Page
 {
     public const string Address = "/settings/ai-calendar";
 
     private TextSet _texts = TextSet.Empty;
-    private bool _connected, _canWrite;
+    private bool _canWrite;
+    private IReadOnlyList<AccountRow> _connected = [];
     private CalendarDto? _ai;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
-        var google = await c.Run(readGoogle, new OutsideProviderInput(GoogleProvider.Name));
-        if (!google.Ok) { c.Fail(google.Error!); return; }
-        _connected = google.Value.State == "connected";
+        var accounts = await c.Run(readAccounts, new None());
+        if (!accounts.Ok) { c.Fail(accounts.Error!); return; }
+        _connected = [.. accounts.Value.Accounts.Where(a => a.Connected)];
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _ai = calendars.Value.FirstOrDefault(x => x.IsAi);
@@ -272,10 +373,15 @@ public sealed class AiCalendarPage(ReadOutsideAccount readGoogle, ReadCalendars 
         var rows = new List<IComponent>(2);
         if (_ai is { } ai)
             rows.Add(new ListRow(new TintDot(CalendarWords.Dot(ai)), new Text(ai.Summary), new Text(CalendarWords.Line(_texts, ai)), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/" + ai.Id.ToString("D") });
-        else if (_canWrite && _connected)
+        else if (_canWrite && _connected.Count == 1)
             rows.Add(new ListRow(new Lead(Ic.Calendar), new T("cal.ai_make_title"), new T("cal.ai_make_text"), new PostButton("/settings/google/ai-calendar", "cal.ai_make") { IconName = Ic.Plus }));
         rows.Add(new ListRow(new Lead(Ic.Eye), new T("set.ai_sight"), new T("set.ai_sight_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/google" });
         page.Add(new Card("set.ai_tab", new RowList(rows)));
+        // with several accounts the person says in which one the AI's calendar is made
+        if (_ai is null && _canWrite && _connected.Count > 1)
+            page.Add(new Card("cal.ai_make_title", new Form("/settings/google/ai-calendar",
+                new FormSelect("account", "cal.account", Form, AccountChoices.Of(_connected), AccountChoices.Start(_connected)),
+                new Button("cal.ai_make", ButtonKind.Primary) { IconName = Ic.Plus, Wide = true })));
     }
 }
 
@@ -414,14 +520,19 @@ public sealed class CalendarAiPage(ReadCalendars read, UpdateCalendar update) : 
 
 /// <summary>Another calendar of the person's own: its name and colour. It is made at Google and the app writes into it like into the own one.</summary>
 [Page("/settings/calendars/new", "plans.write")]
-public sealed class CalendarNewPage(MakeCalendar make) : Page
+public sealed class CalendarNewPage(MakeCalendar make, ReadGoogleAccounts readAccounts) : Page
 {
-    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+    private IReadOnlyList<AccountRow> _connected = [];
+
+    public override async ValueTask Load(PageContext c)
+    {
+        if ((await c.Run(readAccounts, new None())) is { Ok: true } accounts) _connected = [.. accounts.Value.Accounts.Where(a => a.Connected)];
+    }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         if (!CalendarWords.TryColour(form.Get("colour"), out var colour)) { var v = new Validator(); v.Fail("colour", Validator.NotValid); return PageResult.From(v.Error!); }
-        var made = await c.Run(make, new NewCalendarInput(form.Get("name"), colour));
+        var made = await c.Run(make, new NewCalendarInput(form.Get("name"), colour, Guid.TryParse(form.Get("account"), out var account) ? account : null));
         if (made.Ok) return PageResult.Redirect("/settings/google", "cal.made");
         if (made.Error!.Kind == ErrorKind.TooMany) return PageResult.Redirect("/settings/google", "google.hint.wait");
         return made.Error.Fields is { Count: > 0 } ? PageResult.From(made.Error) : PageResult.Again(made.Error);
@@ -430,10 +541,11 @@ public sealed class CalendarNewPage(MakeCalendar make) : Page
     public override void Define(PageBody page)
     {
         page.Title("cal.new_title").Back("/settings/google").Layout("narrow stack");
-        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/new",
-            new FormControl("name", "cal.name", Form, maxLength: CalendarNames.Max).Required(),
-            new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours),
-            new Button("cal.make", ButtonKind.Primary) { IconName = Ic.Plus, Wide = true })));
+        var fields = new List<IComponent>(4) { new FormControl("name", "cal.name", Form, maxLength: CalendarNames.Max).Required() };
+        if (_connected.Count > 1) fields.Add(new FormSelect("account", "cal.account", Form, AccountChoices.Of(_connected), AccountChoices.Start(_connected)));
+        fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours));
+        fields.Add(new Button("cal.make", ButtonKind.Primary) { IconName = Ic.Plus, Wide = true });
+        page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/new", [.. fields])));
     }
 }
 

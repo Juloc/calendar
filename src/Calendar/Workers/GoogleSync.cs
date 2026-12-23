@@ -12,9 +12,10 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
     public async Task SyncCalendarAsync(CalendarRow cal, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var conn = await store.GetConnectionAsync(cal.UserId, ct);
-        if (conn is not { Status: "connected" }) { await store.RescheduleAsync(cal.Id, now.AddMinutes(5), ct); return; }          // not connected, or the person must connect again (needs_reconnect): nothing is tried until they do
-        var active = conn?.ActiveUntil > now;
+        // the account is the calendar row's own: never one named by a request
+        var account = cal.AccountId is { } of ? await store.FindAccountAsync(cal.UserId, of, ct) : null;
+        if (account is not { Connected: true }) { await store.RescheduleAsync(cal.Id, now.AddMinutes(5), ct); return; }          // not connected, or it must be connected again (needs_reconnect): nothing is tried until then
+        var active = account.ActiveUntil > now;
         var settings = await plan.GetAsync(cal.UserId, ct);
         var zone = GoogleWriter.Zone(settings.Zone);
 
@@ -89,7 +90,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
             // a full read starts at the window's start (F7), so the calendar's whole history is not paged through; MaxPages is only a guard: a stranger's shared calendar with endless events must not load everything into memory
             if (++pages > GoogleClient.MaxPages) throw new GoogleException(GoogleFailure.Other, "too_many_events");
             var pageToken = page;
-            var p = await access.RunAsync(cal.UserId, token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultReminders, SyncRules.WindowStart(now)), ct);
+            var p = await access.RunAsync(new(cal.UserId, cal.AccountId!.Value), token => client.ListEventsAsync(token, cal.GoogleId, syncToken, pageToken, zone, cal.IsOwn, ct, cal.DefaultReminders, SyncRules.WindowStart(now)), ct);
             all.AddRange(p.Events);
             if (p.Skipped is not null) skipped.AddRange(p.Skipped);
             withoutId |= p.SkippedWithoutId;

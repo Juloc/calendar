@@ -180,7 +180,8 @@ public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<Mov
             };
         entry = WriteGate.KeepTimes(entry, existing);
         var wantsRepeat = c.In.KeepRepeat ? existing.Recur : entry.Recur;
-        var tells = Calendar.Google.EventBody.Tells(EntryWrites.Differences(existing, entry with { Recur = wantsRepeat }));
+        var tells = Calendar.Google.EventBody.Tells(EntryWrites.Differences(existing, entry with { Recur = wantsRepeat }))
+            || c.In.CalendarId is { } to && existing.CalendarId is { } now && to != now && await EntryWrites.OtherAccountAsync(c.Tx, c.UserId, now, to, c.Ct);          // guests are asked before a move to another account
         if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells, c.In.Notify, c.Ct) is { } closed) return closed;
         if (existing.Readonly)
         {

@@ -26,7 +26,7 @@ public static class CalendarWidgetList
 /// What the three widgets share: the person's own entries of a few days in their time zone (their own calendar and the ones they read, never the family's), read as the person who looks, and whether the Google connection was lost
 /// (the widget then says so; the entries shown are the last ones the app knows). Cancelled and skipped entries are not listed.
 /// </summary>
-public abstract class CalendarWidget(ReadPlanSettings readSettings, ReadEntries readEntries, ReadOutsideAccount readGoogle, TextCatalog texts, TimeProvider clock) : Widget
+public abstract class CalendarWidget(ReadPlanSettings readSettings, ReadEntries readEntries, ReadOutsideAccounts readGoogle, TextCatalog texts, TimeProvider clock) : Widget
 {
     protected TextSet Words { get; private set; } = TextSet.Empty;
     protected TimeZoneInfo Zone { get; private set; } = TimeZoneInfo.Utc;
@@ -34,6 +34,9 @@ public abstract class CalendarWidget(ReadPlanSettings readSettings, ReadEntries 
     protected DateOnly Day { get; private set; }
     protected IReadOnlyList<EntryDto> Entries { get; private set; } = [];
     protected bool Disconnected { get; private set; }
+
+    /// <summary>Of several accounts: the address of the one that is disconnected, so it is never read as "everything is lost".</summary>
+    private string? _which;
 
     /// <summary>How many days from today the widget reads.</summary>
     protected virtual int DaysAhead => 1;
@@ -50,7 +53,9 @@ public abstract class CalendarWidget(ReadPlanSettings readSettings, ReadEntries 
         if (!view.Ok) { c.Fail(view.Error!); return; }
         Entries = [.. view.Value.Mine.Where(e => !e.Hidden && e.State is "planned" or "done").OrderBy(e => e.Start).ThenByDescending(e => e.AllDay).ThenBy(e => e.Title, StringComparer.Ordinal)];
         var google = await c.Run(readGoogle, new OutsideProviderInput(GoogleProvider.Name));
-        Disconnected = google is { Ok: true, Value.State: "needs_reconnect" };
+        var lost = google.Ok ? google.Value.Accounts.FirstOrDefault(a => a.State == "needs_reconnect") : null;
+        Disconnected = lost is not null;
+        _which = google is { Ok: true } && google.Value.Accounts.Count > 1 ? lost?.Label : null;
     }
 
     protected string Clock(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Zone).ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -61,7 +66,7 @@ public abstract class CalendarWidget(ReadPlanSettings readSettings, ReadEntries 
 
     protected IComponent Head() => new El(Tag.Div, new El(Tag.Strong, new Text(DateWords.Long(Words, Day))));
 
-    protected IComponent? Lost() => Disconnected ? new Muted("widget.google_lost") : null;
+    protected IComponent? Lost() => !Disconnected ? null : _which is { } account ? new Muted(new Say("widget.google_lost_account", ("account", account))) : new Muted("widget.google_lost");
 
     protected static IComponent Box(params IComponent?[] parts) => new El(Tag.Div, [.. parts.OfType<IComponent>()]).Class("stack");
 
@@ -71,7 +76,7 @@ public abstract class CalendarWidget(ReadPlanSettings readSettings, ReadEntries 
 /// <summary>"Today" (2x1): the date and the next entries of today that are not over yet, all-day first.</summary>
 [Part("/widgets/today", "entries.read")]
 [Budget(Calls = 4, Trips = 12)]
-public sealed class TodayWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAccount g, TextCatalog t, TimeProvider clock) : CalendarWidget(s, e, g, t, clock)
+public sealed class TodayWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAccounts g, TextCatalog t, TimeProvider clock) : CalendarWidget(s, e, g, t, clock)
 {
     public override string? TitleKey => "widget.today";
     protected override IReadOnlyList<string> Sizes => [WidgetSize.Wide];
@@ -90,7 +95,7 @@ public sealed class TodayWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAc
 /// <summary>"Next appointment" (1x1): the next timed appointment of the coming two weeks (not the planner's blocks), its time and in how long it starts.</summary>
 [Part("/widgets/next", "entries.read")]
 [Budget(Calls = 4, Trips = 12)]
-public sealed class NextWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAccount g, TextCatalog t, TimeProvider clock) : CalendarWidget(s, e, g, t, clock)
+public sealed class NextWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAccounts g, TextCatalog t, TimeProvider clock) : CalendarWidget(s, e, g, t, clock)
 {
     public override string? TitleKey => "widget.next";
     protected override int DaysAhead => 14;
@@ -118,7 +123,7 @@ public sealed class NextWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAcc
 /// <summary>"Day plan" (2x2): today as a short list; what is done has a mark, what runs now says so. When the day is longer than the tile it starts just before now and says how many more there are.</summary>
 [Part("/widgets/plan", "entries.read")]
 [Budget(Calls = 4, Trips = 12)]
-public sealed class PlanWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAccount g, TextCatalog t, TimeProvider clock) : CalendarWidget(s, e, g, t, clock)
+public sealed class PlanWidget(ReadPlanSettings s, ReadEntries e, ReadOutsideAccounts g, TextCatalog t, TimeProvider clock) : CalendarWidget(s, e, g, t, clock)
 {
     private const int Rows = 7;
 

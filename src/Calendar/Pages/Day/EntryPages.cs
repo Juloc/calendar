@@ -595,7 +595,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         else if (e.Origin == "family") yield return new Muted("entry.family");
         else if (e.Foreign && e.Fixed is { } why) yield return new Muted("entry.why_" + why);
         else if (e.Foreign && e.Recur is not null) yield return new Muted("entry.waiting");
-        else if (e.Readonly && _calendar is { Owned: true, MayWrite: false }) { yield return new Muted("entry.reconnect"); if (_canWrite) yield return SyncWords.Connect("google.again_go"); }
+        else if (e.Readonly && _calendar is { Owned: true, MayWrite: false }) { yield return new Muted("entry.reconnect"); if (_canWrite) yield return SyncWords.Connect("google.again_go", _calendar.AccountId); }
         else if (e.Readonly && _calendar is { Owned: true, AppEdit: false }) yield return new Muted("entry.edit_off");
         else if (e.Readonly) yield return new Muted("entry.read_only");
     }
