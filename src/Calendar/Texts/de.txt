@@ -1037,3 +1037,4 @@ files.which = Welcher Kalender
 files.p_removed = Geänderte Daten, die es nicht mehr gibt: {n}
 files.p_removed_sub = Die Datei hat sie abgesagt oder zurückgestellt: sie werden entfernt.
 files.r_removed = Entfernt: {n}
+files.reason.unreadable_change = Wiederholungen, bei denen ein geändertes Datum nicht lesbar ist

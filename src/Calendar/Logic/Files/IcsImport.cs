@@ -35,7 +35,8 @@ public static class IcsImport
     public static ImportFile Read(byte[] file, TimeZoneInfo zone, string untitled)
     {
         if (file.Length > MaxBytes) return Refuse("too_large");
-        var read = IcsReader.Read(WithoutMailAlarms(Encoding.UTF8.GetString(file)), zone, new IcsLimits { MaxBytes = 2 * MaxBytes, MaxEvents = MaxEntries });
+        var text = WithoutMailAlarms(Encoding.UTF8.GetString(file));
+        var read = IcsReader.Read(text, zone, new IcsLimits { MaxBytes = 2 * MaxBytes, MaxEvents = MaxEntries });
         if (read.Refused is not null) return Refuse("too_large");
         if (!read.IsCalendar) return Refuse("not_calendar");
         // a file cut off at the limit could take a series without its changed dates: nothing of it is taken
@@ -43,13 +44,73 @@ public static class IcsImport
         var work = new Work(zone, untitled);
         foreach (var p in read.Problems) work.Reject("unreadable_" + p.Code, null);
         if (read.Skipped > read.Problems.Count) work.Reject("unreadable_other", null, read.Skipped - read.Problems.Count);
-        foreach (var group in read.Events.GroupBy(UidOf)) work.Group(group.Key, [.. group]);
+        // a series one of whose changed dates the reader left out would show that date as it was before: not taken at all
+        var written = read.Skipped == 0 ? [] : ChangedDates(text);
+        foreach (var group in read.Events.GroupBy(UidOf))
+        {
+            if (written.TryGetValue(group.Key, out var changed) && changed > group.Count(e => e.RecurrenceId is not null))
+            {
+                work.Reject("unreadable_change", (group.FirstOrDefault(e => e.RecurrenceId is null) ?? group.First()).Summary);
+                continue;
+            }
+            work.Group(group.Key, [.. group]);
+        }
         return new ImportFile(work.Items, work.Rejected.Select(r => new ImportRejected(r.Key, r.Value.Count, r.Value.Titles)).ToList(), work.Shortened, work.Dropped, null);
     }
 
     /// <summary>The file's UID; for an event without one, one made of what it says, so the same file gives the same again.</summary>
     private static string UidOf(IcsEvent e) => e.Uid.Length > 0 ? e.Uid
         : "nouid-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('|', e.Start.Local.ToString("o", CultureInfo.InvariantCulture), e.End.Local.ToString("o", CultureInfo.InvariantCulture), e.Summary, e.Rule?.Text))))[..32];
+
+    /// <summary>
+    /// How many changed dates (events with a RECURRENCE-ID) the text holds of each UID, also of events the reader cannot read: it does not say whose an event was that it left out (a base gap). One pass over the same
+    /// bounded text: lines unfolded, only the two names looked at, only directly inside an event.
+    /// </summary>
+    private static Dictionary<string, int> ChangedDates(string text)
+    {
+        var found = new Dictionary<string, int>(StringComparer.Ordinal);
+        string? uid = null;
+        bool inside = false, changed = false;
+        var depth = 0;
+        var line = new StringBuilder();
+        void Line()
+        {
+            var l = line.ToString();
+            line.Clear();
+            var colon = l.IndexOf(':');
+            if (colon < 0) return;
+            var name = l[..colon];
+            if (name.IndexOf(';') is var semi and >= 0) name = name[..semi];
+            if (name.Equals("BEGIN", StringComparison.OrdinalIgnoreCase))
+            {
+                if (l[(colon + 1)..].Trim().Equals("VEVENT", StringComparison.OrdinalIgnoreCase)) { Close(); inside = true; }
+                else if (inside) depth++;
+            }
+            else if (name.Equals("END", StringComparison.OrdinalIgnoreCase))
+            {
+                if (l[(colon + 1)..].Trim().Equals("VEVENT", StringComparison.OrdinalIgnoreCase)) Close();
+                else if (depth > 0) depth--;
+            }
+            else if (!inside || depth > 0) return;
+            else if (name.Equals("UID", StringComparison.OrdinalIgnoreCase)) uid ??= IcsText.Clean(System.Text.RegularExpressions.Regex.Replace(l[(colon + 1)..], @"\\([\\;,nN])", m => m.Groups[1].Value is "n" or "N" ? "\n" : m.Groups[1].Value, System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)), int.MaxValue);
+            // the value may hold a colon only inside a quoted parameter: the name is enough
+            else if (name.Equals("RECURRENCE-ID", StringComparison.OrdinalIgnoreCase)) changed = true;
+        }
+        void Close()
+        {
+            if (inside && changed && !string.IsNullOrEmpty(uid)) found[uid] = found.GetValueOrDefault(uid) + 1;
+            (uid, inside, changed, depth) = (null, false, false, 0);
+        }
+        foreach (var raw in text.AsSpan().EnumerateLines())
+        {
+            if (raw.Length > 0 && raw[0] is ' ' or '\t') { if (line.Length < 2000) line.Append(raw[1..]); continue; }
+            Line();
+            line.Append(raw.Length > 2000 ? raw[..2000] : raw);
+        }
+        Line();
+        Close();
+        return found;
+    }
 
     /// <summary>The text without the alarms that send a mail: base's reader gives every alarm as a reminder and does not say its kind (a base gap).</summary>
     private static string WithoutMailAlarms(string text)
