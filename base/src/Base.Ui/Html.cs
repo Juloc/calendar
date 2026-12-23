@@ -19,6 +19,12 @@ public sealed class PageUses
 
     /// <summary>A component of this page may show a frame of the Files app (the dialog of the pick or of the save): the answer then allows that origin, and only that one, in <c>frame-src</c> (SEC-02, decision 887).</summary>
     internal bool FramesFiles { get; set; }
+
+    /// <summary>The person turned single-key shortcuts off (decision 950); set by the pipeline from the caller.</summary>
+    internal bool KeysOff { get; set; }
+
+    /// <summary>The path and query of the page being written, so a form of a part can lead back to it; "/" where nothing set it.</summary>
+    internal string Here { get; set; } = "/";
 }
 
 /// <summary>
@@ -95,6 +101,12 @@ public ref struct Html
 
     /// <summary>Says that this page may show a frame of the Files app: the pipeline then writes its origin into <c>frame-src</c> (and no other page gets one). A writer without a collector ignores it.</summary>
     internal readonly void UseFilesFrame() { if (_uses is { } u) u.FramesFiles = true; }
+
+    /// <summary>The person turned single-key shortcuts off (decision 950).</summary>
+    internal readonly bool KeysOff => _uses?.KeysOff ?? false;
+
+    /// <summary>The path and query of the page being written.</summary>
+    internal readonly string Here => _uses?.Here ?? "/";
 
     /// <summary>The icon file and the pack of the app (KIT-01).</summary>
     public readonly IconSet Icons { get; }

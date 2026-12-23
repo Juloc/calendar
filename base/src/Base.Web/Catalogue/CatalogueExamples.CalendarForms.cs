@@ -89,4 +89,30 @@ internal static partial class CatalogueExamples
         { FromHour = 8, ToHour = 18, Now = 11 * 60 + 20, SlotHref = "/base/catalog?slot={date}&at={time}" };
         // end
     }
+
+    [Example("Calendar", "Keyboard shortcuts", "A page names its keys and what each presses: an address, or a control of the page by its id (its normal click, so a dialog link opens its dialog). Press ? for the list, which holds the switch that turns the keys off for you. Nothing acts while you type or a dialog, sheet or menu is open, or with Ctrl, Cmd or Alt held. A menu entry may show its key at its end (on a computer). Without script nothing acts.", typeof(PageKeys), typeof(PageKey))]
+    private static IComponent KitKeysExample()
+    {
+        // show
+        return new El(Tag.Div,
+            new LinkButton("/base/catalog?sheet=1", "catalog.keys.new", ButtonKind.Primary) { Dialog = true, Id = "catalog-new", IconName = Ic.Plus },
+            new Menu("catalog.keys.menu",
+                MenuItem.Link("catalog.keys.today", "/base/catalog?day=today") with { Key = "t" },
+                PageKeys.Entry()),
+            new PageKeys(
+                PageKey.Go("t", "catalog.keys.today", "/base/catalog?day=today"),
+                PageKey.Go("w", "catalog.keys.week", "/base/catalog?view=week"),
+                PageKey.Press("c", "catalog.keys.new", "catalog-new"),
+                PageKey.Go("left", "catalog.keys.back", "/base/catalog?day=back"),
+                PageKey.Go("right", "catalog.keys.on", "/base/catalog?day=on"))).Class("stack");
+        // end
+    }
+
+    [Example("Calendar", "Print button", "Opens the browser's print: paper or a PDF, A4 or Letter. A printed page has no menu, bars or buttons, one line on top with the page's name, the app and the date, black on white whatever the scheme; the plates of a calendar keep their colours with an edge; a day, several days, a month and a year take one page. Without script the button is not drawn.", typeof(PrintButton))]
+    private static IComponent KitPrintExample()
+    {
+        // show
+        return new PrintButton();
+        // end
+    }
 }

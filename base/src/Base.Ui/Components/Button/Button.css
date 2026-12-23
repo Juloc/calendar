@@ -137,3 +137,6 @@
 .sheet-foot .btn.icon-only { flex: none; width: var(--touch, 44px); min-width: var(--touch, 44px); height: var(--touch, 44px); min-height: var(--touch, 44px); padding: 0; border-radius: 50%; }
 .sheet-foot .btn.ghost.icon-only { --own: var(--btn-fill); --btn-edge: var(--raised); }
 .sheet-foot form { margin: 0; display: flex; }
+/* deleting is red and stands apart from the other keys of the foot */
+.sheet-foot .btn.dgo.icon-only { --btn-ink: var(--danger); }
+.sheet-foot-start > .dgo:not(:last-child), .sheet-foot-start > form:not(:last-child):has(> .dgo) { margin-inline-end: var(--s2); }

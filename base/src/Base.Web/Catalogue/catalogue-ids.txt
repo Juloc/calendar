@@ -1,10 +1,14 @@
 a-field-in-error
 action-bar
 action-bar-with-selection-and-save
+actions-that-fit-their-card--and-the-keys-at-a-row-s-end
 add-bar
 agenda--schedule-view
 ai-card
 app-grid-with-a-folder
+app-pictures
+app-shelf
+app-shelf-large
 appearance-card
 apply-steps-with-states
 arrow-link
@@ -67,11 +71,14 @@ dialog-page
 dialog-with-a-notice
 difference-of-two-texts
 document-beside-its-facts
+document-beside-its-facts--with-the-waiting-list
+document-cards
 document-folders
 document-tiles
 document-view-full
 document-view-inline
 document-view-with-marks
+drag-helper
 dropdown-with-search
 el--text--t--say-and-sayat
 empty-state
@@ -100,6 +107,7 @@ foot-bar-of-a-step-flow
 form-dialog
 form-with-fields
 gallery
+glance-parts
 grouped-list
 head-field
 hero-card-with-a-number-trio
@@ -114,6 +122,7 @@ item-bar-over-the-pages-of-one-thing
 item-page
 job-panel
 job-with-steps
+keyboard-shortcuts
 language-flags
 learning-card
 line-editor
@@ -137,6 +146,7 @@ media-card
 media-card-with-a-notebook-cover
 media-card-with-availability
 media-hero
+media-hero-with-a-shot
 media-item
 media-kind-bar
 media-list-bar
@@ -152,6 +162,7 @@ month-grid
 more-link
 move-and-new-in-a-time-grid
 notices-and-badges
+notification-buttons
 notifications
 notifications-tray
 number-boxes
@@ -171,8 +182,10 @@ passkey-button
 period-stepper
 phone-top-bar-switch
 pill
+popover-anchored-to-a-button
 post-and-swap
 post-button
+print-button
 problem-notice
 problem-of-a-form
 profile
@@ -185,6 +198,7 @@ range-with-two-ends
 result-box
 result-card
 ring--meter-and-spark
+round-close-button
 rows-with-a-small-middle
 rows-with-meters--links-and-tags
 save-in-files-dialog
@@ -235,7 +249,9 @@ table-with-pinned-columns
 table-with-row-keys
 table-with-tinted-rows
 task-row-with-a-tick-ring
+taskbar--the-list-of-a-click-and-the-lines-of-a-menu
 taskbar--windows-of-an-app
+taskbar-key-with-strokes
 terminal-and-remote-desktop-screens
 text-cut-after-some-lines
 text-steps-and-flow-steps
@@ -251,6 +267,7 @@ toggle-chip
 toolbar
 top-ten-list
 top-ten-row
+tray--the-status-area
 twelve-months
 twelve-months-of-a-year
 two-fields--password-eye-and-a-wide-button
