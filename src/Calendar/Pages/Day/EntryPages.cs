@@ -11,16 +11,7 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 // The pages of one entry of the person's own calendar: add one, open one (and change it, tick a block off), delete one. Dialog pages (DIALOG-01) in the frame of the calendar. The person is the caller and the services name the owner
-// in every statement (DATA-03), so another person's id is "not found". The sheet is the one of screen 4 of the mockup of 2026-12-11: title (also the quick entry), time, repeat, place, reminder, colour, note; all of it works without script.
-
-/// <summary>What the sheet holds, as text the way the fields have it (so a wrong value comes back as it was typed).</summary>
-internal sealed record Sheet(string Title, string Date, string EndDate, string Start, string End, bool AllDay, bool Busy, string Kind, string Repeat, string Every, string Unit, string Until, string Place, string Remind, string Color, string Notes, string Scope, string Calendar = "", int RemindRows = 1, int Span = 0)
-{
-    public static Sheet FromForm(FormData f) => new(f.Get("title"), f.Get("date"), f.Get("endDate"), f.Get("start"), f.Get("end"), f.Get("allDay") == "1", f.Get("busy") == "1", f.Get("kind"), f.Get("repeat"), f.Get("every"), f.Get("unit"), f.Get("until"),
-        f.Get("place"), string.Join(',', Enumerable.Range(0, EntryRules.MaxReminders).Select(i => f.Get("remind" + i)).Where(x => x.Length > 0)), f.Get("color"), f.Get("notes"), f.Get("scope"), f.Get("calendar"),
-        int.TryParse(f.Get("remindRows"), NumberStyles.None, CultureInfo.InvariantCulture, out var rows) ? Math.Clamp(rows, 1, EntryRules.MaxReminders) : 1,
-        int.TryParse(f.Get("span"), NumberStyles.None, CultureInfo.InvariantCulture, out var span) ? Math.Clamp(span, 0, EntryRules.MaxEntryDays) : 0);
-}
+// in every statement (DATA-03), so another person's id is "not found". The window and its fields are in EntrySheet.cs; all of it works without script.
 
 /// <summary>
 /// The view a sheet was opened from, so a save, an add or a delete goes back to it: the calendar (<c>/</c>, or <c>/?view=week&amp;date=yyyy-MM-dd</c> as <see cref="CalendarViews.Url"/> writes it, with the family choice). Nothing else is accepted
@@ -50,243 +41,6 @@ public static class FromView
     public static string Add(string url, string? from) => from is null ? url : url + (url.Contains('?') ? "&" : "?") + "from=" + Uri.EscapeDataString(from);
 
     public static IComponent[] Hidden(string? from) => from is null ? [] : [new HiddenField("from", from)];
-}
-
-/// <summary>The form of an entry, shared by the page of a new one and the page of an existing one.</summary>
-internal static class EntryForm
-{
-    public const string Id = "dialog-form";
-    public static readonly string[] Reminders = ["", "0", "10", "30", "60", "1440"];          // the choices of one reminder; another value of an entry is offered beside them
-    private static readonly Choice[] Kinds = [new("event", "entry.kind.event"), new("appointment", "entry.kind.appointment"), new("other", "entry.kind.other")];
-    private static readonly Choice[] Repeats = [new("none", "entry.repeat.none"), new("daily", "entry.repeat.daily"), new("weekly", "entry.repeat.weekly"), new("monthly", "entry.repeat.monthly"), new("yearly", "entry.repeat.yearly"), new("custom", "entry.repeat.custom")];
-    private static readonly Choice[] Units = [new("day", "entry.repeat.unit.day"), new("week", "entry.repeat.unit.week"), new("month", "entry.repeat.unit.month"), new("year", "entry.repeat.unit.year")];
-    private static readonly Choice[] Colours = [new("", "entry.color.none"), .. EntryRules.Colors.Select(c => new Choice(c, "entry.color." + c))];
-    /// <summary>The dates a change or a delete of a series reaches, as the sheet offers them.</summary>
-    public static Choice Scope(string scope) => new(scope, "entry.scope." + scope);
-
-    /// <summary>
-    /// The calendars a sheet can write into: THE own one first, then the ones the person made, and the one the entry is in already (also the AI's); a new entry (<paramref name="theirs"/>) also the person's own Google calendars that may
-    /// be edited. The choice is shown when there is more than one.
-    /// </summary>
-    public static List<CalendarDto> Writable(IReadOnlyList<CalendarDto> calendars, Guid? current = null, bool theirs = false) => [.. calendars.Where(c => c.IsOwn && !c.IsAi || c.Id == current || theirs && c.Editable)];
-
-    /// <summary>The choice a sheet starts with: the calendar the entry is in, else THE own one (the last one used is not remembered).</summary>
-    public static string StartCalendar(IReadOnlyList<CalendarDto> writable, Guid? current = null) =>
-        (writable.FirstOrDefault(c => c.Id == current) ?? writable.FirstOrDefault(c => c.IsOwn && !c.IsExtra && !c.IsAi))?.Id.ToString("D") ?? "";
-
-    public static IComponent[] CalendarChoice(FormState state, IReadOnlyList<CalendarDto> writable, string chosen) =>
-        writable.Count < 2 ? [] : [new FormSelect("calendar", "entry.calendar", state, [.. writable.Select(c => new Choice(c.Id.ToString("D"), "", Text: c.Summary))], chosen)];
-
-    /// <summary>A new entry: the day asked for, 09:00 to 10:00, not repeating.</summary>
-    public static Sheet New(TextSet set, DateOnly day) => new("", Days.Iso(day), "", "09:00", "10:00", false, true, "event", "none", "2", "week", "", "", "", "", "", "this");
-
-    public static IComponent[] Fields(FormState state, TextSet set, Sheet s, bool kindChoice, bool keepRepeat, IReadOnlyList<string>? scopes, bool isNew, string? recognised, string? sendRef = null, IReadOnlyList<CalendarDto>? calendars = null, bool focusDate = false)
-    {
-        var repeats = keepRepeat ? [.. Repeats, new Choice("keep", "entry.repeat.keep")] : Repeats;
-        var list = new List<IComponent>();
-        if (scopes is { Count: > 1 }) list.Add(new FormSelect("scope", "entry.scope", state, [.. scopes.Select(Scope)], s.Scope));
-        else if (scopes is [var only]) list.Add(new HiddenField("scope", only));
-        var title = new FormControl("title", "entry.title", state, maxLength: 200, start: s.Title).Required().Hints("off");
-        list.Add(isNew ? title.Hint("entry.quick.hint") : title);
-        if (isNew)
-        {
-            list.Add(new Button("entry.quick.read", ButtonKind.Quiet) { FormId = Id, Name = "act", Value = "read", IconName = Ic.Check });
-            if (recognised is not null) list.Add(new El(Tag.P, new Say("entry.quick.recognised", ("what", recognised))).Class("muted"));
-        }
-        list.AddRange(
-        [
-            .. CalendarChoice(state, calendars ?? [], s.Calendar),
-            focusDate ? new FormControl("date", "entry.date", state, ControlKind.Date, start: s.Date).Required().Autofocus() : new FormControl("date", "entry.date", state, ControlKind.Date, start: s.Date).Required(),
-            new FormControl("endDate", "entry.end_date", state, ControlKind.Date, start: s.EndDate),          // empty = the day of the date
-            new FieldPair(
-                new FormControl("start", "entry.start", state, ControlKind.Time, start: s.Start),
-                new FormControl("end", "entry.end", state, ControlKind.Time, start: s.End)),
-            new FormSwitch("allDay", "entry.all_day", state, s.AllDay),
-            new FormSelect("repeat", "entry.repeat", state, repeats, s.Repeat),
-            new FieldPair(
-                new FormControl("every", "entry.repeat.every", state, ControlKind.Number, 2, s.Every),
-                new FormSelect("unit", "entry.repeat.unit", state, Units, s.Unit)),
-            new FormControl("until", "entry.repeat.until", state, ControlKind.Date, start: s.Until),
-            new FormControl("place", "entry.location", state, maxLength: EntryRules.MaxLocation, start: s.Place).Hints("off"),
-            .. ReminderRows(state, set, s),
-            new FormSelect("color", "entry.color", state, Colours, s.Color),
-            new FormControl("notes", "entry.notes", state, ControlKind.Multiline, EntryRules.MaxNotes, s.Notes),
-            new FormSwitch("busy", "entry.busy", state, s.Busy),
-            .. kindChoice ? [new FormSelect("kind", "entry.kind", state, Kinds, s.Kind)] : Array.Empty<IComponent>(),
-            .. sendRef is null ? Array.Empty<IComponent>() : [new HiddenField("ref", sendRef), new Button("entry.todo.send", ButtonKind.Quiet) { FormId = Id, Name = "act", Value = "todo", IconName = Ic.Check }],
-        ]);
-        return [.. list];
-    }
-
-    /// <summary>
-    /// The reminders as rows, one select each (up to five); "add" asks the server for one more row, so it works without script. A row set to "none" is left out on saving.
-    /// </summary>
-    private static IComponent[] ReminderRows(FormState state, TextSet set, Sheet s)
-    {
-        var values = s.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        var rows = Math.Clamp(Math.Max(values.Length, s.RemindRows), 1, EntryRules.MaxReminders);
-        var list = new List<IComponent>(rows + 2);
-        for (var i = 0; i < rows; i++)
-        {
-            var value = i < values.Length ? values[i] : "";
-            var choices = new List<Choice> { new("", "entry.remind.none"), new("0", "entry.remind.0"), new("10", "entry.remind.10"), new("30", "entry.remind.30"), new("60", "entry.remind.60"), new("1440", "entry.remind.1440") };
-            if (!Reminders.Contains(value)) choices.Add(new Choice(value, "", Text: DateWords.Say(set, "entry.remind.minutes", ("n", value))));
-            list.Add(new FormSelect("remind" + i.ToString(CultureInfo.InvariantCulture), i == 0 ? "entry.remind" : "entry.remind.more", state, [.. choices], value));
-        }
-        list.Add(new HiddenField("remindRows", rows.ToString(CultureInfo.InvariantCulture)));
-        if (rows < EntryRules.MaxReminders) list.Add(new Button("entry.remind.add", ButtonKind.Quiet) { FormId = Id, Name = "act", Value = "remind", IconName = Ic.Plus, NoValidate = true });
-        return [.. list];
-    }
-
-    /// <summary>The sheet with one more reminder row.</summary>
-    public static Sheet MoreReminders(Sheet s) => s with { RemindRows = Math.Min(Math.Max(s.RemindRows, s.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries).Length) + 1, EntryRules.MaxReminders) };
-
-    /// <summary>
-    /// What the sheet says, as the input of the service: the date and the times are the person's, in their plan zone; an all-day entry is the whole local day. A date or a time that is not one is named at its field (FORM-02); whether
-    /// the end is after the start is the service's to say. <paramref name="oneOnly"/>: the values of a single occurrence, which does not repeat. <paramref name="keepRule"/>: the rule the entry has stays as it is.
-    /// </summary>
-    public static (EntryInput? Input, Error? Error) Read(Sheet s, TimeZoneInfo zone, bool kindChoice, bool oneOnly = false)
-    {
-        var v = new Validator();
-        var date = Days.Parse(s.Date);
-        if (date is null) v.Fail("date", string.IsNullOrWhiteSpace(s.Date) ? Validator.Required : Validator.NotValid);
-        var last = string.IsNullOrWhiteSpace(s.EndDate) ? date?.AddDays(s.Span) : Days.Parse(s.EndDate);          // the last day; empty is the day of the date (of a copy: as many days as the original)
-        if (last is null) { if (date is not null || !string.IsNullOrWhiteSpace(s.EndDate)) v.Fail("endDate", Validator.NotValid); }
-        else if (date is { } first && last < first) v.Fail("endDate", EntryRules.EndBeforeStart);
-        DateTimeOffset start = default, end = default;
-        if (date is { } d && last is { } e)
-        {
-            if (s.AllDay) { start = Days.Start(d, zone); end = Days.Start(e.AddDays(1), zone); }
-            else
-            {
-                var a = Time(v, "start", s.Start);
-                var b = Time(v, "end", s.End);
-                if (a is { } x && b is { } y) { start = DayPlanner.ToInstant(d, x, zone); end = DayPlanner.ToInstant(e, y, zone); }
-            }
-        }
-        var reminders = new List<int>();
-        foreach (var text in s.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries))
-            if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var m)) reminders.Add(m);
-            else v.Fail("remind0", Validator.NotValid);
-        var recur = oneOnly || date is null ? null : Repeat(v, s, date.Value);
-        if (v.Error is { } error) return (null, error);
-        return (new EntryInput(s.Title, start.ToString("o", CultureInfo.InvariantCulture), end.ToString("o", CultureInfo.InvariantCulture), s.AllDay, s.Busy, kindChoice ? s.Kind : null, s.Place, s.Notes, s.Color, recur, null, [.. reminders])
-        {
-            CalendarId = Guid.TryParse(s.Calendar, out var calendar) ? calendar : null,
-        }, null);
-    }
-
-    /// <summary>The rule the repeat fields say: "weekly" is on the weekday of the date, "monthly" on its day of the month; "custom" is every N days, weeks, months or years. "keep" gives null here (the service keeps the rule the entry has).</summary>
-    private static string? Repeat(Validator v, Sheet s, DateOnly date)
-    {
-        var until = (DateOnly?)null;
-        if (s.Repeat is not ("none" or "" or "keep") && !string.IsNullOrWhiteSpace(s.Until))
-        {
-            until = Days.Parse(s.Until);
-            if (until is null) v.Fail("until", Validator.NotValid);
-            else if (until < date) v.Fail("until", Validator.OutOfRange);
-        }
-        string freq; var interval = 1;
-        switch (s.Repeat)
-        {
-            case "daily": freq = "DAILY"; break;
-            case "weekly": freq = "WEEKLY"; break;
-            case "monthly": freq = "MONTHLY"; break;
-            case "yearly": freq = "YEARLY"; break;
-            case "custom":
-                if (!int.TryParse(s.Every, NumberStyles.None, CultureInfo.InvariantCulture, out interval) || interval is < 1 or > Recurrence.MaxInterval) { v.Fail("every", string.IsNullOrWhiteSpace(s.Every) ? Validator.Required : Validator.OutOfRange); return null; }
-                freq = s.Unit switch { "day" => "DAILY", "week" => "WEEKLY", "month" => "MONTHLY", "year" => "YEARLY", _ => "" };
-                if (freq.Length == 0) { v.Fail("unit", Validator.NotValid); return null; }
-                break;
-            default: return null;
-        }
-        return Recurrence.Format(new RecurRule(freq, interval, freq == "WEEKLY" ? [date.DayOfWeek] : [], until, null));
-    }
-
-    /// <summary>The repeat fields of an entry that has a rule: a preset when the rule is one, else "custom"; a rule the sheet cannot show (Google's own, a count, several weekdays) is "keep".</summary>
-    public static (string Repeat, string Every, string Unit, string Until) Describe(TextSet set, string? recur, DateOnly day)
-    {
-        if (recur is null) return ("none", "2", "week", "");
-        if (Recurrence.Parse(recur) is not { Count: null } r || r.Days.Count > 1) return ("keep", "2", "week", "");
-        var until = r.Until is { } u ? Days.Iso(u) : "";
-        if (r.Interval == 1 && (r.Freq != "WEEKLY" || r.Days.Count == 0 || r.Days[0] == day.DayOfWeek)) return (r.Freq.ToLowerInvariant(), "2", "week", until);
-        return ("custom", r.Interval.ToString(CultureInfo.InvariantCulture), r.Freq switch { "DAILY" => "day", "WEEKLY" => "week", "MONTHLY" => "month", _ => "year" }, until);
-    }
-
-    /// <summary>The rule in words, for the line "recognised: ...".</summary>
-    public static string RepeatWords(TextSet set, string recur)
-    {
-        if (Recurrence.Parse(recur) is not { } r) return DateWords.Plain(set, "entry.repeat.keep");
-        if (r.Interval == 1) return DateWords.Plain(set, "entry.repeat." + r.Freq.ToLowerInvariant());
-        return DateWords.Say(set, "entry.repeat.every_n", ("n", r.Interval.ToString(CultureInfo.InvariantCulture)), ("unit", DateWords.Plain(set, "entry.repeat.unit." + r.Freq switch { "DAILY" => "day", "WEEKLY" => "week", "MONTHLY" => "month", _ => "year" })));
-    }
-
-    /// <summary>The sheet with what a quick line said put in: title, day, times, all day, repeat. What the line does not name stays as it is.</summary>
-    public static Sheet Apply(Sheet s, QuickResult q, TextSet set, DateOnly today)
-    {
-        var next = s with { Title = q.Title.Length > 0 ? q.Title : s.Title };
-        if (q.Day is { } d) next = next with { Date = Days.Iso(d) };
-        if (q.AllDay) next = next with { AllDay = true };
-        else if (q.Start is { } a && q.End is { } b) next = next with { AllDay = false, Start = a.ToString("HH:mm", CultureInfo.InvariantCulture), End = b.ToString("HH:mm", CultureInfo.InvariantCulture) };
-        if (q.Recur is not null)
-        {
-            var (repeat, every, unit, until) = Describe(set, q.Recur, q.Day ?? Days.Parse(s.Date) ?? today);
-            next = next with { Repeat = repeat, Every = every, Unit = unit, Until = until };
-        }
-        return next;
-    }
-
-    /// <summary>"Fri Dec 11, 15:00-16:00, every week" for the line under the title.</summary>
-    public static string Recognised(TextSet set, QuickResult q)
-    {
-        var parts = new List<string>();
-        if (q.Day is { } d) parts.Add(DateWords.WeekdayShort(set, d));
-        if (q.AllDay) parts.Add(DateWords.Plain(set, "day.all_day"));
-        else if (q.Start is { } a && q.End is { } b) parts.Add(a.ToString("HH:mm", CultureInfo.InvariantCulture) + "–" + b.ToString("HH:mm", CultureInfo.InvariantCulture));
-        if (q.Recur is not null) parts.Add(RepeatWords(set, q.Recur));
-        return string.Join(", ", parts);
-    }
-
-    private static TimeOnly? Time(Validator v, string field, string text)
-    {
-        if (TimeOnly.TryParse(text, CultureInfo.InvariantCulture, out var t)) return t;
-        v.Fail(field, string.IsNullOrWhiteSpace(text) ? Validator.Required : Validator.NotValid);
-        return null;
-    }
-
-    /// <summary>"HH:mm" of an instant in the person's zone, for a time field.</summary>
-    public static string Clock(DateTimeOffset instant, TimeZoneInfo zone) => TimeZoneInfo.ConvertTime(instant, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
-
-    public static DateOnly LocalDay(DateTimeOffset instant, TimeZoneInfo zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, zone).DateTime);
-
-    /// <summary>
-    /// The occurrence of a series that a link means: the one on the date <c>on</c>, else the first the series has. Null when there is none (a date that is no occurrence, a series that is over): the page is not found. A single entry is itself.
-    /// </summary>
-    public static EntryDto? Occurrence(EntryDto e, string? on, TimeZoneInfo zone)
-    {
-        if (e.Recur is null || e.Zone is null) return e;
-        var date = Days.Parse(on) ?? LocalDay(e.Start, zone);
-        var first = Recurrence.On(e.Start, e.End, e.AllDay, e.Zone, e.Recur, e.Exdates ?? [], date);
-        if (first is null && on is null)
-            first = Recurrence.Expand(e.Start, e.End, e.AllDay, e.Zone, e.Recur, e.Exdates ?? [], e.Start.AddDays(-1), e.Start.AddYears(5), 1).FirstOrDefault();
-        return first is null ? null : e with { Start = first.Start, End = first.End, SeriesId = e.Id, OccurrenceDate = first.Date };
-    }
-
-    public static string OnQuery(EntryDto e) => e.OccurrenceDate is { } d ? "?on=" + Days.Iso(d) : "";
-
-    public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start, bool askGuests = false) =>
-        new(titleKey, closeHref,
-            [.. before, .. askGuests ? new IComponent[] { new Notice("warn", new T("entry.guests_ask")) } : [], new Form(action, fields) { Id = Id }],
-            start,
-            [new LinkButton(closeHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, .. askGuests ? GuestButtons(ButtonKind.Primary) : [new Button(saveKey, ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }]]);
-
-    /// <summary>The two answers for an entry with guests (rule E): inform them, or change without telling them. Neither is chosen for the person.</summary>
-    public static IComponent[] GuestButtons(ButtonKind kind) =>
-        [new Button("entry.guests_silent", ButtonKind.Outline) { FormId = Id, Name = "notify", Value = "none" },
-         new Button("entry.guests_tell", kind) { FormId = Id, Name = "notify", Value = "all", IconName = Ic.Check }];
-
-    /// <summary>The answer of a form to the guests' question, or none.</summary>
-    public static string? Notify(FormData form) => form.Get("notify") is "all" or "none" ? form.Get("notify") : null;
 }
 
 /// <summary>
@@ -327,9 +81,9 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, ReadCalendars 
         // the line is read now when the fields were not touched ("Dentist Fri 3 pm" and Save is enough)
         if (quick.Recognised && sheet with { Title = "" } == fresh with { Title = "", Date = sheet.Date, Calendar = sheet.Calendar }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
-        if (input is null) return PageResult.From(error!);
+        if (input is null) return PageResult.From(EntryForm.AtFields(error!));
         var result = await c.Run(add, AddEntryInput.From(input));
-        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(EntryForm.AtFields(result.Error!)) : PageResult.Again(result.Error!);
         return PageResult.Redirect(_from ?? "/", "entry.added");
     }
 
@@ -367,6 +121,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
     private IReadOnlyList<CalendarDto> _all = [];
     private Sheet? _sheet;                  // set by "Read the line": the form shows the values the line gave
     private string? _recognised;
+    private bool _openReminders;
     private string? _from;                  // the view the sheet was opened from (FromView)
     private Guid? _copy;                    // the entry this sheet is a copy of
     private int _span;                      // of a copy: how many days it goes on after its first
@@ -391,7 +146,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         _copy = id;
         _span = Math.Clamp(last.DayNumber - first.DayNumber, 0, EntryRules.MaxEntryDays);
         _sheet = new Sheet(e.Title ?? "", "", "", EntryForm.Clock(e.Start, zone), EntryForm.Clock(e.End, zone), e.AllDay, e.Busy, Rail.IsBlock(e) ? "event" : e.Kind, repeat, every, unit, until, e.Location ?? "",
-            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "this", EntryForm.StartCalendar(writable, e.CalendarId), Span: _span);
+            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "this", EntryForm.StartCalendar(writable, e.CalendarId), Span: _span, ManyDays: _span > 0);
     }
 
     private async ValueTask LoadCalendarsAsync(PageContext c)
@@ -429,6 +184,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         if (form.Get("act") == "remind")
         {
             _sheet = EntryForm.MoreReminders(sheet);
+            _openReminders = true;
             _day = Days.Parse(sheet.Date) ?? today;
             return PageResult.Render();
         }
@@ -454,7 +210,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
             return PageResult.Redirect(_from ?? "/", "entry.todo.sent");
         }
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
-        if (input is null) return PageResult.From(error!);
+        if (input is null) return PageResult.From(EntryForm.AtFields(error!));
         if (_copy is { } source && sheet.Repeat == "keep")
         {
             // a rule the sheet cannot show is read from the original again; an end that is before the new date is left out
@@ -463,7 +219,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
             input = input with { Recur = CopyRule(original.Value.Recur, Days.Parse(sheet.Date)!.Value) };
         }
         var result = await c.Run(add, AddEntryInput.From(input));
-        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(result.Error!) : PageResult.Again(result.Error!);
+        if (!result.Ok) return result.Error!.Fields is { Count: > 0 } ? PageResult.From(EntryForm.AtFields(result.Error!)) : PageResult.Again(result.Error!);
         return PageResult.Redirect(_from ?? "/", "entry.added");
     }
 
@@ -476,8 +232,12 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         var sheet = _sheet ?? EntryForm.New(_texts, _day);
         if (sheet.Calendar.Length == 0) sheet = sheet with { Calendar = EntryForm.StartCalendar(_calendars) };
         IComponent[] copy = _copy is { } of ? [new HiddenField("copy", of.ToString("D")), new HiddenField("span", _span.ToString(CultureInfo.InvariantCulture))] : [];
+        var shape = new EntryForm.Shape(true, sheet.Repeat == "keep", _calendars) { Reader = _copy is null, Recognised = _recognised, OpenReminders = _openReminders, FocusTitle = _copy is null, FocusDate = _copy is not null };
+        // "As a task to To-Do" (no time): it goes with the form, from the foot
+        var todo = _copy is null && _sendRef is not null;
         page.Title("entry.new").AddDialog(EntryForm.Dialog("entry.new", close, "/entries/new?day=" + Days.Iso(_day), Form, _copy is null ? "entry.add" : "common.save",
-            [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: true, keepRepeat: sheet.Repeat == "keep", scopes: null, isNew: true, _recognised, sendRef: _copy is null ? _sendRef : null, calendars: _calendars, focusDate: _copy is not null), .. copy, .. FromView.Hidden(_from)], [], []));
+            [.. EntryForm.Fields(Form, _texts, sheet, shape), .. copy, .. todo ? new IComponent[] { new HiddenField("ref", _sendRef!) } : [], .. FromView.Hidden(_from)], [],
+            todo ? [new Button("entry.todo.send", ButtonKind.Quiet) { FormId = EntryForm.Id, Name = "act", Value = "todo", IconName = Ic.Check }] : []));
     }
 }
 
@@ -497,7 +257,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private EntryDto _entry = default!;
     private DateOnly _day;
-    private bool _canWrite, _failing, _askGuests;
+    private bool _canWrite, _failing, _askGuests, _openReminders;
     private string? _from;
 
     public override async ValueTask Load(PageContext c)
@@ -547,6 +307,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         if (form.Get("act") == "remind")
         {
             _sheet = EntryForm.MoreReminders(sheet);
+            _openReminders = true;
             return PageResult.Render();
         }
         if (!Editable) return PageResult.Fail(Error.Conflict("entry.read_only", "This entry cannot be changed here."));
@@ -568,7 +329,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             sheet = sheet with { Date = Days.Iso(moved), EndDate = string.IsNullOrWhiteSpace(sheet.EndDate) ? "" : Days.Iso(moved.AddDays(span)) };
         }
         var (input, error) = EntryForm.Read(sheet, _zone, kindChoice: !Rail.IsBlock(_entry), oneOnly || _entry.Foreign && unchanged);
-        if (input is null) return PageResult.From(error!);
+        if (input is null) return PageResult.From(EntryForm.AtFields(error!));
         var change = new MoveEntryInput(id, input.Title, input.Start, input.End, input.AllDay, input.Busy, input.Kind, input.Location, input.Notes, input.Color, input.Recur, null, input.Reminders) { CalendarId = input.CalendarId, Notify = notify };
         Error? failed;
         if (_entry.Foreign)
@@ -584,7 +345,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
             _sheet = Sheet.FromForm(form);          // as it was typed; the two answers post it again
             return PageResult.Render();
         }
-        if (failed is not null) return failed.Fields is { Count: > 0 } ? PageResult.From(failed) : PageResult.Again(failed);
+        if (failed is not null) return failed.Fields is { Count: > 0 } ? PageResult.From(EntryForm.AtFields(failed)) : PageResult.Again(failed);
         return PageResult.Redirect(FromView.Of(c, form) ?? "/", "entry.saved");
     }
 
@@ -607,7 +368,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         var here = "/entries/" + e.Id.ToString("D");
         var query = EntryForm.OnQuery(e);
         var before = new List<IComponent>();
-        before.Add(new El(Tag.P, new Say("entry.when", ("date", DateWords.Long(_texts, _day)), ("from", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.Start, _zone)), ("to", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.End, _zone)))).Class("muted"));
+        if (!Editable) before.Add(new Muted(new Say("entry.when", ("date", DateWords.Long(_texts, _day)), ("from", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.Start, _zone)), ("to", e.AllDay ? DateWords.Plain(_texts, "day.all_day") : EntryForm.Clock(e.End, _zone)))));
         if (Rail.IsBlock(e))
         {
             before.Add(new Muted("block.hint"));
@@ -616,13 +377,13 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         }
         if (!Editable) before.AddRange(Why(e));
         if (e.Guests > 0) before.Add(new Muted(new Say("entry.guests", ("n", e.Guests.ToString(CultureInfo.InvariantCulture)))));
-        if (e.Pinned && Editable && !e.Foreign) before.Add(new Muted("entry.pinned"));
+        if (e.Pinned && Editable && Rail.IsBlock(e)) before.Add(new Muted("entry.pinned"));
         if (e.Pending) before.Add(_failing ? new Notice("warn", new T("entry.send_failed")) : new Muted("entry.waiting"));
 
         if (!Editable)
         {
-            if (e.Location is { Length: > 0 } place) before.Add(new El(Tag.P, new Text(place)).Class("muted"));
-            if (e.Notes is { Length: > 0 } note) before.Add(new El(Tag.P, new Text(note)).Class("muted"));
+            if (e.Location is { Length: > 0 } place) before.Add(new Muted(new Text(place)));
+            if (e.Notes is { Length: > 0 } note) before.Add(new Muted(new Text(note)));
             page.Title("entry.details").AddDialog(new DialogCard("entry.details", close,
                 [new El(Tag.H2, new Text(Rail.Title(_texts, e))).Class("ct"), .. before], [], [new LinkButton(close, "entry.close", ButtonKind.Primary)]));
             return;
@@ -640,12 +401,15 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         var (repeat, every, unit, until) = Repeating(e.Foreign ? _facts?.Rule : e.Recur, _day);
         // the entry's own first and last day: a single entry over several days opened from its second day keeps its start; an occurrence of a series is the shown day
         var series = e.SeriesId is not null;
-        var sheet = new Sheet(e.Title ?? "", Days.Iso(series ? _day : EntryForm.LocalDay(e.Start, _zone)), Days.Iso(series ? _day.AddDays(EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber) : EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone)), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
-            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", scopes?[0] ?? "this", EntryForm.StartCalendar(_calendars, e.CalendarId));
+        var firstDay = series ? _day : EntryForm.LocalDay(e.Start, _zone);
+        var length = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber;
+        var sheet = new Sheet(e.Title ?? "", Days.Iso(firstDay), Days.Iso(firstDay.AddDays(length)), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
+            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", scopes?[0] ?? "this", EntryForm.StartCalendar(_calendars, e.CalendarId), ManyDays: length > 0);
         sheet = _sheet ?? sheet;
+        var shape = new EntryForm.Shape(!isBlock, repeat == "keep", _calendars) { Scopes = scopes, Held = _calendar, OpenReminders = _openReminders };
         page.Title("entry.edit").AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
-            [.. EntryForm.Fields(Form, _texts, sheet, kindChoice: !isBlock, keepRepeat: repeat == "keep", scopes, isNew: false, null, calendars: _calendars), .. FromView.Hidden(_from)],
-            [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]], _askGuests));
+            [.. EntryForm.Fields(Form, _texts, sheet, shape), .. FromView.Hidden(_from)],
+            before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]], _askGuests));
     }
 
     /// <summary>Opens the sheet of a new entry with these values; nothing is made here.</summary>
