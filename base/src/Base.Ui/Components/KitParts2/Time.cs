@@ -381,10 +381,14 @@ public sealed class WeekGrid(string labelKey, IReadOnlyList<DayHead> days, IRead
 }
 
 /// <summary>One day of a <see cref="WeekStrip"/>: its head, how many things are due (shown as up to three dots), whether it is the day chosen, and where a press leads (the page of that day; null: not a link).</summary>
-public readonly record struct StripDay(DayHead Head, int Due = 0, bool Chosen = false, string? Href = null);
+public readonly record struct StripDay(DayHead Head, int Due = 0, bool Chosen = false, string? Href = null)
+{
+    /// <summary>What the day holds is done: a small check stands in place of the dots, with words for a screen reader. Off by default: a dot says "something is on this day".</summary>
+    public bool Done { get; init; }
+}
 
 /// <summary>
-/// The days of one week in a row (<c>wstrip</c>): the weekday, the date in a round mark (today in the colour of the accent, the chosen day filled) and, under it, a dot for each thing that is due (at most three). The count is also in words for a screen
+/// The days of one week in a row (<c>wstrip</c>): the weekday, the date in a round mark (today in the colour of the accent, the chosen day filled) and, under it, a dot for each thing that is due (at most three), or a check when the day is <see cref="StripDay.Done"/>. Both are also in words for a screen
 /// reader. A day with an address is a link, so the choice lives in the address and works without script.
 /// </summary>
 public sealed class WeekStrip(string labelKey, IReadOnlyList<StripDay> days) : IComponent
@@ -405,9 +409,11 @@ public sealed class WeekStrip(string labelKey, IReadOnlyList<StripDay> days) : I
             h.Open(Tag.Span); h.Class("ws-name"u8); h.T(WeekdayKeys[Math.Clamp(d.Head.Weekday, 1, 7)]); h.Close(Tag.Span);
             h.Open(Tag.B); h.Class("ws-num"u8); h.Number(d.Head.DayOfMonth); h.Close(Tag.B);
             h.Open(Tag.Span); h.Class("ws-dots"u8); h.Set(Attr.AriaHidden, "true");
-            for (var i = 0; i < Dots(d.Due); i++) { h.Open(Tag.I); h.Close(Tag.I); }
+            if (d.Done) Icon.Write(ref h, Ic.Check);
+            else for (var i = 0; i < Dots(d.Due); i++) { h.Open(Tag.I); h.Close(Tag.I); }
             h.Close(Tag.Span);
-            if (d.Due > 0) { h.Open(Tag.Span); h.Class("sr-only"u8); h.Plural("strip.due", d.Due); h.Close(Tag.Span); }
+            if (d.Done) { h.Open(Tag.Span); h.Class("sr-only"u8); h.T("strip.done"); h.Close(Tag.Span); }
+            else if (d.Due > 0) { h.Open(Tag.Span); h.Class("sr-only"u8); h.Plural("strip.due", d.Due); h.Close(Tag.Span); }
             h.Close(link ? Tag.A : Tag.Div);
         }
         h.Close(Tag.Nav);
