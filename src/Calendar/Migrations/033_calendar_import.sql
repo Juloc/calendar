@@ -31,6 +31,8 @@ create table import_change (
   run_id   uuid not null references import_run (id) on delete cascade,
   user_id  uuid not null references users (id) on delete cascade,
   entry_id uuid not null,          -- no foreign key: the bin removes an entry after 30 days
+  uid      text not null default '',
+  rid      text not null default '',     -- as in import_entry: take back keeps a series and its changed dates together
   before   jsonb,                  -- null: the run made the entry
   after    jsonb not null,
   handled  boolean not null default false
