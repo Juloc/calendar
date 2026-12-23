@@ -638,6 +638,12 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
                 }
                 if (latest is not null)
                     await conn.ExecAsync(tx, "update outbox set google = jsonb_set(coalesce(google, '{\"kind\":\"own\"}'::jsonb), '{by}', to_jsonb($3::text)) where user_id = $1 and entry_id = $2", ct, userId, id, latest);
+                // the AI's right in a calendar the person made went with the connection: what waits as the AI's is given up now, whatever the switch says later
+                if (which == "extra")
+                {
+                    await using var ai = conn.Cmd(tx, "select 1 from outbox where user_id = $1 and entry_id = $2 and google->>'by' = 'ai'", userId, id);
+                    if (await ai.ExecuteScalarAsync(ct) is not null) await DropAsync(conn, tx, userId, id, null, "refused", ct);
+                }
             }
         }, ct);
 

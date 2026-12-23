@@ -677,6 +677,24 @@ public partial class GoogleWriteTests
         Assert.Equal(0, await w.Waiting());
     }
 
+    [Fact]
+    public async Task A_waiting_change_of_the_ai_is_not_sent_when_the_switch_goes_on_again_right_after_the_reconnect()
+    {
+        await using var w = await StartAsync();
+        var (_, sport, sportAtGoogle) = await WithSport(w);
+        var made = Ok(await w.Anna.Run(w.Svc<AddEntry>(), new AddEntryInput("Run (example)", Iso(At(2, 9)), Iso(At(2, 10)), Calendar: sport)));
+        await w.Round();
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Change(made, "By the AI (example)")));
+        Ok(await w.Anna.DisconnectAsync());
+        Assert.Equal("ok", await w.Anna.ConnectAsync());
+        Ok(await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(sport, null, "all", null, null, null, true)));
+        for (var i = 0; i < 3; i++) await w.Round();
+        Assert.Equal(["Run (example)"], Titles(w, sportAtGoogle));
+        Assert.Equal("Run (example)", (await w.Entries()).Single(e => e.CalendarId == sport).Title);
+        Assert.Equal(["refused"], await w.Notices());
+        Assert.Equal(0, await w.Waiting());
+    }
+
     // ---------- a taking back that the read of the calendar settles ----------
 
     [Fact]
