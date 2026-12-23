@@ -94,21 +94,17 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         return new Card("fixed.title", new Muted("fixed.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
     }
 
-    /// <summary>A table, so a long list stays readable: name and day in one line each on a wide screen.</summary>
+    /// <summary>Low rows with every second one tinted, so a long list stays readable: the name, its day at the end of the row.</summary>
     private IComponent Birthdays()
     {
         var parts = new List<IComponent>(3) { new Muted("bd.intro") };
         if (_birthdays.Count == 0) parts.Add(new EmptyState(Ic.Calendar, "bd.empty_title", "bd.empty"));
         else
-            parts.Add(new Table<BirthdayRow>([.. _birthdays.Take(MaxBirthdayRows)],
-                [
-                    new Column<BirthdayRow>("bd.name", static (ref Html h, BirthdayRow b) => h.Text(b.Name)),
-                    new Column<BirthdayRow>("bd.date", (ref Html h, BirthdayRow b) => h.Text(FixedWords.Birthday(_texts, b))),
-                ], "bd.empty")
-            {
-                LabelKey = "bd.title", Variant = ListVariant.Table, ShowActionsOnPhone = true,
-                Actions = _canWrite ? static (ref Html h, BirthdayRow b) => RowAction.Link(ref h, "/settings/fixed/birthdays/", b.Id, "/delete", "common.delete", Ic.Trash, RowKind.Danger) : null,
-            });
+            parts.Add(new RowList(_birthdays.Take(MaxBirthdayRows).Select(b => (IComponent)new ListRow(null, new Text(b.Name), null,
+                _canWrite
+                    ? [new Text(FixedWords.Birthday(_texts, b)), new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }]
+                    : [new Text(FixedWords.Birthday(_texts, b))])))
+            { Variant = ListVariant.Dense });
         if (_birthdays.Count > MaxBirthdayRows) parts.Add(new Muted(new Say("bd.more", ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture)))));
         return new Card("bd.title", [.. parts]) { Id = "birthdays" };
     }

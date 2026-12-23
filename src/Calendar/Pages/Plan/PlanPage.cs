@@ -132,9 +132,9 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
     private IComponent RoutineTable(List<RoutineView> shown) =>
         new Table<RoutineView>(shown,
             [
-                new Column<RoutineView>("routine.col.name", (ref Html h, RoutineView v) => { Mark(v.Routine).Write(ref h); h.Gap(); h.Text(v.Routine.Title); })
+                new Column<RoutineView>("routine.col.name", (ref Html h, RoutineView v) => h.Text(v.Routine.Title))
                     { Link = _canWrite ? static (ref Html h, RoutineView v) => h.SetUrl(Attr.Href, "/routines/", v.Routine.Id) : null },
-                new Column<RoutineView>("routine.col.rule", (ref Html h, RoutineView v) => h.Text(RoutineLines.Details(_texts, v.Routine))),
+                new Column<RoutineView>("routine.col.rule", (ref Html h, RoutineView v) => h.Text(RoutineLines.Details(_texts, v.Routine))) { OwnLine = true },
                 new Column<RoutineView>("routine.col.week", (ref Html h, RoutineView v) => { if (v.Stats.WeekTotal > 0) Progress(v.Stats, bare: false).Write(ref h); })
                     { Width = ColumnWidth.Medium, PhoneText = v => v.Stats.WeekTotal > 0 ? Week(v.Stats) : "" },
                 new Column<RoutineView>("routine.col.state", (ref Html h, RoutineView v) => State(v).Write(ref h)) { Width = ColumnWidth.Medium },

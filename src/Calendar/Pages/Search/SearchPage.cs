@@ -54,5 +54,5 @@ public sealed class SearchPage(CalendarSearchSource source) : Page
     private sealed record Hit(SearchHit Found, int Cat);
 
     private static IComponent Group(string key, IReadOnlyList<SearchHit> hits) =>
-        new Card(key, new RowList(hits.Select(h => (IComponent)new ListRow(new Lead(h.Icon ?? Ic.Calendar), new Text(h.Title), h.Sub is { } sub ? new Text(sub) : null) { Href = h.Href })));
+        new El(Tag.Div, new BlockTitle(new T(key)), new Card(null, new RowList(hits.Select(h => (IComponent)new ListRow(new Lead(h.Icon ?? Ic.Calendar), new Text(h.Title), h.Sub is { } sub ? new Text(sub) : null) { Href = h.Href })))).Class("stack");
 }

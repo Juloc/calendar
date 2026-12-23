@@ -117,14 +117,19 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         page.Add(Whole(new Muted("change.intro"), new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
             new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null })));
 
+        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column
+        var ai = new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }]));
         if (_view.Items.Count == 0)
+        {
             page.Add(Whole(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text")));
+            page.Add(ai);
+        }
         else
         {
             var cards = Cards();
             var split = ChangeColumns.Split(cards);
             DateOnly? shown = null;
-            IComponent Column(IEnumerable<ChangeCard> column)
+            List<IComponent> Column(IEnumerable<ChangeCard> column)
             {
                 var parts = new List<IComponent>();
                 foreach (var card in column)
@@ -133,17 +138,17 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
                     shown = card.Day;
                     parts.Add(new Card(null, new RowList(card.Rows)));
                 }
-                return new El(Tag.Div, [.. parts]).Class("stack");
+                return parts;
             }
-            page.Add(Column(cards.Take(split)));
+            var first = Column(cards.Take(split));
             // the second column starts with its own day, also when the day began in the first one
-            if (split < cards.Count) { shown = null; page.Add(Column(cards.Skip(split))); }
+            shown = null;
+            var second = Column(cards.Skip(split));
+            (second.Count > 0 ? second : first).Add(ai);
+            page.Add(new El(Tag.Div, [.. first]).Class("stack"));
+            if (second.Count > 0) page.Add(new El(Tag.Div, [.. second]).Class("stack"));
         }
-        var end = new List<IComponent>(2);
-        if (_view.Next is { } next) end.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
-        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here
-        end.Add(new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }]));
-        page.Add(Whole([.. end]));
+        if (_view.Next is { } next) page.Add(Whole(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next))));
     }
 
     /// <summary>A card over the whole row of the page's grid (base's part for that; an app adds no style).</summary>

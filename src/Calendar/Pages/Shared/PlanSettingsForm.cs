@@ -29,7 +29,7 @@ internal static class PlanSettingsForm
                 new FormControl("zone", "plan.zone", state, maxLength: 64, start: s.Zone).Required().Hint("plan.zone_hint").Hints("off"),
                 new FieldPair(new FormControl("dayStart", "plan.day_start", state, ControlKind.Time, start: s.DayStart).Required(), new FormControl("dayEnd", "plan.day_end", state, ControlKind.Time, start: s.DayEnd).Required()),
             ],
-            "plan-limit" => [Number("maxPlannedMinutes", "plan.limit", s.MaxPlannedMinutes, "30", "960"), Number("horizonDays", "plan.horizon", s.HorizonDays, "1", "42")],
+            "plan-limit" => [new FieldPair(Number("maxPlannedMinutes", "plan.limit", s.MaxPlannedMinutes, "30", "960"), Number("horizonDays", "plan.horizon", s.HorizonDays, "1", "42"))],
             "plan-date" => [new FieldPair(Number("bufferEventBefore", "plan.buf_before", s.BufferEventBefore, "0", "240"), Number("bufferEventAfter", "plan.buf_after", s.BufferEventAfter, "0", "240"))],
             _ => [new FieldPair(Number("bufferAppointmentBefore", "plan.buf_before", s.BufferAppointmentBefore, "0", "240"), Number("bufferAppointmentAfter", "plan.buf_after", s.BufferAppointmentAfter, "0", "240"))],
         };
