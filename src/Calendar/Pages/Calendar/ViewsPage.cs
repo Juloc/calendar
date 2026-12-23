@@ -190,8 +190,6 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             actions.Add(new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh });
             page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
         }
-        // the search on a phone: behind the ⋮ of the top bar (base's calendar bar shows its button from 900 px only, and the top bar's search icon needs a list search on the page)
-        actions.Add(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, InMenu = true });
         page.Add(new ActionBar(null, null, [.. actions]));
     }
 
