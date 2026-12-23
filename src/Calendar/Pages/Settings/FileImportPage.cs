@@ -76,18 +76,20 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
 
     public override void Define(PageBody page)
     {
-        page.Title("files.import_title").Back("/settings/google").Layout("narrow stack");
+        page.Title("files.import_title").Back("/settings/google").Layout("columns");
         if (_done is { } done) { Result(page, done); return; }
         if (_preview is { } p) { Preview(page, p); return; }
-        if (_error is { } error) page.Add(new Notice("warn", new T(error)));
         if (_targets.Count == 0) { page.Add(new EmptyState(Ic.Calendar, "files.no_target_title", "files.no_target_text")); return; }
         var choices = _targets.Select(x => new Choice(x.Id.ToString("D"), "", Text: x.Summary)).ToArray();
-        page.Add(new Card("files.choose_card", new Form(Here,
+        var body = new List<IComponent>(2);
+        if (_error is { } error) body.Add(new Notice("warn", new T(error)));
+        body.Add(new Form(Here,
             new HiddenField("do", "preview"),
             FilePick.Field("file", "files.file", multiple: false, accept: ".ics,text/calendar"),
             new Muted("files.file_hint"),
             new FormSelect("calendar", "files.target", Form, choices, _calendar.Length > 0 ? _calendar : choices[0].Value),
-            new Button("files.look", ButtonKind.Primary) { IconName = Ic.Eye, Wide = true }) { Multipart = true }));
+            new Button("files.look", ButtonKind.Primary) { IconName = Ic.Eye, Wide = true }) { Multipart = true });
+        page.Add(new Card("files.choose_card", new El(Tag.Div, [.. body]).Class("stack")));
     }
 
     private void Preview(PageBody page, ImportPreview p)
@@ -101,19 +103,22 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         if (p.Update > 0) rows.Add(Row(Ic.Edit, Say("files.p_update", ("n", N(p.Update))), null));
         if (p.Removed > 0) rows.Add(Row(Ic.Trash, Say("files.p_removed", ("n", N(p.Removed))), DateWords.Plain(_texts, "files.p_removed_sub")));
         if (p.Kept > 0) rows.Add(Row(Ic.User, Say("files.p_kept", ("n", N(p.Kept))), DateWords.Plain(_texts, "files.p_kept_sub")));
-        page.Add(new Card("files.preview_card", new RowList(rows)));
-        if (p.Rejected.Count > 0)
-            page.Add(new Card("files.rejected_card", new RowList(p.Rejected.Select(r => (IComponent)Row(Ic.Alert, Reason(r), r.Titles.Count > 0 ? string.Join(", ", r.Titles) : null)).ToList())));
-        if (p.Shortened > 0) page.Add(new Muted(new Say("files.shortened", ("n", N(p.Shortened)))));
-        if (p.RemindersDropped > 0) page.Add(new Muted(new Say("files.reminders_dropped", ("n", N(p.RemindersDropped)))));
-        page.Add(new Muted("files.never"));
+        // two cards: what would be read in with its buttons, and beside it (below it on a phone) what is left out
+        var body = new List<IComponent>(8) { new RowList(rows) };
+        if (p.Shortened > 0) body.Add(new Muted(new Say("files.shortened", ("n", N(p.Shortened)))));
+        if (p.RemindersDropped > 0) body.Add(new Muted(new Say("files.reminders_dropped", ("n", N(p.RemindersDropped)))));
         if (p.New + p.Update + p.Removed > 0)
         {
-            page.Add(new Muted("files.google_later"));
-            page.Add(new Form(Here, new HiddenField("do", "apply"), new HiddenField("token", p.Token), new Button("files.read_in", ButtonKind.Primary) { IconName = Ic.Check, Wide = true }));
+            body.Add(new Muted("files.google_later"));
+            body.Add(new Form(Here, new HiddenField("do", "apply"), new HiddenField("token", p.Token), new Button("files.read_in", ButtonKind.Primary) { IconName = Ic.Check, Wide = true }));
         }
-        else page.Add(new Notice("info", new T("files.nothing")));
-        page.Add(new Form(Here, new HiddenField("do", "cancel"), new Button("common.cancel", ButtonKind.Quiet) { IconName = Ic.X, Wide = true }));
+        else body.Add(new Notice("info", new T("files.nothing")));
+        body.Add(new Form(Here, new HiddenField("do", "cancel"), new Button("common.cancel", ButtonKind.Quiet) { IconName = Ic.X, Wide = true }));
+        page.Add(new Card("files.preview_card", new El(Tag.Div, [.. body]).Class("stack")));
+        var left = new List<IComponent>(2);
+        if (p.Rejected.Count > 0) left.Add(new RowList(p.Rejected.Select(r => (IComponent)Row(Ic.Alert, Reason(r), r.Titles.Count > 0 ? string.Join(", ", r.Titles) : null)).ToList()));
+        left.Add(new Muted("files.never"));
+        page.Add(new Card("files.rejected_card", new El(Tag.Div, [.. left]).Class("stack")));
     }
 
     private string Reason(ImportRejected r) => N(r.Count) + " × " + DateWords.Plain(_texts, _texts.Has("files.reason." + r.Reason) ? "files.reason." + r.Reason : "files.reason.unreadable_other");
@@ -127,11 +132,12 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         if (done.Same > 0) rows.Add(Row(Ic.Check, Say("files.r_same", ("n", N(done.Same))), null));
         if (done.Removed > 0) rows.Add(Row(Ic.Trash, Say("files.r_removed", ("n", N(done.Removed))), null));
         if (done.Kept > 0) rows.Add(Row(Ic.User, Say("files.r_kept", ("n", N(done.Kept))), null));
-        page.Add(new Card("files.done_card", new RowList(rows)));
+        var body = new List<IComponent>(3) { new RowList(rows) };
         if (done.Created + done.Updated + done.Removed > 0)
         {
-            page.Add(new Muted("files.google_later"));
-            page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("files.to_changes"), new T("files.to_changes_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/changes" }])));
+            body.Add(new Muted("files.google_later"));
+            body.Add(new RowList([new ListRow(new Lead(Ic.Activity), new T("files.to_changes"), new T("files.to_changes_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/changes" }]));
         }
+        page.Add(new Card("files.done_card", new El(Tag.Div, [.. body]).Class("stack")));
     }
 }

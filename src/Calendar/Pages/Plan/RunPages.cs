@@ -195,8 +195,8 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoImport un
             var day = Day(item.At);
             if (item.Import is { } read)
             {
-                if (open is null || open.Day != day) cards.Add(open = new ChangeCard(day, [], false));
-                open.Rows.Add(ImportRow(item, read));
+                cards.Add(new ChangeCard(day, [ImportRow(item, read)], true));          // a card of its own, so that no single change reads as part of it
+                open = null;
                 continue;
             }
             if (item.RunId is { } run)

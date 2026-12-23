@@ -26,15 +26,14 @@ public sealed class CalendarExportPage(ReadCalendars read) : Page
 
     public override void Define(PageBody page)
     {
-        page.Title("files.export_page").Back("/settings/google").Layout("narrow stack");
-        page.Add(new Muted("files.export_intro"));
+        // "columns": one below the other on a phone, half the width on a wide screen (a single form over the whole width is stretched)
+        page.Title("files.export_page").Back("/settings/google").Layout("columns");
         Choice[] which = [new("all", "files.all"), .. _calendars.Select(x => new Choice(x.Id.ToString("D"), "", Text: x.Summary))];
-        page.Add(new Card("files.export_card", new Form("/settings/calendar-export/file",
+        page.Add(new Card("files.export_card", new El(Tag.Div, new Muted("files.export_intro"), new Form("/settings/calendar-export/file",
             new FormSelect("cal", "files.which", Form, which, "all"),
             new FormSwitch("birthdays", "files.with_birthdays", Form),
             new FormSwitch("plan", "files.with_plan", Form),
-            new Button("files.download", ButtonKind.Primary) { IconName = Ic.Download, Wide = true }) { Get = true }));
-        page.Add(new Muted("files.export_note"));
+            new Button("files.download", ButtonKind.Primary) { IconName = Ic.Download, Wide = true }) { Get = true }, new Muted("files.export_note")).Class("stack")));
     }
 }
 
