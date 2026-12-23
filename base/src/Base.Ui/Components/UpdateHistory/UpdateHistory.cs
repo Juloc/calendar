@@ -15,7 +15,7 @@ public sealed record UpdatePast(string Name, string? Version, string When, bool 
 }
 
 /// <summary>
-/// The card "Recently" under the lists of an updates page: the last updates with their result, newest first in the order the app gives them: picture, name and version, when, and a tag "updated" (ok) or "put back" (warn).
+/// The card "Recently" under the lists of an updates page, in the same material as <see cref="UpdateList"/> (a set-in well with raised rows): the last updates with their result, newest first in the order the app gives them: picture, name and version, when, and a tag "updated" (ok) or "put back" (warn).
 /// Without rows it writes nothing. Texts: <c>updatehistory.*</c>.
 /// </summary>
 public sealed class UpdateHistory(IReadOnlyList<UpdatePast> rows) : IComponent
@@ -25,9 +25,9 @@ public sealed class UpdateHistory(IReadOnlyList<UpdatePast> rows) : IComponent
         if (rows.Count == 0) return;
         h.Use("c/UpdateRow.css");       // the picture of a row
         h.Use("c/UpdateHistory.css");
-        h.Open(Tag.Section); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8); h.Class("ur-past"u8);
+        h.Open(Tag.Section); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8); h.Class("ur-group"u8); h.Class("ur-past"u8);
         h.Open(Tag.H2); h.Class("ct"u8); h.T("updatehistory.title"); h.Close(Tag.H2);
-        h.Open(Tag.Ul); h.Class("list"u8);
+        h.Open(Tag.Ul); h.Class("list"u8); h.Class("ur-list"u8);
         foreach (var row in rows)
         {
             h.Open(Tag.Li);

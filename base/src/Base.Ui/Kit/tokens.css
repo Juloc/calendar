@@ -186,6 +186,7 @@
   --text-xs: 0.75rem;     /* body small, label medium */
   --text-s: 0.8125rem;    /* body medium, label large, title small: one step more compact than Material 3 */
   --text-m: 0.9375rem;    /* body large, title medium */
+  --text-ml: 1.0625rem;
   --text-l: 1.125rem;     /* title large: 18 px */
   --text-xl: 2.125rem;    /* headline: 34 px, 400, -0.035em */
   --text-xxl: 2rem;
@@ -301,6 +302,7 @@
   --tile-warn: oklch(0.62 0.16 75);
   --tile-bad: oklch(0.6 0.2 27);
   --tile-info: oklch(0.62 0.16 250);
+  --tile-sec: oklch(0.56 0.14 60); /* security: white reads 4.5:1 */
   --sh: var(--plate);     /* the old name of the card's shadow: every part that said --sh is a plate */
 }
 

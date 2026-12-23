@@ -234,11 +234,13 @@ twelve-months
 twelve-months-of-a-year
 two-fields--password-eye-and-a-wide-button
 two-forms-on-a-page
+update-facts
 update-head
 update-hero
 update-history
 update-list
 update-note
+update-notes
 values-box-and-number-trio
 values-box-and-quiet-line
 video

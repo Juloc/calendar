@@ -32,25 +32,59 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Updates", "Update list", "The updates of one place (a machine or the apps) as rows (UpdateList with UpdateRow): picture, name as a link to the detail page, \"from to\" and size, tags (security, restart), and at the end the state, the white raised key \"Update\" (the owner's exception for this list only; on a phone the same action is the first line of the ⋮ menu) and the menu. A row that runs shows five step marks (set in, raised when done) with the words of the step now and its percent instead of the version line; every row is 64 px high in every state, so nothing moves when one starts. Done shows a green badge, Failed the step that failed and a badge that says it was put back. A place with nothing to do is the head alone with the tag \"up to date\" (Current).", typeof(UpdateList), typeof(UpdateRow), typeof(UpdateRowState))]
-    private static IComponent UpdateLists()
+    [Example("Updates", "Update facts", "The facts of an updates page under its title (UpdateFacts): large tags for security (amber), restart (blue) and put back (amber), one green tag when nothing waits, and when it was looked for at the end (on a phone under the tags). A count of 0 writes no tag.", typeof(UpdateFacts))]
+    private static IComponent UpdateFactsLine()
     {
         // show
-        (string Name, string Value)[] Go(string id) => [("update", id)];
         return new El(Tag.Div,
-            new UpdateList([
-                new UpdateRow("Finance", "/base/catalog") { Id = "finance", From = "2.2.0", To = "2.3.0", SizeBytes = 72_000_000, ActionAddress = "/base/catalog", ActionFields = Go("finance") },
-                new UpdateRow("Jularr", "/base/catalog") { Id = "jularr", From = "1.8.0", To = "1.9.0", SizeBytes = 95_000_000, Security = true, ActionAddress = "/base/catalog", ActionFields = Go("jularr") },
-                new UpdateRow("Docker app", "/base/catalog") { Id = "docker", From = "1.6.0", To = "1.6.1", SizeBytes = 61_000_000, Restart = true, State = UpdateRowState.Running, Step = 1, StepPercent = 40, Percent = 28, Now = "Download · 24 of 61 MB" },
-                new UpdateRow("Notes", "/base/catalog") { Id = "notes", From = "3.0.1", To = "3.0.2", SizeBytes = 12_000_000, State = UpdateRowState.Failed, Step = 4, Now = "Check not green · the old version runs again" },
-                new UpdateRow("Calendar", "/base/catalog") { Id = "calendar", From = "1.4.0", To = "1.5.0", State = UpdateRowState.Done },
-            ]) { Title = "Home server", Subtitle = "Debian 13 · Docker" },
-            new UpdateList([]) { Title = "Laptop", Subtitle = "Windows 11", Current = true }).Class("stack");
-        // an app: new UpdateList(rows) { Title = machine.Name, Subtitle = ... }; a row is made from what the Rechner server knows (its agents and the Docker app): ActionAddress is its own post address with the id in ActionFields
+            new UpdateFacts { Security = 3, Restart = 1, Checked = "Last looked today 01:30" },
+            new UpdateFacts { Done = true, Checked = "Last looked today 01:30" },
+            new UpdateFacts { PutBack = 1 }).Class("stack");
+        // an app: the page's h1 first, then new UpdateFacts { Security = ..., Restart = ..., Checked = ... }
         // end
     }
 
-    [Example("Updates", "Update history", "The card \"Recently\" under the lists of an updates page (UpdateHistory with UpdatePast rows): picture or symbol tile, name and version, when, and a tag \"updated\" (green) or \"put back\" (amber). Without rows nothing is written.", typeof(UpdateHistory), typeof(UpdatePast))]
+    [Example("Updates", "Update list", "The updates of one place (a machine or the apps) in a set-in well with raised rows (UpdateList with UpdateRow; on a phone only the rows are raised): picture, name as a link to the detail page, a small key behind it that opens what is new (Notes), \"from to\" and size, tags (security, restart) and two white raised keys, \"Update\" and \"Skip\" (round on a phone; no menu). A row that runs shows five step marks with the words of the step and its percent; its keys are hidden but keep their room, so nothing moves. Done shows a green badge, Failed a red tint and a badge that says it was put back (and can still be skipped). The group of the skipped ones has one key, \"Show it again\" (Undo), and no count. A place with nothing to do is the head alone with the tag \"up to date\" (Current).", typeof(UpdateList), typeof(UpdateRow), typeof(UpdateRowState))]
+    private static IComponent UpdateLists()
+    {
+        // show
+        (string Name, string Value)[] Of(string id) => [("update", id)];
+        UpdateRow Row(string name, string id, string from, string to, long size) => new(name, "/base/catalog?part=update-list&update=" + id) { Id = id, From = from, To = to, SizeBytes = size, ActionAddress = "/base/catalog", ActionFields = Of(id), SkipAddress = "/base/catalog", SkipFields = Of(id) };
+        var notes = new UpdateNotes("Finance 2.3.0", [
+            new(UpdateNoteKind.New, "Receipts at the booking", "Attach a photo or a PDF, it stays with the booking."),
+            new(UpdateNoteKind.Better, "Charts in the new look", "Calmer, with the values at the bars."),
+        ]) { Date = "21 December" };
+        var waiting = Row("Finance", "finance", "2.2.0", "2.3.0", 72_000_000);
+        return new El(Tag.Div,
+            new UpdateList([
+                new UpdateRow("Finance", "/base/catalog") { Id = "finance", From = "2.2.0", To = "2.3.0", SizeBytes = 72_000_000, Notes = notes, ActionAddress = "/base/catalog", ActionFields = Of("finance"), SkipAddress = "/base/catalog", SkipFields = Of("finance") },
+                new UpdateRow("Jularr", "/base/catalog?part=update-list&update=jularr") { From = "1.8.0", To = "1.9.0", SizeBytes = 95_000_000, Security = true, Restart = true, ActionAddress = "/base/catalog", SkipAddress = "/base/catalog" },
+                new UpdateRow("Docker app", "/base/catalog?part=update-list&update=docker") { From = "1.6.0", To = "1.6.1", State = UpdateRowState.Running, Step = 1, StepPercent = 40, Percent = 28, Now = "Download · 24 of 61 MB", ActionAddress = "/base/catalog", SkipAddress = "/base/catalog" },
+                new UpdateRow("Notes", "/base/catalog?part=update-list&update=notes") { From = "3.0.1", To = "3.0.2", State = UpdateRowState.Failed, Step = 4, Now = "Check not green · the old version runs again", ActionAddress = "/base/catalog", SkipAddress = "/base/catalog" },
+                new UpdateRow("Calendar", "/base/catalog?part=update-list&update=calendar") { From = "1.4.0", To = "1.5.0", State = UpdateRowState.Done, ActionAddress = "/base/catalog", SkipAddress = "/base/catalog" },
+            ]) { Title = "Home server", Subtitle = "Debian 13 · Docker" },
+            new UpdateList([]) { Title = "Laptop", Subtitle = "Windows 11", Current = true },
+            new UpdateList([new UpdateRow("Photos", "/base/catalog?part=update-list&update=photos") { To = "1.4.0", Undo = true, SkipAddress = "/base/catalog", SkipFields = Of("photos") }]) { Title = "Skipped", Subtitle = "The next version appears by itself again", Symbol = "skip-next" }).Class("stack");
+        // an app: new UpdateList(rows) { Title = machine.Name, Subtitle = ... }; a row is made from what the Rechner server knows: ActionAddress and SkipAddress are its own post addresses with the id (and the version) in the fields
+        // end
+    }
+
+    [Example("Updates", "Update notes", "What is new in a version (UpdateNotes with UpdateNoteLine): a coloured tile per kind (new, better, fixed, security; a line without kind has a small dot), a head and a sentence, the kind as a word on a wide screen. Written by itself it is the card of the detail page (id \"notes\"); in an UpdateRow it is the popover behind the small key at the name.", typeof(UpdateNotes), typeof(UpdateNoteLine), typeof(UpdateNoteKind))]
+    private static IComponent UpdateNotesCard()
+    {
+        // show
+        return new UpdateNotes("New in 2.3.0", [
+            new(UpdateNoteKind.New, "Receipts at the booking", "Attach a photo or a PDF, it stays with the booking."),
+            new(UpdateNoteKind.Better, "Charts in the new look", "Calmer, with the values at the bars."),
+            new(UpdateNoteKind.Fixed, "3 faults fixed", "Windows remember their size again."),
+            new(UpdateNoteKind.Security, "Sign-in secured", "Closes a hole, please install soon."),
+            new(UpdateNoteKind.Plain, "Smaller download", null),
+        ]) { Date = "21 December" };
+        // an app: new UpdateNotes(title, lines) { Date = ..., ImageHref = AppPictures.Href("finance") } on the detail page, and the same as Notes of an UpdateRow with the name and version as title
+        // end
+    }
+
+    [Example("Updates", "Update history", "The card \"Recently\" under the lists of an updates page (UpdateHistory with UpdatePast rows): picture or symbol tile, name and version, when, in the same set-in well as the list, and a tag \"updated\" (green) or \"put back\" (amber). Without rows nothing is written.", typeof(UpdateHistory), typeof(UpdatePast))]
     private static IComponent UpdateHistories()
     {
         // show
@@ -64,7 +98,7 @@ internal static partial class CatalogueExamples
     }
 
     [Example("Updates", "Update note", "The quiet line under the lists of an updates page (UpdateNote): a shield and one sentence of the app about what happens before and after an update.", typeof(UpdateNote))]
-    private static IComponent UpdateNotes()
+    private static IComponent UpdateNoteLineExample()
     {
         // show
         return new UpdateNote("Before every update what is needed is saved. If something goes wrong, the old version runs again.");
