@@ -138,7 +138,7 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
             var words = DateWords.Plain(_texts, "dow." + s.Day.DayOfWeek.ToString()[..3].ToLowerInvariant());
             parts.Add(Tap("take", [("id", id), ("start", s.Start.ToString("o", CultureInfo.InvariantCulture)), ("for", Days.Iso(noFit.For))], "routine.take", Ic.Calendar, ButtonKind.Primary, [("day", words), ("time", s.Time)]));
         }
-        parts.Add(new LinkButton(window + (window.Contains('?') ? "&" : "?") + "open=window", "routine.row.window", ButtonKind.Tonal) { IconName = Ic.Timer, Dialog = true });
+        parts.Add(new LinkButton(window + (window.Contains('?') ? "&" : "?") + "open=window", "routine.row.window", ButtonKind.Tonal) { IconName = Ic.Timer, Dialog = true, Size = ButtonSize.Small });
         return new El(Tag.Div, [.. parts]).Class("cluster");
     }
 
@@ -147,7 +147,7 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
         new Form("/plan/act",
         [
             new HiddenField("do", what), new HiddenField("next", _next), .. fields.Select(f => (IComponent)new HiddenField(f.Name, f.Value)),
-            new Button(labelKey, kind) { IconName = icon, Size = what == "resume" ? ButtonSize.Small : ButtonSize.Normal, Words = words },
+            new Button(labelKey, kind) { IconName = icon, Size = ButtonSize.Small, Words = words },
         ]) { Layout = "", SwapParts = Parts };
 
     private IComponent Unplaced(List<UnplacedLine> lines)
