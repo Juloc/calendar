@@ -250,6 +250,8 @@ public class AccountsTests
         foreach (var account in new[] { Anna, Job }) w.Google.AddEvent(account, Club, "Practice (example)", at, at.AddHours(1));
         await w.Sync();
         Assert.Single(await w.Titled(w.Anna, "Practice (example)"));
+        var file = await w.Anna.Run(w.Svc<ExportCalendar>(), new ExportInput(null, false, false, "Calendar"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.UTF8.GetString(file.Value.Data), "SUMMARY:Practice"));          // once, in the file too
 
         Assert.True((await w.Anna.Run(w.Svc<UseAccountForCalendar>(), twin.Calendar.Id)).Ok);
         await w.Sync();
@@ -316,6 +318,28 @@ public class AccountsTests
         finally { release.Set(); w.Google.Slow = null; }
         for (var i = 0; i < 200 && await w.Count(Read, w.Anna.Id, Job) == 0; i++) await Task.Delay(50, Ct);
         Assert.True(await w.Count(Read, w.Anna.Id, Job) > 0);
+    }
+
+    [Fact]
+    public async Task A_file_read_into_a_calendar_of_the_second_account_is_written_there_and_taken_back_there()
+    {
+        await using var w = await StartAsync();
+        var job = await w.SecondAccountAsync();
+        var day = DateTimeOffset.UtcNow.Date.AddDays(3).ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+        var file = string.Join("\r\n", "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Example//EN", "BEGIN:VEVENT", "UID:one@example.com", "SUMMARY:From a file (example)", $"DTSTART:{day}T100000Z", $"DTEND:{day}T110000Z", "END:VEVENT", "END:VCALENDAR", "");
+        var preview = await w.Anna.Run(w.Svc<PreviewImport>(), new PreviewImportInput(job.Calendar, System.Text.Encoding.UTF8.GetBytes(file), "(no title)"));
+        Assert.True(preview.Ok, preview.Error?.Code);
+        var draft = w.App.Services.GetRequiredService<ImportDrafts>().Take(w.Anna.Id, preview.Value.Token)!;
+        Assert.True((await w.Anna.Run(w.Svc<ImportStep>(), draft)).Ok);
+        await w.Sync();
+        Assert.Contains("From a file (example)", w.There(Job, job.Google));
+        Assert.DoesNotContain("From a file (example)", w.There(Anna, w.Google.ByAppCalendars(Anna).Single()));
+
+        var run = await w.Db.Data.ScalarAsync<Guid>("select id from import_run where user_id = $1", Ct, w.Anna.Id);
+        Assert.True((await w.Anna.Run(w.Svc<UndoImport>(), new UndoImportInput(run))).Ok);
+        await w.Sync();
+        Assert.DoesNotContain("From a file (example)", w.There(Job, job.Google));
+        Assert.Empty(await w.Titled(w.Anna, "From a file (example)"));
     }
 
     [Fact]
