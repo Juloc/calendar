@@ -163,8 +163,12 @@ public sealed partial class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>After a failed read of the list the next try is in ten minutes, not at the next tick.</summary>
     public Task DelayCalendarListAsync(AccountKey account, CancellationToken ct = default) => SetListReadAsync(account, clock.GetUtcNow().AddHours(-6).AddMinutes(10), ct);
 
+    // the row is made here too: an account whose first list read fails must wait like any other, not be asked again every round
     private Task SetListReadAsync(AccountKey account, DateTimeOffset at, CancellationToken ct) =>
-        db.ExecAsync("update google_account set calendars_synced_at = $3 where user_id = $1 and account_id = $2", ct, account.UserId, account.Id, at);
+        db.ExecAsync("""
+            insert into google_account (user_id, label, account_id, calendars_synced_at) select user_id, lower(account_label), id, $3 from outside_accounts where user_id = $1 and id = $2
+            on conflict (user_id, label) do update set account_id = $2, calendars_synced_at = $3
+            """, ct, account.UserId, account.Id, at);
 
     // ---------- the app's calendars kept at a disconnect ----------
 

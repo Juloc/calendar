@@ -307,6 +307,18 @@ public class AccountsTests
     }
 
     [Fact]
+    public async Task A_first_list_read_that_fails_is_not_tried_again_at_once()
+    {
+        await using var w = await StartAsync();
+        await w.Db.Data.ExecAsync("delete from google_account where user_id = $1", Ct, w.Anna.Id);          // as right after a connect whose list was never read
+        w.Google.SetDown(true);
+        await w.App.Worker.RunOnceAsync(Ct);
+        var asked = w.Google.Requests.Count(r => r.Contains("calendarList", StringComparison.Ordinal));
+        await w.App.Worker.RunOnceAsync(Ct);
+        Assert.Equal(asked, w.Google.Requests.Count(r => r.Contains("calendarList", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task A_slow_account_holds_up_no_other()
     {
         await using var w = await StartAsync();
