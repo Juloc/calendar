@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A repeating task of To-Do is not laid before its due day (done today, the next one waits); an overdue one at once, single tasks as before.
 - A copy opens with the original's date, the new-entry window asks before typed text is dropped, the question for a dragged series is asked once, "Keep editing" is shorter.
 - On a phone the search is a line of the page's menu, no longer in the view sheet.
 - A new entry for today starts at the next full hour (late in the evening at 23:00), other days at 09:00.

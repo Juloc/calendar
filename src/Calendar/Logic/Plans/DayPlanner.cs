@@ -14,7 +14,7 @@ public sealed record RoutineSpec(Guid Id, string Title, string Kind, int Minutes
 public sealed record ExistingBlock(string Key, Guid RoutineId, DateTimeOffset Start, DateTimeOffset End, string State, bool Pinned);
 
 /// <summary>A task to lay into free time: a size, not a time. <c>Order</c> breaks ties by when it was written down.</summary>
-public sealed record TaskSpec(Guid Id, string Title, int MinutesLeft, int MinPart, bool Splittable, DateOnly? DueOn, DateOnly? NotBefore, int Priority, int SkipCount, int Order);
+public sealed record TaskSpec(Guid Id, string Title, int MinutesLeft, int MinPart, bool Splittable, DateOnly? DueOn, DateOnly? NotBefore, int Priority, int SkipCount, int Order, bool Repeats = false);
 
 public sealed record PlanInput(DateTimeOffset Now, TimeZoneInfo Zone, DateOnly From, DateOnly To, PlanRules Rules, IReadOnlyList<BusySpan> Busy, IReadOnlyList<RoutineSpec> Routines, IReadOnlyList<ExistingBlock> Existing,
     IReadOnlyList<TaskSpec>? Tasks = null);
@@ -249,7 +249,7 @@ public static class DayPlanner
         {
             // what the person placed or what is under way counts as laid
             var remaining = task.MinutesLeft - (int)input.Existing.Where(e => e.RoutineId == task.Id && e.State == "planned" && !previous.ContainsKey(e.Key)).Sum(e => (e.End - e.Start).TotalMinutes);
-            bool DayOk(DateOnly d, bool strict) => !Removed(d) && d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
+            bool DayOk(DateOnly d, bool strict) => !Removed(d) && d >= Earliest(task, today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
             // a block the person removed or took back: that day is not laid again
             bool Removed(DateOnly d) => input.Existing.Any(e => e.RoutineId == task.Id && e.State == "cancelled" && LocalDate(e.Start, zone) == d);
             int Limit(DateOnly d) => task.DueOn is null ? (int)(input.Rules.MaxPlannedMinutes * NoDueShare) : input.Rules.MaxPlannedMinutes;
@@ -271,8 +271,10 @@ public static class DayPlanner
         // then the rest is placed, in the same order (the blocks that stay were reserved first: no churn)
         foreach (var task in ordered)
         {
+            // a repeating task whose day lies behind the plan's days waits for it: nothing is missing
+            if (task.Repeats && Earliest(task, today) > days.Keys.Max()) continue;
             var remaining = left[task.Id];
-            bool DayOk(DateOnly d, bool strict) => !Removed(d) && d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
+            bool DayOk(DateOnly d, bool strict) => !Removed(d) && d >= Earliest(task, today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
             // a block the person removed or took back: that day is not laid again
             bool Removed(DateOnly d) => input.Existing.Any(e => e.RoutineId == task.Id && e.State == "cancelled" && LocalDate(e.Start, zone) == d);
             int Limit(DateOnly d) => task.DueOn is null ? (int)(input.Rules.MaxPlannedMinutes * NoDueShare) : input.Rules.MaxPlannedMinutes;
@@ -312,6 +314,13 @@ public static class DayPlanner
                 remaining -= chunk;
             }
         }
+    }
+
+    /// <summary>The first day a task may be laid: not before today and its start; one of a repeating task not before its due day either (done today, its next one is not for today). Overdue: at once.</summary>
+    private static DateOnly Earliest(TaskSpec task, DateOnly today)
+    {
+        var from = task.NotBefore is { } nb && nb > today ? nb : today;
+        return task.Repeats && task.DueOn is { } due && due > from ? due : from;
     }
 
     private static void PutRaw(Day day, Guid owner, DateTimeOffset start, DateTimeOffset end)
