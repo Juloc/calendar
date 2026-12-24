@@ -14,7 +14,7 @@ public class DuplicateTests
     private static Task<long> Count(TestDb db, Person p) => db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and deleted_at is null", Ct, p.Id);
 
     [Fact]
-    public async Task A_copy_opens_filled_without_a_date_saves_nothing_by_itself_and_is_the_persons_own()
+    public async Task A_copy_opens_filled_with_its_date_saves_nothing_by_itself_and_is_the_persons_own()
     {
         await using var w = await PlanWorld.StartAsync();
         var (db, anna, ben) = (w.Db, w.Anna, w.Ben);
@@ -26,6 +26,8 @@ public class DuplicateTests
         var sheet = await anna.GetPageAsync(copy);
         Assert.Contains("Original (example)", sheet);
         Assert.Contains("Hall (example)", sheet);
+        Assert.Contains("value=\"" + start.ToString("yyyy-MM-dd") + "\"", sheet);
+        Assert.Contains("data-guard", sheet);          // what was typed is not left without asking
         Assert.Contains("name=\"remind1\"", sheet);
         Assert.Matches("<input[^>]*name=\"date\"[^>]*autofocus", sheet);
         Assert.Matches("name=\"days\"[^>]*checked", sheet);          // the original goes on into the next day

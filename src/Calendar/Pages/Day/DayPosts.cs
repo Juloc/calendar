@@ -39,7 +39,7 @@ public sealed class UndoRunPage(UndoRun undo) : Page
     {
         var result = await c.Run(undo, c.RouteGuid("id") ?? Guid.Empty);
         var next = RequestChecks.LocalOrNull(form.Get("next")) ?? RequestChecks.LocalOrNull(c.Query("next")) ?? "/";      // the Changes page and the page of a run say where the person was
-        return result.Ok ? PageResult.Redirect(next, "day.hint.undone", [("n", result.Value.Undone)]) : PageResult.From(result.Error!);
+        return result.Ok ? PageResult.Redirect(next, DateWords.Form("day.hint.undone", result.Value.Undone), [("n", result.Value.Undone)]) : PageResult.From(result.Error!);
     }
 }
 

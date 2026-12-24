@@ -10,6 +10,11 @@ public sealed record EntrySearch(string Words, int? Limit = null, string? Cursor
 {
     /// <summary>The search page leaves out what is hidden from view. Never part of the tool's input: a tool loses nothing by it.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool WithoutHidden { get; init; }
+
+    /// <summary>The search page asks by nearness instead: set to today's first instant, the answer holds every repeating entry (their next date is only known after reading) and the first <see cref="Take"/> single ones, what comes next first, then what is over, the latest first. No birthdays, no cursor.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public DateTimeOffset? NearFrom { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore] public int Take { get; init; }
 }
 
 /// <summary>A page of hits, newest first, and the cursor of the next page (null at the end).</summary>
@@ -23,6 +28,7 @@ public sealed record EntrySearchView(IReadOnlyList<EntryDto> Items, string? Next
 public sealed class SearchEntries : Service<EntrySearch, EntrySearchView>
 {
     public const int MaxWords = 5, MaxWordLength = 50, MaxLimit = 50, DefaultLimit = 20;
+    private const int MaxSeries = 200;
 
     public override ServiceInfo Info => new(Op.Read, "entries.read") { ForeignText = true };
 
@@ -60,9 +66,30 @@ public sealed class SearchEntries : Service<EntrySearch, EntrySearchView>
         order by e.starts_at desc, e.id desc limit $5
         """;
 
+    // by nearness to today: the order stands in the statement, so the limit never cuts off what is near
+    private static string Near(string series, string order) => $"""
+        select {Columns.Replace("$6", "$5")}, {EntryStore.CalCols} from entry e left join google_calendar g on g.id = e.calendar_id
+        where e.user_id = $1 and e.deleted_at is null and e.state <> 'cancelled' and (g.id is null or g.hidden_at is null)
+          and not exists (select 1 from unnest($2::text[]) w where not (e.title ilike w or coalesce(e.location, '') ilike w or coalesce(e.notes, '') ilike w))
+          and e.kind <> 'birthday' and e.recur {series} and $3::timestamptz is not null
+          and (not $5 or {EntryStore.AiOpen})
+          and (not $6 or e.origin not in ('routine', 'task'))
+          and (not $7 or {EntryStore.ShownSql})
+        order by {order} limit $4
+        """;
+
+    private static readonly string Singles = Near("is null", "(e.starts_at < $3), case when e.starts_at >= $3 then e.starts_at end, e.starts_at desc, e.id"), Series = Near("is not null", "e.starts_at desc, e.id");
+
     protected override async ValueTask<Result<EntrySearchView>> Run(Call<EntrySearch> c)
     {
         var (_, patterns, limit, cursorStart, cursorId) = Check(c.In);
+        if (c.In.NearFrom is { } midnight)
+        {
+            ValueTask<List<EntryDto>> Ask(string sql, int take) => c.Sql.QueryAsync(sql, EntryStore.ReadMine, c.Ct, c.UserId, patterns, midnight.ToUniversalTime(), take, c.Caller.SeesAsAi(), c.In.WithoutBlocks, c.In.WithoutHidden);
+            var near = await Ask(Singles, c.In.Take);
+            near.AddRange(await Ask(Series, MaxSeries));
+            return new EntrySearchView([.. near], null);
+        }
         var rows = await c.Sql.QueryAsync(Sql, EntryStore.ReadMine, c.Ct, c.UserId, patterns, cursorStart, cursorId, limit + 1, c.Caller.SeesAsAi(), c.In.WithoutBlocks, c.In.WithoutHidden);          // the AI searches only the words it may read, so an "only busy" entry is never found by them
         var page = rows.Take(limit).ToList();
         var next = rows.Count > limit ? page[^1].Start.UtcTicks.ToString(CultureInfo.InvariantCulture) + "|" + page[^1].Id.ToString("D") : null;

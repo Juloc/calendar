@@ -140,8 +140,8 @@ public sealed class CalendarImportPage(ReadCalendars read, PreviewImport preview
         if (p.Kept > 0) rows.Add(Row(Ic.User, Say("files.p_kept", ("n", N(p.Kept))), DateWords.Plain(_texts, "files.p_kept_sub")));
         // two cards: what would be read in with its buttons, and beside it (below it on a phone) what is left out
         var body = new List<IComponent>(8) { new RowList(rows) };
-        if (p.Shortened > 0) body.Add(new Muted(new Say("files.shortened", ("n", N(p.Shortened)))));
-        if (p.RemindersDropped > 0) body.Add(new Muted(new Say("files.reminders_dropped", ("n", N(p.RemindersDropped)))));
+        if (p.Shortened > 0) body.Add(new Muted(new Say(DateWords.Form("files.shortened", p.Shortened), ("n", N(p.Shortened)))));
+        if (p.RemindersDropped > 0) body.Add(new Muted(new Say(DateWords.Form("files.reminders_dropped", p.RemindersDropped), ("n", N(p.RemindersDropped)))));
         if (p.New + p.Update + p.Removed + p.Back > 0)
         {
             body.Add(new Muted("files.google_later"));

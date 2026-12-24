@@ -82,6 +82,26 @@ public static class Recurrence
 
     private static bool Ints(string v, int min, int max) => v.Split(',').Length <= 31 && v.Split(',').All(x => int.TryParse(x, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max && n != 0);
 
+    /// <summary>Whether two rules mean the same dates, each beside its own start: what the rule leaves unsaid is the start's (a weekly rule without BYDAY is its weekday), so "FREQ=WEEKLY" and "FREQ=WEEKLY;BYDAY=FR" of a Friday are one.</summary>
+    public static bool SameDates(string a, DateTimeOffset startA, string b, DateTimeOffset startB, string zoneId)
+    {
+        var zone = TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var z) ? z : TimeZoneInfo.Utc;
+        string? Full(string text, DateTimeOffset start)
+        {
+            if (Check(text, fromGoogle: true) is not { } canonical) return null;
+            var parts = canonical.Split(';').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+            var local = TimeZoneInfo.ConvertTime(start, zone);
+            if (parts.TryGetValue("INTERVAL", out var interval) && interval == "1") parts.Remove("INTERVAL");
+            if (!parts.ContainsKey("INTERVAL")) parts.Remove("WKST");
+            var day = local.Day.ToString(CultureInfo.InvariantCulture);
+            if (parts["FREQ"] == "WEEKLY") parts.TryAdd("BYDAY", Code(local.DayOfWeek));
+            if (parts["FREQ"] == "MONTHLY" && !parts.ContainsKey("BYDAY")) parts.TryAdd("BYMONTHDAY", day);
+            if (parts["FREQ"] == "YEARLY" && !parts.ContainsKey("BYDAY")) { parts.TryAdd("BYMONTH", local.Month.ToString(CultureInfo.InvariantCulture)); parts.TryAdd("BYMONTHDAY", day); }
+            return string.Join(';', parts.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value));
+        }
+        return Full(a, startA) is { } one && one == Full(b, startB);
+    }
+
     /// <summary>The rule as the entry sheet shows it; null when the rule has more than the sheet can show (Google's own rules): then the sheet keeps it as it is.</summary>
     public static RecurRule? Parse(string? canonical)
     {

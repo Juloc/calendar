@@ -4,6 +4,20 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A repeating task of To-Do is not laid before its due day (done today, the next one waits); an overdue one at once, single tasks as before.
+- A copy opens with the original's date, the new-entry window asks before typed text is dropped, the question for a dragged series is asked once, "Keep editing" is shorter.
+- On a phone the search is a line of the page's menu, no longer in the view sheet.
+- A new entry for today starts at the next full hour (late in the evening at 23:00), other days at 09:00.
+- Changes: on a phone the state stands under the words; an account is named only for a calendar of another account than the default one.
+- Routines no longer say in a blue box that a new plan is made in a minute.
+- Fixed dates on a phone: one line for each link, a red bin, a title that fits, no dot before the count.
+- Removing a link, a birthday, a routine or a calendar asks in a window over the page; "Delete calendar" is a red key of its own.
+- Taking a change back on the Changes page asks about the guests as saving does (the buttons are no longer squeezed).
+- The overview reads on as one list: a month that goes on in a loaded piece is not named again.
+- Changes says what really changed ("End from 15:00 to 16:00"), takes a repeat rule written another way as the same, and counts of one read in the singular.
+- The search shows what is nearest first, also behind many later entries, and loads on by itself instead of stopping at 20.
+- The Changes page loads on by itself; no "Next" key, and a day that goes on is not named again.
+- "Google and calendars" leads to giving out and reading in calendars as .ics files again (the card "As a file").
 - Tasks come from To-Do: the planner lays its open tasks as blocks, a tick on a block or on the chip of the day counts in To-Do and can be taken back, and To-Do is told the planned time.
 - Removed: Calendar's own tasks and areas, the read-in of Google Tasks, and the task paths of the door for other apps (dates stay). Nothing is deleted from the database.
 - Files can be attached to an entry, from this device or from the Files app (up to 10 per entry), opened, saved to Files and removed (with Undo). The window of an entry asks before it is left with unsaved changes. They stay in this app: nothing of them goes to Google, the AI, .ics files or the family.

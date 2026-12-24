@@ -78,8 +78,17 @@ internal static class EntryForm
     public static IComponent[] CalendarChoice(FormState state, IReadOnlyList<CalendarDto> writable, string chosen) =>
         writable.Count < 2 ? [] : [new FormSelect("calendar", "entry.calendar", state, [.. writable.Select(c => new Choice(c.Id.ToString("D"), "", Text: c.Summary))], chosen)];
 
-    /// <summary>A new entry: the day asked for, 09:00 to 10:00, not repeating.</summary>
-    public static Sheet New(TextSet set, DateOnly day) => new("", Days.Iso(day), "", "09:00", "10:00", false, true, "event", "none", "", "", "", "", "", "", "", "this");
+    /// <summary>A new entry: the day asked for, one hour from <paramref name="from"/> (<see cref="NewEntryTimes"/>; else 09:00), not repeating.</summary>
+    public static Sheet New(TextSet set, DateOnly day, TimeOnly? from = null)
+    {
+        var start = from ?? new TimeOnly(9, 0);
+        return new("", Days.Iso(day), "", start.ToString("HH:mm", CultureInfo.InvariantCulture), NewEntryTimes.End(start).ToString("HH:mm", CultureInfo.InvariantCulture), false, true, "event", "none", "", "", "", "", "", "", "", "this");
+    }
+
+    /// <summary>A line that names another day but no time: the hour that was only today's does not go there (nine, as for any other day).</summary>
+    public static Sheet OtherDay(Sheet applied, QuickResult q, Sheet fresh, DateOnly today) =>
+        q.Day is { } d && d != today && q.Start is null && !q.AllDay && applied.Date != fresh.Date && (applied.Start, applied.End) == (fresh.Start, fresh.End)
+            ? applied with { Start = "09:00", End = "10:00" } : applied;
 
     /// <summary>What a window shows besides the values: the calendars it can choose from, the one it shows when it cannot, whether the title may be a line to read, and what stands open.</summary>
     public sealed record Shape(bool KindChoice, bool KeepRepeat, IReadOnlyList<CalendarDto> Calendars)

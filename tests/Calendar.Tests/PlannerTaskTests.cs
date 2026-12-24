@@ -23,6 +23,20 @@ public class PlannerTaskTests
     private static DateOnly DayOf(PlannedBlock b) => DayPlanner.LocalDate(b.Start, Berlin);
 
     [Fact]
+    public void A_repeating_task_is_not_laid_before_its_due_day_an_overdue_one_at_once_and_a_single_one_as_soon_as_it_can()
+    {
+        Guid later = Guid.NewGuid(), over = Guid.NewGuid(), once = Guid.NewGuid(), far = Guid.NewGuid();
+        var result = DayPlanner.Plan(Input([
+            Task(later, due: 5) with { Repeats = true }, Task(over, due: -2, order: 1) with { Repeats = true }, Task(once, due: 5, order: 2), Task(far, due: 30, order: 3) with { Repeats = true }]));
+        DateOnly Day(Guid id) => DayPlanner.LocalDate(Assert.Single(result.Blocks, b => b.RoutineId == id).Start, Berlin);
+        Assert.Equal(Mon.AddDays(5), Day(later));
+        Assert.Equal(Mon, Day(over));
+        Assert.Equal(Mon, Day(once));
+        Assert.DoesNotContain(result.Blocks, b => b.RoutineId == far);
+        Assert.DoesNotContain(result.Unplaced, u => u.RoutineId == far);
+    }
+
+    [Fact]
     public void A_task_with_a_due_date_is_laid_before_the_due_day()
     {
         var o = DayPlanner.Plan(Input([Task(A, 60, due: 2)]));

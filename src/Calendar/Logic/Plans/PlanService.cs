@@ -31,7 +31,7 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
         var specs = all.Where(r => r.Active).Select(r => new RoutineSpec(r.Id, r.Title, r.Kind, r.Minutes, r.PerPeriod, r.Times, r.DaysOfWeek, TimeOnly.Parse(r.WindowFrom), TimeOnly.Parse(r.WindowTo),
             r.Flexible, r.MinGapMinutes, r.AfterWorkMinutes, r.Priority, r.StartsOn, r.EndsOn)).ToList();
         var openTasks = await todoStore.PlannableAsync(userId, ct);          // To-Do's open items (ARCHITECTURE.md, "To-Do blocks")
-        var taskSpecs = openTasks.Select((t, i) => new TaskSpec(t.Id, t.Title, Math.Max(0, t.Minutes - t.DoneMinutes), t.MinPart, t.Splittable, t.DueOn, t.NotBefore, t.Priority, t.Skips, i)).Where(t => t.MinutesLeft > 0).ToList();
+        var taskSpecs = openTasks.Select((t, i) => new TaskSpec(t.Id, t.Title, Math.Max(0, t.Minutes - t.DoneMinutes), t.MinPart, t.Splittable, t.DueOn, t.NotBefore, t.Priority, t.Skips, i, Repeats: t.Occurrence != "-")).Where(t => t.MinutesLeft > 0).ToList();
         var existing = await plans.ExistingAsync(userId, from.AddDays(-1), to.AddDays(1), ct);
         existing = [.. existing, .. await plans.OrphansAsync(userId, started, ct)];        // blocks of a routine or task that is gone are swept away by this run
         var mine = await plans.BusyAsync(userId, from.AddDays(-1), to.AddDays(1), ct);

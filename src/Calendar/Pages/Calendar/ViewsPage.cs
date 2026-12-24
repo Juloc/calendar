@@ -69,6 +69,12 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         _family = _familyAsked || _choices.Family;
         _days = CalendarViews.Days(c.Query("n"));
         (_from, _to) = CalendarViews.Range(_view, _date, _days, _choices.Days, _choices.Weekend);
+        // the overview's first look ends where a month ends (at least two weeks, at most what one read holds), so the pieces it loads on are whole months
+        if (_view == CalView.Agenda && c.Query("n") is null)
+        {
+            var end = Schedule.NextMonth(_to.AddDays(-1));
+            _to = end < _from.AddDays(CalendarViews.MaxDays) ? end : _from.AddDays(CalendarViews.MaxDays);
+        }
         // the note of "Today" on a weekend without weekends: only when it really led to the coming week
         _ahead = _view == CalView.Week && !_choices.Weekend && c.QueryFlag("ahead") == true && IsWeekend(_today) && Days.Monday(_date) == Days.Monday(_today).AddDays(7);
         _sideMonth = Days.Parse(c.Query("m") + "-01") ?? new DateOnly(_date.Year, _date.Month, 1);
@@ -141,7 +147,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             said.Add(new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster"));
             page.Add(new Notice("warn", [.. said]));
         }
-        if (_notices.Count > MaxNotices) page.Add(new Muted(new Say("notice.more", ("n", (_notices.Count - MaxNotices).ToString(CultureInfo.InvariantCulture)))));
+        if (_notices.Count > MaxNotices) page.Add(new Muted(new Say(DateWords.Form("notice.more", _notices.Count - MaxNotices), ("n", (_notices.Count - MaxNotices).ToString(CultureInfo.InvariantCulture)))));
         if (_hints.Count > 0) page.Add(Hints());
         if (_nobody) page.Add(new Muted("week.family_none"));          // F29: choosing "show family" must say something when nothing comes
 
@@ -202,6 +208,8 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             actions.Add(new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh });
             page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
         }
+        // the phone's way to the search: behind the "⋮", so the date keeps its one line (the wide bar has its own key)
+        actions.Add(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, InMenu = true });
         actions.Add(new PrintButton());          // a rare action: behind the "⋮"
         page.Add(new ActionBar(null, null, [.. actions])).Add(new PageKeys([.. keys]));
     }
@@ -237,8 +245,8 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_familyAsked ? "&family=1" : ""), ViewKey(_view), [.. views])
         {
             DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true },
-            // below 900 px the bar stands in the phone's top bar: the date opens the small month with "Today", the view opens the views, the switches, the search and the calendar list
-            InTopBar = true, Month = SmallMonth(), MenuExtra = new SidePanel(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, Wide = true }, List("cm")),
+            // below 900 px the bar stands in the phone's top bar: the date opens the small month with "Today", the view opens the views, the switches and the calendar list
+            InTopBar = true, Month = SmallMonth(), MenuExtra = List("cm"),
         };
     }
 
@@ -251,7 +259,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var chips = new List<Chip>();
         foreach (var hint in _hints.Take(MaxHints))
             chips.Add(new Chip("/plan", null, Text: HintWords.Of(_texts, hint), IconName: hint.Kind == "unplaced" ? Ic.Info : Ic.Alert, Tone: hint.Kind == "unplaced" ? null : "warn"));
-        if (_hints.Count > MaxHints) chips.Add(new Chip("/plan", null, Text: DateWords.Say(_texts, "hint.more", ("n", (_hints.Count - MaxHints).ToString(CultureInfo.InvariantCulture)))));
+        if (_hints.Count > MaxHints) chips.Add(new Chip("/plan", null, Text: DateWords.Say(_texts, DateWords.Form("hint.more", _hints.Count - MaxHints), ("n", (_hints.Count - MaxHints).ToString(CultureInfo.InvariantCulture)))));
         return new Chips("hint.title", [.. chips]) { Wrap = true };
     }
 
@@ -319,11 +327,12 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     private IComponent[] Overview()
     {
-        var days = Schedule.Days(_texts, _entries, [.. _todo.Where(t => !t.Done)], _from, _days, _zone, From, d => Url(CalView.Day, d));
+        var shown = _to.DayNumber - _from.DayNumber;
+        var days = Schedule.Days(_texts, _entries, [.. _todo.Where(t => !t.Done)], _from, shown, _zone, From, d => Url(CalView.Day, d));
         IComponent list = days.Count == 0 ? new Muted("schedule.empty") : new Agenda("schedule.label", _today, days);
         // the next stretch loads by itself near the end (the part); without script the link leads to the same start with more days, at the end of what one read holds to the next days
-        var next = _date.AddDays(_days);
-        var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: _days + CalendarViews.Step) : Url(CalView.Agenda, next);
+        var next = _to;
+        var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: CalendarViews.Days((shown + CalendarViews.Step).ToString(CultureInfo.InvariantCulture))) : Url(CalView.Agenda, next);
         return [new El(Tag.Div, list).Class("stack").Set(Attr.Id, Schedule.ListId), new Pager(more) { Part = days.Count > 0 ? Schedule.Address(next, _familyAsked) : null, Into = Schedule.ListId }];
     }
 }

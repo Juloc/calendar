@@ -29,6 +29,9 @@ internal sealed class ChangeQuestion(string titleKey, string action, string clos
 
     public string FormId { get; init; } = EntryForm.Id;
 
+    /// <summary>The question stands over the page it was asked from (<see cref="DialogCard.Over"/>).</summary>
+    public bool Over { get; init; }
+
     public void Write(ref Html h)
     {
         var fields = new List<IComponent>(keep.Count + 2);
@@ -57,6 +60,6 @@ internal sealed class ChangeQuestion(string titleKey, string action, string clos
             ? [new Button(Delete ? "entry.guests_silent_delete" : "entry.guests_silent", ButtonKind.Outline) { FormId = FormId, Name = "notify", Value = "none" },
                new Button("entry.guests_tell", Delete ? ButtonKind.Danger : ButtonKind.Primary) { FormId = FormId, Name = "notify", Value = "all" }]
             : [Cancel(), new Button(Delete ? "common.delete" : "common.save", Delete ? ButtonKind.Danger : ButtonKind.Primary) { FormId = FormId, IconName = Delete ? Ic.Trash : Ic.Check }];
-        new DialogCard(titleKey, closeHref, [.. body], start, end, 's').Write(ref h);
+        new DialogCard(titleKey, closeHref, [.. body], start, end, 's') { Over = Over }.Write(ref h);
     }
 }

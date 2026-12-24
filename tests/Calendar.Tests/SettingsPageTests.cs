@@ -73,6 +73,34 @@ public partial class SettingsPageTests
     }
 
     [Fact]
+    public async Task Both_pages_for_calendar_files_are_linked_from_the_google_page_also_with_no_account()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+
+        var (status, html) = await GetAsync(anna, "/settings/google");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("href=\"/settings/calendar-export\"", html);
+        Assert.Contains("href=\"/settings/calendar-import\"", html);
+    }
+
+    [Fact]
+    public async Task One_entry_of_a_link_is_said_in_the_singular()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        var link = await LinkAsync(db, anna, "Bins (example)");
+        await db.Data.ExecAsync("insert into entry (id, user_id, origin, title, starts_at, ends_at, zone, fixed_source_id) values ($1, $2, 'fixed', 'Bins', now() + interval '1 day', now() + interval '2 days', 'Europe/Berlin', $3)", Ct, Guid.CreateVersion7(), anna.Id, link);
+
+        var (_, html) = await GetAsync(anna, "/settings/fixed");
+
+        Assert.Matches("1 (Termin|date)[^es]", html);
+    }
+
+    [Fact]
     public async Task The_settings_are_areas_each_only_with_its_right_and_old_addresses_lead_on()
     {
         await using var db = await TestDb.CreateAsync();

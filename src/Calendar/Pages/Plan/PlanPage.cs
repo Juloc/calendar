@@ -64,7 +64,6 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
                 new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh }));
         }
 
-        if (_state.Waiting) page.Add(new Notice("info", new T("plan.waiting")));
         if (_routines.Count > 0) page.Add(Head());
         var others = _state.Unplaced.Where(u => _routines.All(v => v.Routine.Id != u.RoutineId)).ToList();
         if (others.Count > 0) page.Add(Unplaced(others));

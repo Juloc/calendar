@@ -59,6 +59,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
 {
     // a page stays small: this many items, and of a run this many changes before "show all"
     private const int PageItems = 15, RunLines = 5;
+    private const string ListId = "changes-list";
 
     private TextSet _texts = TextSet.Empty;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
@@ -66,6 +67,8 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
     private bool _canWrite, _canPlan, _deleted;
     private (HashSet<Guid> Importing, HashSet<Guid> Undoing) _busy = ([], []);
     private string _who = "all", _here = "/changes";
+    private DateOnly? _before;          // the day the piece before ended with: its name is not said again
+    private string? _cursor;
     private (string Name, string Value)[]? _ask;          // what was asked to be taken back, when the guests' question is open
 
     public override async ValueTask Load(PageContext c)
@@ -74,9 +77,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         _canWrite = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
         _busy = runner.Busy(c.Caller!.UserId);
-        _here = c.Here;
         _who = c.Query("who") is { } w && ChangesInput.Whos.Contains(w) ? w : "all";
         _deleted = c.QueryFlag("deleted") == true;
+        // where a button leads back to: the list's own address, not the piece that was loaded later
+        _here = _deleted ? "/changes?deleted=1" : _who == "all" ? "/changes" : "/changes?who=" + _who;
+        _before = Days.Parse(c.Query("day"));
+        _cursor = c.Query("cursor");
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
@@ -136,49 +142,49 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
     {
         page.Title("change.title").Layout("stack");
         if (_ask is { } asked)
-            page.AddDialog(new DialogCard("entry.restore_title", "/changes",
-                [new Notice("warn", new T("entry.guests_ask")), new Form("/changes", [.. asked.Select(a => (IComponent)new HiddenField(a.Name, a.Value))]) { Id = EntryForm.Id }], [],
-                [new LinkButton("/changes", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, .. EntryForm.GuestButtons(ButtonKind.Primary)]) { Over = true });
+            page.AddDialog(new ChangeQuestion("entry.restore_title", "/changes", _here, asked) { Guests = true, Back = _here, Over = true });
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
             new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
 
-        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column
-        var ai = new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }]));
-        if (_view.Items.Count == 0)
+        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column of the last piece
+        var ai = _view.Next is null ? new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])) : null;
+        if (_view.Items.Count == 0 && _cursor is null)
         {
             page.Add(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text"));
-            page.Add(ai);
+            page.Add(ai!);
+            return;
         }
-        else
+        var cards = Cards();
+        var split = ChangeColumns.Split(cards);
+        // both columns begin with the same day: its name stands once above them
+        DateOnly? shared = split > 0 && split < cards.Count && cards[0].Day == cards[split].Day ? cards[0].Day : null;
+        var piece = new List<IComponent>(3);
+        if (shared is { } common && common != _before) piece.Add(new BlockTitle(new Text(DayName(common))));
+        var shown = shared ?? _before;
+        List<IComponent> Column(IEnumerable<ChangeCard> column)
         {
-            var cards = Cards();
-            var split = ChangeColumns.Split(cards);
-            // both columns begin with the same day: its name stands once above them
-            DateOnly? shared = split > 0 && split < cards.Count && cards[0].Day == cards[split].Day ? cards[0].Day : null;
-            if (shared is { } common) page.Add(new BlockTitle(new Text(DayName(common))));
-            var shown = shared;
-            List<IComponent> Column(IEnumerable<ChangeCard> column)
+            var parts = new List<IComponent>();
+            foreach (var card in column)
             {
-                var parts = new List<IComponent>();
-                foreach (var card in column)
-                {
-                    if (card.Day != shown) parts.Add(new BlockTitle(new Text(DayName(card.Day))));
-                    shown = card.Day;
-                    parts.Add(new Card(null, new RowList(card.Rows)));
-                }
-                return parts;
+                if (card.Day != shown) parts.Add(new BlockTitle(new Text(DayName(card.Day))));
+                shown = card.Day;
+                parts.Add(new Card(null, new RowList(card.Rows)));
             }
-            var first = Column(cards.Take(split));
-            // the second column starts with its own day, also when the day began in the first one
-            shown = shared;
-            var second = Column(cards.Skip(split));
-            (second.Count > 0 ? second : first).Add(ai);
-            // from 1200 px two columns (base's grid of a page, here inside it), below one
-            var left = new El(Tag.Div, [.. first]).Class("stack");
-            page.Add(second.Count > 0 ? new El(Tag.Div, left, new El(Tag.Div, [.. second]).Class("stack")).Class("page").Class("columns") : left);
+            return parts;
         }
-        if (_view.Next is { } next) page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
+        var first = Column(cards.Take(split));
+        // the second column starts with its own day, also when the day began in the first one
+        if (split > 0) shown = shared;
+        var second = Column(cards.Skip(split));
+        if (ai is not null) (second.Count > 0 ? second : first).Add(ai);
+        // from 1200 px two columns (base's grid of a page, here inside it), below one
+        var left = new El(Tag.Div, [.. first]).Class("stack");
+        piece.Add(second.Count > 0 ? new El(Tag.Div, left, new El(Tag.Div, [.. second]).Class("stack")).Class("page").Class("columns") : left);
+        // endless (base's Pager): the pieces of the next pages are added to the list; each has an id of its own, or the pager would take it for one it holds
+        page.Add(new El(Tag.Div, new El(Tag.Div, [.. piece]).Class("stack").Set(Attr.Id, "changes-" + (_cursor is null ? "0" : string.Concat(_cursor.Where(char.IsAsciiLetterOrDigit))))).Class("stack").Set(Attr.Id, ListId));
+        if (_view.Next is { } next)
+            page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next) + (cards.Count > 0 ? "&day=" + Days.Iso(cards[^1].Day) : "")) { Into = ListId });
     }
 
     private string DayName(DateOnly day)
@@ -231,12 +237,18 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         else if (!read.Undone && read.UndoStarted) parts.Insert(0, Say("change.import_undone_partly"));
         else if (!read.Undone && importing) parts.Insert(0, Say("change.import_running", counted.Item1, counted.Item2));
         else if (!read.Undone && !read.Done) parts.Insert(0, Say("change.import_incomplete", counted.Item1, counted.Item2));
-        var head = read.Created > 0 ? Say("change.import", ("n", RunWords.N(read.Created)), ("calendar", read.Calendar)) : Say("change.import_only_updated", ("n", RunWords.N(read.Updated)), ("calendar", read.Calendar));
+        var head = read.Created > 0 ? Say(DateWords.Form("change.import", read.Created), ("n", RunWords.N(read.Created)), ("calendar", read.Calendar)) : Say(DateWords.Form("change.import_only_updated", read.Updated), ("n", RunWords.N(read.Updated)), ("calendar", read.Calendar));
         IComponent[] end = read.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
             : undoing ? [new Badge("change.undoing", BadgeKind.Wait)]
             : _canWrite ? [new PostButton("/changes", read.UndoStarted ? "change.undo_import_on" : "change.undo_import") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("do", "undoimport"), ("import", read.Id.ToString("D")), ("next", _here)] }] : [];
-        return new ListRow(new Lead(Ic.Download), new Text(head), new Text(string.Join(" · ", parts)), end) { Href = importing ? "/settings/calendar-import" : null };
+        return Row(new Lead(Ic.Download), head, string.Join(" · ", parts), end, importing ? "/settings/calendar-import" : null);
     }
+
+    /// <summary>A row of the list. Its state ("taken back") stands under the words, not at the end: beside them it squeezed them on a phone.</summary>
+    private static ListRow Row(Lead lead, string head, string sub, IComponent[] end, string? href = null) =>
+        end is [Badge state]
+            ? new ListRow(lead, new Text(head), new Text(sub)) { Href = href, Extra = [new El(Tag.Div, state)] }
+            : new ListRow(lead, new Text(head), new Text(sub), end) { Href = href };
 
     private string By(ChangeItem item) => item.By switch
     {
@@ -250,7 +262,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         var standing = !item.Undone && item.Standing > 0;
         IComponent[] end = item.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
             : standing && _canPlan ? [new PostButton("/plan/runs/" + run.ToString("D") + "/undo", "change.undo_run") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("next", _here)] }] : [];
-        return new ListRow(new Lead(Ic.Spark), new Text(EntryForm.Clock(item.At, _zone) + " · " + By(item)), new Text(Say("change.n_changes", ("n", RunWords.N(item.Total)))), end);
+        return Row(new Lead(Ic.Spark), EntryForm.Clock(item.At, _zone) + " · " + By(item), Say("change.n_changes", ("n", RunWords.N(item.Total))), end);
     }
 
     private ListRow Line(ChangeItem item, ChangeLine line)
@@ -260,7 +272,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         if (line.Birthday is { } born) return BirthdayLine(item, line, title, born);
         if (item.InBin) parts.Add(Say("change.deleted_at", ("when", When(item.At))));
         else if (item.RunId is null) { parts.Add(EntryForm.Clock(item.At, _zone)); parts.Add(By(item)); }
-        if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", !line.AllDay && Day(from) == Day(to) ? EntryForm.Clock(to, _zone) : Moment(to, line.AllDay))));
+        // what really changed: the whole time moved, only the start or only the end
+        var startMoved = line.OldStart is { } wasAt && line.Start is { } isAt && wasAt != isAt;
+        if (line.OldStart is { } from && line.Start is { } to)
+        {
+            if (TimeChange(from, line.OldEnd, to, line.End, line.AllDay) is { } said) parts.Add(said);
+        }
         else if (line.Start is { } start && line.End is { } end) parts.Add(Span(start, end, line.AllDay));
         if (line.OldTitle is { } old) parts.Add(Say("change.was_called", ("title", old)));
         if (line.Scope is "all" or "following") parts.Add(Say("change.series_" + line.Scope));
@@ -271,8 +288,8 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
 
         var end2 = RowEnd(item, line);
         var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };
-        var head = item.InBin ? title : Say("change.t." + (line.Action == "change" && line.OldStart is not null ? "move" : line.Action), ("title", title));
-        return new ListRow(new Lead(icon), new Text(head), new Text(string.Join(" · ", parts)), end2);
+        var head = item.InBin ? title : Say("change.t." + (line.OldStart is not null && line.Action is "change" or "move" ? startMoved ? "move" : "change" : line.Action), ("title", title));
+        return Row(new Lead(icon), head, string.Join(" · ", parts), end2);
     }
 
     /// <summary>The button of a row: take back, bring back, or the badge of one taken back.</summary>
@@ -306,6 +323,19 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
 
     private string When(DateTimeOffset at) => DateWords.WeekdayShort(_texts, Day(at)) + " " + EntryForm.Clock(at, _zone);
     private string Moment(DateTimeOffset at, bool allDay) => allDay ? DateWords.WeekdayShort(_texts, Day(at)) : When(at);
+
+    /// <summary>The words for what changed of the time: "from a to b" when the whole moved, else the end or the start alone, else both spans; null when neither changed.</summary>
+    private string? TimeChange(DateTimeOffset from, DateTimeOffset? oldEnd, DateTimeOffset to, DateTimeOffset? end, bool allDay)
+    {
+        string Two(string key, DateTimeOffset a, DateTimeOffset b) => Say(key, ("a", Moment(a, allDay)), ("b", !allDay && Day(a) == Day(b) ? EntryForm.Clock(b, _zone) : Moment(b, allDay)));
+        var startSame = from == to;
+        if (oldEnd is not { } was || end is not { } now || now - to == was - from) return startSame ? null : Two("change.from_to", from, to);
+        // a whole day ends at the next midnight: its last day is the one said
+        if (allDay) (was, now) = (was.AddDays(-1), now.AddDays(-1));
+        if (startSame) return Two("change.end_from_to", was, now);
+        if (end == oldEnd) return Two("change.start_from_to", from, to);
+        return Say("change.from_to", ("a", Span(from, oldEnd.Value, allDay)), ("b", Span(to, end.Value, allDay)));
+    }
 
     private string Span(DateTimeOffset from, DateTimeOffset to, bool allDay) =>
         allDay ? DateWords.WeekdayShort(_texts, Day(from)) : When(from) + "–" + EntryForm.Clock(to, _zone);

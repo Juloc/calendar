@@ -41,10 +41,10 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, ReadCalendars 
         if ((await c.Run(readCalendars, new None())) is { Ok: true } calendars) _calendars = EntryForm.Writable(calendars.Value);
     }
 
-    /// <summary>The times the window starts with: the hour tapped (else 9), one hour long, ending where the next timed entry of the day begins; never past midnight.</summary>
+    /// <summary>The times the window starts with: the hour tapped (else <see cref="NewEntryTimes"/>), one hour long, ending where the next timed entry of the day begins; never past midnight.</summary>
     private async ValueTask TimesAsync(PageContext c, TimeZoneInfo zone)
     {
-        var from = _at ?? new TimeOnly(9, 0);
+        var from = _at ?? NewEntryTimes.Start(_day, clock.GetUtcNow(), zone);
         var start = DayPlanner.ToInstant(_day, from, zone);
         var end = start.AddHours(1);
         var view = await c.Run(readEntries, new EntryRange(Days.Start(_day, zone).ToString("o", CultureInfo.InvariantCulture), Days.Start(_day.AddDays(1), zone).ToString("o", CultureInfo.InvariantCulture)));
@@ -69,7 +69,7 @@ public sealed class EntryQuickPage(ReadPlanSettings readSettings, ReadCalendars 
         if ((await c.Run(readCalendars, new None())) is { Ok: true } calendars) _calendars = EntryForm.Writable(calendars.Value);
         var quick = QuickEntry.Parse(typed.Title, _day);
         var sheet = EntryForm.New(_texts, _day) with { Title = typed.Title, Date = typed.Date, EndDate = typed.EndDate, Start = typed.Start, End = typed.End, AllDay = typed.AllDay, ManyDays = typed.ManyDays, Calendar = typed.Calendar };
-        if (quick.Recognised && Untouched(form)) sheet = EntryForm.Apply(sheet, quick, _texts, today);
+        if (quick.Recognised && Untouched(form)) sheet = EntryForm.OtherDay(EntryForm.Apply(sheet, quick, _texts, today), quick, sheet, today);
         var (input, error) = EntryForm.Read(sheet, zone, kindChoice: true);
         if (input is null) return PageResult.From(EntryForm.AtFields(error!));
         var result = await c.Run(add, AddEntryInput.From(input));

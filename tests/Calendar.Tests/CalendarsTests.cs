@@ -160,7 +160,7 @@ public class CalendarsTests
         await w.Sync(w.Anna);
         Assert.Equal(["Run (example)"], Titles(w, w.Anna, google));
         var page = await w.Html(w.Anna, "/settings/calendars/" + sport.Id.ToString("D") + "/delete");
-        Assert.Contains("Darin stehen 1 Termine", page);
+        Assert.Contains("Darin steht 1 Termin.", page);
         Assert.Equal(Danger.Dangerous, w.Svc<DeleteCalendar>().Info.Danger);
 
         Ok(await w.Anna.Run(w.Svc<DeleteCalendar>(), sport.Id));

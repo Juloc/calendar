@@ -31,8 +31,8 @@ internal static class SyncWords
         var first = calendars[0];
         var more = (calendars.Count - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (first.Since is not { } at)
-            return DateWords.Say(set, calendars.Count == 1 ? "sync.cal_never" : "sync.cal_never_more", ("name", first.Name), ("n", more));
-        return DateWords.Say(set, calendars.Count == 1 ? "sync.cal" : "sync.cal_more", ("name", first.Name), ("n", more), ("since", Since(set, at, today, zone)));
+            return DateWords.Say(set, calendars.Count == 1 ? "sync.cal_never" : DateWords.Form("sync.cal_never_more", calendars.Count - 1), ("name", first.Name), ("n", more));
+        return DateWords.Say(set, calendars.Count == 1 ? "sync.cal" : DateWords.Form("sync.cal_more", calendars.Count - 1), ("name", first.Name), ("n", more), ("since", Since(set, at, today, zone)));
     }
 
     /// <summary>The connect form of the base's door (the session's token and the own origin are checked there); with <paramref name="account"/> exactly that account is connected again.</summary>

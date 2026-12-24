@@ -66,6 +66,32 @@ public sealed class CalendarSearchTests
     }
 
     [Fact]
+    public async Task A_near_hit_is_found_behind_more_than_a_page_of_far_ones_and_the_list_goes_on()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        async Task Add(string title, int inDays, string? recur = null) =>
+            await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, title, starts_at, ends_at, zone, recur) values ($1, $2, 'hand', $3, $4, $5, 'Europe/Berlin', $6)",
+                Ct, Guid.CreateVersion7(), w.Anna.Id, title, PlanWorld.At(inDays, 9), PlanWorld.At(inDays, 10), recur);
+        for (var i = 0; i < 60; i++) await Add("Swim far " + i.ToString("D2"), 100 + i);
+        await Add("Swim tomorrow", 1);
+        await Add("Swim daily", -400, "FREQ=DAILY");
+        var source = w.App.Services.GetRequiredService<CalendarSearchSource>();
+
+        var first = await source.FindAsync(As(w.Anna, "admin"), "swim", 20, Ct);
+        Assert.Contains("Swim tomorrow", first.Entries.Take(2).Select(h => h.Title));
+        Assert.Contains("Swim daily", first.Entries.Take(2).Select(h => h.Title));
+        Assert.True(first.More);
+        var second = await source.FindAsync(As(w.Anna, "admin"), "swim", 20, Ct, 20);
+        Assert.Equal("Swim far 18", second.Entries[0].Title);
+        var last = await source.FindAsync(As(w.Anna, "admin"), "swim", 20, Ct, 60);
+        Assert.Equal(["Swim far 58", "Swim far 59"], last.Entries.Select(h => h.Title));
+        Assert.False(last.More);
+
+        var html = await w.Anna.GetPageAsync("/search?q=swim");
+        Assert.Contains("page=2", html);
+    }
+
+    [Fact]
     public void A_birthday_leads_to_its_next_date_and_29_february_to_the_28th()
     {
         var today = new DateOnly(2026, 12, 22);
