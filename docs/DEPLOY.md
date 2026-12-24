@@ -13,7 +13,7 @@ The owner's stack repository takes `deploy/stack/docker-compose.yml`; the image 
 
 1. **Release.** Tag `vX.Y.Z` (the version in `Directory.Build.props`); the workflow makes the image. The owner's yes for every tag.
 2. **Stack.** Copy `deploy/stack/docker-compose.yml` into the stack repository as the stack `calendar` (the tag in it is the release), create the stack in the Compose manager, sync from Git, deploy. The owner's yes for every push and deploy.
-3. **Proxy.** One route for the app's public host name to the Docker host, port 8107 (plain `reverse_proxy`, the `Host` header unchanged, `X-Forwarded-Proto: https`). Then, in the app, *Settings, Installation*: the trusted proxies.
+3. **Proxy.** One route for the app's public host name to the Docker host, port 8107 (plain `reverse_proxy`, the `Host` header unchanged, `X-Forwarded-Proto: https`). Then, in the app, *Settings, Installation*: the trusted proxies. When the proxy is a container on the same network, the stack can name it instead: `BASE_PROXY_TRUSTED: caddy` (the container's name) in the app's environment; without either, the app does not believe the visitor's address the proxy hands on.
 4. **First account.** `docker compose logs app` shows a setup code once; opening the address and entering it makes the administrator.
 5. **Backups.** The volumes `app` and `db`. Without the key file in `app` the stored Google tokens cannot be read (both people would connect again).
 6. **Update.** Raise the tag in the stack file, sync, deploy. Migrations run at the start.
