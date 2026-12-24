@@ -2,6 +2,7 @@ using Base.Core;
 using Base.Data;
 using Base.Service;
 using Calendar.Entries;
+using Calendar.Fixed;
 using Calendar.Google;
 using Calendar.Plans;
 using Calendar.Services;
