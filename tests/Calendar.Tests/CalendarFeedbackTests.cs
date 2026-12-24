@@ -148,16 +148,15 @@ public partial class CalendarFeedbackTests
         var first = await EntryAsync(w, w.Anna, "Sooner (example)", day + "T09:00", day + "T10:00");
         var second = await EntryAsync(w, w.Anna, "Later (example)", later + "T09:00", later + "T10:00");
         var today = DateOnly.FromDateTime(now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        static string Side(string html) => Regex.Match(html, "data-swap=\"cal-side\".*", RegexOptions.Singleline).Value;
+        static string Heading(string html) => Regex.Match(html, "class=\"split-title\" aria-hidden=\"true\">([^<]*)<").Groups[1].Value;
 
         var plain = await Page(w.Anna, "/?view=agenda&date=" + today);
         Assert.Contains("split-narrow", plain);
         Assert.Contains("card sched narrow", plain);
-        Assert.Contains("Sooner (example)", Side(plain));
+        Assert.Equal("Sooner (example)", Heading(plain));
         Assert.Contains("href=\"/?view=agenda&date=" + today + "&sel=" + second.ToString("D") + "\"", plain);
         var chosen = await Page(w.Anna, "/?view=agenda&date=" + today + "&sel=" + second.ToString("D"));
-        Assert.Contains("Later (example)", Side(chosen));
-        Assert.DoesNotContain("Sooner (example)", Side(chosen));
+        Assert.Equal("Later (example)", Heading(chosen));
         Assert.Contains("aria-current=\"true\"", chosen);
         Assert.Contains("action=\"/entries/" + second.ToString("D") + "/delete\"", chosen);
         // the id of another person's entry is not shown
