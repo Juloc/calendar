@@ -13,7 +13,7 @@ internal static class RoutineLines
     public static string Row(TextSet set, RoutineRow r)
     {
         var minutes = Minutes(set, r.Minutes);
-        if (r.Kind == "break") return minutes + " · " + DateWords.Say(set, "routine.after_work", ("n", N(r.AfterWorkMinutes ?? 0)));
+        if (r.Kind == "break") return minutes + " · " + DateWords.Say(set, "routine.row.after", ("n", N(r.AfterWorkMinutes ?? 0)));
         var often = r.Times == 1 && r.DaysOfWeek != 127 && int.IsPow2(r.DaysOfWeek) ? DateWords.Plain(set, "routine.weekdays." + N(int.Log2(r.DaysOfWeek) + 1))
             : r.PerPeriod == "day" && r.Times == 1 && r.DaysOfWeek != 127 ? Days(set, r.DaysOfWeek)
             : Often(set, new RoutineRequest(r.Title, r.Kind, r.Minutes, r.PerPeriod, r.Times, r.DaysOfWeek));

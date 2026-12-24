@@ -14,8 +14,7 @@ namespace Calendar.Pages;
 internal static class RoutineForm
 {
     public const string Id = EntryForm.Id;
-    private static readonly int[] Lengths = [15, 20, 30, 45, 60, 90];
-    private static readonly int[] Counts = [1, 2, 3, 4, 5, 6, 7];
+    private static readonly Choice[] Counts = [.. Enumerable.Range(1, 14).Select(n => new Choice(N(n), "", Text: N(n)))];
     private static readonly Choice[] Kinds = [new("routine", "routine.kind.routine"), new("break", "routine.kind.break")];
     private static readonly Choice[] Periods = [new("day", "routine.per.day"), new("week", "routine.per.week")];
     private static readonly Choice[] Priorities = [new("3", "routine.priority.3"), new("2", "routine.priority.2"), new("1", "routine.priority.1")];
@@ -35,14 +34,13 @@ internal static class RoutineForm
         var title = new FormControl("title", "routine.field.title", state, maxLength: 100, start: r.Title ?? "").Required().Hints("off");
         var rows = new FoldRows(
             new FoldRow("routine.row.minutes",
-                new FormSegmented("minutes", "routine.field.minutes", state, [.. With(Lengths, minutes).Select(m => new Choice(N(m), "", Text: RoutineLines.Minutes(set, m)))], N(minutes)),
+                new FormSegmented("minutes", "routine.field.minutes", state, [.. Lengths(minutes).Select(m => new Choice(N(m), "", Text: RoutineLines.Minutes(set, m)))], N(minutes)),
                 new FormControl("minutesOther", "routine.field.other_minutes", state, ControlKind.Number).Range("5", "480").Hints(null, "numeric"))
             { Icon = Ic.Clock, Value = RoutineLines.Minutes(set, minutes), Live = true, State = state, Names = ["minutes", "minutesOther"] },
             new FoldRow("routine.field.per",
                 new FormSegmented("perPeriod", "routine.field.per", state, Periods, r.PerPeriod ?? "day"),
-                new FormSegmented("times", "routine.field.times", state, [.. With(Counts, times).Select(n => new Choice(N(n), "", Text: N(n)))], N(times)),
-                new FormControl("timesOther", "routine.field.other_times", state, ControlKind.Number).Range("1", "14").Hints(null, "numeric"))
-            { Icon = Ic.Refresh, Value = RoutineLines.Often(set, r), State = state, Names = ["perPeriod", "times", "timesOther"] },
+                new FormSelect("times", "routine.field.times", state, Counts, N(times)))
+            { Icon = Ic.Refresh, Value = RoutineLines.Often(set, r), State = state, Names = ["perPeriod", "times"] },
             new FoldRow("routine.row.days", new WeekdayChips("days", "routine.field.days", Mask(r.DaysOfWeek ?? 127)) { Plain = true, State = state })
             { Icon = Ic.Calendar, Value = (r.DaysOfWeek ?? 127) == 127 ? DateWords.Plain(set, "routine.days.every") : RoutineLines.Days(set, r.DaysOfWeek ?? 127), State = state, Names = ["days"] },
             new FoldRow("routine.row.window",
@@ -71,7 +69,7 @@ internal static class RoutineForm
     {
         var v = new Validator();
         var kind = form.Get("kind");
-        int? minutes = Int(v, form, "minutesOther") ?? Int(v, form, "minutes"), times = Int(v, form, "timesOther") ?? Int(v, form, "times");
+        int? minutes = Int(v, form, "minutesOther") ?? Int(v, form, "minutes"), times = Int(v, form, "times");
         int? after = Int(v, form, "afterWorkMinutes"), gap = Int(v, form, "minGapMinutes"), priority = Int(v, form, "priority");
         var starts = Date(v, form, "startsOn");
         var ends = Date(v, form, "endsOn");
@@ -90,7 +88,7 @@ internal static class RoutineForm
     {
         if (e.Fields is not { Count: > 0 } fields) return e;
         var named = new Dictionary<string, string>(fields.Count);
-        foreach (var (name, code) in fields) named[name switch { "minutes" => "minutesOther", "times" => "timesOther", "daysOfWeek" => "days", "colour" => "color", _ => name }] = code;
+        foreach (var (name, code) in fields) named[name switch { "minutes" => "minutesOther", "daysOfWeek" => "days", "colour" => "color", _ => name }] = code;
         return new Error(e.Kind, e.Code, e.Message, named);
     }
 
@@ -102,7 +100,8 @@ internal static class RoutineForm
             [new LinkButton(close, "common.cancel", ButtonKind.Tonal) { IconName = Ic.X }, new Button("common.save", ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }])
         { TitleValues = values };
 
-    private static IEnumerable<int> With(int[] presets, int value) => presets.Append(value).Distinct().Order();
+    /// <summary>At most five (base's segmented choice draws no more): the draft's lengths, or with another value of the routine that one in place of 20.</summary>
+    private static int[] Lengths(int value) => value is 15 or 20 or 30 or 60 or 90 ? [15, 20, 30, 60, 90] : [.. new[] { 15, 30, 60, 90, value }.Order()];
 
     private static int? Int(Validator v, FormData form, string field)
     {

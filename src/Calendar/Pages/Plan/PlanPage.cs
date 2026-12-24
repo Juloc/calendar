@@ -129,7 +129,7 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
         new Form("/plan/act",
         [
             new HiddenField("do", what), new HiddenField("next", _here), .. fields.Select(f => (IComponent)new HiddenField(f.Name, f.Value)),
-            new Button(labelKey, kind) { IconName = icon, Size = ButtonSize.Small, Words = words },
+            new Button(labelKey, kind) { IconName = icon, Size = what == "resume" ? ButtonSize.Small : ButtonSize.Normal, Words = words },
         ]) { Layout = "", SwapParts = [GridPart] };
 
     private IComponent Unplaced(List<UnplacedLine> lines)
