@@ -242,7 +242,7 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         var first = await app.Db.ScalarAsync<long>("select count(*) from google_account where user_id = $1", CancellationToken.None, Id) == 0;
         var finished = await FinishAsync();
         // nothing is freed for the AI by itself. Most tests are about what the AI does with a "Plan" the person freed: here the person frees it, once, after the first connect (the tests of exactly that pass <c>freePlan: false</c>)
-        if (finished == "ok" && first && freePlan) await app.Db.ExecAsync("update google_calendar set ai_visibility = 'all' where user_id = $1 and is_own and not is_ai and not is_extra", CancellationToken.None, Id);
+        if (finished == "ok" && first && freePlan) await app.Db.ExecAsync("update google_calendar set ai_visibility = 'all', ai_edit = true where user_id = $1 and is_own and not is_ai and not is_extra", CancellationToken.None, Id);
         return finished;
     }
 

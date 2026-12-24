@@ -10,9 +10,9 @@ namespace Calendar.Entries;
 /// </summary>
 public static partial class EntryWrites
 {
-    /// <summary>Whether the person let the AI change entries of this calendar (their switch, only while the AI may see everything of it).</summary>
+    /// <summary>Whether the person let the AI change entries of this calendar (their switch, only while the AI may see everything of it; the AI's own calendar is free by its making).</summary>
     public static async ValueTask<bool> AiMayAsync(SqlTx tx, Guid userId, Guid calendarId, CancellationToken ct) =>
-        (await tx.QueryAsync("select 1 from google_calendar g where g.user_id = $1 and g.id = $2 and g.ai_edit and coalesce(g.ai_visibility = 'all', false)", r => r.GetInt32(0), ct, userId, calendarId)).Count > 0;
+        (await tx.QueryAsync("select 1 from google_calendar g where g.user_id = $1 and g.id = $2 and (g.is_ai or g.ai_edit and coalesce(g.ai_visibility = 'all', false))", r => r.GetInt32(0), ct, userId, calendarId)).Count > 0;
 
     private static async ValueTask<bool> WritableAsync(SqlTx tx, Author by, EntryRow e, CancellationToken ct) =>
         e.Editable && e.CalendarId is { } calendar && (by.Who != Author.Ai || e.Guests == 0 && await AiMayAsync(tx, by.UserId, calendar, ct))

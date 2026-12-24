@@ -71,7 +71,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     {
         var entry = await entries.FindAsync(account.UserId, due.EntryId, ct);
         var calendar = await store.FindCalendarAsync(account.UserId, due.Calendar, ct);
-        if (entry is null || calendar is not { IsOwn: true } || calendar.AccountId != account.Id || due.By == GoogleWrite.Ai && calendar is { IsExtra: true, AiEdit: false }) return null;
+        if (entry is null || calendar is not { IsOwn: true } || calendar.AccountId != account.Id || due.By == GoogleWrite.Ai && calendar is { IsAi: false, AiEdit: false }) return null;
         try
         {
             if (await RawAsync(account, calendar.GoogleId, due.Event, ct) is not { } there || Cancelled(there)) return null;
@@ -124,11 +124,11 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         var ai = write?.By == GoogleWrite.Ai;
         var send = write?.Notify ?? GoogleClient.Silent;
         var deleting = row.Op == "delete" || entry.DeletedAt is not null;
-        // the AI writes into a calendar the person made only while their switch says so (THE own one and the AI's own are open to it)
-        if (ai && own.IsExtra && !own.AiEdit) return (WriteResult.Refused, "not_allowed");
+        // the AI writes into a calendar of the app only while the person's switch says so ("Plan" too; the AI's own is free)
+        if (ai && !own.IsAi && !own.AiEdit) return (WriteResult.Refused, "not_allowed");
         // nor out of one, by moving an entry away: the move is refused as a whole
         foreach (var from in ai ? removals : [])
-            if (await store.FindCalendarAsync(row.UserId, from.C, ct) is { IsExtra: true, AiEdit: false }) return (WriteResult.Refused, "not_allowed");
+            if (await store.FindCalendarAsync(row.UserId, from.C, ct) is { IsAi: false, AiEdit: false }) return (WriteResult.Refused, "not_allowed");
         // rule E: an entry with guests is deleted only after the person said whether they are told, and never written by the AI
         if (entry.Guests > 0 && (ai || write?.Notify is null && (deleting || leavesAccount))) return (WriteResult.Refused, "has_guests");
         if (!await entries.BeginAsync(row, ct)) return (WriteResult.Retry, Waits);

@@ -141,7 +141,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- the same reads for a caller that sees with the AI's eyes (ARCHITECTURE.md 6.6) ----------
 
-    /// <summary>The words of an entry (title, place, note, colour) are open to the AI: no calendar, the AI's own, or a calendar the person set to "everything" ("Plan" is from the start).</summary>
+    /// <summary>The words of an entry (title, place, note, colour) are open to the AI: no calendar, the AI's own, or a calendar the person set to "everything".</summary>
     internal const string AiOpen = $"({Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAll})";
 
     /// <summary>The entry is there at all for the AI: open, or a busy one of a calendar set to "only busy". "Nothing" never leaves the database.</summary>

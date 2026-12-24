@@ -20,8 +20,8 @@ internal static class SeriesUndo
 
     public static async ValueTask<Error?> RunAsync(SqlTx tx, Author by, long changeId, string? notify, CancellationToken ct)
     {
-        var rows = await tx.QueryAsync("select entry_id, before_json::text, after_json::text, undone_at is not null, google::text from entry_change where user_id = $1 and id = $2 for update",
-            r => (Entry: r.GetGuid(0), Before: r.TextOrNull(1), After: r.TextOrNull(2), Undone: r.GetBoolean(3), Google: r.TextOrNull(4)), ct, by.UserId, changeId);
+        var rows = await tx.QueryAsync("select entry_id, before_json::text, after_json::text, undone_at is not null, google::text, who from entry_change where user_id = $1 and id = $2 for update",
+            r => (Entry: r.GetGuid(0), Before: r.TextOrNull(1), After: r.TextOrNull(2), Undone: r.GetBoolean(3), Google: r.TextOrNull(4), Who: r.GetString(5)), ct, by.UserId, changeId);
         if (rows.Count == 0 || rows[0].Google is null) return Error.NotFound();
         var row = rows[0];
         var keep = JsonNode.Parse(row.Google!)!.AsObject();
@@ -31,7 +31,7 @@ internal static class SeriesUndo
         var entry = await EntryWrites.LockedAsync(tx, by.UserId, row.Entry, ct);
         if (entry is null) return Error.Conflict("entry.not_restorable", "This entry cannot be put back.");
         // the AI takes back only a series it added itself, where the person still allows it
-        if (by.Who == Author.Ai && (kind != "series-insert" || entry.CalendarId is not { } calendar || !await EntryWrites.AiMayAsync(tx, by.UserId, calendar, ct))) return WriteGate.NotFreed;
+        if (by.Who == Author.Ai && (kind != "series-insert" || row.Who != Author.Ai || entry.CalendarId is not { } calendar || !await EntryWrites.AiMayAsync(tx, by.UserId, calendar, ct))) return WriteGate.NotFreed;
         var waiting = (await tx.QueryAsync("select google::text, sent is not null from outbox where user_id = $1 and entry_id = $2 for update", r => (Google: r.TextOrNull(0), Begun: r.GetBoolean(1)), ct, by.UserId, row.Entry)).FirstOrDefault();
         var forward = GoogleWrite.From(waiting.Google) is { Change: var of } && of == changeId;
         // only a step that was never begun may simply be dropped: one that was begun may be at Google, whole or in part, and is answered by the opposite step

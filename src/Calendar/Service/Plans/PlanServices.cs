@@ -1,9 +1,12 @@
+using System.Text.Json.Nodes;
 using Base.Core;
+using Base.Data;
 using Base.Service;
 using Calendar.Google;
 using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Tasks;
+using Npgsql;
 
 namespace Calendar.Services;
 
@@ -18,7 +21,7 @@ public sealed record RoutineView(RoutineRow Routine, RoutineStats Stats);
 [Tool]
 public sealed class ReadRoutines(TimeProvider clock) : Service<None, IReadOnlyList<RoutineView>>
 {
-    public override ServiceInfo Info => new(Op.Read, "plans.read");
+    public override ServiceInfo Info => new(Op.Read, "plans.read") { ForeignText = true };
 
     protected override async ValueTask<Result<IReadOnlyList<RoutineView>>> Run(Call<None> c)
     {
@@ -36,13 +39,14 @@ public sealed class ReadRoutines(TimeProvider clock) : Service<None, IReadOnlyLi
 [Tool]
 public sealed class AddRoutine : Service<RoutineRequest, RoutineRow>
 {
-    public override ServiceInfo Info => new(Op.Write, "plans.write") { Undo = typeof(UndoAddRoutine) };
+    public override ServiceInfo Info => new(Op.Write, "plans.write") { Undo = typeof(UndoAddRoutine), GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(RoutineRequest input) => RoutineRules.Check(input).V.Error;
 
     protected override async ValueTask<Result<RoutineRow>> Run(Call<RoutineRequest> c)
     {
         var (_, input) = RoutineRules.Check(c.In);
+        if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
         await c.Tx.ExecAsync(RoutineStore.LockSql, c.Ct, c.UserId.ToString());                               // parallel requests cannot pass the limit
         var count = (await c.Tx.QueryAsync(RoutineStore.CountSql, r => r.GetInt64(0), c.Ct, c.UserId))[0];
         if (count >= RoutineStore.MaxRoutines) return Error.Conflict("routine.too_many", "That is enough routines.");
@@ -50,6 +54,7 @@ public sealed class AddRoutine : Service<RoutineRequest, RoutineRow>
         await c.Tx.ExecAsync(RoutineStore.InsertSql, c.Ct, [id, c.UserId, .. RoutineStore.Values(input!)]);
         await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);
         var made = (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, id))[0];
+        if (c.Caller.SeesAsAi()) await c.Tx.ExecAsync("update routine set ai_made = $3::jsonb where user_id = $1 and id = $2", c.Ct, c.UserId, id, AiRecords.Shown(made).ToJsonString());          // what its undo may take back
         if (c.Recording) c.Changed("create", AiRecords.RoutineEntity, id.ToString("D"), null, AiRecords.Shown(made));          // TOOL-06; its undo is UndoAddRoutine
         return made;
     }
@@ -60,13 +65,20 @@ public sealed class AddRoutine : Service<RoutineRequest, RoutineRow>
 /// One of another person, or one that is gone, is not found. stopgap: Execute, as <see cref="DeleteRoutine"/> (the note at the top of this file).
 /// </summary>
 [Tool]
-public sealed class UndoAddRoutine(RoutineStore routines, PlanStore plans, PlanService service) : Service<Guid, None>
+public sealed class UndoAddRoutine(RoutineStore routines, PlanStore plans, PlanService service, GoogleStore google, NpgsqlDataSource db) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
-        if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
+        if (await routines.FindAsync(c.UserId, c.In, c.Ct) is not { } routine) return Error.NotFound();
+        if (await AiFreed.RefusalAsync(c, google) is { } closed) return closed;
+        if (c.Caller.SeesAsAi())
+        {
+            var made = await db.ScalarAsync<string?>("select ai_made::text from routine where user_id = $1 and id = $2", c.Ct, c.UserId, c.In);
+            if (made is null || !JsonNode.DeepEquals(JsonNode.Parse(made), AiRecords.Shown(routine)))
+                return Error.Conflict("routine.not_your_change", "You did not add this routine, or it was changed since, so nothing was undone. delete_routine asks the person.");
+        }
         await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct, c.Caller.SeesAsAi() ? "ai" : "person");
         if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -79,13 +91,14 @@ public sealed class UndoAddRoutine(RoutineStore routines, PlanStore plans, PlanS
 [Tool]
 public sealed class UpdateRoutine : Service<UpdateRoutineInput, RoutineRow>
 {
-    public override ServiceInfo Info => new(Op.Write, "plans.write");
+    public override ServiceInfo Info => new(Op.Write, "plans.write") { GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(UpdateRoutineInput input) => RoutineRules.Check(input.Routine).V.Error;
 
     protected override async ValueTask<Result<RoutineRow>> Run(Call<UpdateRoutineInput> c)
     {
         var (_, input) = RoutineRules.Check(c.In.Routine);
+        if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
         if (await c.Tx.ExecAsync(RoutineStore.UpdateSql, c.Ct, [c.UserId, c.In.Id, .. RoutineStore.Values(input!)]) == 0) return Error.NotFound();
         await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);
         return (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, c.In.Id))[0];
@@ -97,13 +110,14 @@ public sealed class UpdateRoutine : Service<UpdateRoutineInput, RoutineRow>
 /// written by <see cref="PlanService.RemoveOwnersAsync"/> in a transaction of its own (see the note at the top of this file).
 /// </summary>
 [Tool]
-public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanService service) : Service<Guid, None>
+public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanService service, GoogleStore google) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true };          // the routine is gone for good: the tool door always asks and shows no undo
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true, GoesOut = false };          // the routine is gone for good: the tool door always asks and shows no undo
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
+        if (await AiFreed.RefusalAsync(c, google) is { } closed) return closed;
         await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct, c.Caller.SeesAsAi() ? "ai" : "person");
         if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -117,12 +131,13 @@ public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanSe
 /// back (<c>undo_run</c>). Answers how many blocks were made, moved and removed, and how many did not fit. A second call within five seconds is refused (<c>too_many</c>).
 /// </summary>
 [Tool(Main = true)]
-public sealed class PlanNow(PlanService service, Throttle throttle) : Service<None, RunResult>
+public sealed class PlanNow(PlanService service, Throttle throttle, GoogleStore google) : Service<None, RunResult>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");          // no Undo: an Execute service gets no journal from the tool door, so no change would be recorded and the history could not offer undo_run; the planner loads its input and writes the run through connections of its own (the note at the top of this file)
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };          // no Undo: an Execute service gets no journal from the tool door, so no change would be recorded and the history could not offer undo_run; the planner loads its input and writes the run through connections of its own (the note at the top of this file)
 
     protected override async ValueTask<Result<RunResult>> Run(Call<None> c)
     {
+        if (await AiFreed.RefusalAsync(c, google) is { } closed) return closed;
         if (throttle.Check(c.UserId, "plan", TimeSpan.FromSeconds(5)) is > 0 and var wait) return Error.TooMany(wait);
         var result = await service.RunAsync(c.UserId, c.Caller.SeesAsAi() ? "ai" : "person", c.Ct);
         c.Wrote();
@@ -138,7 +153,7 @@ public sealed record PlanStateView(IReadOnlyList<UnplacedLine> Unplaced, DateTim
 [Tool]
 public sealed class ReadPlanState : Service<None, PlanStateView>
 {
-    public override ServiceInfo Info => new(Op.Read, "plans.read");
+    public override ServiceInfo Info => new(Op.Read, "plans.read") { ForeignText = true };
 
     protected override async ValueTask<Result<PlanStateView>> Run(Call<None> c)
     {
@@ -171,7 +186,7 @@ public sealed record HintsView(IReadOnlyList<HintDto> Warnings);
 [Tool]
 public sealed class ReadHints(OverviewService overview) : Service<HintRange, HintsView>
 {
-    public override ServiceInfo Info => new(Op.Read, "plans.read");          // stopgap: the overview logic reads through the stores' own connections (the note at the top of this file)
+    public override ServiceInfo Info => new(Op.Read, "plans.read") { ForeignText = true };          // stopgap: the overview logic reads through the stores' own connections (the note at the top of this file)
 
     protected override Error? Validate(HintRange input) => RoutineRules.Hints(input).V.Error;
 
@@ -190,7 +205,7 @@ public sealed record OverviewView(string Day, string MadeBy, bool Stored, IReadO
 [Tool]
 public sealed class ReadOverview(OverviewService overview) : Service<DayInput, OverviewView>
 {
-    public override ServiceInfo Info => new(Op.Read, "plans.read");          // stopgap: as ReadHints
+    public override ServiceInfo Info => new(Op.Read, "plans.read") { ForeignText = true };          // stopgap: as ReadHints
 
     protected override Error? Validate(DayInput input) => RoutineRules.Day(input).V.Error;
 
@@ -206,7 +221,7 @@ public sealed class ReadOverview(OverviewService overview) : Service<DayInput, O
 [Tool]
 public sealed class ReadPlanRuns : Service<None, IReadOnlyList<RunRow>>
 {
-    public override ServiceInfo Info => new(Op.Read, "plans.read");
+    public override ServiceInfo Info => new(Op.Read, "plans.read") { ForeignText = true };
 
     protected override async ValueTask<Result<IReadOnlyList<RunRow>>> Run(Call<None> c) =>
         await c.Sql.QueryAsync(PlanStore.RunsSql, PlanStore.ReadRun, c.Ct, c.UserId, 30);
@@ -218,7 +233,7 @@ public sealed record PlanRunView(RunRow Run, IReadOnlyList<ChangeRow> Changes);
 [Tool]
 public sealed class ReadPlanRun : Service<Guid, PlanRunView>
 {
-    public override ServiceInfo Info => new(Op.Read, "plans.read");
+    public override ServiceInfo Info => new(Op.Read, "plans.read") { ForeignText = true };
 
     protected override async ValueTask<Result<PlanRunView>> Run(Call<Guid> c)
     {
@@ -235,16 +250,18 @@ public sealed record UndoResult(int Undone, int Kept);
 
 /// <summary>
 /// Takes a run of the planner back, newest change first: blocks it made are removed (and not laid again that day), blocks it moved or removed are put back and fixed in place. A change is taken back only when the entry is still as the run left it;
-/// what the person edited since stays. A run is taken back once. stopgap: Execute, the undo is one transaction of <see cref="PlanStore.UndoAsync"/> (the note at the top of this file).
+/// what the person edited since stays. The AI takes back only a run it started itself. A run is taken back once. stopgap: Execute, the undo is one transaction of <see cref="PlanStore.UndoAsync"/> (the note at the top of this file).
 /// </summary>
 [Tool(Main = true)]
-public sealed class UndoRun(PlanStore plans, PlanService service) : Service<Guid, UndoResult>
+public sealed class UndoRun(PlanStore plans, PlanService service, GoogleStore google) : Service<Guid, UndoResult>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
 
     protected override async ValueTask<Result<UndoResult>> Run(Call<Guid> c)
     {
         if (await plans.RunAsync(c.UserId, c.In, c.Ct) is not { } run) return Error.NotFound();
+        if (await AiFreed.RefusalAsync(c, google) is { } closed) return closed;
+        if (c.Caller.SeesAsAi() && run.By != "ai") return Error.Conflict("plan.not_your_run", "You did not start this run, so nothing was undone. The person takes it back on the Changes page of this app.");
         if (run.UndoneAt is not null || await service.UndoAsync(Writers.By(c), c.In, c.Ct) is not var (undone, kept)) return Error.Conflict("plan.already_undone", "This run was taken back already.");
         c.Wrote();
         return new UndoResult(undone, kept);

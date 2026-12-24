@@ -68,10 +68,11 @@ public class AiCalendarTests
         Assert.Equal(1, await w.Count("select count(*) from google_calendar where user_id = $1 and is_own and not is_ai", w.Anna.Id));
         Assert.Equal(0, await w.Count("select count(*) from google_calendar where user_id = $1 and is_ai", w.Ben.Id));
         Assert.Single(Ok(await w.Anna.Run(w.Svc<ReadCalendars>(), new None())), c => c.IsAi);
-        Assert.Equal(typeof(DeletePlanEntry), w.Svc<AddPlanEntry>().Info.Undo);
+        Assert.Equal(typeof(UndoAddEntry), w.Svc<AddPlanEntry>().Info.Undo);
         Assert.Equal(typeof(UndoMovePlanEntry), w.Svc<MovePlanEntry>().Info.Undo);
-        Assert.Equal(typeof(UndoDeletePlanEntry), w.Svc<DeletePlanEntry>().Info.Undo);
-        Assert.All(new IService[] { w.Svc<AddPlanEntry>(), w.Svc<MovePlanEntry>(), w.Svc<DeletePlanEntry>() }, s => Assert.Equal(Danger.Routine, s.Info.Danger));
+        Assert.Equal(typeof(RestoreEntry), w.Svc<DeletePlanEntry>().Info.Restore);
+        Assert.All(new IService[] { w.Svc<AddPlanEntry>(), w.Svc<MovePlanEntry>() }, s => Assert.Equal(Danger.Routine, s.Info.Danger));
+        Assert.Equal(Danger.Dangerous, w.Svc<DeletePlanEntry>().Info.Danger);
         Assert.NotNull(typeof(MakeAiCalendar).GetCustomAttributes(typeof(NoToolAttribute), false).SingleOrDefault());
     }
 

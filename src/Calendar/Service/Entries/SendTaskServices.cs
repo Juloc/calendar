@@ -17,7 +17,7 @@ public sealed class SendAsTask(TodoLink link, TodoClient client) : Service<TaskS
 {
     public const int MaxTitle = 200, MaxNote = 2000;
 
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false };
 
     protected override Error? Validate(TaskSendInput input) => Check(input).V.Error;
 

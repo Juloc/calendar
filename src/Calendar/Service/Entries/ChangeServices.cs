@@ -82,7 +82,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
 {
     public const int DefaultLimit = 30, MaxLimit = 50;
 
-    public override ServiceInfo Info => new(Op.Read, "entries.read");
+    public override ServiceInfo Info => new(Op.Read, "entries.read") { ForeignText = true };
 
     protected override Error? Validate(ChangesInput input) => Check(input).V.Error;
 
@@ -279,16 +279,16 @@ public sealed record UndoChangeInput(long Id, bool? Planner = null)
 
 /// <summary>
 /// Takes one change back: the entry is as it was before it. Only while the entry is still as the change left it (else <c>calendar.changed_since</c>, nothing is touched), and once (<c>calendar.already_undone</c>). Taking back is a change itself and is listed.
-/// A tool may only take back changes of entries in the AI's own calendar and its own changes in calendars the person allowed it to change; the person takes back every one on the Changes page. An entry with guests asks what they are told.
+/// A tool takes back only the AI's own changes, in the AI's calendar or one the person freed, and only while nobody changed the entry since; the person takes back every one on the Changes page. An entry with guests asks what they are told.
 /// </summary>
 [Tool]
 public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService dates, TimeProvider clock) : Service<UndoChangeInput, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false };
 
     private static readonly Error ChangedSince = Error.Conflict("calendar.changed_since", "The entry was changed since, so nothing was undone.");
     private static readonly Error Already = Error.Conflict("calendar.already_undone", "This change was taken back already.");
-    private static readonly Error OnlyAi = Error.Conflict("calendar.only_ai_calendar", "You can only take back changes in the calendar for the AI. The person takes back the others on the Changes page of this app.");
+    private static readonly Error OnlyAi = Error.Conflict("calendar.only_ai_calendar", "You can only take back your own changes, in the calendar for the AI or one the person freed. The person takes back the others on the Changes page of this app.");
 
     protected override async ValueTask<Result<None>> Run(Call<UndoChangeInput> c)
     {
@@ -317,9 +317,9 @@ public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService date
         if (c.Caller.SeesAsAi())
         {
             var calendar = current?.CalendarId ?? (Guid.TryParse((string?)after["calendarId"], out var was) ? was : null);
-            var own = await InAiCalendarAsync(c, calendar);
-            // besides its own calendar the AI takes back only what it did itself, where the person still allows it, and never of an entry with guests
-            if (!own && (row.Who != Author.Ai || calendar is not { } freed || !await EntryWrites.AiMayAsync(c.Tx, c.UserId, freed, c.Ct))) return OnlyAi;
+            // the AI takes back only what it did itself, where the person allows it (its own calendar always), and never of an entry with guests
+            if (row.Who != Author.Ai) return OnlyAi;
+            if (await AiFreed.RefusalAsync(c, calendar) is { } closed) return closed;
             if (current is { Guests: > 0 }) return WriteGate.HasGuests;
         }
         if (row.Undone) return Already;

@@ -40,7 +40,7 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
 {
     private static readonly TimeSpan ActiveFor = TimeSpan.FromMinutes(10);     // the same as the Google door's (Old/Google/GoogleApi.cs) until that package moves
 
-    public override ServiceInfo Info => new(Op.Read, "entries.read");
+    public override ServiceInfo Info => new(Op.Read, "entries.read") { ForeignText = true };
 
     protected override Error? Validate(EntryRange input) => EntryRules.Range(input.From, input.To).V.Error;
 
@@ -72,7 +72,7 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
 [Tool]
 public sealed class ReadEntry : Service<Guid, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Read, "entries.read");
+    public override ServiceInfo Info => new(Op.Read, "entries.read") { ForeignText = true };
 
     protected override async ValueTask<Result<EntryDto>> Run(Call<Guid> c)
     {
@@ -88,7 +88,7 @@ public sealed class ReadEntry : Service<Guid, EntryDto>
 [Tool(Main = true)]
 public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, PlanStore plans) : Service<AddEntryInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoAddEntry) };
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoAddEntry), GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(AddEntryInput input) => EntryRules.Check(input).V.Error;
 
@@ -103,14 +103,15 @@ public sealed class AddEntry(GoogleStore google, PlanSettingsStore settings, Pla
             if (await google.FindCalendarAsync(c.UserId, wanted, c.Ct) is not { } picked) return Error.NotFound();
             if (ai)
             {
-                // the AI writes besides THE own calendar only where the person's switch says so (and its own calendar has its own tool)
                 if (picked.IsAi) return Error.Conflict("calendar.use_add_plan_entry", "This is the calendar for the AI. Add into it with add_plan_entry.");
-                if (!picked.AiEdit || !picked.IsExtra && !picked.Editable) return WriteGate.NotFreed;
+                if (await AiFreed.RefusalAsync(c, picked.Id) is { } closed) return closed;
+                if (!picked.IsOwn && !picked.Editable) return WriteGate.NotFreed;          // freed once, but no longer the app's to write
             }
             else if (!picked.IsOwn && !picked.Editable)
                 return picked.Owned && !picked.MayWrite ? Error.Conflict("google.reconnect_to_edit", "Connect Google again to edit your own calendars.") : WriteGate.ReadOnly;
             own = picked;
         }
+        else if (await AiFreed.RefusalAsync(c, own.Id) is { } closed) return closed;
         var zone = (await settings.GetAsync(c.UserId, c.Ct)).Zone;
         var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), own.Id, entry, zone, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -160,7 +161,7 @@ public sealed record MoveOccurrenceInput(OccurrenceRef At, EntryInput Entry);
 [Tool(Main = true)]
 public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<MoveEntryInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(MoveEntryInput input) => EntryRules.Check(input.Entry).V.Error;
 
@@ -206,7 +207,7 @@ public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<Mov
 [Tool(Main = true)]
 public sealed class MoveOccurrence(GoogleStore google, PlanStore plans) : Service<MoveOccurrenceInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(MoveOccurrenceInput input)
     {
@@ -241,7 +242,7 @@ public sealed class MoveOccurrence(GoogleStore google, PlanStore plans) : Servic
 [Tool]
 public sealed class DeleteOccurrence(PlanStore plans) : Service<OccurrenceRef, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, Restore = typeof(RestoreOccurrence) };
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, Restore = typeof(RestoreOccurrence), GoesOut = false };
 
     protected override Error? Validate(OccurrenceRef input) { var v = new Validator(); if (input.Day is null) v.Fail("date", Validator.NotValid); return v.Error; }
 
@@ -289,7 +290,7 @@ public sealed class RestoreOccurrence(PlanStore plans) : Service<AiArchived, Non
 [Tool]
 public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, Restore = typeof(RestoreEntry) };
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, Restore = typeof(RestoreEntry), GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
@@ -309,7 +310,7 @@ public sealed class DeleteEntry(PlanStore plans, TimeProvider clock) : Service<G
 [Tool]
 public sealed class ReadNotices : Service<None, IReadOnlyList<NoticeRow>>
 {
-    public override ServiceInfo Info => new(Op.Read, "entries.read");
+    public override ServiceInfo Info => new(Op.Read, "entries.read") { ForeignText = true };
 
     protected override async ValueTask<Result<IReadOnlyList<NoticeRow>>> Run(Call<None> c) =>
         (await c.Sql.QueryAsync(EntryStore.UnseenNoticesSql, EntryStore.ReadNotice, c.Ct, c.UserId)).Select(n => c.Caller.SeesAsAi() ? n with { Account = null } : n).ToList();          // the AI is told no address
@@ -319,7 +320,7 @@ public sealed class ReadNotices : Service<None, IReadOnlyList<NoticeRow>>
 [Tool]
 public sealed class WriteNoticeSeen : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c) =>
         await c.Tx.ExecAsync("update sync_notice set seen_at = now() where user_id = $1 and id = $2 and seen_at is null", c.Ct, c.UserId, c.In) == 1 ? new None() : Error.NotFound();
@@ -338,7 +339,7 @@ public sealed record BlockStateInput(Guid Id, string State)
 [Tool(Main = true)]
 public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(BlockStateInput input)
     {
@@ -367,11 +368,12 @@ public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
 [Tool]
 public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
-        if (await AiCalendar.RefusalAsync(c, c.In, AiCalendar.UseDelete) is { } refused) return refused;
+        // also the undo of add_plan_entry, so the AI's own calendar goes on here
+        if (await AiCalendar.RefusalAsync(c, c.In, use: null) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In, c.Ct);
         // a repeating entry added into a Google calendar of the person's own stays at Google as a series: its way back is the series'
         if (await SeriesUndo.LastAsync(c.Tx, c.UserId, c.In, EntryJournal.Create, c.Ct) is { } series)
@@ -380,9 +382,11 @@ public sealed class UndoAddEntry(PlanStore plans, TimeProvider clock) : Service<
             await plans.MarkDirtyAsync(c.UserId, c.Ct);
             return new None();
         }
+        if (c.Caller.SeesAsAi() && existing is { DeletedAt: null }
+            && await AiOwn.RefusalAsync(c.Tx, c.UserId, existing, EntryJournal.Create, "delete_entry (delete_plan_entry in the calendar for the AI) asks the person.", c.Ct) is { } notMine) return notMine;
         var added = await EntryJournal.ReversedAsync(c.Tx, c.UserId, c.In, EntryJournal.Create, c.Ct);
         // made by hand in the app: in a calendar of the person's own at Google it is told by the journal's "create"
-        if (existing is null || existing.DeletedAt is not null || existing.Origin != "hand" && (!existing.Readonly || added is null)) return Error.NotFound();
+        if (existing is null || existing.DeletedAt is not null || existing.Origin is not ("hand" or "ai") && (!existing.Readonly || added is null)) return Error.NotFound();
         if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells: true, notify: null, c.Ct) is { } closed) return closed;
         if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct, added)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -432,7 +436,7 @@ public sealed record UndoDeleteInput(Guid Id, string? Date)
 [Tool]
 public sealed class UndoDelete(PlanStore plans) : Service<UndoDeleteInput, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, GoesOut = false };          // it can bring back what the person deleted: the tool door asks
 
     protected override Error? Validate(UndoDeleteInput input) { var v = new Validator(); if (input.Date is not null && input.Day is null) v.Fail("date", Validator.NotValid); return v.Error; }
 
