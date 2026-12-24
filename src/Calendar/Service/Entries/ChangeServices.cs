@@ -43,6 +43,9 @@ public sealed record ChangeLine(long Id, bool Planner, Guid EntryId, string Acti
 
     /// <summary>A step of a series of a Google calendar: taking it back is sent first; for the pages only.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Step { get; init; }
+
+    /// <summary>The address of the Google account the entry's calendar is in, only of a person with several accounts; for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string? Account { get; init; }
 }
 
 /// <summary>One change of the person or the AI, or one run of the planner with its changes. <c>By</c>: person, ai, morning or event. <c>RunId</c> is set for a run (<c>undo_run</c> takes it). <c>InBin</c>: a deleted entry that can be brought back.</summary>
@@ -112,6 +115,12 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
 
     private const string SnapshotCalendar = "coalesce(c.after_json->>'calendarId', c.before_json->>'calendarId')";
 
+    // which account the entry's calendar is in ($1 the person): only said of a person with several
+    private static string AccountOf(string entry) => $"""
+        (select a.account_label from entry n join google_calendar g on g.id = n.calendar_id and g.user_id = n.user_id join outside_accounts a on a.id = g.account_id and a.user_id = g.user_id
+          where n.id = {entry} and n.user_id = $1 and (select count(*) from outside_accounts z where z.user_id = $1 and z.provider = 'google') > 1)
+        """;
+
     protected override async ValueTask<Result<ChangesView>> Run(Call<ChangesInput> c)
     {
         var (_, who, limit, after) = Check(c.In);
@@ -130,17 +139,17 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
     {
         Guid.TryParse(after?.Key, out var lastId);
         var found = batch.Add($"""
-            select {EntryStore.Cols}, not {EntryStore.AiOpen} from entry e left join google_calendar g on g.id = e.calendar_id
+            select {EntryStore.Cols}, not {EntryStore.AiOpen}, {AccountOf("e.id")} from entry e left join google_calendar g on g.id = e.calendar_id
             where e.user_id = $1 and e.deleted_at > $2 and {InTheBin} and (not $3 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
               and ($4::timestamptz is null or (e.deleted_at, e.id) < ($4, $5))
             order by e.deleted_at desc, e.id desc limit $6
-            """, r => (Row: EntryStore.Read(r), Closed: r.GetBoolean(EntryStore.Width)), c.UserId, since, ai, after?.At, lastId, limit + 1);
+            """, r => (Row: EntryStore.Read(r), Closed: r.GetBoolean(EntryStore.Width), Account: r.TextOrNull(EntryStore.Width + 1)), c.UserId, since, ai, after?.At, lastId, limit + 1);
         await batch.RunAsync(c.Ct);
         var (rows, inBin) = (found.Items, (int)count.Items[0]);
         var page = rows.Take(limit).Select(x =>
         {
             var e = x.Row;
-            var line = new ChangeLine(0, false, e.Id, EntryJournal.Delete, ai && x.Closed ? null : e.Title, e.StartsAt, e.EndsAt, e.AllDay, null, null, null, null, false, []);
+            var line = new ChangeLine(0, false, e.Id, EntryJournal.Delete, ai && x.Closed ? null : e.Title, e.StartsAt, e.EndsAt, e.AllDay, null, null, null, null, false, []) { Account = x.Account };
             return new ChangeItem(e.DeletedAt!.Value, "", null, null, false, true, [line]);
         }).ToList();
         var next = rows.Count > limit ? CursorOf(page[^1].At, "b", page[^1].Lines[0].EntryId.ToString("D")) : null;
@@ -176,11 +185,11 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var details = c.Sql.Batch();
         var rows = ids.Length == 0 ? null : details.Add($"""
             select c.id, c.at, c.who, c.client, c.action, c.entry_id, c.before_json::text, c.after_json::text, c.undone_at is not null, $3 and {Hidden("c.entry_id", SnapshotCalendar, "<> 'all'")}, c.kind,
-                   c.google->>'kind', c.google->>'scope', coalesce(jsonb_exists(c.google, 'undoing'), false)
+                   c.google->>'kind', c.google->>'scope', coalesce(jsonb_exists(c.google, 'undoing'), false), {AccountOf("c.entry_id")}
             from entry_change c where c.user_id = $1 and c.id = any($2)
             """, r => (Id: r.GetInt64(0), Item: ReadChange(r)), c.UserId, ids, ai);
         var lineRows = runIds.Length == 0 ? null : details.Add($"""
-            select p.run_id, p.id, p.entry_id, p.action, p.before_json::text, p.after_json::text, p.reason, p.undone, $3 and {Hidden("p.entry_id", "null", "<> 'all'")}, p.total, p.standing
+            select p.run_id, p.id, p.entry_id, p.action, p.before_json::text, p.after_json::text, p.reason, p.undone, $3 and {Hidden("p.entry_id", "null", "<> 'all'")}, p.total, p.standing, {AccountOf("p.entry_id")}
             from (select *, row_number() over (partition by run_id order by id) as n, count(*) over (partition by run_id) as total, count(*) filter (where not undone) over (partition by run_id) as standing
                   from plan_change where user_id = $1 and run_id = any($2)) p
             where p.n <= $4 order by p.id
@@ -227,7 +236,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var line = new ChangeLine(r.GetInt64(0), false, r.GetGuid(5), action, hidden ? null : (string?)shown["title"], At(shown, "start"), At(shown, "end"), (bool)shown["allDay"]!,
             moved ? At(old, "start") : null, moved ? At(old, "end") : null, !hidden && changed.Contains("title") ? (string?)old!["title"] : null, null, r.GetBoolean(8), changed)
         {
-            Scope = r.TextOrNull(12), Final = r.TextOrNull(11) == "undo", Undoing = r.GetBoolean(13), Step = SeriesUndo.Is(r.TextOrNull(11)),
+            Scope = r.TextOrNull(12), Final = r.TextOrNull(11) == "undo", Undoing = r.GetBoolean(13), Step = SeriesUndo.Is(r.TextOrNull(11)), Account = r.TextOrNull(14),
         };
         return new ChangeItem(r.Time(1), r.GetString(2), r.TextOrNull(3), null, false, false, [line]);
     }
@@ -257,7 +266,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         static DateTimeOffset? At(JsonElement? j, string name) => j is { } o && o.TryGetProperty(name, out var p) && p.TryGetDateTimeOffset(out var d) ? d : null;
         var moved = action == "move";
         return new ChangeLine(r.GetInt64(1), true, r.GetGuid(2), action, hidden ? null : Text(shown, "title"), At(shown, "start"), At(shown, "end"), false,
-            moved ? At(before, "start") : null, moved ? At(before, "end") : null, !hidden && action == "rename" ? Text(before, "title") : null, r.GetString(6), r.GetBoolean(7), []);
+            moved ? At(before, "start") : null, moved ? At(before, "end") : null, !hidden && action == "rename" ? Text(before, "title") : null, r.GetString(6), r.GetBoolean(7), []) { Account = r.TextOrNull(11) };
     }
 }
 

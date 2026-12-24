@@ -268,6 +268,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         var fields = line.Changed.Where(f => f is not ("start" or "end" or "title")).Select(f => Say("change.field." + f.ToLowerInvariant())).ToList();
         if (fields.Count > 0) parts.Add(Say("change.also", ("what", string.Join(", ", fields))));
         if (line.Reason is { } reason) parts.Add(_texts.Has("change.reason." + reason) ? Say("change.reason." + reason) : reason);
+        if (line.Account is { } account) parts.Add(account);          // only with several accounts
 
         var end2 = RowEnd(item, line);
         var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };

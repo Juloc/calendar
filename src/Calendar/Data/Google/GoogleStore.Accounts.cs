@@ -10,31 +10,33 @@ public sealed record KeptExtra(string Id, string Name, int? Colour, bool Shown);
 // Several accounts: which account each shared calendar is read through, and what goes when one account is disconnected. Both run inside a transaction of the caller (the base's disconnect runs the app's part in its own).
 public sealed partial class GoogleStore
 {
-    private sealed record Sighting(Guid Id, string GoogleId, Guid? AccountId, bool IsOwn, bool Twin, bool Picked, bool Chosen, string Role, bool Owned, short[] Reminders, string? Hex, string Summary, bool Connected, bool IsDefault, DateTimeOffset? Since)
+    private sealed record Sighting(Guid Id, string GoogleId, Guid? AccountId, bool IsOwn, bool Twin, bool Picked, bool Chosen, string Role, bool Owned, short[] Reminders, string? Hex, string Summary, bool Connected, bool IsDefault, DateTimeOffset? Since, bool Kept)
     {
         public int Rank => Role switch { "owner" => Owned ? 4 : 3, "writer" => 2, "reader" => 1, _ => 0 };
     }
 
     /// <summary>
     /// The same Google calendar seen through two accounts is read through one: the one the person picked, else the larger right (owner before writer before reader), else the default account; an account that works before one that must be
-    /// connected again; a calendar the app made stays with the account that made it. The row that holds the calendar (its id, its entries, the person's choices) stays the same: only the account it is read through changes; the other rows
+    /// connected again; a calendar the app made stays with the account that made it, also while it is on its way back after a disconnect (<c>Kept</c>: that account's row is the calendar again, never a view of another account that read it meanwhile). The row that holds the calendar (its id, its entries, the person's choices) stays the same: only the account it is read through changes; the other rows
     /// are marked <c>twin</c> and hold nothing. <paramref name="leaving"/>: rows whose account does not see the calendar any more (it left the list, the account is being disconnected): they give way to another one that does.
     /// </summary>
     public async Task SettleAsync(SqlTx tx, Guid userId, IReadOnlyCollection<Guid> leaving, CancellationToken ct)
     {
         var rows = await tx.QueryAsync("""
-            select g.id, g.google_id, g.account_id, g.is_own, g.twin, g.picked, g.chosen, g.access_role, g.owned, g.default_reminders, g.google_color_hex, g.summary, coalesce(a.state = 'connected', false), coalesce(a.is_default, false), a.connected_at
+            select g.id, g.google_id, g.account_id, g.is_own, g.twin, g.picked, g.chosen, g.access_role, g.owned, g.default_reminders, g.google_color_hex, g.summary, coalesce(a.state = 'connected', false), coalesce(a.is_default, false), a.connected_at,
+              exists (select 1 from google_account x where x.user_id = g.user_id and x.account_id = g.account_id
+                      and (x.kept_own_calendar_id = g.google_id or x.kept_ai_calendar_id = g.google_id or x.kept_extra_calendars @> jsonb_build_array(jsonb_build_object('Id', g.google_id))))
             from google_calendar g left join outside_accounts a on a.id = g.account_id and a.user_id = g.user_id
             where g.user_id = $1 and g.hidden_at is null
               and g.google_id in (select google_id from google_calendar where user_id = $1 and hidden_at is null group by google_id having count(*) > 1 or bool_or(twin))
             """, r => new Sighting(r.GetGuid(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.GetBoolean(3), r.GetBoolean(4), r.GetBoolean(5), r.GetBoolean(6), r.GetString(7), r.GetBoolean(8),
-                r.GetFieldValue<short[]>(9), r.TextOrNull(10), r.GetString(11), r.GetBoolean(12), r.GetBoolean(13), r.IsDBNull(14) ? null : r.Time(14)), ct, userId);
+                r.GetFieldValue<short[]>(9), r.TextOrNull(10), r.GetString(11), r.GetBoolean(12), r.GetBoolean(13), r.IsDBNull(14) ? null : r.Time(14), r.GetBoolean(15)), ct, userId);
         foreach (var group in rows.GroupBy(r => r.GoogleId))
         {
             var seeing = group.Where(r => !leaving.Contains(r.Id)).ToList();
             if (seeing.Count == 0) continue;
-            var holder = group.OrderByDescending(r => r.IsOwn).ThenBy(r => r.Twin).ThenByDescending(r => r.Chosen).ThenBy(r => r.Id).First();
-            var best = seeing.OrderByDescending(r => r.IsOwn).ThenByDescending(r => r.Connected).ThenByDescending(r => r.Picked).ThenByDescending(r => r.Rank).ThenByDescending(r => r.IsDefault).ThenBy(r => r.Since ?? DateTimeOffset.MaxValue).ThenBy(r => r.Id).First();
+            var holder = group.OrderByDescending(r => r.IsOwn).ThenByDescending(r => r.Kept).ThenBy(r => r.Twin).ThenByDescending(r => r.Chosen).ThenBy(r => r.Id).First();
+            var best = seeing.OrderByDescending(r => r.IsOwn).ThenByDescending(r => r.Kept).ThenByDescending(r => r.Connected).ThenByDescending(r => r.Picked).ThenByDescending(r => r.Rank).ThenByDescending(r => r.IsDefault).ThenBy(r => r.Since ?? DateTimeOffset.MaxValue).ThenBy(r => r.Id).First();
             // the app's calendar stays with its account: when that one goes, what another account sees of it is an ordinary calendar of that account
             var moves = !(holder.IsOwn && leaving.Contains(holder.Id));
             var reads = best.Id;

@@ -163,6 +163,7 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
         if (held is null) return false;
         if (await store.FindAccountAsync(account.UserId, account.Id, ct) is not { Connected: true } row) return true;
         await RemoveAsync(account, ct);
+        await FollowAsync(account, ct);
         if (row.CalendarsSyncedAt is null || row.CalendarsSyncedAt < clock.GetUtcNow().AddHours(-6))
         {
             try { if (!(await service.RefreshAccountAsync(account, (await plan.GetAsync(account.UserId, ct)).Zone, ct)).Ok) await store.DelayCalendarListAsync(account, ct); }
@@ -170,6 +171,17 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
         }
         foreach (var cal in await store.DueCalendarsAsync(account, ct)) await sync.SyncCalendarAsync(cal, ct);     // each calendar catches its own failures
         return true;
+    }
+
+    /// <summary>While the account an entry moved to cannot take it, its event in this account is kept current.</summary>
+    private async Task FollowAsync(AccountKey account, CancellationToken ct)
+    {
+        foreach (var entry in (await entries.DueFollowsAsync(account, 25, ct)).GroupBy(d => d.EntryId).ToList())
+        {
+            var failed = false;
+            foreach (var due in entry) failed |= await writer.FollowAsync(account, due, ct) is not null;
+            if (!failed) await entries.FollowedAsync(account.UserId, entry.Key, entry.First().Version, ct);
+        }
     }
 
     /// <summary>The second half of a move between two accounts: the entry stands in its new calendar, so its event in this account is removed (by the writer, the one path that writes). What fails is tried again later.</summary>

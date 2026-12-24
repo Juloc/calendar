@@ -203,6 +203,10 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
         catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { return null; }
     }
 
+    /// <summary>events.move: the event goes to another calendar of the same account, with its id, its guests and everything it holds.</summary>
+    internal async Task<GoogleEvent> MoveEvent(string token, string calendarId, string eventId, string destination, string sendUpdates, TimeZoneInfo zone, CancellationToken ct) =>
+        EventJson.Parse(await WriteAsync(HttpMethod.Post, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}/move?destination={Uri.EscapeDataString(destination)}&sendUpdates={Updates(sendUpdates)}", null, null, ct), zone);
+
     /// <summary>A PATCH with the fields of <paramref name="body"/> only, on the version <paramref name="etag"/> (412 when it is another by now).</summary>
     internal async Task<GoogleEvent> PatchEvent(string token, string calendarId, string eventId, JsonObject body, string? etag, string sendUpdates, TimeZoneInfo zone, CancellationToken ct) =>
         EventJson.Parse(await WriteAsync(HttpMethod.Patch, token, $"/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}?sendUpdates={Updates(sendUpdates)}", body, etag, ct), zone);

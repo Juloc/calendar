@@ -362,6 +362,212 @@ public class AccountsTests
         Assert.Empty(await w.Titled(w.Anna, "From a file (example)"));
     }
 
+    /// <summary>"Plan" of the first account is shared with the second: the second sees it as an ordinary calendar once the first is disconnected, and reads it there.</summary>
+    private static async Task<(Guid Account, Guid Calendar, string Google, string Plan)> SharedPlanAsync(World w)
+    {
+        var plan = await w.Google_(await w.OwnRow(w.Anna));
+        w.Google.AddAccount(Job, "AnnaJob");
+        w.Google.Share(Anna, plan, Job);
+        Assert.Equal("ok", await w.Anna.ConnectAsync(Job));
+        var account = (await w.Anna.AccountAsync(Job)).Id;
+        var made = await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Job (example)", AccountId: account));
+        Assert.True(made.Ok, made.Error?.Code);
+        return (account, made.Value.Id, await w.Google_(made.Value.Id), plan);
+    }
+
+    private static async Task ReadSharedAsync(World w, string google)
+    {
+        var view = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and google_id = $2 and not twin", Ct, w.Anna.Id, google);
+        Assert.True((await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(view, true, null, null, null))).Ok);
+        await w.Sync();
+    }
+
+    [Fact]
+    public async Task A_reconnect_takes_the_kept_entries_back_though_the_other_account_read_the_same_calendar_meanwhile()
+    {
+        await using var w = await StartAsync();
+        var extra = (await w.App.Services.GetRequiredService<GoogleService>().MakeCalendarAsync(w.Anna.Id, null, "Sport (example)", null, "UTC", Ct)).Value;          // (the button is throttled)
+        var sport = await w.Google_(extra);
+        var job = await SharedPlanAsync(w);
+        w.Google.Share(Anna, sport, Job);
+        Assert.True((await w.Anna.Run(w.Svc<RefreshGoogleCalendars>(), new None())).Ok);
+        await w.Add(w.Anna, "In Plan (example)", 9);
+        await w.Add(w.Anna, "In Sport (example)", 11, extra);
+        await w.Sync();
+        var row = await w.OwnRow(w.Anna);
+
+        Assert.True((await w.Anna.DisconnectAsync(account: Anna)).Ok);
+        await ReadSharedAsync(w, job.Plan);
+        await ReadSharedAsync(w, sport);
+        Assert.Single(await w.Titled(w.Anna, "In Plan (example)"), e => !e.Foreign && e.CalendarId is null);
+
+        Assert.Equal("ok", await w.Anna.ConnectAsync(Anna));
+        await w.Sync();
+        var plan = Assert.Single(await w.Titled(w.Anna, "In Plan (example)"));
+        Assert.Equal((row, false), (plan.CalendarId!.Value, plan.Foreign));
+        Assert.Equal(extra, Assert.Single(await w.Titled(w.Anna, "In Sport (example)")).CalendarId);
+        Assert.Single(w.There(Anna, job.Plan), t => t == "In Plan (example)");
+        Assert.Equal(Anna, Assert.Single(await w.Cals(w.Anna), c => c.Id == row).Account);
+    }
+
+    [Fact]
+    public async Task A_removal_that_waits_is_still_made_after_a_reconnect_though_the_other_account_read_the_calendar()
+    {
+        await using var w = await StartAsync();
+        var job = await SharedPlanAsync(w);
+        var entry = await w.Add(w.Anna, "Moves away (example)", 9);
+        await w.Sync();
+        await w.Break(w.Anna, Job);
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), World.Into(entry, job.Calendar))).Ok);
+        Assert.True((await w.Anna.DisconnectAsync(account: Anna)).Ok);
+        Assert.Equal("ok", await w.Anna.ConnectAsync(Job));
+        await ReadSharedAsync(w, job.Plan);
+        Assert.Equal("ok", await w.Anna.ConnectAsync(Anna));
+        await w.Sync();
+        await w.Sync();
+        Assert.DoesNotContain("Moves away (example)", w.There(Anna, job.Plan));
+        Assert.Single(w.There(Job, job.Google), t => t == "Moves away (example)");
+        Assert.Equal(job.Calendar, Assert.Single(await w.Titled(w.Anna, "Moves away (example)")).CalendarId);
+    }
+
+    /// <summary>An entry of "Plan" that moved to the second account, which does not work: it is still at Google only in the first one.</summary>
+    private static async Task<(EntryDto Entry, Guid Calendar, string Google, string Plan)> StuckMoveAsync(World w)
+    {
+        var job = await w.SecondAccountAsync();
+        var entry = await w.Add(w.Anna, "Waits (example)", 9);
+        await w.Sync();
+        await w.Break(w.Anna, Job);
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), World.Into(entry, job.Calendar))).Ok);
+        await w.Sync();
+        var plan = w.Google.ByAppCalendars(Anna).Single();
+        Assert.Contains("Waits (example)", w.There(Anna, plan));
+        return ((await w.Titled(w.Anna, "Waits (example)")).Single(), job.Calendar, job.Google, plan);
+    }
+
+    [Fact]
+    public async Task Deleting_an_entry_that_never_reached_its_new_account_removes_it_from_the_old_one_at_once()
+    {
+        await using var w = await StartAsync();
+        var stuck = await StuckMoveAsync(w);
+        Assert.True((await w.Anna.Run(w.Svc<DeleteEntry>(), stuck.Entry.Id)).Ok);
+        await w.Sync();
+        Assert.DoesNotContain("Waits (example)", w.There(Anna, stuck.Plan));
+        Assert.Equal("ok", await w.Anna.ConnectAsync(Job));
+        await w.Sync();
+        Assert.DoesNotContain("Waits (example)", w.There(Job, stuck.Google));
+        Assert.Empty(await w.Titled(w.Anna, "Waits (example)"));
+        Assert.Equal(0, await w.Count("select (select count(*) from outbox) + (select count(*) from google_removal)"));
+    }
+
+    [Fact]
+    public async Task A_change_of_an_entry_that_waits_for_its_new_account_reaches_the_event_in_the_old_one_so_it_never_stands_at_the_old_time()
+    {
+        await using var w = await StartAsync();
+        var stuck = await StuckMoveAsync(w);
+        var e = stuck.Entry;
+        var later = e.Start.AddHours(5);
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), new MoveEntryInput(e.Id, "Waits, later (example)", later.ToString("o"), later.AddHours(1).ToString("o")))).Ok);
+        await w.Sync();
+        var old = Assert.Single(w.Google.EventsOf(Anna, stuck.Plan));
+        Assert.Equal(("Waits, later (example)", later), (old.Title, old.Start));
+
+        Assert.Equal("ok", await w.Anna.ConnectAsync(Job));
+        await w.Sync();
+        Assert.Empty(w.Google.EventsOf(Anna, stuck.Plan));
+        var there = Assert.Single(w.Google.EventsOf(Job, stuck.Google));
+        Assert.Equal(("Waits, later (example)", later), (there.Title, there.Start));
+        Assert.Single(await w.Titled(w.Anna, "Waits, later (example)"));
+    }
+
+    [Fact]
+    public async Task Making_the_own_calendar_here_finds_the_kept_one_and_makes_nothing_without_the_list()
+    {
+        await using var w = await StartAsync();
+        await w.SecondAccountAsync();
+        var plan = w.Google.ByAppCalendars(Anna).Single();
+        Assert.True((await w.Anna.DisconnectAsync(account: Anna)).Ok);
+        w.Google.ListsBeforeFailure = 1;          // the connect itself may ask; the read after it fails
+        await w.Anna.ConnectAsync(Anna);
+        var account = (await w.Anna.AccountAsync(Anna)).Id;
+
+        var refused = await w.Anna.Run(w.Svc<MakeOwnCalendarHere>(), account);
+        Assert.Equal("google.own_list", refused.Error?.Code);
+        Assert.Equal(new[] { plan }, w.Google.ByAppCalendars(Anna));
+
+        w.Google.ListsBeforeFailure = null;
+        var made = await w.App.Services.GetRequiredService<GoogleService>().MakeOwnCalendarAsync(w.Anna.Id, account, "UTC", Ct);          // (the button itself is throttled)
+        Assert.True(made.Ok, made.Error?.Code);
+        Assert.Equal(new[] { plan }, w.Google.ByAppCalendars(Anna));
+        Assert.Equal(plan, await w.Google_(await w.OwnRow(w.Anna)));
+    }
+
+    [Fact]
+    public async Task A_read_that_was_overtaken_by_a_change_of_account_saves_nothing_of_the_old_one()
+    {
+        await using var w = await StartAsync();
+        w.Google.AddCalendar(Anna, Club, "Club (example)", "reader", "club@example.com");
+        Assert.True((await w.Anna.Run(w.Svc<RefreshGoogleCalendars>(), new None())).Ok);
+        w.Google.AddAccount(Job, "AnnaJob");
+        w.Google.AddCalendar(Job, Club, "Club (example)", "writer", "club@example.com");
+        Assert.Equal("ok", await w.Anna.ConnectAsync(Job));
+        var club = Assert.Single(await w.Cals(w.Anna), c => c.Summary == "Club (example)");
+        Assert.True((await w.Anna.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(club.Id, true, null, null, null))).Ok);
+        var twin = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and google_id = $2 and twin", Ct, w.Anna.Id, Club);
+        var done = false;
+        w.Google.BeforeEvents = calendar =>
+        {
+            if (calendar != Club || done) return;
+            done = true;
+            Assert.True(w.App.Services.GetRequiredService<GoogleStore>().PickAsync(w.Anna.Id, twin, Ct).GetAwaiter().GetResult());
+        };
+        await w.Db.Data.ExecAsync("update google_calendar set next_sync_at = now() where id = $1", Ct, club.Id);
+        await w.App.Worker.RunOnceAsync(Ct);
+        Assert.True(done);
+        Assert.Null(await w.Db.Data.ScalarAsync<string>("select sync_token from google_calendar where id = $1", Ct, club.Id));          // the job account's token is not kept for the other account
+        Assert.Equal("needs_full", await w.Db.Data.ScalarAsync<string>("select sync_state from google_calendar where id = $1", Ct, club.Id));
+    }
+
+    [Fact]
+    public async Task A_move_within_one_account_asks_about_the_guests_and_keeps_them_also_when_the_answer_is_lost()
+    {
+        await using var w = await StartAsync();
+        var made = await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)"));
+        var sport = await w.Google_(made.Value.Id);
+        var plan = w.Google.ByAppCalendars(Anna).First(c => c != sport);
+        var entry = await w.Add(w.Anna, "With guests (example)", 10);
+        await w.Sync();
+        var id = await w.Db.Data.ScalarAsync<string>("select google_event_id from entry where id = $1", Ct, entry.Id);
+        w.Google.SetField(Anna, plan, id!, "attendees", new JsonArray(new JsonObject { ["email"] = "guest@example.com" }));
+        await w.Sync();
+
+        Assert.Equal("entry.ask_guests", (await w.Anna.Run(w.Svc<MoveEntry>(), World.Into(entry, made.Value.Id))).Error?.Code);
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), World.Into(entry, made.Value.Id, "all"))).Ok);
+        w.Google.LoseNextWriteAnswer();
+        await w.Sync();
+        await w.Sync();
+        Assert.Empty(w.Google.EventsOf(Anna, plan));
+        Assert.Equal("guest@example.com", w.Google.BodyOf(Anna, sport, id!)?["attendees"]?[0]?["email"]?.GetValue<string>());
+        Assert.Single(w.Google.EventsOf(Anna, sport));
+        Assert.Contains(w.Google.Writes, x => x.SendUpdates == "all" && x.Calendar == plan);
+        Assert.Equal(made.Value.Id, Assert.Single(await w.Titled(w.Anna, "With guests (example)")).CalendarId);
+        Assert.Equal(0, await w.Count("select count(*) from outbox"));
+    }
+
+    [Fact]
+    public async Task A_sync_notice_and_the_changes_name_the_account_only_when_there_are_several()
+    {
+        await using var w = await StartAsync();
+        var job = await w.SecondAccountAsync();
+        var hers = await w.Add(w.Anna, "Noted (example)", 9, job.Calendar);
+        var his = await w.Add(w.Ben, "Noted (example)", 9);
+        var entries = w.App.Services.GetRequiredService<EntryStore>();
+        foreach (var (person, entry) in new[] { (w.Anna, hers), (w.Ben, his) }) await entries.AddNoticeAsync(person.Id, entry.Id, "refused", new { title = entry.Title }, Ct);
+        Assert.Contains("Account: " + Job, await Page(w.Anna, "/"));
+        Assert.Contains(Job, await Page(w.Anna, "/changes"));
+        Assert.DoesNotContain("Account: ", await Page(w.Ben, "/"));
+        Assert.DoesNotContain("ben@example.com", await Page(w.Ben, "/changes"));
+    }
+
     [Fact]
     public async Task Five_accounts_are_the_most()
     {

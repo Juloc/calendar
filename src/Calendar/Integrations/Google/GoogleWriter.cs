@@ -63,6 +63,32 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         return null;
     }
 
+    /// <summary>
+    /// Keeps the event an entry left current while the calendar it moved to cannot take it: it never stands at an old time. Nothing happens when the event is gone, holds the values already, or somebody changed it at Google in that moment.
+    /// Guests are told only as the person chose, and the AI writes only where it may. Null when done, else what failed (tried again).
+    /// </summary>
+    public async Task<GoogleFailure?> FollowAsync(AccountKey account, DueFollow due, CancellationToken ct)
+    {
+        var entry = await entries.FindAsync(account.UserId, due.EntryId, ct);
+        var calendar = await store.FindCalendarAsync(account.UserId, due.Calendar, ct);
+        if (entry is null || calendar is not { IsOwn: true } || calendar.AccountId != account.Id || due.By == GoogleWrite.Ai && calendar is { IsExtra: true, AiEdit: false }) return null;
+        try
+        {
+            if (await RawAsync(account, calendar.GoogleId, due.Event, ct) is not { } there || Cancelled(there)) return null;
+            var zone = Zone(entry.Zone);
+            var body = Body(entry, zone, patch: true);
+            var held = (JsonObject)body.DeepClone();
+            held.Remove("extendedProperties");
+            if (EventBody.Holds(there, held)) return null;
+            var heard = WriteRules.Facts(there).Guests > 0 && Told(there, body);
+            if (heard && (due.Notify is null || due.By == GoogleWrite.Ai)) return null;
+            await access.RunAsync(account, t => client.PatchEvent(t, calendar.GoogleId, due.Event, body, Etag(there), heard ? due.Notify! : GoogleClient.Silent, zone, ct), ct);
+        }
+        catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone or GoogleFailure.PreconditionFailed) { /* gone or changed at Google meanwhile: what happened there stands */ }
+        catch (GoogleException e) { return e.Failure; }
+        return null;
+    }
+
     /// <summary>What this row tried so far (<see cref="Sent"/>), and the note of the next try, made before the call.</summary>
     private sealed class Attempt(EntryStore entries, OutboxRow row, Guid calendar)
     {
@@ -115,9 +141,30 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             foreach (var gone in here)
             {
                 if (await store.FindCalendarAsync(row.UserId, gone.C, ct) is not { IsOwn: true } left) continue;
+                var source = await RawAsync(account, left.GoogleId, gone.E, ct);
+                var alive = source is { } s && !Cancelled(s);
+                // an event with guests is MOVED (events.move keeps it and its guests); deleting it and making a new one would drop them without a word
+                if (alive && !deleting && WriteRules.Facts(source!.Value).Guests > 0)
+                {
+                    // the person says whether the guests hear of it; a move that was given up goes back without telling anybody
+                    if (!returning && (ai || write?.Notify is null)) return (WriteResult.Refused, "ask_guests");
+                    await attempt.SeenAsync(gone.E, EventState.Absent, EventState.Of(source), ct);
+                    var moved = await access.RunAsync(account, t => client.MoveEvent(t, left.GoogleId, gone.E, own.GoogleId, returning ? GoogleClient.Silent : send, zone, ct), ct);
+                    await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, moved.Etag, ct);
+                    entry = entry with { GoogleEventId = gone.E, GoogleEtag = moved.Etag };
+                    continue;
+                }
+                // moved before and the answer was lost: it is here already, with its guests
+                if (!alive && !deleting && await RawAsync(account, own.GoogleId, gone.E, ct) is { } arrived && !Cancelled(arrived) && WriteRules.Facts(arrived).Guests > 0)
+                {
+                    await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, Etag(arrived), ct);
+                    entry = entry with { GoogleEventId = gone.E, GoogleEtag = Etag(arrived) };
+                    continue;
+                }
                 await attempt.LeftBehindAsync(left.Id, gone.E, ct);
-                try { await access.RunAsync(account, t => client.DeleteEvent(t, left.GoogleId, gone.E, ct), ct); }
-                catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* not there (any more) */ }
+                if (!alive) continue;          // not there (any more)
+                try { await access.RunAsync(account, t => client.DeleteEvent(t, left.GoogleId, gone.E, ct, WriteRules.Facts(source!.Value).Guests > 0 ? send : GoogleClient.Silent), ct); }
+                catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* gone meanwhile */ }
             }
             // a move that was given up and has not been made good yet: first the event stands where it was, then whatever else waits for the entry is written
             if (returning && !deleting)

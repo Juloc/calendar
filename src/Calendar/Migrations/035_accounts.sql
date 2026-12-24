@@ -82,6 +82,9 @@ create table google_removal (
   primary key (user_id, calendar_id, event_id)
 );
 
+-- While the new calendar of a moved entry cannot take it, its event in the old one is kept current: the version of the entry (updated_at) last written there.
+alter table outbox add column followed timestamptz;
+
 -- "Google is disconnected" is told once for each account now: the key is the account's number
 alter table day_notice drop constraint day_notice_key_check;
 alter table day_notice add constraint day_notice_key_check check (char_length(key) <= 40);

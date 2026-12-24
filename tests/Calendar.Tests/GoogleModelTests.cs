@@ -126,6 +126,10 @@ public class GoogleModelTests
                 run._aiCalendar = await run._db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_ai", Ct, run._anna.Id);
                 run._aiGoogle = await run._db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, run._aiCalendar) ?? "";
                 run._planId = await run._db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and google_id = $2", Ct, run._anna.Id, run._plan);
+                // each account sees one calendar of the other: "Plan" the second, the calendar with the switch the first
+                run.Google.Share(Anna, run._plan, Job);
+                run.Google.Share(Job, run._google, Anna);
+                Ok(await run._anna.Run(run._host.Svc<RefreshGoogleCalendars>(), new None()));
             }
             else
             {
@@ -694,6 +698,17 @@ public class GoogleModelTests
             await TakenBackAsync();
             var gone = await _anna.DisconnectAsync(account: email);
             if (!gone.Ok) return;
+            // sometimes the person ticks what the other account sees of a calendar that just left, and it is read there, read only, until the account is back
+            if (_app && _extra!.Next(2) == 0)
+            {
+                var views = await _db.Data.QueryAsync("select id from google_calendar where user_id = $1 and google_id = any($2) and not twin and not is_own", r => r.GetGuid(0), Ct, _anna.Id, new[] { _plan, _google });
+                foreach (var view in views) Ok(await _anna.Run(_host.Svc<UpdateCalendar>(), new CalendarChoiceInput(view, true, null, null, null)));
+                if (views.Count > 0)
+                {
+                    _log.Add("  the other account's view is read");
+                    await RoundAsync();
+                }
+            }
             // sometimes the person changes something while Google is not connected
             var here = (await EntriesAsync()).Where(e => e.CalendarId is null && e.SeriesId is null).ToList();
             if (here.Count > 0 && _extra!.Next(2) == 0)

@@ -55,6 +55,8 @@ public sealed class GoogleStandIn
     private sealed class Account { public string Email = ""; public Dictionary<string, Cal> Calendars = new(); }
     private sealed class Cal
     {
+        /// <summary>Set on a calendar that another account owns and this one only sees: its events are that one's.</summary>
+        public Cal? Of;
         /// <summary>The ids of the instances of each series already listed, so a later read can say which are gone.</summary>
         public Dictionary<string, HashSet<string>> Reported = new();
         public string Id = "", Summary = "", Description = "", Role = "owner", Background = "#9fe1e7"; public bool Primary, ByApp; public int Rev; public string? DataOwner; public int[] DefaultReminders = [];
@@ -95,6 +97,18 @@ public sealed class GoogleStandIn
     }
 
     // ---------- controls for tests ----------
+
+    /// <summary>Another account sees this account's calendar (as Google shares it): the same events under the same ids, with the role given.</summary>
+    public void Share(string owner, string calendarId, string with, string role = "writer")
+    {
+        lock (_gate) { var cal = _accounts[owner].Calendars[calendarId]; _accounts[with].Calendars[calendarId] = new Cal { Id = calendarId, Summary = cal.Summary, Role = role, DataOwner = owner, Of = cal }; }
+    }
+
+    /// <summary>How many more reads of a calendar list are answered before they all fail with 503; null: none fails.</summary>
+    public int? ListsBeforeFailure { get; set; }
+
+    /// <summary>Called before the events of a calendar are listed (tests do something while a read is on its way).</summary>
+    public Action<string>? BeforeEvents { get; set; }
 
     /// <summary>One more made-up Google account (a person's second or third): its primary calendar, the shared "Family dates" every account sees, and a work calendar of its own.</summary>
     public void AddAccount(string email, string who) { lock (_gate) Seed(email, who); }
@@ -243,6 +257,7 @@ public sealed class GoogleStandIn
         api.MapPost("/calendars/{id}/events", async (string id, HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => WriteEvent(a, id, null, c, body)); });
         api.MapPut("/calendars/{id}/events/{eid}", async (string id, string eid, HttpContext c) => { var body = await Body(c); return Call(c, (a, _) => WriteEvent(a, id, eid, c, body)); });
         api.MapDelete("/calendars/{id}/events/{eid}", (string id, string eid, HttpContext c) => Call(c, (a, _) => DeleteEvent(a, id, eid, c)));
+        api.MapPost("/calendars/{id}/events/{eid}/move", (string id, string eid, HttpContext c) => Call(c, (a, _) => MoveEvent(a, id, eid, c)));
     }
 
     private static async Task<JsonObject> Body(HttpContext c) => (await JsonNode.ParseAsync(c.Request.Body) as JsonObject) ?? new JsonObject();
@@ -296,7 +311,7 @@ public sealed class GoogleStandIn
     private static IResult Error(int status, string reason) => Results.Json(new { error = new { code = status, errors = new[] { new { reason } } } }, statusCode: status);
 
     private IResult ListCalendars(Account a) =>
-        Results.Json(new JsonObject { ["items"] = new JsonArray(a.Calendars.Values.Select(c => (JsonNode)new JsonObject
+        ListsBeforeFailure is { } left && (ListsBeforeFailure = Math.Max(left - 1, 0)) >= 0 && left <= 0 ? Error(503, "backendError") : Results.Json(new JsonObject { ["items"] = new JsonArray(a.Calendars.Values.Select(c => (JsonNode)new JsonObject
         {
             ["id"] = c.Id, ["summary"] = c.Summary, ["backgroundColor"] = c.Background, ["accessRole"] = c.Role, ["description"] = c.Description, ["primary"] = c.Primary, ["dataOwner"] = c.Primary ? null : c.DataOwner,
             ["defaultReminders"] = new JsonArray(c.DefaultReminders.Select(m => (JsonNode)new JsonObject { ["method"] = "popup", ["minutes"] = m }).ToArray()),
@@ -322,7 +337,9 @@ public sealed class GoogleStandIn
 
     private IResult ListEvents(Account a, string id, IQueryCollection q)
     {
+        BeforeEvents?.Invoke(id);
         if (!a.Calendars.TryGetValue(id, out var cal)) return Error(404, "notFound");
+        cal = cal.Of ?? cal;
         EventListQueries.Add(id + "?" + string.Join("&", q.Select(x => x.Key + "=" + x.Value)));
         var sinceRev = 0;
         if (q.TryGetValue("syncToken", out var tok))
@@ -419,6 +436,7 @@ public sealed class GoogleStandIn
     private IResult GetEvent(Account a, string calId, string eventId)
     {
         if (!a.Calendars.TryGetValue(calId, out var cal)) return Error(404, "notFound");
+        cal = cal.Of ?? cal;
         if (Find(cal, eventId) is not { } ev) return Error(404, "notFound");
         // a deleted event still says what it was (the organizer's calendar keeps the details)
         if (ev.Status != "cancelled") return Results.Json(EventJson(ev));
@@ -441,6 +459,7 @@ public sealed class GoogleStandIn
         Seen(c, calId, eventId, body);
         if (!a.Calendars.TryGetValue(calId, out var cal)) return Error(404, "notFound");
         if (!Writable(a, cal)) return Error(403, "forbidden");           // the rule the app relies on: no write outside its own calendars and the account's own
+        cal = cal.Of ?? cal;
         Ev? ev;
         if (eventId is null)
         {
@@ -497,11 +516,33 @@ public sealed class GoogleStandIn
         Touch(cal, ev);
     }
 
+    /// <summary>events.move: the event goes to another calendar of the same account with everything it holds, guests too; where it was, it is gone.</summary>
+    private IResult MoveEvent(Account a, string calId, string eventId, HttpContext c)
+    {
+        Seen(c, calId, eventId, null);
+        var destination = c.Request.Query["destination"].ToString();
+        if (!a.Calendars.TryGetValue(calId, out var from) || !a.Calendars.TryGetValue(destination, out var to)) return Error(404, "notFound");
+        if (!Writable(a, from) || !Writable(a, to)) return Error(403, "forbidden");
+        (from, to) = (from.Of ?? from, to.Of ?? to);
+        if (Find(from, eventId) is not { } ev || ev.Status == "cancelled") return Error(404, "notFound");
+        if (to.Events.FirstOrDefault(e => e.Id == eventId) is { } there)
+        {
+            if (there.Status != "cancelled") return Error(409, "duplicate");
+            to.Events.Remove(there);          // moved back to where it was: what was left of it gives way
+        }
+        var moved = new Ev { Id = ev.Id, Body = (JsonObject)ev.Body.DeepClone() };
+        to.Events.Add(moved);
+        Touch(to, moved);
+        Keep(from, ev); ev.Status = "cancelled"; Touch(from, ev);
+        return Results.Json(EventJson(moved));
+    }
+
     private IResult DeleteEvent(Account a, string calId, string eventId, HttpContext c)
     {
         Seen(c, calId, eventId, null);
         if (!a.Calendars.TryGetValue(calId, out var cal)) return Error(404, "notFound");
         if (!Writable(a, cal)) return Error(403, "forbidden");
+        cal = cal.Of ?? cal;
         var ev = Find(cal, eventId);
         Meanwhile(cal, ev);
         if (ev is null || ev.Status == "cancelled") return Error(410, "deleted");

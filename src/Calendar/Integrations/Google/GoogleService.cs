@@ -67,7 +67,13 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
             await store.UpsertCalendarsAsync(account, listed, ct);
             var kept = await store.KeptAsync(account.UserId, row.Label, ct);
             // the lock is held, so nobody else makes the own calendar between this look at the row and the insert below
-            if (await store.OwnCalendarAsync(account.UserId, ct) is null) await OwnCalendarAsync(row, kept, listed, zone, ct);
+            var own = await store.OwnCalendarAsync(account.UserId, ct);
+            if (own is null) await OwnCalendarAsync(row, kept, listed, zone, ct);
+            else if (own.AccountId == account.Id && kept?.Own == own.GoogleId)          // a restore that stopped half way is finished
+            {
+                await entries.AdoptKeptAsync(account.UserId, own.Id, "own", ct, own.GoogleId);
+                await store.ClearKeptOwnAsync(account.UserId, ct);
+            }
             await RestoreAiCalendarAsync(row, kept, listed, ct);
             await RestoreExtraCalendarsAsync(row, kept, listed, ct);
             await store.ForgetKeptIdsAsync(account, ct);
@@ -114,7 +120,8 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
     private async Task RestoreAiCalendarAsync(AccountRow account, KeptCalendars? kept, IReadOnlyList<GoogleCalendarInfo> listed, CancellationToken ct)
     {
         if (kept?.Ai is not { } keptId) return;
-        if (await store.AiCalendarAsync(account.UserId, ct) is null && listed.FirstOrDefault(c => c.Id == keptId && c.AccessRole == "owner") is { } found)
+        if (await store.AiCalendarAsync(account.UserId, ct) is { } there && there.GoogleId == keptId) await entries.AdoptKeptAsync(account.UserId, there.Id, "ai", ct, keptId);          // stopped half way
+        else if (await store.AiCalendarAsync(account.UserId, ct) is null && listed.FirstOrDefault(c => c.Id == keptId && c.AccessRole == "owner") is { } found)
         {
             await store.AddAiCalendarAsync(account.Key, found.Id, found.Summary, ct);
             var id = (await store.AiCalendarAsync(account.UserId, ct))!.Id;
@@ -263,13 +270,24 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
     {
         var target = await TargetAsync(userId, accountId, ct);
         if (!target.Ok) return target.Error!;
+        var account = target.Value;
+        // the list first: a calendar kept at a disconnect of this account is found there; without the list nothing is made, or there would be two
+        IReadOnlyList<GoogleCalendarInfo> listed;
+        try { listed = await access.RunAsync(account.Key, token => client.ListCalendarsAsync(token, ct), ct); }
+        catch (GoogleException e)
+        {
+            log.LogWarning("Reading the calendar list failed: {Failure}", e.Failure);
+            return Error.Conflict("google.own_list", "The calendar list of this account cannot be read right now, so nothing is made.");
+        }
         await using var held = await LockPersonAsync(userId, wait: true, ct);
         if (held is null) return Busy;
         if (await store.OwnCalendarAsync(userId, ct) is not null) return Result.Success;
         try
         {
-            await store.SetOwnLeftAsync(userId, target.Value.Label, ct);
-            await OwnCalendarAsync(target.Value, await store.KeptAsync(userId, target.Value.Label, ct), [], zone, ct);
+            await store.EnsureAccountAsync(account.Key, account.Label, ct);
+            await store.UpsertCalendarsAsync(account.Key, listed, ct);
+            await store.SetOwnLeftAsync(userId, account.Label, ct);
+            await OwnCalendarAsync(account, await store.KeptAsync(userId, account.Label, ct), listed, zone, ct);
             return Result.Success;
         }
         catch (GoogleException e)

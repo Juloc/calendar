@@ -47,7 +47,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private IReadOnlyList<TodoDue> _todo = [];
     private IReadOnlySet<DateOnly> _busy = new HashSet<DateOnly>();
     private IReadOnlyList<HintDto> _hints = [];
-    private readonly List<(Guid Id, string Kind, string Title)> _notices = [];
+    private readonly List<(Guid Id, string Kind, string Title, string? Account)> _notices = [];
 
     public override async ValueTask Load(PageContext c)
     {
@@ -105,7 +105,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         if (_view == CalView.Day && (await c.Run(readHints, new HintRange(Days.Iso(_date), Days.Iso(_date)))) is { Ok: true } hints) _hints = hints.Value.Warnings;
         if ((await c.Run(readNotices, new None())) is { Ok: true } notices)
             foreach (var n in notices.Value)
-                if (_texts.Has("notice." + n.Kind)) _notices.Add((n.Id, n.Kind, n.Lost.ValueKind == System.Text.Json.JsonValueKind.Object && n.Lost.TryGetProperty("title", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString()! : ""));
+                if (_texts.Has("notice." + n.Kind)) _notices.Add((n.Id, n.Kind, n.Lost.ValueKind == System.Text.Json.JsonValueKind.Object && n.Lost.TryGetProperty("title", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString()! : "", n.Account));
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -134,9 +134,13 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         if (_sync.Any) page.Add(SyncWords.Notice(_texts, _sync, _today, _zone, _here, _canPlan));
         if (_ahead) page.Add(new Notice("info", new T("week.ahead_note")));
 
-        foreach (var (id, kind, title) in _notices.Take(MaxNotices))
-            page.Add(new Notice("warn", new Say("notice." + kind, ("title", title)),
-                new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster")));
+        foreach (var (id, kind, title, account) in _notices.Take(MaxNotices))
+        {
+            List<IComponent> said = [new Say("notice." + kind, ("title", title))];
+            if (account is not null) said.Add(new El(Tag.P, new Say("notice.account", ("account", account))));          // only with several accounts
+            said.Add(new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster"));
+            page.Add(new Notice("warn", [.. said]));
+        }
         if (_notices.Count > MaxNotices) page.Add(new Muted(new Say("notice.more", ("n", (_notices.Count - MaxNotices).ToString(CultureInfo.InvariantCulture)))));
         if (_hints.Count > 0) page.Add(Hints());
         if (_nobody) page.Add(new Muted("week.family_none"));          // F29: choosing "show family" must say something when nothing comes

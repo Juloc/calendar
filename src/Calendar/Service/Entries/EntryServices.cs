@@ -181,7 +181,7 @@ public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<Mov
         entry = WriteGate.KeepTimes(entry, existing);
         var wantsRepeat = c.In.KeepRepeat ? existing.Recur : entry.Recur;
         var tells = Calendar.Google.EventBody.Tells(EntryWrites.Differences(existing, entry with { Recur = wantsRepeat }))
-            || c.In.CalendarId is { } to && existing.CalendarId is { } now && to != now && await EntryWrites.OtherAccountAsync(c.Tx, c.UserId, now, to, c.Ct);          // guests are asked before a move to another account
+            || c.In.CalendarId is { } to && existing.CalendarId is { } now && to != now;          // guests are asked before a move to any other calendar
         if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells, c.In.Notify, c.Ct) is { } closed) return closed;
         if (existing.Readonly)
         {
@@ -312,7 +312,7 @@ public sealed class ReadNotices : Service<None, IReadOnlyList<NoticeRow>>
     public override ServiceInfo Info => new(Op.Read, "entries.read");
 
     protected override async ValueTask<Result<IReadOnlyList<NoticeRow>>> Run(Call<None> c) =>
-        await c.Sql.QueryAsync(EntryStore.UnseenNoticesSql, EntryStore.ReadNotice, c.Ct, c.UserId);
+        (await c.Sql.QueryAsync(EntryStore.UnseenNoticesSql, EntryStore.ReadNotice, c.Ct, c.UserId)).Select(n => c.Caller.SeesAsAi() ? n with { Account = null } : n).ToList();          // the AI is told no address
 }
 
 /// <summary>The person has seen a notice: it is not shown again. Another person's notice, one seen already, or one that does not exist is not found.</summary>

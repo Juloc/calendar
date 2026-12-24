@@ -356,13 +356,16 @@ public sealed partial class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             await conn.ExecAsync(tx, "update google_calendar set sync_token = null, sync_state = 'needs_full', synced_at = null where user_id = $1 and id = $2", ct, userId, calendarId);
         }, ct);
 
+    /// <summary>
+    /// What a round of a calendar found, kept only while the row is still read through the account the round used (<paramref name="of"/> as it was read): a change of account in between starts over, and nothing of the other account is written over it.
+    /// </summary>
     /// <param name="read">The calendar was read: only then "last good read" (<c>synced_at</c>) moves.</param>
-    public Task SaveSyncAsync(Guid calendarId, string? syncToken, string state, DateTimeOffset next, int idleStreak, bool read, CancellationToken ct = default) =>
-        db.ExecAsync("update google_calendar set sync_token = $2, sync_state = $3, next_sync_at = $4, idle_streak = $5, synced_at = case when $7 then $6 else synced_at end where id = $1", ct,
-            calendarId, syncToken, state, next, idleStreak, clock.GetUtcNow(), read);
+    public Task SaveSyncAsync(CalendarRow of, string? syncToken, string state, DateTimeOffset next, int idleStreak, bool read, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set sync_token = $2, sync_state = $3, next_sync_at = $4, idle_streak = $5, synced_at = case when $7 then $6 else synced_at end where id = $1 and account_id is not distinct from $8", ct,
+            of.Id, syncToken, state, next, idleStreak, clock.GetUtcNow(), read, of.AccountId);
 
-    public Task RescheduleAsync(Guid calendarId, DateTimeOffset next, CancellationToken ct = default) =>
-        db.ExecAsync("update google_calendar set next_sync_at = $2 where id = $1", ct, calendarId, next);
+    public Task RescheduleAsync(CalendarRow of, DateTimeOffset next, CancellationToken ct = default) =>
+        db.ExecAsync("update google_calendar set next_sync_at = $2 where id = $1 and account_id is not distinct from $3", ct, of.Id, next, of.AccountId);
 
     /// <summary>After a round that began at <paramref name="since"/>: whether the person has a connected account, every ticked calendar of the connected ones was read in it and no write is still failing (DATA-03: only her rows).</summary>
     public Task<bool> RoundWorkedAsync(Guid userId, DateTimeOffset since, CancellationToken ct = default) =>
