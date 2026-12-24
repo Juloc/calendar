@@ -90,10 +90,8 @@ public sealed class DisconnectGoogle(OutsideConnect connect, OutsideRegistry reg
         var named = await GoogleAccounts.NamedAsync(store, c.UserId, c.In.AccountId, c.In.Account, c.Ct);
         if (!named.Ok) return named.Error!;
         // two commits (the base's disconnect audits and works the revoke): a stop between them leaves a connection without calendars, which the sync reads again
-        var forgot = await google.ForgetAsync(named.Value.Key, c.In.DeleteOwnCalendar, c.Ct);
-        if (!forgot.Ok) return forgot.Error!;
-        await connect.DisconnectAsync(c.Caller, registry.Find(GoogleProvider.Name)!, named.Value.Id, c.Client, c.Ct);
-        return new None();
+        var forgot = await google.ForgetAsync(named.Value.Key, c.In.DeleteOwnCalendar, () => connect.DisconnectAsync(c.Caller, registry.Find(GoogleProvider.Name)!, named.Value.Id, c.Client, c.Ct), c.Ct);
+        return forgot.Ok ? new None() : forgot.Error!;
     }
 }
 

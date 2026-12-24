@@ -323,9 +323,10 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
 
     /// <summary>
     /// Disconnects ONE account on the app's side, before the base takes its connection back: optionally the app's calendars in this account are deleted at Google (best effort, it needs the token that is still there), then what the app keeps of this account
-    /// goes in one transaction. What stays at Google is remembered for a reconnect of the same account. Every other account goes on as before.
+    /// goes in one transaction. What stays at Google is remembered for a reconnect of the same account. Every other account goes on as before. <paramref name="disconnect"/> (the base takes the connection back) runs while the locks are still
+    /// held, so no round reads the account again, or makes a calendar in it, between the two.
     /// </summary>
-    public async Task<Result> ForgetAsync(AccountKey account, bool deleteOwnCalendar, CancellationToken ct)
+    public async Task<Result> ForgetAsync(AccountKey account, bool deleteOwnCalendar, Func<Task> disconnect, CancellationToken ct)
     {
         await using var reading = await LockAccountAsync(account, ct);
         await using var held = await LockPersonAsync(account.UserId, wait: true, ct);
@@ -335,6 +336,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
                 try { await access.RunAsync(account, token => client.DeleteCalendar(token, cal.GoogleId, ct), ct); }
                 catch (GoogleException e) { log.LogWarning("Deleting the own calendar failed: {Failure}", e.Failure); }
         await store.ForgetAccountAsync(account, deleteOwnCalendar, ct);
+        await disconnect();
         return Result.Success;
     }
 }
