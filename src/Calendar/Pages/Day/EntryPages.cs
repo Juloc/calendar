@@ -44,7 +44,7 @@ public static class FromView
 }
 
 /// <summary>
-/// "New entry" as a dialog page, also the copy of an entry (<c>?copy={id}</c>, the sheet's "Duplicate"): filled with the same values, only the date is to be chosen, and nothing is saved before the person says so. A repeat is copied, guests never
+/// "New entry" as a dialog page, also the copy of an entry (<c>?copy={id}</c>, the sheet's "Duplicate"): filled with the same values, its date too (the person changes it), and nothing is saved before the person says so. A repeat is copied, guests never
 /// (the app keeps none). The title line (it can be read as a quick entry), time, repeat, place, reminder, colour, note. It is written into the own calendar (a person without Google gets the error "Connect Google first" at the top of the form).</summary>
 [Page("/entries/new", "entries.write")]
 [Budget(Calls = 5, Trips = 10)]          // can a task be sent, the plan settings, the entry to copy, the calendars (the store of the Google package opens a connection of its own)
@@ -81,7 +81,8 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         _calendars = writable;
         _copy = id;
         _span = Math.Clamp(last.DayNumber - first.DayNumber, 0, EntryRules.MaxEntryDays);
-        _sheet = new Sheet(e.Title ?? "", "", "", EntryForm.Clock(e.Start, zone), EntryForm.Clock(e.End, zone), e.AllDay, e.Busy, Rail.IsBlock(e) ? "event" : e.Kind, repeat, every, unit, until, e.Location ?? "",
+        _day = first;
+        _sheet = new Sheet(e.Title ?? "", Days.Iso(first), "", EntryForm.Clock(e.Start, zone), EntryForm.Clock(e.End, zone), e.AllDay, e.Busy, Rail.IsBlock(e) ? "event" : e.Kind, repeat, every, unit, until, e.Location ?? "",
             string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "this", EntryForm.StartCalendar(writable, e.CalendarId), Span: _span, ManyDays: _span > 0);
     }
 
@@ -189,7 +190,8 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
                 // "Read the line" and "As a task to To-Do" stand at the start of the foot: on a phone as their icons
                 new Button("entry.quick.read", ButtonKind.Quiet) { FormId = EntryForm.Id, Name = "act", Value = "read", IconName = Ic.Spark },
                 .. todo ? [new Button("entry.todo.send", ButtonKind.Quiet) { FormId = EntryForm.Id, Name = "act", Value = "todo", IconName = Ic.Send }] : Array.Empty<IComponent>(),
-            ]));
+            ],
+            guard: true));          // what was typed is not dropped without asking (base's LeaveGuard)
     }
 }
 

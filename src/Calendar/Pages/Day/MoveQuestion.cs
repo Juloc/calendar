@@ -22,6 +22,6 @@ internal static class MoveQuestion
     public static IComponent Card(string titleKey, string closeHref, string action, IReadOnlyList<(string Name, string Value)> fields, IReadOnlyList<string> scopes, bool guests) =>
         new ChangeQuestion(titleKey, action, closeHref, scopes.Count == 1 ? [.. fields, (Scope, scopes[0])] : fields)
         {
-            Scopes = scopes.Count > 1 ? scopes : [], Guests = guests, Back = closeHref, FormId = FormId, Lines = guests ? [] : [new Muted("move.series")],
+            Scopes = scopes.Count > 1 ? scopes : [], Guests = guests, Back = closeHref, FormId = FormId,          // the choices have their own heading ("Which dates?"): no sentence asks it a second time
         };
 }

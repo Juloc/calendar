@@ -884,7 +884,6 @@ cal.list.family = Family
 cal.list.unread = No longer read
 move.title = Move entry
 move.undo_title = Undo
-move.series = This entry is part of a series. Which dates should change?
 move.done = Entry moved
 move.refused = The entry was not moved.
 err.move.changed = The entry was changed meanwhile. It stays as it is; move it again.
@@ -1037,3 +1036,6 @@ form.error.entry_files_quota = The space for files is used up.
 entry.file_remove = Remove
 entry.file_removed = File removed
 entry.file_back = File restored
+# base's "keep editing" breaks into two lines beside "discard" on a phone
+#! override
+discard.keep = Go back

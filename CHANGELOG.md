@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A copy opens with the original's date, the new-entry window asks before typed text is dropped, the question for a dragged series is asked once, "Keep editing" is shorter.
 - On a phone the search is a line of the page's menu, no longer in the view sheet.
 - A new entry for today starts at the next full hour (late in the evening at 23:00), other days at 09:00.
 - Changes: on a phone the state stands under the words; an account is named only for a calendar of another account than the default one.
