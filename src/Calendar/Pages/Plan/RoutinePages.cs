@@ -92,6 +92,33 @@ internal static class RoutineForm
         return new Error(e.Kind, e.Code, e.Message, named);
     }
 
+    /// <summary>The keys that do something to the whole routine: delete, and pause or resume.</summary>
+    public static IComponent[] Acts(RoutineRow r, string formId) =>
+    [
+        new Button("common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, FormId = formId, Name = "act", Value = "delete", NoValidate = true },
+        new Button(r.Active ? "routine.pause_key" : "routine.resume_key", ButtonKind.Tonal) { IconName = r.Active ? Ic.Pause : Ic.Refresh, FormId = formId, Name = "act", Value = r.Active ? "pause" : "resume", NoValidate = true },
+    ];
+
+    /// <summary>The last four weeks as small signs, a row for each week.</summary>
+    public static IComponent Past(TextSet set, RoutineRow r, IReadOnlyList<RoutinePastWeek> weeks) => new Card("routine.past",
+        new DayMarks("routine.past", [.. Enumerable.Range(1, 7).Select(i => new DayHead(i, i))], [.. weeks.Select(w => new MarkRow("w" + Days.Iso(w.Monday), DateWords.Say(set, "cal.kw", ("n", N(DateWords.WeekNumber(w.Monday)))))
+        {
+            Cat = r.Colour ?? 0,
+            Cells = [.. w.States.Select(s => new DayMark(RoutineLines.Mark(s)))],
+        })]) { Small = true });
+
+    /// <summary>The routine beside the week on a very wide screen: the same form as in the window, saved in place.</summary>
+    public static IComponent Panel(FormState state, TextSet set, RoutineView view, IReadOnlyList<RoutinePastWeek> past, string week, IReadOnlyList<string> parts)
+    {
+        const string id = "routine-panel";
+        var r = view.Routine;
+        var action = RoutineLinks.Keep("/routines/" + r.Id.ToString("D"), week);
+        return new Card(null,
+            new El(Tag.H2, new Text(r.Title)),
+            new Form(action + (action.Contains('?') ? "&" : "?") + "panel=1", [EntryForm.EnterSaves(), .. Fields(state, set, Of(r, view.Own), r.Colour, openWindow: false), Past(set, r, past),
+                new El(Tag.Div, [.. Acts(r, id), new Button("common.save", ButtonKind.Primary) { FormId = id, IconName = Ic.Check }]).Class("cluster").Class("between")]) { Id = id, SwapParts = parts });
+    }
+
     /// <summary>The window: the form, under it what a window of an existing routine says of the past, and the foot with its keys.</summary>
     public static DialogCard Card(string titleKey, (string, string)[]? values, string close, string action, FormState state, IComponent[] fields, IComponent[] after, IComponent[] keys) =>
         new(titleKey, close,
@@ -193,6 +220,7 @@ public sealed class RoutinePage(ReadRoutines read, ReadRoutinePast readPast, Upd
         // a post runs without Load: a routine of another person is not found by the services themselves
         var id = c.RouteGuid("id") ?? Guid.Empty;
         var back = RoutineLinks.Week(c.Query("w"));
+        if (c.Query("panel") == "1" && form.Get("act") != "delete") back = RoutineLinks.Selected(back, id);          // the panel of a wide screen stays at its routine
         switch (form.Get("act"))
         {
             case "delete":
@@ -222,18 +250,10 @@ public sealed class RoutinePage(ReadRoutines read, ReadRoutinePast readPast, Upd
         var r = _view.Routine;
         var here = "/routines/" + r.Id.ToString("D");
         var fields = RoutineForm.Fields(Form, _texts, _entered ?? RoutineForm.Of(r, _view.Own), r.Colour, _openWindow);
-        var weeks = new Card("routine.past", [.. _past.Select(Week)]);
-        page.Title("routine.edit").AddDialog(RoutineForm.Card("routine.dlg", [("name", r.Title)], _back, RoutineLinks.Keep(here, _back), Form, fields, [weeks],
+        page.Title("routine.edit").AddDialog(RoutineForm.Card("routine.dlg", [("name", r.Title)], _back, RoutineLinks.Keep(here, _back), Form, fields, [RoutineForm.Past(_texts, r, _past)],
             [
-                new Button("common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, FormId = RoutineForm.Id, Name = "act", Value = "delete", NoValidate = true },
-                new Button(r.Active ? "routine.pause_key" : "routine.resume_key", ButtonKind.Tonal) { IconName = r.Active ? Ic.Pause : Ic.Refresh, FormId = RoutineForm.Id, Name = "act", Value = r.Active ? "pause" : "resume", NoValidate = true },
+                .. RoutineForm.Acts(r, RoutineForm.Id),
             ]));
-    }
-
-    private IComponent Week(RoutinePastWeek w)
-    {
-        var words = DateWords.Say(_texts, "routine.past.done", ("d", w.Done.ToString(CultureInfo.InvariantCulture)), ("t", w.Of.ToString(CultureInfo.InvariantCulture)));
-        return new Meter(w.Done, Math.Max(1, w.Of)) { LabelText = DateWords.Say(_texts, "cal.kw", ("n", DateWords.WeekNumber(w.Monday).ToString(CultureInfo.InvariantCulture))), Text = words };
     }
 }
 
@@ -242,6 +262,9 @@ internal static class RoutineLinks
 {
     /// <summary>The routine page at the week of <paramref name="w"/> (a date of it), else at this week.</summary>
     public static string Week(string? w) => Days.Parse(w) is { } d && d.Year is >= 2000 and <= 2100 ? "/plan?w=" + Days.Iso(Days.Monday(d)) : "/plan";
+
+    /// <summary>The routine page with this routine in the panel beside the week.</summary>
+    public static string Selected(string week, Guid id) => week + (week.Contains('?') ? "&" : "?") + "r=" + id.ToString("D");
 
     /// <summary>A link or form of a window that keeps the week the page shows.</summary>
     public static string Keep(string path, string back) => back.StartsWith("/plan?w=", StringComparison.Ordinal) ? path + "?w=" + back["/plan?w=".Length..] : path;

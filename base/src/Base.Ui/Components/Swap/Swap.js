@@ -157,4 +157,7 @@ class BSwap extends HTMLElement {
   }
 }
 
+// a window over the page saved something and the page named its parts (DialogHost.js, SwapPart.AfterDialog)
+document.addEventListener('base:swap-parts', (event) => { event.detail.ok = swapIn(event.detail.next, event.detail.names, document.body); });
+
 customElements.define('b-swap', BSwap);

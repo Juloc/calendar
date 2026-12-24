@@ -33,7 +33,7 @@ public sealed record RoutineWeekRow(RoutineRow Routine, IReadOnlyList<RoutineDay
 public sealed record RoutineWeekView(DateOnly Monday, DateOnly Today, IReadOnlyList<RoutineWeekRow> Routines);
 
 /// <summary>One of the four weeks before and with this one: its Monday, how many of the routine's blocks were done of how many.</summary>
-public sealed record RoutinePastWeek(DateOnly Monday, int Done, int Of);
+public sealed record RoutinePastWeek(DateOnly Monday, int Done, int Of, IReadOnlyList<string> States);
 
 /// <summary>The last four weeks of one routine, the oldest first, the running one last.</summary>
 [NoTool("the window of the routine page; the AI reads routines and entries")]
@@ -54,7 +54,8 @@ public sealed class ReadRoutinePast(PlanSettingsStore settings, TimeProvider clo
         {
             var monday = first.AddDays(7 * i);
             var own = blocks.Where(b => DayPlanner.Monday(DayPlanner.LocalDate(b.Start, zone)) == monday).ToList();
-            return new RoutinePastWeek(monday, own.Count(b => RoutineWeeks.Of(b, now) == RoutineWeeks.Done), own.Count);
+            var states = Enumerable.Range(0, 7).Select(d => RoutineWeeks.Day(monday.AddDays(d), [.. own.Where(b => DayPlanner.LocalDate(b.Start, zone) == monday.AddDays(d))], zone, now).State).ToList();
+            return new RoutinePastWeek(monday, own.Count(b => RoutineWeeks.Of(b, now) == RoutineWeeks.Done), own.Count, states);
         }).ToList();
     }
 }

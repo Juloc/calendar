@@ -8,7 +8,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - A routine that does not fit says why and suggests a free place you can take (and take back).
 - The app tells a block it skipped itself from one you left out.
 - Routines can have a colour and a symbol; without one the app gives a fixed one.
-- Base 2.0.1-dev.101.
+- Routines are a week: a row for each, a sign for each day that you tick; what does not fit says why and offers a free place. Saving in a window no longer loads the page.
+- Base 2.0.1-dev.104.
 - The app is called "Kalender" in German.
 - On a phone a week shows an all-day entry of one day on one line.
 - The icon keys in the foot of a window are round and easy to hit; on a phone no keyboard jumps up when a window opens.

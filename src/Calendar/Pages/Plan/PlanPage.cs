@@ -14,16 +14,20 @@ namespace Calendar.Pages;
 /// </summary>
 // BUDGET (PERF-02): the week (its own batch, and for a routine that does not fit the dates and blocks) and the plan's state for what else did not fit. Bytes: a person may have 50 routines, each with a form for every day of the week.
 [Page("/plan", "plans.read")]
-[Budget(Calls = 2, Trips = 8, Kb = 600)]
-public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, TextCatalog texts) : Page
+[Budget(Calls = 4, Trips = 12, Kb = 600)]
+public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, ReadRoutines readRoutines, ReadRoutinePast readPast, TextCatalog texts) : Page
 {
-    private const string PlanForm = "plan-now", GridPart = "rt-grid";
+    private const string PlanForm = "plan-now", GridPart = "rt-grid", SidePart = "rt-side";
+    private static readonly string[] Parts = [GridPart, SidePart];
 
     private TextSet _texts = TextSet.Empty;
     private RoutineWeekView _week = default!;
     private PlanStateView _state = new([], null, false);
+    private RoutineView? _picked;
+    private IReadOnlyList<RoutinePastWeek> _past = [];
     private bool _canWrite, _canTick;
-    private string _here = "/plan";
+    // the week that is shown, and where a tap leads back to (the same, with the routine the panel shows)
+    private string _here = "/plan", _next = "/plan";
 
     public override async ValueTask Load(PageContext c)
     {
@@ -31,12 +35,23 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
         _canWrite = c.Allows("plans.write");
         _canTick = _canWrite && c.Allows("entries.write");
         _here = RoutineLinks.Week(c.Query("w"));
+        _next = Guid.TryParse(c.Query("r"), out var shown) ? RoutineLinks.Selected(_here, shown) : _here;
         var week = await c.Run(readWeek, new RoutineWeekInput(_here == "/plan" ? "" : _here["/plan?w=".Length..]));
         if (!week.Ok) { c.Fail(week.Error!); return; }
         _week = week.Value;
         var state = await c.Run(readState, new None());
         if (!state.Ok) { c.Fail(state.Error!); return; }
         _state = state.Value;
+        if (!_canWrite || _week.Routines.Count == 0) return;
+        // the routine beside the week on a very wide screen: the asked one, else the first
+        var all = await c.Run(readRoutines, new None());
+        if (!all.Ok) { c.Fail(all.Error!); return; }
+        var id = Guid.TryParse(c.Query("r"), out var asked) && all.Value.Any(v => v.Routine.Id == asked) ? asked : _week.Routines[0].Routine.Id;
+        _picked = all.Value.FirstOrDefault(v => v.Routine.Id == id);
+        if (_picked is null) return;
+        var past = await c.Run(readPast, id);
+        if (!past.Ok) { c.Fail(past.Error!); return; }
+        _past = past.Value;
     }
 
     public override void Define(PageBody page)
@@ -44,7 +59,7 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
         page.Title("nav.routines");
         if (_canWrite)
         {
-            page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "", SwapParts = [GridPart] });
+            page.Add(new Form("/plan/now", new HiddenField("next", _next)) { Id = PlanForm, Layout = "", SwapParts = Parts });
             page.Add(new ActionBar(null, null,
                 new LinkButton(RoutineLinks.Keep("/routines/new", _here), "routine.new", ButtonKind.Primary) { IconName = Ic.Plus, Dialog = true },
                 new Button("cal.replan", ButtonKind.Tonal) { FormId = PlanForm, IconName = Ic.Refresh }) { Pill = true });
@@ -54,7 +69,8 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
         page.Add(new CalendarBar("/plan", "/plan?w=" + Days.Iso(_week.Monday.AddDays(-7)), "/plan?w=" + Days.Iso(_week.Monday.AddDays(7)),
             CalendarViews.Label(_texts, CalView.ThreeDay, _week.Monday, false, 7), CalendarViews.Label(_texts, CalView.ThreeDay, _week.Monday, true, 7), null, "nav.routines")
         { Keys = true });
-        page.Add(new SwapPart(GridPart, Grid()));
+        var grid = new SwapPart(GridPart, Grid()) { AfterDialog = true };
+        page.Add(_picked is null ? grid : new MainSide([grid], [new SwapPart(SidePart, RoutineForm.Panel(Form, _texts, _picked, _past, _here, Parts)) { AfterDialog = true }]) { WideOnly = true });
 
         var others = _state.Unplaced.Where(u => _week.Routines.All(v => v.Routine.Id != u.RoutineId)).ToList();
         if (others.Count > 0) page.Add(Unplaced(others));
@@ -86,6 +102,8 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
             Sub = row.Paused ? DateWords.Plain(_texts, "routine.paused") : RoutineLines.Row(_texts, r),
             Href = _canWrite ? window : null,
             Dialog = true,
+            WideHref = _picked is null ? null : RoutineLinks.Selected(_here, r.Id),
+            Selected = _picked?.Routine.Id == r.Id,
             Icon = r.Icon,
             Cat = r.Colour ?? 0,
             Pale = row.Paused,
@@ -100,14 +118,14 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
         if (row.Paused) return new DayMark(MarkState.None);
         if (conflict && d.Of == 0) return new DayMark(MarkState.Conflict) { Href = _canWrite ? window : null, Dialog = true };
         if (d.Of == 0) return new DayMark(MarkState.None);
-        var state = d.State switch { RoutineWeeks.Done => MarkState.Done, RoutineWeeks.Planned => MarkState.Planned, RoutineWeeks.Missed => MarkState.Missed, _ => MarkState.Skipped };
+        var state = RoutineLines.Mark(d.State);
         var note = state is MarkState.Done or MarkState.Planned ? d.Of > 1 ? N(d.Done) + "/" + N(d.Of) : d.Time : null;
         return new DayMark(state)
         {
             Note = note,
             Words = note is not null && d.Of > 1 ? DateWords.Say(_texts, "routine.past.done", ("d", N(d.Done)), ("t", N(d.Of))) : null,
             Action = _canTick ? "/plan/act" : null,
-            Fields = _canTick ? [("do", "tick"), ("id", row.Routine.Id.ToString("D")), ("day", Days.Iso(d.Day)), ("next", _here)] : [],
+            Fields = _canTick ? [("do", "tick"), ("id", row.Routine.Id.ToString("D")), ("day", Days.Iso(d.Day)), ("next", _next)] : [],
         };
     }
 
@@ -128,9 +146,9 @@ public sealed class PlanPage(ReadRoutineWeek readWeek, ReadPlanState readState, 
     private IComponent Tap(string what, (string Name, string Value)[] fields, string labelKey, string icon, ButtonKind kind, (string Name, string Value)[]? words = null) =>
         new Form("/plan/act",
         [
-            new HiddenField("do", what), new HiddenField("next", _here), .. fields.Select(f => (IComponent)new HiddenField(f.Name, f.Value)),
+            new HiddenField("do", what), new HiddenField("next", _next), .. fields.Select(f => (IComponent)new HiddenField(f.Name, f.Value)),
             new Button(labelKey, kind) { IconName = icon, Size = what == "resume" ? ButtonSize.Small : ButtonSize.Normal, Words = words },
-        ]) { Layout = "", SwapParts = [GridPart] };
+        ]) { Layout = "", SwapParts = Parts };
 
     private IComponent Unplaced(List<UnplacedLine> lines)
     {

@@ -60,5 +60,11 @@ internal static class RoutineLines
         return string.Join(", ", names);
     }
 
+    /// <summary>The sign of a day's state (<see cref="RoutineWeeks"/>).</summary>
+    public static MarkState Mark(string state) => state switch
+    {
+        RoutineWeeks.Done => MarkState.Done, RoutineWeeks.Planned => MarkState.Planned, RoutineWeeks.Missed => MarkState.Missed, RoutineWeeks.Skipped => MarkState.Skipped, _ => MarkState.None,
+    };
+
     private static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
 }
