@@ -239,7 +239,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         else if (!read.Undone && read.UndoStarted) parts.Insert(0, Say("change.import_undone_partly"));
         else if (!read.Undone && importing) parts.Insert(0, Say("change.import_running", counted.Item1, counted.Item2));
         else if (!read.Undone && !read.Done) parts.Insert(0, Say("change.import_incomplete", counted.Item1, counted.Item2));
-        var head = read.Created > 0 ? Say("change.import", ("n", RunWords.N(read.Created)), ("calendar", read.Calendar)) : Say("change.import_only_updated", ("n", RunWords.N(read.Updated)), ("calendar", read.Calendar));
+        var head = read.Created > 0 ? Say(DateWords.Form("change.import", read.Created), ("n", RunWords.N(read.Created)), ("calendar", read.Calendar)) : Say(DateWords.Form("change.import_only_updated", read.Updated), ("n", RunWords.N(read.Updated)), ("calendar", read.Calendar));
         IComponent[] end = read.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
             : undoing ? [new Badge("change.undoing", BadgeKind.Wait)]
             : _canWrite ? [new PostButton("/changes", read.UndoStarted ? "change.undo_import_on" : "change.undo_import") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("do", "undoimport"), ("import", read.Id.ToString("D")), ("next", _here)] }] : [];
@@ -268,7 +268,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         if (line.Birthday is { } born) return BirthdayLine(item, line, title, born);
         if (item.InBin) parts.Add(Say("change.deleted_at", ("when", When(item.At))));
         else if (item.RunId is null) { parts.Add(EntryForm.Clock(item.At, _zone)); parts.Add(By(item)); }
-        if (line.OldStart is { } from && line.Start is { } to) parts.Add(Say("change.from_to", ("a", Moment(from, line.AllDay)), ("b", !line.AllDay && Day(from) == Day(to) ? EntryForm.Clock(to, _zone) : Moment(to, line.AllDay))));
+        // what really changed: the whole time moved, only the start or only the end
+        var startMoved = line.OldStart is { } wasAt && line.Start is { } isAt && wasAt != isAt;
+        if (line.OldStart is { } from && line.Start is { } to)
+        {
+            if (TimeChange(from, line.OldEnd, to, line.End, line.AllDay) is { } said) parts.Add(said);
+        }
         else if (line.Start is { } start && line.End is { } end) parts.Add(Span(start, end, line.AllDay));
         if (line.OldTitle is { } old) parts.Add(Say("change.was_called", ("title", old)));
         if (line.Scope is "all" or "following") parts.Add(Say("change.series_" + line.Scope));
@@ -279,7 +284,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
 
         var end2 = RowEnd(item, line);
         var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };
-        var head = item.InBin ? title : Say("change.t." + (line.Action == "change" && line.OldStart is not null ? "move" : line.Action), ("title", title));
+        var head = item.InBin ? title : Say("change.t." + (line.OldStart is not null && line.Action is "change" or "move" ? startMoved ? "move" : "change" : line.Action), ("title", title));
         return new ListRow(new Lead(icon), new Text(head), new Text(string.Join(" · ", parts)), end2);
     }
 
@@ -314,6 +319,19 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
 
     private string When(DateTimeOffset at) => DateWords.WeekdayShort(_texts, Day(at)) + " " + EntryForm.Clock(at, _zone);
     private string Moment(DateTimeOffset at, bool allDay) => allDay ? DateWords.WeekdayShort(_texts, Day(at)) : When(at);
+
+    /// <summary>The words for what changed of the time: "from a to b" when the whole moved, else the end or the start alone, else both spans; null when neither changed.</summary>
+    private string? TimeChange(DateTimeOffset from, DateTimeOffset? oldEnd, DateTimeOffset to, DateTimeOffset? end, bool allDay)
+    {
+        string Two(string key, DateTimeOffset a, DateTimeOffset b) => Say(key, ("a", Moment(a, allDay)), ("b", !allDay && Day(a) == Day(b) ? EntryForm.Clock(b, _zone) : Moment(b, allDay)));
+        var startSame = from == to;
+        if (oldEnd is not { } was || end is not { } now || now - to == was - from) return startSame ? null : Two("change.from_to", from, to);
+        // a whole day ends at the next midnight: its last day is the one said
+        if (allDay) (was, now) = (was.AddDays(-1), now.AddDays(-1));
+        if (startSame) return Two("change.end_from_to", was, now);
+        if (end == oldEnd) return Two("change.start_from_to", from, to);
+        return Say("change.from_to", ("a", Span(from, oldEnd.Value, allDay)), ("b", Span(to, end.Value, allDay)));
+    }
 
     private string Span(DateTimeOffset from, DateTimeOffset to, bool allDay) =>
         allDay ? DateWords.WeekdayShort(_texts, Day(from)) : When(from) + "–" + EntryForm.Clock(to, _zone);

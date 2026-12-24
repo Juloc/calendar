@@ -17,7 +17,7 @@ internal sealed class SourceLine(SourceView s) : IComponent
     public void Write(ref Html h)
     {
         h.Text(s.Host); h.Text(" · ");
-        h.T("fixed.entries", ("n", s.Entries));
+        h.T(DateWords.Form("fixed.entries", s.Entries), ("n", s.Entries));
         if (s.FetchedAt is { } at) { h.Text(" · "); new SayAt("fixed.fetched", "when", at).Write(ref h); }
     }
 }
@@ -105,7 +105,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
                     ? [new Text(FixedWords.Birthday(_texts, b)), new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }]
                     : [new Text(FixedWords.Birthday(_texts, b))])))
             { Variant = ListVariant.Dense });
-        if (_birthdays.Count > MaxBirthdayRows) parts.Add(new Muted(new Say("bd.more", ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture)))));
+        if (_birthdays.Count > MaxBirthdayRows) parts.Add(new Muted(new Say(DateWords.Form("bd.more", _birthdays.Count - MaxBirthdayRows), ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture)))));
         return new Card("bd.title", [.. parts]) { Id = "birthdays" };
     }
 }

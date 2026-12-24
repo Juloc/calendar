@@ -185,7 +185,8 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var details = c.Sql.Batch();
         var rows = ids.Length == 0 ? null : details.Add($"""
             select c.id, c.at, c.who, c.client, c.action, c.entry_id, c.before_json::text, c.after_json::text, c.undone_at is not null, $3 and {Hidden("c.entry_id", SnapshotCalendar, "<> 'all'")}, c.kind,
-                   c.google->>'kind', c.google->>'scope', coalesce(jsonb_exists(c.google, 'undoing'), false), {AccountOf("c.entry_id")}
+                   c.google->>'kind', c.google->>'scope', coalesce(jsonb_exists(c.google, 'undoing'), false), {AccountOf("c.entry_id")},
+                   (select n.zone from entry n where n.id = c.entry_id and n.user_id = $1)
             from entry_change c where c.user_id = $1 and c.id = any($2)
             """, r => (Id: r.GetInt64(0), Item: ReadChange(r)), c.UserId, ids, ai);
         var lineRows = runIds.Length == 0 ? null : details.Add($"""
@@ -232,6 +233,10 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         var movedCalendar = old is not null && (string?)old["calendarId"] is { } was && (string?)after!["calendarId"] is { } now_ && was != now_;
         var changed = old is null ? [] : new[] { "title", "start", "end", "allDay", "location", "notes", "color", "recur", "reminders", "exdates", "busy", "kind", "state" }.Where(k => !JsonNode.DeepEquals(old[k], after![k])).Concat(movedCalendar ? ["calendarId"] : []).ToArray();
         static DateTimeOffset? At(JsonObject? o, string key) => o is null ? null : DateTimeOffset.Parse((string)o[key]!, CultureInfo.InvariantCulture);
+        // only what really changed is named: a rule written another way that means the same dates is the same rule
+        if (old is not null && changed.Contains("recur") && (string?)old["recur"] is { } ruleWas && (string?)after!["recur"] is { } ruleNow
+            && Recurrence.SameDates(ruleWas, At(old, "start")!.Value, ruleNow, At(after, "start")!.Value, r.TextOrNull(15) ?? "UTC"))
+            changed = [.. changed.Where(k => k != "recur")];
         var moved = changed.Contains("start") || changed.Contains("end");
         var line = new ChangeLine(r.GetInt64(0), false, r.GetGuid(5), action, hidden ? null : (string?)shown["title"], At(shown, "start"), At(shown, "end"), (bool)shown["allDay"]!,
             moved ? At(old, "start") : null, moved ? At(old, "end") : null, !hidden && changed.Contains("title") ? (string?)old!["title"] : null, null, r.GetBoolean(8), changed)

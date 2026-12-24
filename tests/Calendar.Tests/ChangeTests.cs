@@ -49,6 +49,24 @@ public class ChangeTests
     private static string Values(EntryRow e) => JsonSerializer.Serialize(e with { GoogleEventId = null, GoogleEtag = null, GoogleUpdated = null, Pending = false });
 
     [Fact]
+    public async Task The_list_names_only_what_really_changed_a_longer_end_and_no_rule_that_means_the_same_dates()
+    {
+        await using var w = await StartAsync();
+        var p = w.Anna;
+        var one = Ok(await p.Run(w.Svc<AddEntry>(), Input("Swim (example)", 12)));
+        Ok(await p.Run(w.Svc<MoveEntry>(), new MoveEntryInput(one.Id, "Swim (example)", Tomorrow(12).ToString("o"), Tomorrow(14).ToString("o"))));
+        var html = await p.GetPageAsync("/changes");
+        Assert.Matches("Ende von [0-9:]+ auf [0-9:]+|end from [0-9:]+ to [0-9:]+", html);
+        Assert.DoesNotMatch("Swim \\(example\\) (verschoben|moved)", html);
+
+        var series = Ok(await p.Run(w.Svc<AddEntry>(), Input("Choir (example)", 11) with { Recur = "FREQ=WEEKLY" }));
+        Ok(await p.Run(w.Svc<MoveEntry>(), Move(series.Id, "Band (example)", 11) with { Recur = "FREQ=WEEKLY;BYDAY=" + Recurrence.Code(Tomorrow(11).DayOfWeek) }));
+        var changed = (await w.List(p)).Items[0].Lines[0].Changed;
+        Assert.Contains("title", changed);
+        Assert.DoesNotContain("recur", changed);
+    }
+
+    [Fact]
     public async Task Every_write_of_the_person_and_the_AI_leaves_one_row_per_entry()
     {
         await using var w = await StartAsync();

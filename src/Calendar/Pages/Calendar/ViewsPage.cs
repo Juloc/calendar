@@ -141,7 +141,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             said.Add(new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster"));
             page.Add(new Notice("warn", [.. said]));
         }
-        if (_notices.Count > MaxNotices) page.Add(new Muted(new Say("notice.more", ("n", (_notices.Count - MaxNotices).ToString(CultureInfo.InvariantCulture)))));
+        if (_notices.Count > MaxNotices) page.Add(new Muted(new Say(DateWords.Form("notice.more", _notices.Count - MaxNotices), ("n", (_notices.Count - MaxNotices).ToString(CultureInfo.InvariantCulture)))));
         if (_hints.Count > 0) page.Add(Hints());
         if (_nobody) page.Add(new Muted("week.family_none"));          // F29: choosing "show family" must say something when nothing comes
 
@@ -251,7 +251,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var chips = new List<Chip>();
         foreach (var hint in _hints.Take(MaxHints))
             chips.Add(new Chip("/plan", null, Text: HintWords.Of(_texts, hint), IconName: hint.Kind == "unplaced" ? Ic.Info : Ic.Alert, Tone: hint.Kind == "unplaced" ? null : "warn"));
-        if (_hints.Count > MaxHints) chips.Add(new Chip("/plan", null, Text: DateWords.Say(_texts, "hint.more", ("n", (_hints.Count - MaxHints).ToString(CultureInfo.InvariantCulture)))));
+        if (_hints.Count > MaxHints) chips.Add(new Chip("/plan", null, Text: DateWords.Say(_texts, DateWords.Form("hint.more", _hints.Count - MaxHints), ("n", (_hints.Count - MaxHints).ToString(CultureInfo.InvariantCulture)))));
         return new Chips("hint.title", [.. chips]) { Wrap = true };
     }
 

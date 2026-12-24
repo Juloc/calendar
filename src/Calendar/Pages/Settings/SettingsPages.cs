@@ -166,7 +166,7 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
     private IComponent? Failures()
     {
         if (_failures.Count == 0) return null;
-        var lines = new List<IComponent> { new Say("google.send_failed", ("n", _failures.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))) };
+        var lines = new List<IComponent> { new Say(DateWords.Form("google.send_failed", _failures.Count), ("n", _failures.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))) };
         if (_failures.OwnCalendarMissing)
         {
             lines.Add(new El(Tag.P, new T("google.own_missing")));
@@ -256,7 +256,7 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
         if (!account.Connected)
         {
             // one line per state; a hint only where something is wrong and the person has to act
-            if (_view.Waiting.GetValueOrDefault(account.Id) is > 0 and var waiting) body.Add(new Notice("warn", new Say("google.waiting_here", ("n", waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)))));
+            if (_view.Waiting.GetValueOrDefault(account.Id) is > 0 and var waiting) body.Add(new Notice("warn", new Say(DateWords.Form("google.waiting_here", waiting), ("n", waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)))));
             if (_canWrite) body.Add(SyncWords.Connect("google.again_go", account.Id));
         }
         else body.AddRange(EditAgain(account));
@@ -595,7 +595,7 @@ public sealed class CalendarDeletePage(ReadCalendars read, CountCalendarEntries 
     {
         var here = "/settings/calendars/" + _calendar.Id.ToString("D");
         page.Title("cal.delete_title").AddDialog(new ConfirmDialog("cal.delete_title",
-            [new El(Tag.P, new Say("cal.delete_text", ("name", _calendar.Summary), ("n", _entries.ToString(CultureInfo.InvariantCulture)))), new Muted("cal.delete_keep")],
+            [new El(Tag.P, new Say(DateWords.Form("cal.delete_text", _entries), ("name", _calendar.Summary), ("n", _entries.ToString(CultureInfo.InvariantCulture)))), new Muted("cal.delete_keep")],
             "common.delete", here + "/delete", here, danger: true, icon: Ic.Trash));
     }
 }

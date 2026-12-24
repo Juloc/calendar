@@ -44,6 +44,9 @@ internal static class DateWords
 {
     public static string Plain(TextSet set, string key) => WebUtility.HtmlDecode(Encoding.UTF8.GetString(set.Get(key)));
 
+    /// <summary>The key of a text with a number: <c>.one</c> for exactly one, else <c>.other</c> (base's plural forms).</summary>
+    public static string Form(string key, int n) => key + (n == 1 ? ".one" : ".other");
+
     /// <summary>A text with its places filled in, as plain words (the page's heading and the title of the tab are encoded by the base).</summary>
     public static string Say(TextSet set, string key, params (string Name, string Value)[] values)
     {
