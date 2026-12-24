@@ -137,7 +137,7 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
     {
         if (it.IconName is not null) Icon.WriteSmall(ref h, it.IconName);
         h.Open(Tag.Span); h.Class("grow"u8); PartWords.Put(ref h, it.TextKey, it.Text); h.Close(Tag.Span);
-        if (it.Key is { } key && !h.KeysOff) { h.Use("c/PageKeys.css"); h.Open(Tag.Kbd); h.Class("menu-key"u8); h.Set(Attr.AriaHidden, "true"); h.Text(PageKey.Cap(key)); h.Close(Tag.Kbd); }
+        if (it.Key is { } key && !h.KeysOff) { h.Use("c/PageKeys.css"); h.Open(Tag.Kbd); h.Class("menu-key"u8); h.Set(Attr.AriaHidden, "true"); h.Text(Shortcut.Cap(key)); h.Close(Tag.Kbd); }
         if (it.Current) Icon.WriteSmall(ref h, Ic.Check);
     }
 }

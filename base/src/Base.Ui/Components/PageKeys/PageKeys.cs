@@ -4,9 +4,9 @@ namespace Base.Ui;
 /// One keyboard shortcut of a page (<see cref="PageKeys"/>): the key, the words that say what it does, and what it presses: an address (<see cref="Go"/>) or a control of the page by its id (<see cref="Press"/>: its normal click, so a
 /// dialog link opens its dialog). A key is one letter <c>a</c> to <c>z</c> or an arrow (<c>left</c>, <c>right</c>, <c>up</c>, <c>down</c>); <c>?</c> is the base's own (the list of keys).
 /// </summary>
-public readonly record struct PageKey
+public readonly record struct Shortcut
 {
-    private PageKey(string key, string textKey, string? href, string? control)
+    private Shortcut(string key, string textKey, string? href, string? control)
     {
         if (!IsKey(key)) throw new ArgumentException($"'{key}' is not a key of a page: one letter a to z, or left, right, up, down.", nameof(key));
         Key = key; TextKey = textKey; Href = href; Control = control;
@@ -17,9 +17,9 @@ public readonly record struct PageKey
     public string? Href { get; }
     public string? Control { get; }
 
-    public static PageKey Go(string key, string textKey, string href) => new(key, textKey, href, null);
+    public static Shortcut Go(string key, string textKey, string href) => new(key, textKey, href, null);
 
-    public static PageKey Press(string key, string textKey, string controlId) =>
+    public static Shortcut Press(string key, string textKey, string controlId) =>
         new(key, textKey, null, controlId.Length > 0 ? controlId : throw new ArgumentException("The id of the control is empty.", nameof(controlId)));
 
     internal static bool IsKey(string key) => key is "left" or "right" or "up" or "down" || key is [>= 'a' and <= 'z'];
@@ -33,7 +33,7 @@ public readonly record struct PageKey
 /// repeating key, or in a window of the desk that is not the active one. <c>?</c> opens the sheet <see cref="SheetId"/>, which lists the keys in words and holds the switch that turns single-key shortcuts off for this person
 /// (WCAG 2.1.4). A page can also open that sheet from a menu (<see cref="Entry"/>). Without script nothing acts; the sheet still opens by its link. Write it once per page.
 /// </summary>
-public sealed class PageKeys(params PageKey[] keys) : IComponent
+public sealed class PageKeys(params Shortcut[] keys) : IComponent
 {
     public const string SheetId = "page-keys";
 
@@ -64,12 +64,12 @@ public sealed class PageKeys(params PageKey[] keys) : IComponent
         new BottomSheet(SheetId, "keys.title", new Sheet(keys)).Write(ref h);
     }
 
-    private sealed class Sheet(PageKey[] keys) : IComponent
+    private sealed class Sheet(Shortcut[] keys) : IComponent
     {
         public void Write(ref Html h)
         {
             h.Open(Tag.Dl); h.Class("keys-list"u8);
-            foreach (var k in keys) Line(ref h, PageKey.Cap(k.Key), k.TextKey);
+            foreach (var k in keys) Line(ref h, Shortcut.Cap(k.Key), k.TextKey);
             Line(ref h, "?", "keys.help");
             h.Close(Tag.Dl);
             if (h.FormToken is null) return;        // nobody is signed in: nothing to keep

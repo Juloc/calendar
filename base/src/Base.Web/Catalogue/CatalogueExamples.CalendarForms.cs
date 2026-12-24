@@ -90,7 +90,7 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Calendar", "Keyboard shortcuts", "A page names its keys and what each presses: an address, or a control of the page by its id (its normal click, so a dialog link opens its dialog). Press ? for the list, which holds the switch that turns the keys off for you. Nothing acts while you type or a dialog, sheet or menu is open, or with Ctrl, Cmd or Alt held. A menu entry may show its key at its end (on a computer). Without script nothing acts.", typeof(PageKeys), typeof(PageKey))]
+    [Example("Calendar", "Keyboard shortcuts", "A page names its keys and what each presses: an address, or a control of the page by its id (its normal click, so a dialog link opens its dialog). Press ? for the list, which holds the switch that turns the keys off for you. Nothing acts while you type or a dialog, sheet or menu is open, or with Ctrl, Cmd or Alt held. A menu entry may show its key at its end (on a computer). Without script nothing acts.", typeof(PageKeys), typeof(Shortcut))]
     private static IComponent KitKeysExample()
     {
         // show
@@ -100,11 +100,11 @@ internal static partial class CatalogueExamples
                 MenuItem.Link("catalog.keys.today", "/base/catalog?day=today") with { Key = "t" },
                 PageKeys.Entry()),
             new PageKeys(
-                PageKey.Go("t", "catalog.keys.today", "/base/catalog?day=today"),
-                PageKey.Go("w", "catalog.keys.week", "/base/catalog?view=week"),
-                PageKey.Press("c", "catalog.keys.new", "catalog-new"),
-                PageKey.Go("left", "catalog.keys.back", "/base/catalog?day=back"),
-                PageKey.Go("right", "catalog.keys.on", "/base/catalog?day=on"))).Class("stack");
+                Shortcut.Go("t", "catalog.keys.today", "/base/catalog?day=today"),
+                Shortcut.Go("w", "catalog.keys.week", "/base/catalog?view=week"),
+                Shortcut.Press("c", "catalog.keys.new", "catalog-new"),
+                Shortcut.Go("left", "catalog.keys.back", "/base/catalog?day=back"),
+                Shortcut.Go("right", "catalog.keys.on", "/base/catalog?day=on"))).Class("stack");
         // end
     }
 
