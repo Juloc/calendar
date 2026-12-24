@@ -15,4 +15,11 @@
 #sched-list > .sched-same > .sched > .sm-title:first-child + .srow { border-top: 1px solid var(--hair-2); }
 
 /* A link's two keys (read again, delete) stay beside its name on a phone. */
-#links .row-end { flex-wrap: nowrap; flex: none; }
+#links .row.wrap { flex-wrap: nowrap; }
+#links .row > .g { flex: 1 1 0; min-width: 0; }
+
+/* Changes on a phone: a row's state ("taken back") stands under its words, not beside them. */
+@media (max-width: 899px) {
+  #changes-list .row:has(> .badge) > .g { flex: 1 1 calc(100% - 60px); }
+  #changes-list .row > .badge { margin-inline-start: 48px; }
+}

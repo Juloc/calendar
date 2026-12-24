@@ -115,10 +115,10 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
 
     private const string SnapshotCalendar = "coalesce(c.after_json->>'calendarId', c.before_json->>'calendarId')";
 
-    // which account the entry's calendar is in ($1 the person): only said of a person with several
+    // which account the entry's calendar is in ($1 the person): only said of a person with several, and only for a calendar of another account than the default one
     private static string AccountOf(string entry) => $"""
         (select a.account_label from entry n join google_calendar g on g.id = n.calendar_id and g.user_id = n.user_id join outside_accounts a on a.id = g.account_id and a.user_id = g.user_id
-          where n.id = {entry} and n.user_id = $1 and (select count(*) from outside_accounts z where z.user_id = $1 and z.provider = 'google') > 1)
+          where n.id = {entry} and n.user_id = $1 and not a.is_default and (select count(*) from outside_accounts z where z.user_id = $1 and z.provider = 'google') > 1)
         """;
 
     protected override async ValueTask<Result<ChangesView>> Run(Call<ChangesInput> c)

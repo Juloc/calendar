@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Changes: on a phone the state stands under the words; an account is named only for a calendar of another account than the default one.
 - Routines no longer say in a blue box that a new plan is made in a minute.
 - Fixed dates on a phone: one line for each link, a red bin, a title that fits, no dot before the count.
 - Removing a link, a birthday, a routine or a calendar asks in a window over the page; "Delete calendar" is a red key of its own.
