@@ -43,7 +43,7 @@ internal static class Moves
 [Budget(Calls = 8, Trips = 30)]          // the zone, the entry, its series (a read of Google), the journal before and after, the write and its sync
 public sealed class MovePage(ReadEntry read, ReadPlanSettings readSettings, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, ReadSteps steps, TextCatalog texts) : Page
 {
-    private DialogCard? _question;
+    private IComponent? _question;
 
     public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
 
@@ -129,7 +129,7 @@ public sealed class MovePage(ReadEntry read, ReadPlanSettings readSettings, Read
         var fields = new List<(string, string)>();
         foreach (var name in (string[])[BlockMove.IdField, BlockMove.DayField, BlockMove.StartField, BlockMove.EndField, Moves.Was, Moves.On, Moves.From])
             if (form.Get(name) is { Length: > 0 } value) fields.Add((name, value));
-        _question = MoveQuestion.Card("move.title", back, Moves.Action, fields, scopes, guests, Form);
+        _question = MoveQuestion.Card("move.title", back, Moves.Action, fields, scopes, guests);
         return PageResult.Render();
     }
 
@@ -153,7 +153,7 @@ public sealed class MovePage(ReadEntry read, ReadPlanSettings readSettings, Read
 [Budget(Calls = 9, Trips = 30)]
 public sealed class MoveUndoPage(UndoChange undo, TextCatalog texts) : Page
 {
-    private DialogCard? _question;
+    private IComponent? _question;
 
     public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
 
@@ -171,7 +171,7 @@ public sealed class MoveUndoPage(UndoChange undo, TextCatalog texts) : Page
             var result = await c.Run(undo, new UndoChangeInput(id) { Notify = MoveQuestion.NotifyOf(form) });
             if (result.Error is { Code: "entry.ask_guests" })
             {
-                _question = MoveQuestion.Card("move.undo_title", back, c.Here, [], [], guests: true, Form);
+                _question = MoveQuestion.Card("move.undo_title", back, c.Here, [], [], guests: true);
                 return PageResult.Render();
             }
             if (result.Error is { Code: not "calendar.already_undone" } error)

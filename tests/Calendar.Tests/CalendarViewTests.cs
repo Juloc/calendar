@@ -53,7 +53,7 @@ public class CalendarViewTests
     public void Each_view_reads_its_own_range()
     {
         Assert.Equal((D("2026-12-21"), D("2026-12-28")), CalendarViews.Range(CalView.Week, D("2026-12-27")));
-        Assert.Equal((D("2026-12-01"), D("2027-01-01")), CalendarViews.Range(CalView.Month, D("2026-12-27")));
+        Assert.Equal((D("2026-11-30"), D("2027-01-04")), CalendarViews.Range(CalView.Month, D("2026-12-27")));          // whole weeks, with the neighbouring months
         Assert.Equal((D("2026-12-27"), D("2026-12-30")), CalendarViews.Range(CalView.ThreeDay, D("2026-12-27")));
         Assert.Equal((D("2026-12-27"), D("2027-01-24")), CalendarViews.Range(CalView.Agenda, D("2026-12-27"), 28));
     }
@@ -73,6 +73,7 @@ public class CalendarViewTests
         Assert.Equal("Dezember 2026", Say(CalView.Agenda, "2026-12-22"));
         Assert.Equal("2026", Say(CalView.Year, "2026-12-22"));
         Assert.DoesNotContain("2026", Say(CalView.Week, "2026-12-22", phone: true));
+        Assert.Equal("31.12.–2.1.", Say(CalView.ThreeDay, "2026-12-31", phone: true));          // one line of a phone
     }
 
     [Fact]

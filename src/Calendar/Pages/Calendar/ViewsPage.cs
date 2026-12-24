@@ -179,7 +179,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     {
         if (!_canAdd && !_canPlan) return;
         // the day a new entry starts with: today when the view shows it, else the first day of the view
-        var day = _view == CalView.Day ? _date : _today >= _from && _today < _to ? _today : _from;
+        var day = _view == CalView.Day ? _date : _today >= _from && _today < _to ? _today : _view == CalView.Month ? new DateOnly(_date.Year, _date.Month, 1) : _from;
         var actions = new List<IComponent>();
         if (_canAdd)
         {
@@ -258,7 +258,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var items = new List<AllDayItem>();
         foreach (var due in _todo.Where(t => t.Day == day)) items.Add(new AllDayItem("☐ " + due.Title, 9, due.Href));          // no tick yet: a link to the item in To-Do
         foreach (var e in Rail.AllDay(_entries, day, _zone))
-            items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null));
+            items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null) { Dialog = true });
         return items;
     }
 
@@ -292,7 +292,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             foreach (var item in d.Items) chips.Add(new MonthChip(Rail.Plain(_texts, item.Entry), d.Day < _today, Rail.Cat(item.Entry)));
             days[d.Day] = new MonthDay(chips.Count, chips, Url(CalView.Day, d.Day));
         }
-        return new MonthGrid("month.label", Period.Of(PeriodKind.Month, _date), _today, days) { MaxChips = MaxMonthChips, Add = d => Url(CalView.Day, d) };
+        return new MonthGrid("month.label", Period.Of(PeriodKind.Month, _date), _today, days) { MaxChips = MaxMonthChips, Neighbours = true, Add = d => Url(CalView.Day, d) };
     }
 
     private IComponent[] Overview()

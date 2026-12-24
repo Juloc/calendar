@@ -1453,6 +1453,8 @@ A bar without `Pill` is as before: on a phone folded into the pill of the places
 
 **The foot of a dialog (decision 490).** Delete as a danger button in the first group of the foot, Cancel and the main button in the second: one row on every width.
 
+**Day, from and to (decision 958).** Something with a start and an end writes `new WhenRow(Form) { Date = "2026-12-22", From = "18:00", To = "19:00" }` (ISO day, `HH:mm`; `Names` for the app's own field names, `WithAllDay` / `WithSeveralDays` to leave a line out) and reads the post with `WhenRow.TryRead(form, out var when, out var wrong)`: `wrong` maps a field to `required`, `invalid` or `end_not_after_start` (`Validator.Fail`). Times kept over a question in between are read with the overload that takes the texts. An entry sheet shows what cannot be changed as `new FoldRow(label) { Fixed = true, Value = ..., End = [...] }`.
+
 ## A round mark in a form: colour and symbol (decision 680, KIT-01)
 
 For a thing that carries a small round mark (a category, a collection): `new MarkChoice(state, symbols, color, icon)` in the form writes two radio rows, the ten category colours and the app's symbols, "none" first in each, with no script. `symbols` is the app's list (sorted by the app; every name must be in the icon sprite, else the page's write throws); `color` is `"0"` to `"9"` or empty and `icon` a symbol or empty. After a failed post the part shows what was entered. The post names are `MarkChoice.ColorName` (`color`) and `MarkChoice.IconName` (`icon`).
