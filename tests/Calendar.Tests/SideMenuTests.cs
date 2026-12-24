@@ -133,7 +133,7 @@ public partial class SideMenuTests
         await using var w = await StartAsync();
         var only = await EntryAsync(w.Db, w.Anna, "Lonely-entry", w.Sport, "2027-03-23T09:00");
         const string dot = "2027-03-23";
-        bool Marked(string html) => Regex.IsMatch(html, "class=\"mm-d[^\"]*marked[^\"]*\"[^>]*date=" + dot);
+        bool Marked(string html) => Regex.IsMatch(html, "class=\"mm-d[^\"]*\"[^>]*date=" + dot + "[^>]*>\\d+<span class=\"day-dots\"");
         Assert.True(Marked(await Page(w.Anna, "/?view=day&date=" + Day)));
         await Tick(w.Anna, "cal-" + w.Sport.ToString("N"), false);
         Assert.False(Marked(await Page(w.Anna, "/?view=day&date=" + Day)));

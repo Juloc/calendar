@@ -117,8 +117,8 @@ public class CalendarViewTests
         Assert.DoesNotContain("Secret", family);
         // the year view marks the day, without and with the family
         var year = (await GetAsync(anna, "/?view=year&date=2026-01-01&family=1")).Html;
-        Assert.Matches("class=\"ym-d busy\" href=\"/\\?view=day&amp;date=2026-12-14&amp;family=1\"", year);
-        Assert.DoesNotMatch("class=\"ym-d busy\" href=\"/\\?view=day&amp;date=2026-12-16&amp;", year);
+        Assert.Matches("class=\"ym-d\" href=\"/\\?view=day&amp;date=2026-12-14&amp;family=1\">14<span class=\"day-dots\"", year);
+        Assert.DoesNotMatch("date=2026-12-16&amp;family=1\">16<span class=\"day-dots\"", year);
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public class CalendarViewTests
             await db.Data.ExecAsync($"insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone) values (gen_random_uuid(), $1, '{origin}', '{kind}', 'Example', '{day}T10:00Z', '{day}T11:00Z', 'Europe/Berlin')", CancellationToken.None, anna.Id);
 
         var year = (await GetAsync(anna, "/?view=year&date=2026-01-01")).Html;
-        Assert.Matches("class=\"ym-d busy\" href=\"/\\?view=day&amp;date=2026-12-16", year);
-        Assert.DoesNotMatch("class=\"ym-d busy\" href=\"/\\?view=day&amp;date=2026-12-15", year);
+        Assert.Matches("date=2026-12-16\">16<span class=\"day-dots\"", year);
+        Assert.DoesNotMatch("date=2026-12-15\">15<span class=\"day-dots\"", year);
     }
 }

@@ -38,7 +38,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private bool _family, _familyAsked, _canAdd, _canPlan, _canTick;
     private ViewSetup _setup = new(PlanSettingsStore.Defaults, ViewSettings.Defaults);
     private DateOnly _sideMonth;          // the month the small month shows (m=yyyy-MM), else that of the date
-    private IReadOnlySet<DateOnly> _dots = new HashSet<DateOnly>();
+    private IReadOnlyDictionary<DateOnly, IReadOnlyList<int>> _dots = new Dictionary<DateOnly, IReadOnlyList<int>>();          // the small month's days and their colours
     private int _hidden;                  // done and skipped blocks the person chose not to see
     private string _here = "/";
     private int? _now;
@@ -46,7 +46,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private IReadOnlyList<EntryDto> _entries = [];
     private Dictionary<(Guid, DateOnly?), EntryDto> _clashes = [];
     private IReadOnlyList<TodoDue> _todo = [];
-    private IReadOnlySet<DateOnly> _busy = new HashSet<DateOnly>();
+    private IReadOnlyDictionary<DateOnly, IReadOnlyList<int>> _busy = new Dictionary<DateOnly, IReadOnlyList<int>>();         // the year's
 
     public override async ValueTask Load(PageContext c)
     {
@@ -83,9 +83,9 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         {
             var year = await c.Run(readYear, new YearInput(_date.Year, _settings.Zone, _family));
             if (!year.Ok) { c.Fail(year.Error!); return; }
-            _busy = _dots = year.Value.Busy;
+            _busy = _dots = year.Value.Colours;
             // the small month was turned into another year: its dots are that year's
-            if (_sideMonth.Year != _date.Year && (await c.Run(readYear, new YearInput(_sideMonth.Year, _settings.Zone, _family))) is { Ok: true } other) _dots = other.Value.Busy;
+            if (_sideMonth.Year != _date.Year && (await c.Run(readYear, new YearInput(_sideMonth.Year, _settings.Zone, _family))) is { Ok: true } other) _dots = other.Value.Colours;
             return;
         }
 
@@ -131,7 +131,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         IComponent[] view = _view switch
         {
             CalView.Month => [new Card(null, Month())],
-            CalView.Year => [new YearMonths("cal.year", _date.Year, _today, _busy, d => Url(CalView.Day, d))],
+            CalView.Year => [new YearMonths("cal.year", _date.Year, _today, _busy.Keys.ToHashSet(), d => Url(CalView.Day, d)) { Colours = _busy }],
             CalView.Agenda => Overview(),
             CalView.Day => [new Card(null, Day())],
             _ => [new Card(null, Grid())],
@@ -158,7 +158,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         return new MiniMonth(_sideMonth, _today, d => Url(_view, d, days: _days), Turn(-1), Turn(1))
         {
             Shown = _view is CalView.Day or CalView.ThreeDay or CalView.Week ? (_from, _to.AddDays(-1)) : null,
-            Dots = _dots,
+            Colours = _dots,
         };
     }
 

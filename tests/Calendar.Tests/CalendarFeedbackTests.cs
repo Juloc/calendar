@@ -103,6 +103,40 @@ public partial class CalendarFeedbackTests
         Assert.Contains("Lies on “Dentist (example)”", await Page(w.Anna, "/entries/" + block.ToString("D")));
     }
 
+    /// <summary>The colours of the dots of a day in the year view ("4,8"), empty without any.</summary>
+    private static string Dots(string html, string day)
+    {
+        var m = Regex.Match(html, "class=\"ym-d[^\"]*\" href=\"/\\?view=day&date=" + day + "[^\"]*\"[^>]*>\\d+<span class=\"day-dots\"[^>]*>(.*?)</span>");
+        return string.Join(',', Regex.Matches(m.Groups[1].Value, "cat-(\\d)").Select(x => x.Groups[1].Value));
+    }
+
+    [Fact]
+    public async Task The_year_has_one_dot_for_each_colour_of_a_day_at_most_three_and_only_of_what_is_drawn()
+    {
+        await using var w = await StartAsync();
+        var sport = await CalendarAsync(w, w.Anna, "Sport (example)", 4);
+        var school = await CalendarAsync(w, w.Anna, "School (example)", 7);
+        var shared = await CalendarAsync(w, w.Ben, "Ben (example)", 0, shared: true);
+        await EntryAsync(w, w.Anna, "First (example)", "2027-03-10T07:00", "2027-03-10T08:00", school);
+        await EntryAsync(w, w.Anna, "Second (example)", "2027-03-10T09:00", "2027-03-10T10:00", sport);
+        await EntryAsync(w, w.Anna, "Again (example)", "2027-03-10T10:00", "2027-03-10T11:00", sport);
+        await EntryAsync(w, w.Anna, "Red (example)", "2027-03-10T12:00", "2027-03-10T13:00", sport, colour: "tomato");
+        await EntryAsync(w, w.Anna, "Fourth (example)", "2027-03-10T14:00", "2027-03-10T15:00", sport, colour: "banana");
+        await EntryAsync(w, w.Anna, "Run (example)", "2027-03-11T07:00", "2027-03-11T08:00", sport, origin: "routine");
+        await EntryAsync(w, w.Ben, "Family (example)", "2027-03-12T09:00", "2027-03-12T10:00", shared);
+
+        var year = await Page(w.Anna, "/?view=year&date=2027-01-01");
+        Assert.Equal("7,4,8", Dots(year, "2027-03-10"));
+        Assert.Equal("", Dots(year, "2027-03-11"));
+        Assert.Equal("", Dots(year, "2027-03-12"));
+        Assert.Equal("3", Dots(await Page(w.Anna, "/?view=year&date=2027-01-01&family=1"), "2027-03-12"));
+        // Ben sees his own calendar's colour, nothing of Anna's
+        Assert.Equal("", Dots(await Page(w.Ben, "/?view=year&date=2027-01-01"), "2027-03-10"));
+
+        await w.Db.Data.ExecAsync("update google_calendar set shown = false where id = $1", Ct, school);
+        Assert.Equal("4,8,1", Dots(await Page(w.Anna, "/?view=year&date=2027-01-01"), "2027-03-10"));
+    }
+
     [Fact]
     public async Task The_month_draws_one_day_with_its_time_and_all_day_or_longer_as_bars()
     {
