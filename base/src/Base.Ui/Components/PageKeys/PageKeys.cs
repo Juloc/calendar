@@ -17,6 +17,9 @@ public readonly record struct Shortcut
     public string? Href { get; }
     public string? Control { get; }
 
+    /// <summary>The address of <see cref="Go"/> is a dialog page: the key opens it over the page, as <see cref="LinkButton.Dialog"/> does.</summary>
+    public bool Dialog { get; init; }
+
     public static Shortcut Go(string key, string textKey, string href) => new(key, textKey, href, null);
 
     public static Shortcut Press(string key, string textKey, string controlId) =>
@@ -57,6 +60,7 @@ public sealed class PageKeys(params Shortcut[] keys) : IComponent
             // an address is a real link the script clicks (so the address is checked as every address is, and a soft page change takes it); a control is named by its id
             h.Open(k.Href is null ? Tag.Span : Tag.A); h.Set(DataKey, k.Key);
             if (k.Href is not null) h.Set(Attr.Href, k.Href); else h.Set(DataPress, k.Control!);
+            if (k is { Href: not null, Dialog: true }) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); }
             h.Close(k.Href is null ? Tag.Span : Tag.A);
         }
         h.Open(Tag.A); h.Flag(DataHelp); h.Set(Attr.Href, BottomSheet.Opener(SheetId)); h.Close(Tag.A);

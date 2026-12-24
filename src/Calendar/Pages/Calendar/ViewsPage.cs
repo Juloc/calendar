@@ -181,13 +181,20 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     private void AddActions(PageBody page)
     {
-        if (!_canAdd && !_canPlan) return;
         // the day a new entry starts with: today when the view shows it, else the first day of the view
         var day = _view == CalView.Day ? _date : _today >= _from && _today < _to ? _today : _view == CalView.Month ? new DateOnly(_date.Year, _date.Month, 1) : _from;
         var actions = new List<IComponent>();
+        // Google's letters; "?" lists them, and the person can turn them off there
+        var keys = new List<Shortcut>
+        {
+            Shortcut.Go("t", "calbar.today", TodayUrl), Shortcut.Go("left", "calbar.previous", Step(-1)), Shortcut.Go("right", "calbar.next", Step(1)), Shortcut.Go("s", "search.title", "/search"),
+        };
+        foreach (var v in Enum.GetValues<CalView>()) keys.Add(Shortcut.Go(KeyOf(v), ViewKey(v), Url(v, _date)));
         if (_canAdd)
         {
-            actions.Add(new LinkButton(FromView.Add("/entries/quick?day=" + Days.Iso(day), From), "cal.new", ButtonKind.Primary) { IconName = Ic.Plus, Dialog = true });
+            var add = FromView.Add("/entries/quick?day=" + Days.Iso(day), From);
+            keys.Add(Shortcut.Go("c", "cal.new", add) with { Dialog = true });
+            actions.Add(new LinkButton(add, "cal.new", ButtonKind.Primary) { IconName = Ic.Plus, Dialog = true });
             actions.Add(new LinkButton("/words?day=" + Days.Iso(day), "cal.quick", ButtonKind.Quiet) { IconName = Ic.Keyboard, Dialog = true });
         }
         if (_canPlan)
@@ -195,16 +202,24 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             actions.Add(new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh });
             page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
         }
-        page.Add(new ActionBar(null, null, [.. actions]));
+        actions.Add(new PrintButton());          // a rare action: behind the "⋮"
+        page.Add(new ActionBar(null, null, [.. actions])).Add(new PageKeys([.. keys]));
     }
 
     /// <summary>The words of a view in the menu and on its button: the days view is named after its number.</summary>
     private string ViewKey(CalView view) => view == CalView.ThreeDay ? "cal.view.days." + _choices.Days.ToString(CultureInfo.InvariantCulture) : "cal.view." + CalendarViews.Name(view);
 
+    /// <summary>The key of a view (as in the owner's draft of 22 Dec).</summary>
+    private static string KeyOf(CalView view) => view switch { CalView.Day => "d", CalView.ThreeDay => "x", CalView.Week => "w", CalView.Month => "m", CalView.Year => "y", _ => "a" };
+
+    private string TodayUrl => _view == CalView.Week && !_choices.Weekend && IsWeekend(_today) ? Url(_view, Days.Monday(_today).AddDays(7)) + "&ahead=1" : Url(_view, _today);
+
+    private string Step(int by) => Url(_view, CalendarViews.Move(_view, _date, by, _choices.Days), days: _days);
+
     private IComponent Bar()
     {
         var views = new List<MenuItem>();
-        foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link(ViewKey(v), Url(v, _date), current: v == _view));
+        foreach (var v in Enum.GetValues<CalView>()) views.Add(MenuItem.Link(ViewKey(v), Url(v, _date), current: v == _view) with { Key = KeyOf(v) });
         views.Add(MenuItem.Separator());
         views.Add(MenuItem.Post("week.family", "/", Ic.User, fields: [("family", _family ? "0" : "1"), ("next", Back)]) with { Current = _family });
         views.Add(Choice("view.weekend", "weekend", _choices.Weekend ? "0" : "1", _choices.Weekend));
@@ -217,8 +232,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             for (var n = ViewSettings.MinDays; n <= ViewSettings.MaxDays; n++)
                 views.Add(Choice("cal.view.days." + n.ToString(CultureInfo.InvariantCulture), "days", n.ToString(CultureInfo.InvariantCulture), n == _choices.Days));
         }
-        var today = _view == CalView.Week && !_choices.Weekend && IsWeekend(_today) ? Url(_view, Days.Monday(_today).AddDays(7)) + "&ahead=1" : Url(_view, _today);
-        return new CalendarBar(today, Url(_view, CalendarViews.Move(_view, _date, -1, _choices.Days), days: _days), Url(_view, CalendarViews.Move(_view, _date, 1, _choices.Days), days: _days),
+        return new CalendarBar(TodayUrl, Step(-1), Step(1),
             CalendarViews.Label(_texts, _view, _date, false, _choices.Days, _choices.Weekend), CalendarViews.Label(_texts, _view, _date, true, _choices.Days, _choices.Weekend),
             "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_familyAsked ? "&family=1" : ""), ViewKey(_view), [.. views])
         {
