@@ -68,10 +68,11 @@ public class AiCalendarTests
         Assert.Equal(1, await w.Count("select count(*) from google_calendar where user_id = $1 and is_own and not is_ai", w.Anna.Id));
         Assert.Equal(0, await w.Count("select count(*) from google_calendar where user_id = $1 and is_ai", w.Ben.Id));
         Assert.Single(Ok(await w.Anna.Run(w.Svc<ReadCalendars>(), new None())), c => c.IsAi);
-        Assert.Equal(typeof(DeletePlanEntry), w.Svc<AddPlanEntry>().Info.Undo);
+        Assert.Equal(typeof(UndoAddEntry), w.Svc<AddPlanEntry>().Info.Undo);
         Assert.Equal(typeof(UndoMovePlanEntry), w.Svc<MovePlanEntry>().Info.Undo);
-        Assert.Equal(typeof(UndoDeletePlanEntry), w.Svc<DeletePlanEntry>().Info.Undo);
-        Assert.All(new IService[] { w.Svc<AddPlanEntry>(), w.Svc<MovePlanEntry>(), w.Svc<DeletePlanEntry>() }, s => Assert.Equal(Danger.Routine, s.Info.Danger));
+        Assert.Equal(typeof(RestoreEntry), w.Svc<DeletePlanEntry>().Info.Restore);
+        Assert.All(new IService[] { w.Svc<AddPlanEntry>(), w.Svc<MovePlanEntry>() }, s => Assert.Equal(Danger.Routine, s.Info.Danger));
+        Assert.Equal(Danger.Dangerous, w.Svc<DeletePlanEntry>().Info.Danger);
         Assert.NotNull(typeof(MakeAiCalendar).GetCustomAttributes(typeof(NoToolAttribute), false).SingleOrDefault());
     }
 
@@ -173,10 +174,13 @@ public class AiCalendarTests
         Assert.Equal("calendar.use_move_plan_entry", (await w.Anna.RunVia(Via.Platform, w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(plan.Id, "2030-01-01"), Input("x", 15)))).Error!.Code);
         Assert.Equal("calendar.use_delete_plan_entry", (await w.Anna.RunVia(Via.Platform, w.Svc<DeleteEntry>(), plan.Id)).Error!.Code);
         Assert.Equal("calendar.use_delete_plan_entry", (await w.Anna.RunVia(Via.Platform, w.Svc<DeleteOccurrence>(), new OccurrenceRef(plan.Id, "2030-01-01"))).Error!.Code);
-        Assert.Equal("calendar.use_delete_plan_entry", (await w.Anna.RunVia(Via.Platform, w.Svc<UndoAddEntry>(), plan.Id)).Error!.Code);
         Assert.Equal("calendar.use_undo_delete_plan_entry", (await w.Anna.RunVia(Via.Platform, w.Svc<UndoDelete>(), new UndoDeleteInput(plan.Id, null))).Error!.Code);
         Assert.Equal("calendar.use_move_plan_entry", (await w.Anna.RunVia(Via.Platform, w.Svc<SetBlockState>(), new BlockStateInput(plan.Id, "done"))).Error!.Code);
         Assert.Equal(before, Values(await w.Row(w.Anna, plan.Id)));
+        // the undo of add_plan_entry is undo_add_entry, for what the AI just added
+        var fresh = await w.Plan(w.Anna, Input("Fresh plan (example)", 16));
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<UndoAddEntry>(), fresh.Id));
+        Assert.NotNull((await w.Row(w.Anna, fresh.Id)).DeletedAt);
         // the own entry is still theirs to change, and the person on the pages changes the AI's like any other
         Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MoveEntry>(), Move(mine.Id, "Own moved (example)", 10)));
         Ok(await w.Anna.Run(w.Svc<MoveEntry>(), Move(plan.Id, "Anna moved the plan (example)", 12)));

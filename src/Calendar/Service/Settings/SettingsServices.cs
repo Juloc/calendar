@@ -26,12 +26,13 @@ public sealed class ReadPlanSettings : Service<None, PlanSettings>
 [Tool(Main = true)]
 public sealed class UpdatePlanSettings : Service<PlanSettingsInput, PlanSettings>
 {
-    public override ServiceInfo Info => new(Op.Write, "plans.write");
+    public override ServiceInfo Info => new(Op.Write, "plans.write") { GoesOut = false };
 
     protected override Error? Validate(PlanSettingsInput input) => PlanSettingsRules.Check(input, PlanSettingsStore.Defaults).V.Error;      // the bounds do not depend on what is stored
 
     protected override async ValueTask<Result<PlanSettings>> Run(Call<PlanSettingsInput> c)
     {
+        if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
         var now = (await c.Tx.QueryAsync(PlanSettingsStore.GetSql, PlanSettingsStore.Read, c.Ct, c.UserId)).FirstOrDefault() ?? PlanSettingsStore.Defaults;
         var (v, next) = PlanSettingsRules.Check(c.In, now);
         if (v.Error is { } error) return error;
@@ -54,7 +55,7 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
     /// <summary>A calendar the person made besides the own one (it can be renamed and deleted); for the pages only.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool IsExtra { get; init; }
 
-    /// <summary>The AI may add, move and delete entries in this calendar besides the AI's own one (the person's switch; for THE own calendar the AI asks as before). <c>add_entry</c> takes such a calendar.</summary>
+    /// <summary>The person freed this calendar for the AI (their switch; "Plan" too): <c>add_entry</c>, <c>move_entry</c> and <c>delete_entry</c> work in it. The AI's own calendar has its own tools.</summary>
     public bool AiMayEdit { get; init; }
 
     /// <summary>A Google calendar of the person's own that the app did not make; their switch "edit in the app"; whether the connection has the right to write it; for the pages only.</summary>
@@ -72,7 +73,7 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
     [System.Text.Json.Serialization.JsonIgnore] public Guid? AccountId { get; init; }
 
     /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; only the AI's own keeps its name always.</summary>
-    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsAi && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Account = aiEyes && !c.IsAi && c.AiVisibility != "all" ? null : c.Account, AccountId = c.AccountId, Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra, AiMayEdit = c.AiEdit && (c.IsExtra || c.Editable), Owned = c.Owned && !c.IsOwn, AppEdit = c.AppEdit, MayWrite = c.MayWrite, Editable = c.Editable };
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsAi && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Account = aiEyes && !c.IsAi && c.AiVisibility != "all" ? null : c.Account, AccountId = c.AccountId, Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra, AiMayEdit = !c.IsAi && c.AiEdit && (c.IsOwn || c.Editable), Owned = c.Owned && !c.IsOwn, AppEdit = c.AppEdit, MayWrite = c.MayWrite, Editable = c.Editable };
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
@@ -82,7 +83,7 @@ public sealed record CalendarChoiceInput(Guid Id, bool? Chosen, string? AiVisibi
 [Tool]
 public sealed class ReadCalendars(GoogleStore store) : Service<None, IReadOnlyList<CalendarDto>>
 {
-    public override ServiceInfo Info => new(Op.Read, "plans.read");
+    public override ServiceInfo Info => new(Op.Read, "plans.read") { ForeignText = true };
 
     protected override async ValueTask<Result<IReadOnlyList<CalendarDto>>> Run(Call<None> c) =>
         (await store.ListCalendarsAsync(c.UserId, c.Ct)).Select(x => CalendarDto.From(x, c.Caller.SeesAsAi())).ToList();
@@ -110,6 +111,8 @@ public sealed class UpdateCalendar(GoogleStore store) : Service<CalendarChoiceIn
     protected override async ValueTask<Result<CalendarDto>> Run(Call<CalendarChoiceInput> c)
     {
         var me = c.UserId;
+        // only the person says what the AI may see and change, whatever way a call came
+        if (c.Caller.SeesAsAi() && (c.In.AiVisibility is not null || c.In.AiEdit is not null)) return Error.Forbidden("calendar.ai_choice", "Only the person says what the AI may see and change, on the page of the calendar.");
         if (await store.FindCalendarAsync(me, c.In.Id, c.Ct) is not { } cal) return Error.NotFound();
         if (c.In.Chosen == false && !cal.IsOwn && await store.WritesWaitAsync(me, c.In.Id, c.Ct)) return CalendarNames.WritesPending;
         await store.SetCalendarFlagsAsync(me, c.In.Id, c.In.Chosen, c.In.AiVisibility, c.In.SharedWithFamily, c.In.FamilyVisibility, c.Ct, c.In.AppEdit, c.In.AiEdit);
@@ -131,7 +134,7 @@ public sealed record CalendarChooseInput(Guid Id, bool Chosen);
 [Tool]
 public sealed class ChooseCalendar(GoogleStore store) : Service<CalendarChooseInput, CalendarDto>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, GoesOut = false, ForeignText = true };          // un-ticking forgets what was read: it asks
 
     protected override async ValueTask<Result<CalendarDto>> Run(Call<CalendarChooseInput> c)
     {

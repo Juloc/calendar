@@ -665,6 +665,7 @@ public class AccountsTests
         Assert.Equal("plan-two@example.com", await One<string>("select kept_own_calendar_id from google_account where user_id = $1 and label = 'two@example.com' and account_id is null", two));
         Assert.Equal(1, await One<long>("select count(*) from google_calendar where user_id = $1 and account_id is null", three));          // left for the connect that lists it
         Assert.Equal(0, await One<long>("select count(*) from google_state where own_left is not null"));
+        Assert.Equal(0, await One<long>("select count(*) from google_calendar where ai_edit"));          // the update frees nothing for the AI
         if (old) return;
         Assert.Equal("plan-two@example.com", await One<string>("select kept_google_calendar from entry where id = $1", kept));
         Assert.Equal("ai-two@example.com", await One<string>("select kept_ai_calendar_id from google_account where user_id = $1", two));

@@ -24,19 +24,67 @@ internal static class AiCalendar
         (await tx.QueryAsync($"select {EntryStore.Cols} from entry e join google_calendar g on g.id = e.calendar_id and g.user_id = e.user_id and g.is_ai where e.user_id = $1 and e.id = $2", EntryStore.Read, ct, userId, id)).FirstOrDefault();
 
     /// <summary>
-    /// For the other write tools: a caller that did not come in a browser is sent to the AI calendar's own tool, and an entry of a calendar the person did not open to the AI ("everything") is not there for it. Null lets the call go on (the person
-    /// on the pages edits every entry of theirs).
+    /// For the other write tools: a caller that did not come in a browser is sent to the AI calendar's own tool, an entry of a calendar the person did not open to the AI ("everything") is not there for it, one with guests is the person's,
+    /// and any other calendar takes the AI's writing only once the person freed it (<see cref="AiFreed"/>). Null lets the call go on (the person on the pages edits every entry of theirs).
     /// </summary>
-    public static async ValueTask<Error?> RefusalAsync<T>(Call<T> c, Guid id, Error use)
+    public static async ValueTask<Error?> RefusalAsync<T>(Call<T> c, Guid id, Error? use)
     {
         if (!c.Caller.SeesAsAi()) return null;
-        var found = await c.Tx.QueryAsync($"select coalesce(g.is_ai, false), {EntryStore.AiOpen}, coalesce(g.is_extra and not g.ai_edit, false), e.g_guests from entry e left join google_calendar g on g.id = e.calendar_id where e.user_id = $1 and e.id = $2",
-            r => (Ai: r.GetBoolean(0), Open: r.GetBoolean(1), Closed: r.GetBoolean(2), Guests: r.GetInt32(3)), c.Ct, c.UserId, id);
+        var found = await c.Tx.QueryAsync($"select coalesce(g.is_ai, false), {EntryStore.AiOpen}, e.readonly and not {EntryStore.EditableSql}, e.g_guests, e.calendar_id from entry e left join google_calendar g on g.id = e.calendar_id where e.user_id = $1 and e.id = $2",
+            r => (Ai: r.GetBoolean(0), Open: r.GetBoolean(1), ReadOnly: r.GetBoolean(2), Guests: r.GetInt32(3), Calendar: r.IsDBNull(4) ? (Guid?)null : r.GetGuid(4)), c.Ct, c.UserId, id);
         if (found.Count == 0) return null;
-        if (!found[0].Open && !found[0].Ai) return Error.NotFound();
-        // never an entry with guests (rule E); a calendar the person made takes the AI's writing only with their switch
-        if (found[0].Guests > 0) return WriteGate.HasGuests;
-        return found[0].Ai ? use : found[0].Closed ? WriteGate.NotFreed : null;
+        var it = found[0];
+        if (!it.Open && !it.Ai) return Error.NotFound();
+        // never an entry with guests (rule E)
+        if (it.Guests > 0) return WriteGate.HasGuests;
+        if (it.Ai) return use;
+        // what is only read is refused as that by the write itself: there is no switch for it
+        return it.ReadOnly ? null : await AiFreed.RefusalAsync(c, it.Calendar);
+    }
+}
+
+/// <summary>
+/// The person's switch "the AI may change entries here", for every write of the AI: a calendar takes it only when freed (THE own one "Plan" too; the AI's own is free by its making). What has no calendar (routines, the plan's settings,
+/// birthdays, feeds) counts as "Plan". The refusal names the calendar and where the person frees it.
+/// </summary>
+internal static class AiFreed
+{
+    public const string Code = "calendar.not_free";
+
+    private static Error Refuse(AiTarget? to)
+    {
+        if (to is null) return Error.Conflict(Code, "Nothing was changed: the calendar \"Plan\" is not there, so it is not freed for the AI. The person connects Google and frees it in this app: /settings/google.");
+        var name = to.IsPlan ? "\"Plan\"" : to.Seen ? "\"" + to.Summary + "\"" : "This calendar";          // a name the AI may not see stays unsaid
+        return Error.Conflict(Code, $"Nothing was changed: {name} is not freed for the AI. The person frees it in this app at /settings/calendars/{to.Id:D} (\"The AI may see\": everything, then \"The AI may change entries here\").");
+    }
+
+    private static Error? Of(AiTarget? to) => to is { Freed: true } ? null : Refuse(to);
+
+    /// <summary>For a write service (null calendar: "Plan"). Null when the caller is the person, or the calendar is freed.</summary>
+    public static async ValueTask<Error?> RefusalAsync<T>(Call<T> c, Guid? calendar) =>
+        c.Caller.SeesAsAi() ? Of((await c.Tx.QueryAsync(GoogleStore.AiTargetSql, GoogleStore.ReadAiTarget, c.Ct, c.UserId, calendar)).FirstOrDefault()) : null;
+
+    /// <summary>The same for an execute service, which has no transaction of its own.</summary>
+    public static async ValueTask<Error?> RefusalAsync<T>(Call<T> c, GoogleStore store, Guid? calendar = null) =>
+        c.Caller.SeesAsAi() ? Of(await store.AiTargetAsync(c.UserId, calendar, c.Ct)) : null;
+}
+
+/// <summary>"Undo without asking": only what the AI did itself and nobody changed since. Everything else is refused, with the way that asks.</summary>
+internal static class AiOwn
+{
+    /// <summary>Whether the AI made this entry anew. A date that came out of a series is the series', not made.</summary>
+    public static async ValueTask<bool> MadeAsync(SqlTx tx, Guid userId, Guid entryId, CancellationToken ct) =>
+        (await tx.QueryAsync("select 1 from entry_change where user_id = $1 and entry_id = $2 and action = 'create' and who = 'ai' and undone_at is null and undoes is null and coalesce(google->>'kind', '') <> 'from-series'",
+            r => r.GetInt32(0), ct, userId, entryId)).Count > 0;
+
+    public static async ValueTask<Error?> RefusalAsync(SqlTx tx, Guid userId, EntryRow now, string action, string instead, CancellationToken ct)
+    {
+        var last = (await tx.QueryAsync("select who, after_json::text, coalesce(google->>'kind', '') from entry_change where user_id = $1 and entry_id = $2 and action = $3 and undone_at is null and undoes is null order by id desc limit 1",
+            r => (Who: r.GetString(0), After: r.TextOrNull(1), Kind: r.GetString(2)), ct, userId, now.Id, action)).FirstOrDefault();
+        if (last.Who != Author.Ai || last.After is null || last.Kind == "from-series") return Error.Conflict("calendar.not_your_change", "This was not made by you, so nothing was undone. " + instead);
+        var after = JsonNode.Parse(last.After)!.AsObject();
+        return EntryJournal.Same(EntryJournal.Snapshot(now), after) && await EntryJournal.SameCalendarAsync(tx, userId, now.CalendarId, after, ct) ? null
+            : Error.Conflict("calendar.changed_since", "It was changed since, so nothing was undone. " + instead);
     }
 }
 
@@ -44,7 +92,7 @@ internal static class AiCalendar
 [Tool(Main = true)]
 public sealed class AddPlanEntry(GoogleStore google, PlanSettingsStore settings, PlanStore plans) : Service<EntryInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(DeletePlanEntry) };
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoAddEntry), GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(EntryInput input) => EntryRules.Check(input).V.Error;
 
@@ -64,7 +112,7 @@ public sealed class AddPlanEntry(GoogleStore google, PlanSettingsStore settings,
 [Tool(Main = true)]
 public sealed class MovePlanEntry(GoogleStore google, PlanStore plans) : Service<MoveEntryInput, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoMovePlanEntry) };
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoMovePlanEntry), GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(MoveEntryInput input) => EntryRules.Check(input.Entry).V.Error;
 
@@ -76,6 +124,8 @@ public sealed class MovePlanEntry(GoogleStore google, PlanStore plans) : Service
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Guests > 0) return WriteGate.HasGuests;
         if (existing.GFixed is { } why) return WriteGate.Fixed(why);
+        entry = AiKeeps.LeftOut(c.In.Entry, entry, existing);
+        if (!c.In.KeepRepeat && AiKeeps.Shortens(existing, entry, "delete_plan_entry") is { } shorter) return shorter;
         var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct);
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
@@ -88,7 +138,7 @@ public sealed class MovePlanEntry(GoogleStore google, PlanStore plans) : Service
 [Tool]
 public sealed class UndoMovePlanEntry(PlanStore plans, TimeProvider clock) : Service<Guid, EntryDto>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false, ForeignText = true };
 
     protected override async ValueTask<Result<EntryDto>> Run(Call<Guid> c)
     {
@@ -107,11 +157,11 @@ public sealed class UndoMovePlanEntry(PlanStore plans, TimeProvider clock) : Ser
     }
 }
 
-/// <summary>Deletes an entry of the AI's calendar (a whole series when it repeats). Only marked deleted, so <see cref="UndoDeletePlanEntry"/> brings back everything.</summary>
+/// <summary>Deletes an entry of the AI's calendar (a whole series when it repeats). Like every delete it always asks; the person puts it back from "what my AI did" (<see cref="RestoreEntry"/>), and it is only marked deleted for 30 days.</summary>
 [Tool]
 public sealed class DeletePlanEntry(GoogleStore google, PlanStore plans, TimeProvider clock) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write") { Undo = typeof(UndoDeletePlanEntry) };
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { Danger = Danger.Dangerous, Restore = typeof(RestoreEntry), GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
@@ -122,21 +172,24 @@ public sealed class DeletePlanEntry(GoogleStore google, PlanStore plans, TimePro
         if (existing.GFixed is { } why) return WriteGate.Fixed(why);
         if (!await EntryWrites.DeleteAsync(c.Tx, Writers.By(c), c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
-        if (c.Recording) c.Changed("delete", AiRecords.EntryEntity, existing.Id.ToString("D"), AiRecords.Shown(existing), null);
+        c.Archive(AiRecords.EntryEntity, existing.Id.ToString("D"), AiRecords.Archived(existing));          // TOOL-06: the AI's delete is never final
         return new None();
     }
 }
 
-/// <summary>Brings back a deleted entry of the AI's calendar, as it was (repeat, dates taken out, reminder: the row was only marked deleted; the bin keeps it 30 days).</summary>
+/// <summary>
+/// Brings back a deleted entry of the AI's calendar, as it was (repeat, dates taken out, reminder: the row was only marked deleted; the bin keeps it 30 days). The AI brings back only what it deleted itself and nobody changed since.
+/// </summary>
 [Tool]
 public sealed class UndoDeletePlanEntry(PlanStore plans) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         var existing = await AiCalendar.EntryAsync(c.Tx, c.UserId, c.In, c.Ct);
         if (existing is null || existing.DeletedAt is null) return Error.NotFound();
+        if (c.Caller.SeesAsAi() && await AiOwn.RefusalAsync(c.Tx, c.UserId, existing, EntryJournal.Delete, "The person brings it back on the Changes page of this app.", c.Ct) is { } not) return not;
         if (!await EntryWrites.RestoreAsync(c.Tx, Writers.By(c), c.In, c.Ct)) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         if (c.Recording) c.Changed("create", AiRecords.EntryEntity, existing.Id.ToString("D"), null, AiRecords.Shown(existing));

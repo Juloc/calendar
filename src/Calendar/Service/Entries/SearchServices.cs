@@ -24,7 +24,7 @@ public sealed class SearchEntries : Service<EntrySearch, EntrySearchView>
 {
     public const int MaxWords = 5, MaxWordLength = 50, MaxLimit = 50, DefaultLimit = 20;
 
-    public override ServiceInfo Info => new(Op.Read, "entries.read");
+    public override ServiceInfo Info => new(Op.Read, "entries.read") { ForeignText = true };
 
     protected override Error? Validate(EntrySearch input) => Check(input).V.Error;
 

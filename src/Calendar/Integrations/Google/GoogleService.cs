@@ -320,7 +320,7 @@ public sealed class GoogleService(GoogleStore store, GoogleClient client, Google
         var notMissing = Error.Conflict("google.own_not_missing", "The own calendar is not missing.");
         var missing = await entries.MissingCalendarsAsync(userId, ct);
         // the own one, the AI's, or both, each in the account it is in; the AI's only when the person asks
-        var lost = (await store.ListCalendarsAsync(userId, ct)).Where(x => x.IsOwn && missing.Contains(x.Id) && (aiToo || !x.IsAi) && accounts.Any(a => a.Id == x.AccountId && a.Connected)).ToList();
+        var lost = (await store.ListCalendarsAsync(userId, ct)).Where(x => x.IsOwn && missing.Contains(x.Id) && (aiToo || !x.IsAi && x.AiEdit) && accounts.Any(a => a.Id == x.AccountId && a.Connected)).ToList();
         if (lost.Count == 0) return notMissing;
         try
         {

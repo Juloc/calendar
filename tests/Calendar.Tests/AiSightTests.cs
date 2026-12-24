@@ -121,7 +121,7 @@ public class AiSightTests
         var planned = await Hand(own, "Bravo plan (example)", 15);
 
         Assert.Equal([open, planned], Ok(await As(w, w.Anna, Via.Hub, w.Svc<ReadEntries>(), Range())).Mine.Select(e => e.Id));          // "Plan" is open from the start
-        await w.Db.Data.ExecAsync("update google_calendar set ai_visibility = 'busy' where id = $1", Ct, own);
+        await w.Db.Data.ExecAsync("update google_calendar set ai_visibility = 'busy', ai_edit = false where id = $1", Ct, own);          // turning the sight down turns the switch off
         var list = Ok(await As(w, w.Anna, Via.Hub, w.Svc<ReadEntries>(), Range())).Mine;
         Assert.Equal([open, planned], list.Select(e => e.Id));
         Assert.Equal((null, null), (list[1].Title, list[1].Location));

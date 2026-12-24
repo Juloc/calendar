@@ -10,9 +10,9 @@ namespace Calendar.Entries;
 /// </summary>
 public static partial class EntryWrites
 {
-    /// <summary>Whether the person let the AI change entries of this calendar (their switch, only while the AI may see everything of it).</summary>
+    /// <summary>Whether the person let the AI change entries of this calendar (their switch, only while the AI may see everything of it; the AI's own calendar is free by its making).</summary>
     public static async ValueTask<bool> AiMayAsync(SqlTx tx, Guid userId, Guid calendarId, CancellationToken ct) =>
-        (await tx.QueryAsync("select 1 from google_calendar g where g.user_id = $1 and g.id = $2 and g.ai_edit and coalesce(g.ai_visibility = 'all', false)", r => r.GetInt32(0), ct, userId, calendarId)).Count > 0;
+        (await tx.QueryAsync("select 1 from google_calendar g where g.user_id = $1 and g.id = $2 and (g.is_ai or g.ai_edit and coalesce(g.ai_visibility = 'all', false))", r => r.GetInt32(0), ct, userId, calendarId)).Count > 0;
 
     private static async ValueTask<bool> WritableAsync(SqlTx tx, Author by, EntryRow e, CancellationToken ct) =>
         e.Editable && e.CalendarId is { } calendar && (by.Who != Author.Ai || e.Guests == 0 && await AiMayAsync(tx, by.UserId, calendar, ct))
@@ -55,10 +55,10 @@ public static partial class EntryWrites
         var rows = await tx.QueryAsync("select google::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, by.UserId, entryId);
         if (rows.Count == 0) return;
         var waiting = GoogleWrite.From(rows[0]);
-        if (waiting is null && notify is null && by.Who != Author.Ai) return;
+        // written also for a plain write of the person: a change of the AI on top must know that theirs waits (GoogleWrite.Mine)
         var write = new GoogleWrite
         {
-            Kind = GoogleWrite.Own, By = by.Who, Notify = tells ? notify : waiting?.Notify, Old = waiting?.Old, Home = waiting?.Home,          // the latest actor; the choice of the latest act guests hear of
+            Kind = GoogleWrite.Own, By = by.Who, Mine = by.Who == Author.Ai && waiting is not null && (waiting.By == GoogleWrite.Person || waiting.Mine), Notify = tells ? notify : waiting?.Notify, Old = waiting?.Old, Home = waiting?.Home,          // the latest actor; the choice of the latest act guests hear of
         };
         await tx.ExecAsync("update outbox set google = $3::jsonb where user_id = $1 and entry_id = $2", ct, by.UserId, entryId, write.ToJson());
     }

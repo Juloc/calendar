@@ -16,7 +16,7 @@ namespace Calendar.Fixed;
 [Tool]
 public sealed class ReadFixedSources(FixedStore store) : Service<None, IReadOnlyList<SourceView>>
 {
-    public override ServiceInfo Info => new(Op.Read, "fixed.read");
+    public override ServiceInfo Info => new(Op.Read, "fixed.read") { ForeignText = true };
 
     protected override async ValueTask<Result<IReadOnlyList<SourceView>>> Run(Call<None> c) =>
         (await c.Sql.QueryAsync(FixedStore.ListSql, store.ReadSource, c.Ct, c.UserId)).Select(SourceView.From).ToList();
@@ -78,17 +78,20 @@ public sealed class UpdateFixedSource(FixedStore store, FixedService service, Fe
 [Tool]
 public sealed class DeleteFixedSource : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true };
+    public override ServiceInfo Info => new(Op.Write, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true, GoesOut = false };
 
-    protected override async ValueTask<Result<None>> Run(Call<Guid> c) =>
-        await c.Tx.ExecAsync(FixedStore.DeleteSourceSql, c.Ct, c.UserId, c.In) == 1 ? new None() : Error.NotFound();
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
+        return await c.Tx.ExecAsync(FixedStore.DeleteSourceSql, c.Ct, c.UserId, c.In) == 1 ? new None() : Error.NotFound();
+    }
 }
 
 /// <summary>Reads a link again now (one read per thirty seconds per person). A failure is kept on the link (<c>Error</c>) and answered as the link; one of another person is not found. Execute: it calls an outside address.</summary>
 [Tool]
 public sealed class RefreshFixedSource(FixedStore store, FixedService service, Throttle throttle) : Service<Guid, SourceView>
 {
-    public override ServiceInfo Info => new(Op.Execute, "fixed.write");
+    public override ServiceInfo Info => new(Op.Execute, "fixed.write") { GoesOut = false, ForeignText = true };
 
     protected override async ValueTask<Result<SourceView>> Run(Call<Guid> c)
     {
@@ -104,7 +107,7 @@ public sealed class RefreshFixedSource(FixedStore store, FixedService service, T
 [Tool]
 public sealed class ReadFixedBirthdays : Service<None, IReadOnlyList<BirthdayRow>>
 {
-    public override ServiceInfo Info => new(Op.Read, "fixed.read");
+    public override ServiceInfo Info => new(Op.Read, "fixed.read") { ForeignText = true };
 
     protected override async ValueTask<Result<IReadOnlyList<BirthdayRow>>> Run(Call<None> c) =>
         await c.Sql.QueryAsync(FixedStore.BirthdaysSql, FixedStore.ReadBirthday, c.Ct, c.UserId);
@@ -130,12 +133,13 @@ internal static class Birthdays
 [Tool]
 public sealed class AddFixedBirthday(FixedService service, Throttle throttle) : Service<BirthdayInput, BirthdayRow>
 {
-    public override ServiceInfo Info => new(Op.Write, "fixed.write");
+    public override ServiceInfo Info => new(Op.Write, "fixed.write") { GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(BirthdayInput input) => FixedRules.Birthday(input.Name, input.Month, input.Day, input.Year).V.Error;
 
     protected override async ValueTask<Result<BirthdayRow>> Run(Call<BirthdayInput> c)
     {
+        if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
         if (throttle.Check(c.UserId, "birthday", TimeSpan.FromSeconds(FixedRules.BirthdaySeconds)) is > 0 and var slow) return Error.TooMany(slow);
         var (_, name, month, day, year) = FixedRules.Birthday(c.In.Name, c.In.Month, c.In.Day, c.In.Year);
         if ((await c.Tx.QueryAsync("select count(*) from birthday where user_id = $1", r => r.GetInt64(0), c.Ct, c.UserId))[0] >= FixedStore.MaxBirthdays) return Error.Conflict("fixed.too_many", "That is enough birthdays.");
@@ -151,12 +155,13 @@ public sealed class AddFixedBirthday(FixedService service, Throttle throttle) : 
 [Tool]
 public sealed class UpdateFixedBirthday(FixedService service, Throttle throttle) : Service<UpdateBirthdayInput, BirthdayRow>
 {
-    public override ServiceInfo Info => new(Op.Write, "fixed.write");
+    public override ServiceInfo Info => new(Op.Write, "fixed.write") { GoesOut = false, ForeignText = true };
 
     protected override Error? Validate(UpdateBirthdayInput input) => FixedRules.Birthday(input.Name, input.Month, input.Day, input.Year).V.Error;
 
     protected override async ValueTask<Result<BirthdayRow>> Run(Call<UpdateBirthdayInput> c)
     {
+        if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
         if (throttle.Check(c.UserId, "birthday", TimeSpan.FromSeconds(FixedRules.BirthdaySeconds)) is > 0 and var slow) return Error.TooMany(slow);
         var (_, name, month, day, year) = FixedRules.Birthday(c.In.Name, c.In.Month, c.In.Day, c.In.Year);
         if (await Birthdays.LockedAsync(c.Tx, c.UserId, c.In.Id, c.Ct) is not { } before) return Error.NotFound();
@@ -172,10 +177,11 @@ public sealed class UpdateFixedBirthday(FixedService service, Throttle throttle)
 [Tool]
 public sealed class DeleteFixedBirthday(FixedService service, Throttle throttle) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true };
+    public override ServiceInfo Info => new(Op.Write, "fixed.write") { Danger = Danger.Dangerous, NoUndo = true, GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
+        if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
         if (throttle.Check(c.UserId, "birthday", TimeSpan.FromSeconds(FixedRules.BirthdaySeconds)) is > 0 and var slow) return Error.TooMany(slow);
         if (await Birthdays.LockedAsync(c.Tx, c.UserId, c.In, c.Ct) is not { } before) return Error.NotFound();
         await Birthdays.DeleteAsync(c.Tx, c.UserId, c.In, c.Ct);

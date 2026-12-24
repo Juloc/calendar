@@ -82,7 +82,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
 {
     public const int DefaultLimit = 30, MaxLimit = 50;
 
-    public override ServiceInfo Info => new(Op.Read, "entries.read");
+    public override ServiceInfo Info => new(Op.Read, "entries.read") { ForeignText = true };
 
     protected override Error? Validate(ChangesInput input) => Check(input).V.Error;
 
@@ -279,16 +279,16 @@ public sealed record UndoChangeInput(long Id, bool? Planner = null)
 
 /// <summary>
 /// Takes one change back: the entry is as it was before it. Only while the entry is still as the change left it (else <c>calendar.changed_since</c>, nothing is touched), and once (<c>calendar.already_undone</c>). Taking back is a change itself and is listed.
-/// A tool may only take back changes of entries in the AI's own calendar and its own changes in calendars the person allowed it to change; the person takes back every one on the Changes page. An entry with guests asks what they are told.
+/// A tool takes back only the AI's own changes, in the AI's calendar or one the person freed, and only while nobody changed the entry since; the person takes back every one on the Changes page. An entry with guests asks what they are told.
 /// </summary>
 [Tool]
 public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService dates, TimeProvider clock) : Service<UndoChangeInput, None>
 {
-    public override ServiceInfo Info => new(Op.Write, "entries.write");
+    public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false };
 
     private static readonly Error ChangedSince = Error.Conflict("calendar.changed_since", "The entry was changed since, so nothing was undone.");
     private static readonly Error Already = Error.Conflict("calendar.already_undone", "This change was taken back already.");
-    private static readonly Error OnlyAi = Error.Conflict("calendar.only_ai_calendar", "You can only take back changes in the calendar for the AI. The person takes back the others on the Changes page of this app.");
+    private static readonly Error OnlyAi = Error.Conflict("calendar.only_ai_calendar", "You can only take back your own changes, in the calendar for the AI or one the person freed. The person takes back the others on the Changes page of this app.");
 
     protected override async ValueTask<Result<None>> Run(Call<UndoChangeInput> c)
     {
@@ -317,14 +317,21 @@ public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService date
         if (c.Caller.SeesAsAi())
         {
             var calendar = current?.CalendarId ?? (Guid.TryParse((string?)after["calendarId"], out var was) ? was : null);
-            var own = await InAiCalendarAsync(c, calendar);
-            // besides its own calendar the AI takes back only what it did itself, where the person still allows it, and never of an entry with guests
-            if (!own && (row.Who != Author.Ai || calendar is not { } freed || !await EntryWrites.AiMayAsync(c.Tx, c.UserId, freed, c.Ct))) return OnlyAi;
+            // the AI takes back only what it did itself, where the person allows it (its own calendar always), and never of an entry with guests
+            if (row.Who != Author.Ai) return OnlyAi;
+            if (await AiFreed.RefusalAsync(c, calendar) is { } closed) return closed;
             if (current is { Guests: > 0 }) return WriteGate.HasGuests;
         }
         if (row.Undone) return Already;
         // an entry the bin removed is as a delete left it
         if (current is null ? !((bool?)after["deleted"] ?? false) : !EntryJournal.Same(EntryJournal.Snapshot(current), after)) return ChangedSince;
+        if (c.Caller.SeesAsAi() && current is not null)
+        {
+            if (!await EntryJournal.SameCalendarAsync(c.Tx, c.UserId, current.CalendarId, after, c.Ct)) return ChangedSince;
+            // taking back deletes (the entry, a date, a repeat) only what the AI made itself
+            if (Removes(current, row.Before is null ? null : JsonNode.Parse(row.Before)!.AsObject()) && !await AiOwn.MadeAsync(c.Tx, c.UserId, row.Entry, c.Ct))
+                return Error.Conflict("calendar.not_your_change", "Taking this back would delete something you did not make, so nothing was undone. The delete tools ask the person.");
+        }
         var by = Writers.By(c);
         var before = row.Before is null ? null : JsonNode.Parse(row.Before)!.AsObject();
         // only a change that moved the entry between calendars moves it back, and only when it is still where that change put it
@@ -339,6 +346,16 @@ public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService date
         var told = current is { Guests: > 0 } ? c.In.Notify ?? "none" : null;
         if (row.Before is null) return await EntryWrites.DeleteAsync(c.Tx, by, row.Entry, clock.GetUtcNow(), c.Ct, c.In.Id, told) ? null : ChangedSince;
         return await EntryWrites.PutAsync(c.Tx, by, row.Entry, before!, clock.GetUtcNow(), c.Ct, undoes: c.In.Id, notify: told) is null ? Error.Conflict("entry.not_restorable", "This entry cannot be put back.") : null;
+    }
+
+    /// <summary>Whether putting <paramref name="before"/> back takes something away: the entry itself, a date of it, or its repeat.</summary>
+    private static bool Removes(EntryRow current, JsonObject? before)
+    {
+        if (before is null) return current.DeletedAt is null;
+        if (current.DeletedAt is null && ((bool?)before["deleted"] ?? false)) return true;
+        var had = (current.Exdates ?? []).Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToHashSet();
+        if (before["exdates"] is JsonArray out_ && out_.Any(d => !had.Contains((string)d!))) return true;
+        return current.Recur is not null && (string?)before["recur"] != current.Recur;
     }
 
     /// <summary>Whether taking back would be heard of by guests: the entry goes or comes back, or its title, time or place change.</summary>

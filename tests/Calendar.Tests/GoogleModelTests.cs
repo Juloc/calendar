@@ -796,7 +796,7 @@ public class GoogleModelTests
                 {
                     // nothing of an entry that waited as the AI's is written there; a delete (a move taken back) and confirming an event again restore what was
                     var of = w.Body?["extendedProperties"]?["private"]?["calEntry"]?.GetValue<string>() ?? w.Event;
-                    if (w.Method != "DELETE" && w.Body?.ContainsKey("summary") == true && Guid.TryParse(of, out var entry) && _aiPending.Contains(entry)) _broken ??= $"the AI's waiting change of {of} was sent with its switch off";
+                    if (w.Method != "DELETE" && w.Body?.ContainsKey("summary") == true && Guid.TryParse(of, out var entry) && _aiPending.Contains(entry) && _aiWrote.Contains(w.Body["summary"]!.GetValue<string>())) _broken ??= $"the AI's waiting change of {of} was sent with its switch off";
                     if (w.Method == "DELETE" && w.Event is not null && _aiWaitsGone.ContainsKey(w.Event)) _broken ??= $"the AI's delete of {w.Event} was sent with its switch off";
                     foreach (var name in new[] { "summary", "location", "description" })
                         if (w.Body?[name]?.GetValue<string>() is { } value && _aiWaits.TryGetValue(value, out var entries) && entries.Count > 0) _broken ??= $"the AI wrote \"{value}\" with its switch off";

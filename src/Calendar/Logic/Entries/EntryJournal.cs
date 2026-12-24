@@ -40,9 +40,20 @@ public static class EntryJournal
             var copy = (JsonObject)JsonNode.Parse(o.ToJsonString())!;
             copy.Remove("calendarId");
             copy.Remove("zone");
+            copy.Remove("gcal");
             return copy;
         }
         return JsonNode.DeepEquals(Values(a), Values(b));
+    }
+
+    /// <summary>
+    /// Whether the entry is still in the calendar <paramref name="snapshot"/> names: the same row, or the same Google calendar (<c>gcal</c>, which a reconnect keeps while the row is new). <see cref="Same"/> does not say.
+    /// </summary>
+    public static async ValueTask<bool> SameCalendarAsync(SqlTx tx, Guid userId, Guid? calendar, JsonObject snapshot, CancellationToken ct)
+    {
+        if (calendar?.ToString("D") == (string?)snapshot["calendarId"]) return true;
+        return calendar is { } now && (string?)snapshot["gcal"] is { } google
+            && (await tx.QueryAsync("select 1 from google_calendar where user_id = $1 and id = $2 and google_id = $3", r => r.GetInt32(0), ct, userId, now, google)).Count > 0;
     }
 
     /// <summary>The kind of a journal row that is a birthday; every other row is an entry.</summary>
@@ -62,6 +73,10 @@ public static class EntryJournal
         if (undoes is { } row) await tx.ExecAsync("update entry_change set undone_at = now() where user_id = $1 and id = $2", ct, by.UserId, row);
     }
 
+    // a snapshot with the Google id of its calendar beside the row id
+    private static string Calendared(string value) =>
+        $"{value}::jsonb || coalesce((select jsonb_build_object('gcal', g.google_id) from google_calendar g where g.user_id = $1 and g.id = ({value}::jsonb->>'calendarId')::uuid), '{{}}'::jsonb)";
+
     /// <summary>
     /// One row. A write that changed nothing leaves none. <paramref name="undoes"/> is the row this write takes back: it is marked taken back. <paramref name="google"/> (a series step or a split) is what taking it back needs
     /// besides the entry's values; such a row is written also when the entry here did not change. Answers the row's id, or null when none was written.
@@ -71,7 +86,7 @@ public static class EntryJournal
         var b = before is null ? null : Snapshot(before);
         var a = after is null ? null : Snapshot(after);
         if (google is null && b is not null && a is not null && JsonNode.DeepEquals(b, a)) return null;
-        var id = (await tx.QueryAsync("insert into entry_change (user_id, who, client, action, entry_id, before_json, after_json, undoes, google) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9::jsonb) returning id", r => r.GetInt64(0), ct,
+        var id = (await tx.QueryAsync("insert into entry_change (user_id, who, client, action, entry_id, before_json, after_json, undoes, google) values ($1, $2, $3, $4, $5, " + Calendared("$6") + ", " + Calendared("$7") + ", $8, $9::jsonb) returning id", r => r.GetInt64(0), ct,
             by.UserId, by.Who, by.Client, action, entryId, b?.ToJsonString(), a?.ToJsonString(), undoes, google))[0];
         if (undoes is { } row) await tx.ExecAsync("update entry_change set undone_at = now() where user_id = $1 and id = $2", ct, by.UserId, row);
         return id;
