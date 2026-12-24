@@ -432,6 +432,15 @@ public sealed class Tabs(string labelKey, params NavLink[] items) : IComponent
     }
 }
 
+/// <summary>Where the pill of an <see cref="ActionBar"/> stands on a computer (<see cref="ActionBar.Place"/>).</summary>
+public enum ActionPlace
+{
+    /// <summary>The frame's dock at the bottom of the window.</summary>
+    Dock,
+    /// <summary>In the content, where the app writes <see cref="ActionBar.Here"/>.</summary>
+    Under,
+}
+
 /// <summary>
 /// The bar of actions of a page (<c>actionBar()</c> of 0.x): for the main step of a page ("New entry") or something that waits for a decision. The actions are buttons or links; the text and the icon are
 /// optional. A page put into the frame of a signed-in person never has the bar in place (decision of 2026-12-14, the owner: "Ja, base für alle"): the frame writes its actions in the TOP BAR (<see cref="PageActions"/>)
@@ -462,6 +471,31 @@ public sealed class ActionBar(string? textKey, string? iconName, params ICompone
 
     /// <summary>The id of a form whose Save and Cancel these actions are (decision 488, UI-12): with script the pill appears only once something in that form has changed; without script it stays, as a page without script keeps all its buttons.</summary>
     public string? ShowOnChangeOf { get; init; }
+
+    /// <summary>
+    /// Where the pill of a computer stands. <see cref="ActionPlace.Under"/> (menu frame with its dock): not floating over the page but where <see cref="Here"/> is written, sticking to the bottom of its column while that place lies further
+    /// down. The bar is added to the page as always (<c>page.Add(bar)</c>: a phone's top bar is as today) and <c>bar.Here</c> stands in the content, once. All the page's actions are in this one pill.
+    /// </summary>
+    public ActionPlace Place { get; init; }
+
+    /// <summary>The place of the pill of a bar with <see cref="ActionPlace.Under"/> in the content; written by the server, no script moves it.</summary>
+    public IComponent Here => new PillPlace(this);
+
+    /// <summary>The page's actions, set by the frame before the content is written (only where the frame's dock would draw them).</summary>
+    internal PageActions? Dock { get; set; }
+
+    internal bool Registered { get; set; }
+
+    private sealed class PillPlace(ActionBar bar) : IComponent
+    {
+        public void Write(ref Html h)
+        {
+            if (bar.Place != ActionPlace.Under) throw new InvalidOperationException("ActionBar.Here is the place of a bar with Place = ActionPlace.Under.");
+            if (!bar.Registered) throw new InvalidOperationException("A bar with Place = ActionPlace.Under is added to the page too (page.Add(bar)).");
+            h.Use("c/PillPlace.css");
+            bar.Dock?.WriteDock(ref h, ShellFrame.PageMorePage, under: true);
+        }
+    }
 
     /// <summary>No effect since 2026-12-14: every bar's actions stand in the page's head on a computer and in the top bar on a phone; the bar floats only while rows are chosen (computer).</summary>
     public bool InHeadWide { get; init; }
@@ -848,6 +882,7 @@ public sealed class DialogCard(string titleKey, string closeHref, IComponent[] b
         h.Close(Tag.Div);
         if (!AsSheet || start.Length + end.Length > 0)
         {
+        if (start.Length > 0) h.Use("c/DialogFoot.css");
             h.Open(Tag.Div); h.Class("sheet-foot"u8);
             if (start.Length > 0) { h.Open(Tag.Div); h.Class("sheet-foot-start"u8); foreach (var s in start) SheetFoot.Key(ref h, s, start: true); h.Close(Tag.Div); }
             h.Open(Tag.Div); h.Class("sheet-foot-end"u8); foreach (var e in end) SheetFoot.Key(ref h, e, start: false); h.Close(Tag.Div);

@@ -732,6 +732,12 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             // the action bars of the page do not stay in the page: the frame writes them in its top bar (a phone) and in the page's head (a computer), see PageActions
             List<ActionBar>? bars = null;
             foreach (var c in body.Children) if (c is ActionBar bar) (bars ??= []).Add(bar);
+            // a bar that stands in the content (ActionPlace.Under) is written by its Here, with the actions of all the page's bars
+            if (bars?.FirstOrDefault(static x => x.Place == ActionPlace.Under) is not null)
+            {
+                var dock = !inDesk && shell.DocksActions ? PageActions.Of(bars) : null;
+                foreach (var x in bars) if (x.Place == ActionPlace.Under) { x.Registered = true; x.Dock = dock; }
+            }
             // a page's toolbar on a phone (decision of 14 Dec): its filters become icons in the top bar and the lines of its "⋮" join the top bar's one "⋮"; the toolbar keeps them for a wide screen
             var toolbar = body.Children.OfType<Toolbar>().FirstOrDefault() ?? body.Children.OfType<FilterBar>().FirstOrDefault(static f => f.Strip)?.PhoneKeys();
             var headItems = body.HeadMenuItems;
