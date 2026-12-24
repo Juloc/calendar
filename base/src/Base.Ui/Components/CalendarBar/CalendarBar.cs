@@ -36,7 +36,7 @@ public sealed partial class CalendarBar(string todayHref, string previousHref, s
         if (DateDialog) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); }
         h.Open(Tag.Span); h.Class("calbar-long"u8); h.Text(dateLong); h.Close(Tag.Span);
         h.Open(Tag.Span); h.Class("calbar-short"u8); h.Text(dateShort); h.Close(Tag.Span);
-        Icon.Write(ref h, Ic.Down);
+        Icon.WriteSmall(ref h, Ic.Down);
         h.Close(Tag.A);
 
         h.Open(Tag.Span); h.Class("calbar-end"u8);
@@ -45,7 +45,7 @@ public sealed partial class CalendarBar(string todayHref, string previousHref, s
         Menu.Begin(ref h, alignStart: false);
         h.Open(Tag.Summary); h.Class("btn"u8); h.Class("sm"u8); h.AttrT(Attr.Title, "calbar.view");
         h.T(viewKey);
-        Icon.Write(ref h, Ic.Down);
+        Icon.WriteSmall(ref h, Ic.Down);
         h.Close(Tag.Summary);
         Menu.Items(ref h, views);
         h.Close(Tag.Details);
