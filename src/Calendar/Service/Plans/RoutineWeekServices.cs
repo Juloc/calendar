@@ -121,7 +121,7 @@ public sealed class ReadRoutineWeek(PlanSettingsStore settings, TimeProvider clo
         {
             var days = Enumerable.Range(0, 7).Select(i => RoutineWeeks.Day(monday.AddDays(i), [.. byDay[(r.Id, monday.AddDays(i))]], zone, now)).ToList();
             return new RoutineWeekRow(r with { Colour = marks[r.Id].Colour, Icon = marks[r.Id].Icon }, days, days.Sum(d => d.Done), days.Sum(d => d.Of), !r.Active);
-        }).OrderBy(r => r.Paused).ToList();          // a stable sort: paused ones go last, the rest keeps the order of the list
+        }).OrderBy(r => r.Paused).ThenBy(r => r.Routine.WindowFrom, StringComparer.Ordinal).ToList();          // as the day goes, paused ones last; a stable sort, so the same hour keeps the order of the list
         var unplaced = state.Items.Count == 0 ? [] : RoutineFit.Unplaced(state.Items[0].Unplaced, monday, today);
         if (unplaced.Count > 0) rows = await RoutineFit.WithNoFitAsync(c.Sql, c.UserId, rows, unplaced, s, zone, now, texts.For(c.Caller.Language, null), c.Ct);
         return new RoutineWeekView(monday, today, rows);

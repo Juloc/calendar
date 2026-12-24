@@ -8,6 +8,9 @@
   "reach": "home",
   "protected": false,
   "exceptions": [],
+  "hub_scopes": [
+    "google"
+  ],
   "data_volume": "data",
   "data_user": 1654
 }
