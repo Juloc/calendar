@@ -35,7 +35,8 @@ internal static class Schedule
         return days;
     }
 
-    public static string Address(DateOnly from, bool family) => PartRoute + "?date=" + Pages.Days.Iso(from) + (family ? "&family=1" : "");
+    /// <param name="last">The last day shown so far: a next stretch that goes on in its month does not name the month again.</param>
+    public static string Address(DateOnly from, bool family, DateOnly last) => PartRoute + "?date=" + Pages.Days.Iso(from) + (family ? "&family=1" : "") + "&last=" + Pages.Days.Iso(last);
 
     /// <summary>The entries the views draw: the person's own that are not hidden and the family's, without done and skipped blocks when the person chose so.</summary>
     public static IReadOnlyList<EntryDto> Drawn(EntriesView view, ViewSettings choices)
@@ -70,8 +71,13 @@ public sealed class SchedulePart(ReadViewSetup readSetup, ReadEntries readEntrie
             d => CalendarViews.Url(CalView.Day, d, asked));
         var next = to.Year <= 2099 ? CalendarViews.Url(CalView.Agenda, to, asked) : null;
         var parts = new List<IComponent>(2);
-        if (days.Count > 0) parts.Add(new Agenda("schedule.label", today, days));
-        parts.Add(new Pager(next) { Part = days.Count > 0 ? Schedule.Address(to, asked) : null, Into = Schedule.ListId });
+        // base's Agenda draws a card with its month's name: the app's stylesheet joins it to the one before and leaves the name out in the same month
+        if (days.Count > 0)
+        {
+            var same = Days.Parse(c.Query("last")) is { } last && (last.Year, last.Month) == (days[0].Day.Year, days[0].Day.Month);
+            parts.Add(new El(Tag.Div, new Agenda("schedule.label", today, days)).Class(same ? "sched-on sched-same" : "sched-on"));
+        }
+        parts.Add(new Pager(next) { Part = days.Count > 0 ? Schedule.Address(to, asked, days[^1].Day) : null, Into = Schedule.ListId });
         _rows = new El(Tag.Ul, [.. parts]);
     }
 
