@@ -136,7 +136,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         foreach (var from in ai ? removals : [])
             closed |= await store.FindCalendarAsync(row.UserId, from.C, ct) is { IsAi: false, AiEdit: false };
         // what of the person's waits with it is sent all the same
-        if (write is { Mine: true } && ai && (closed || entry.Guests > 0)) return await KeepPersonsAsync(row, ct);
+        if (write is { Mine: true } && ai && removals.Count == 0 && (closed || entry.Guests > 0)) return await KeepPersonsAsync(row, ct);
         if (closed) return (WriteResult.Refused, "not_allowed");
         // rule E: an entry with guests is deleted only after the person said whether they are told, and never written by the AI
         if (entry.Guests > 0 && (ai || write?.Notify is null && (deleting || leavesAccount))) return (WriteResult.Refused, "has_guests");

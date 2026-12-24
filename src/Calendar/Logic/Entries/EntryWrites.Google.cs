@@ -55,7 +55,7 @@ public static partial class EntryWrites
         var rows = await tx.QueryAsync("select google::text from outbox where user_id = $1 and entry_id = $2 for update", r => r.TextOrNull(0), ct, by.UserId, entryId);
         if (rows.Count == 0) return;
         var waiting = GoogleWrite.From(rows[0]);
-        if (waiting is null && notify is null && by.Who != Author.Ai) return;
+        // written also for a plain write of the person: a change of the AI on top must know that theirs waits (GoogleWrite.Mine)
         var write = new GoogleWrite
         {
             Kind = GoogleWrite.Own, By = by.Who, Mine = by.Who == Author.Ai && waiting is not null && (waiting.By == GoogleWrite.Person || waiting.Mine), Notify = tells ? notify : waiting?.Notify, Old = waiting?.Old, Home = waiting?.Home,          // the latest actor; the choice of the latest act guests hear of

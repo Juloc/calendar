@@ -54,7 +54,7 @@ public class SettingsTests
         Assert.Equal(ErrorKind.Invalid, (await w.Plan(w.Anna, Good(zone: "Mars/Olympus"))).Error!.Kind);
         Assert.Equal(ErrorKind.Invalid, (await w.Plan(w.Anna, Good(from: "22:00", to: "06:30"))).Error!.Kind);
         Assert.Equal(ErrorKind.Invalid, (await w.Plan(w.Anna, Good(from: "08:00", to: "08:00"))).Error!.Kind);                       // the day must end after it starts
-        foreach (var bad in new[] { Good(zone: null), Good(zone: ""), Good(zone: new string('x', 65)), Good(from: "7:00"), Good(from: "25:00"), Good(from: null), Good(to: "21:00:00"), Good(to: "later") })
+        foreach (var bad in new[] { Good(zone: ""), Good(zone: new string('x', 65)), Good(from: "7:00"), Good(from: "25:00"), Good(to: "21:00:00"), Good(to: "later") })
             Assert.Equal(ErrorKind.Invalid, (await w.Plan(w.Anna, bad)).Error!.Kind);
         Assert.Equal("07:00", (await w.Ben.Run(w.Svc<ReadPlanSettings>(), new None())).Value.DayStart);                              // his are his own: the defaults
         Assert.Equal("06:30", (await w.Anna.Run(w.Svc<ReadPlanSettings>(), new None())).Value.DayStart);

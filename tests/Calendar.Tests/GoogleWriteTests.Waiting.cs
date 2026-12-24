@@ -378,7 +378,7 @@ public partial class GoogleWriteTests
     // ---------- 8: the latest actor decides whose rules a waiting change is held to ----------
 
     [Fact]
-    public async Task A_waiting_change_the_ai_made_last_is_not_sent_once_its_switch_is_off()
+    public async Task A_waiting_change_the_ai_made_last_is_not_sent_once_its_switch_is_off_but_the_persons_under_it_is()
     {
         await using var w = await StartAsync();
         var id = Add(w, Event("Lunch (example)"));
@@ -391,10 +391,11 @@ public partial class GoogleWriteTests
         w.Google.SetDown(false);
         await w.Round();
         await w.Round();
-        Assert.Empty(w.Writes(Work));
-        Assert.Equal("Lunch (example)", w.Google.Raw(Anna, Work, id)!["summary"]!.GetValue<string>());
+        Assert.Equal("Lunch (example)", w.Google.Raw(Anna, Work, id)!["summary"]!.GetValue<string>());          // nothing of the AI's
+        Assert.Equal("Hall (example)", w.Google.Raw(Anna, Work, id)!["location"]!.GetValue<string>());          // what the person changed themselves
         Assert.Equal(["refused"], await w.Notices());
-        Assert.Equal("Hall (example)", await w.Db.Data.ScalarAsync<string>("select lost->>'location' from sync_notice where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal("By the AI (example)", await w.Db.Data.ScalarAsync<string>("select lost->>'title' from sync_notice where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal(0, await w.Waiting());
     }
 
     [Theory]
