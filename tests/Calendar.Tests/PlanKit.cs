@@ -47,6 +47,14 @@ internal sealed record PlanWorld(TestDb Db, TestApp App, Person Anna, Person Ben
 
     public static T Ok<T>(Result<T> r) { Assert.True(r.Ok, r.Error?.Code); return r.Value; }
 
+    /// <summary>An open To-Do item in the person's copy, as the sync would leave it.</summary>
+    public async Task<Guid> TodoItem(Person p, string title, int minutes = 30, DateOnly? due = null)
+    {
+        var id = Guid.CreateVersion7();
+        await Db.Data.ExecAsync("insert into todo_item (user_id, item_id, occurrence, title, due_on, version, minutes) values ($1, $2, '-', $3, $4, 1, $5)", Ct, p.Id, id, title, due, minutes);
+        return id;
+    }
+
     public async Task<RoutineRow> AddRoutine(Person p, RoutineRequest r) => Ok(await p.Run(Svc<AddRoutine>(), r));
 
     /// <summary>The routine services' answer of a routine's id.</summary>

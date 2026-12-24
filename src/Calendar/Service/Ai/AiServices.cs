@@ -6,7 +6,6 @@ using Calendar.Ai;
 using Calendar.Entries;
 using Calendar.Google;
 using Calendar.Planner;
-using Calendar.Tasks;
 
 namespace Calendar.Services;
 
@@ -23,7 +22,7 @@ public sealed record ParseInput(string? Text, string? Day, string? Lang);
 /// Execute: it calls the hub through the base's client (PERF-01); the only thing it writes is the base's count of the AI calls.
 /// </summary>
 [NoTool("the AI's own use")]
-public sealed class ParseWords(HubAi ai, AiContext context, PlanSettingsStore plan, EntryStore entries, TaskStore tasks, TimeProvider clock) : Service<ParseInput, ParsePreview>
+public sealed class ParseWords(HubAi ai, AiContext context, PlanSettingsStore plan, EntryStore entries, TimeProvider clock) : Service<ParseInput, ParsePreview>
 {
     public override ServiceInfo Info => new(Op.Execute, "entries.write");
 
@@ -52,7 +51,7 @@ public sealed class ParseWords(HubAi ai, AiContext context, PlanSettingsStore pl
         var answer = await ai.AskAsync(me, "calendar.parse", AiParse.System(lang), AiParse.Prompt(text, data.Text), c.Ct, maxTokens: 600);   // counts first; the fixed codes of a failure pass on
         if (!answer.Ok) return answer.Error!;
 
-        var env = new ParseEnv(data.Labels, zone, clock.GetUtcNow(), s.HorizonDays, await tasks.AreasAsync(me, c.Ct));
+        var env = new ParseEnv(data.Labels, zone, clock.GetUtcNow(), s.HorizonDays);
         return await AiParse.ReadAsync(answer.Value, env, async id => await entries.FindAsync(me, id, c.Ct), c.Ct);       // FindAsync names the person: somebody else's id finds nothing; nothing is written here, whatever the answer was
     }
 }

@@ -6,7 +6,6 @@ using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
-using Calendar.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
@@ -431,7 +430,7 @@ public class PlanTests
         await using var w = await PlanWorld.StartAsync();
         var zone = new[] { "Pacific/Kiritimati", "Asia/Dhaka", "Atlantic/South_Georgia" }.First(z => TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(z)).Hour is >= 5 and <= 17);
         await w.SetSettings(w.Anna, s => s with { Zone = zone });
-        Ok(await w.Anna.Run(w.Svc<AddTask>(), new("Call (example)", null, 30, null, null, null, null, null, null)));
+        await w.TodoItem(w.Anna, "Call (example)");
         await w.Db.Data.ExecAsync("update plan_state set dirty_at = null", Ct);
         await w.Planner.RunOnceAsync(Ct);
         Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from day_overview where user_id = $1", Ct, w.Anna.Id));
@@ -443,27 +442,11 @@ public class PlanTests
     public async Task An_overdue_task_is_laid_today()
     {
         await using var w = await PlanWorld.StartAsync();
-        Ok(await w.Anna.Run(w.Svc<AddTask>(), new("Late (example)", null, 30, null, null, null, null, null, null)));
-        await w.Db.Data.ExecAsync("update task set due_on = $2 where user_id = $1", Ct, w.Anna.Id, TodayLocal().AddDays(-3));
+        await w.TodoItem(w.Anna, "Late (example)", due: TodayLocal().AddDays(-3));
         var run = await w.Run(w.Anna);
         Assert.True(run.Created >= 1);
         Assert.Equal(0, run.Unplaced);
         var block = Assert.Single((await w.Entries(w.Anna)).Mine, e => e.Origin == "task");
         Assert.True(DayPlanner.LocalDate(block.Start, Berlin) >= TodayLocal());
-    }
-
-    [Fact]
-    public async Task Deleting_an_app_key_with_its_tasks_makes_one_run()
-    {
-        await using var w = await PlanWorld.StartAsync();
-        Ok(await w.Anna.Run(w.Svc<AddAppKey>(), new("notes", null)));
-        foreach (var i in Enumerable.Range(0, 5)) Ok(await w.Anna.Run(w.Svc<AddTask>(), new($"Task {i} (example)", null, 30, null, null, null, null, null, null)));
-        await w.Db.Data.ExecAsync("update task set source = 'app', source_app = 'notes', source_ref = id::text where user_id = $1", Ct, w.Anna.Id);
-        await w.Run(w.Anna);
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from plan_run where user_id = $1", Ct, w.Anna.Id));
-        var keyId = Ok(await w.Anna.Run(w.Svc<ReadAppKeys>(), new None()))[0].Id;
-        Ok(await w.Anna.Run(w.Svc<DeleteAppKey>(), new(keyId, true)));
-        Assert.Equal(2, await w.Db.Data.ScalarAsync<long>("select count(*) from plan_run where user_id = $1", Ct, w.Anna.Id));          // the plan, then one removal
-        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and origin = 'task' and deleted_at is null", Ct, w.Anna.Id));
     }
 }

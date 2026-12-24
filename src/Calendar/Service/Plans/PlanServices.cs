@@ -5,7 +5,6 @@ using Base.Service;
 using Calendar.Google;
 using Calendar.Planner;
 using Calendar.Plans;
-using Calendar.Tasks;
 using Npgsql;
 
 namespace Calendar.Services;
@@ -145,7 +144,7 @@ public sealed class PlanNow(PlanService service, Throttle throttle, GoogleStore 
     }
 }
 
-/// <summary>What did not fit in the last plan, with the routine's or task's title and the planner's reason; <c>Waiting</c> is true when a change waits for the next run.</summary>
+/// <summary>What did not fit in the last plan, with the routine's or To-Do item's title and the planner's reason; <c>Waiting</c> is true when a change waits for the next run.</summary>
 public sealed record UnplacedLine(Guid RoutineId, string Title, string Day, string Reason, bool Week);
 public sealed record PlanStateView(IReadOnlyList<UnplacedLine> Unplaced, DateTimeOffset? PlannedAt, bool Waiting);
 
@@ -160,10 +159,10 @@ public sealed class ReadPlanState : Service<None, PlanStateView>
         var batch = c.Sql.Batch();
         var state = batch.Add(PlanStore.StateSql, PlanStore.ReadState, c.UserId);
         var routines = batch.Add(RoutineStore.ListSql, RoutineStore.Read, c.UserId);
-        var tasks = batch.Add(TaskStore.OpenSql, TaskStore.Read, c.UserId);
+        var tasks = batch.Add(Calendar.TodoLine.TodoStore.TitlesSql, Calendar.TodoLine.TodoStore.ReadTitle, c.UserId);
         await batch.RunAsync(c.Ct);
         var titles = routines.Items.ToDictionary(r => r.Id, r => r.Title);
-        foreach (var task in tasks.Items) titles[task.Id] = task.Title;
+        foreach (var task in tasks.Items) titles[task.Id] = task.Title;          // To-Do items
         var unplaced = new List<UnplacedLine>();
         if (state.Items.Count > 0)
             foreach (var u in state.Items[0].Unplaced.EnumerateArray().Take(200))

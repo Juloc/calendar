@@ -10,14 +10,14 @@ using Calendar.Fixed;
 namespace Calendar.Google;
 
 /// <summary>
-/// Where the Google APIs of this app are (Calendar, and Tasks for the one-time read-in). The sign-in, token and revoke addresses are the base's (<c>OutsideProviders.Google</c>); the stand-in (GoogleStandIn) replaces these for tests and local runs.
+/// Where the Google APIs of this app are (Calendar). The sign-in, token and revoke addresses are the base's (<c>OutsideProviders.Google</c>); the stand-in (GoogleStandIn) replaces these for tests and local runs.
 /// </summary>
-public sealed record GoogleUrls(string CalendarBase, string TasksBase)
+public sealed record GoogleUrls(string CalendarBase)
 {
-    public static readonly GoogleUrls Real = new("https://www.googleapis.com/calendar/v3", "https://tasks.googleapis.com/tasks/v1");
+    public static readonly GoogleUrls Real = new("https://www.googleapis.com/calendar/v3");
 
     /// <param name="origin">The address the server itself reaches the stand-in at (it runs inside the app); the base's stand-in guard names it.</param>
-    public static GoogleUrls StandIn(string origin) => new(origin + "/standin/google/calendar/v3", origin + "/standin/google/tasks/v1");
+    public static GoogleUrls StandIn(string origin) => new(origin + "/standin/google/calendar/v3");
 }
 
 /// <summary>The scopes the app asks for and nothing else (ARCHITECTURE.md 2.1).</summary>
@@ -29,13 +29,6 @@ public static class GoogleScopes
     /// <summary>"See, create, change, and delete events on Google calendars you own": the write right for the person's own Google calendars (ARCHITECTURE.md 2.1). Never <c>calendar.events</c> or <c>calendar</c>.</summary>
     public const string EventsOwned = "https://www.googleapis.com/auth/calendar.events.owned";
     public static readonly string[] Wanted = [CalendarList, EventsRead, AppCreated, EventsOwned];
-    /// <summary>
-    /// Not asked for any more: the one-time read-in of Google Tasks waits for the todo app (docs/DECISIONS.md). The base refuses a grant with other scopes than <see cref="Wanted"/>, so a person's grant never holds it;
-    /// the name stays for the code of the read-in that is not built into the app.
-    /// </summary>
-    public const string TasksRead = "https://www.googleapis.com/auth/tasks.readonly";
-
-    public static bool HasTasks(string granted) => granted.Split(' ').Contains(TasksRead);
 }
 
 /// <summary>NotConnected: there is no token to use (the person is not connected, or must connect again); it is not an answer of Google.</summary>
@@ -73,7 +66,7 @@ public sealed record GoogleEvent(string Id, string Status, string? Title, DateTi
 public sealed record EventPage(List<GoogleEvent> Events, string? NextPageToken, string? NextSyncToken, List<string>? Skipped = null, bool SkippedWithoutId = false);
 
 /// <summary>
-/// The HTTP side of the Google APIs of this app (Calendar, and the reads of Tasks). The sign-in, the tokens and the revoke are the base's (<c>OutsideClient</c>); a token is handed in by the caller (<see cref="GoogleAccess"/>).
+/// The HTTP side of the Google APIs of this app (Calendar). The sign-in, the tokens and the revoke are the base's (<c>OutsideClient</c>); a token is handed in by the caller (<see cref="GoogleAccess"/>).
 /// This class is the only place that sends anything but a plain read: the write calls <see cref="InsertEvent"/>, <see cref="PatchEvent"/>, <see cref="UpdateEvent"/>, <see cref="DeleteEvent"/>, <see cref="InsertCalendar"/>, <see cref="DeleteCalendar"/>.
 /// The event writes are <c>internal</c> and called from <see cref="GoogleWriter"/> only, which takes the calendar from the person's own-calendar row
 /// (a test scans the sources for both rules).
@@ -131,53 +124,6 @@ public sealed class GoogleClient(HttpClient http, GoogleUrls endpoints)
                 else withoutId = true;
             }
         return new(events, body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null, body.TryGetProperty("nextSyncToken", out var ns) ? ns.GetString() : null, skipped, withoutId);
-    }
-
-    // ---------- Google Tasks: reads only, there is no method here that sends anything else ----------
-
-    public async Task<List<(string Id, string Title)>> ListTaskListsAsync(string token, CancellationToken ct)
-    {
-        var all = new List<(string, string)>();
-        string? page = null; var pages = 0;
-        do
-        {
-            var body = await CallAsync(HttpMethod.Get, token, "/users/@me/lists?maxResults=100&fields=" + Uri.EscapeDataString("items(id,title),nextPageToken") + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page)), null, null, ct, endpoints.TasksBase);
-            if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("items", out var items))
-                foreach (var i in items.EnumerateArray()) if (i.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 and <= 300 } ident) all.Add((ident, IcsText.Clean(i.TryGetProperty("title", out var t) ? t.GetString() : "", 200)));
-            page = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null;
-            if (++pages > 10 || all.Count > 50) break;
-        } while (page is not null);
-        return all.Take(50).ToList();
-    }
-
-    public sealed record GoogleTask(string Id, string Title, string Notes, DateOnly? Due, bool Completed);
-
-    public async Task<List<GoogleTask>> ListTasksAsync(string token, string listId, bool includeCompleted, int max, CancellationToken ct)
-    {
-        var all = new List<GoogleTask>();
-        string? page = null; var pages = 0;
-        do
-        {
-            var q = $"?maxResults=100&showCompleted={(includeCompleted ? "true" : "false")}&showHidden={(includeCompleted ? "true" : "false")}&showDeleted=false&fields=" + Uri.EscapeDataString("items(id,title,notes,status,due,deleted,hidden),nextPageToken") + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page));
-            var body = await CallAsync(HttpMethod.Get, token, $"/lists/{Uri.EscapeDataString(listId)}/tasks" + q, null, null, ct, endpoints.TasksBase);
-            if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("items", out var items))
-                foreach (var i in items.EnumerateArray())
-                {
-                    try
-                    {
-                        if ((i.TryGetProperty("deleted", out var d) && d.ValueKind == JsonValueKind.True) || (i.TryGetProperty("hidden", out var hd) && hd.ValueKind == JsonValueKind.True && !includeCompleted)) continue;
-                        var id = i.GetProperty("id").GetString()!;
-                        var title = IcsText.Clean(i.TryGetProperty("title", out var t) ? t.GetString() : "", 200);
-                        if (id.Length is 0 or > 300 || title.Length == 0) continue;
-                        DateOnly? due = i.TryGetProperty("due", out var du) && DateTimeOffset.TryParse(du.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt) && dt.Year is >= 2000 and <= 2100 ? DateOnly.FromDateTime(dt.UtcDateTime) : null;   // only the date counts
-                        all.Add(new(id, title, IcsText.Clean(i.TryGetProperty("notes", out var n) ? n.GetString() : "", 4000), due, i.TryGetProperty("status", out var s) && s.GetString() == "completed"));
-                    }
-                    catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or FormatException) { /* an item that cannot be read is skipped */ }
-                    if (all.Count >= max) return all;
-                }
-            page = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("nextPageToken", out var np) ? np.GetString() : null;
-        } while (page is not null && ++pages <= MaxPages);
-        return all;
     }
 
     // ---------- writes (see the class remark) ----------

@@ -690,8 +690,8 @@ public partial class GoogleWriteTests
         Assert.NotEmpty(w.Writes(plan));
         Assert.All(w.Google.Writes, x => Assert.Equal(plan, x.Calendar));
 
-        // another app's key can send tasks and dates of its own, never touch an entry of a calendar
-        var key = Ok(await w.Anna.Run(w.Svc<AddAppKey>(), new("notes", null))).Key;
+        // another app's key can send dates of its own, never touch an entry of a calendar
+        var key = Ok(await w.Anna.Run(w.Svc<AddAppKey>(), new("notes"))).Key;
         var http = w.App.Http();
         foreach (var (method, path) in new[] { (HttpMethod.Delete, "/api/v1/dates/" + entry.Id), (HttpMethod.Delete, "/api/v1/dates/" + entry.Id.ToString("N")) })
         {

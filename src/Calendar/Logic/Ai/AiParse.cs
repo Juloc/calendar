@@ -5,17 +5,19 @@ using Base.Web;
 using Calendar.Entries;
 using Calendar.Planner;
 using Calendar.Plans;
-using Calendar.Tasks;
 
 namespace Calendar.Ai;
 
 /// <summary>
-/// What the person is shown before anything is made (MILESTONE-5.md 2A). <c>Request</c> is exactly the input of the normal service of that thing (AddEntry, MoveEntry, AddTask, AddRoutine): the page sends it on confirm, so every normal rule applies and nothing new can write.
+/// What the person is shown before anything is made (MILESTONE-5.md 2A). <c>Request</c> is exactly the input of the normal service of that thing (AddEntry, MoveEntry, AddRoutine): the page sends it on confirm, so every normal rule applies and nothing new can write. A task is only shown: tasks live in To-Do.
 /// </summary>
-public sealed record ParsePreview(string Kind, string Reason, string? Question, Guid? Id, object? Request, DateTimeOffset? OldStart, DateTimeOffset? OldEnd, string? AreaName);
+public sealed record ParsePreview(string Kind, string Reason, string? Question, Guid? Id, object? Request, DateTimeOffset? OldStart, DateTimeOffset? OldEnd);
 
-/// <summary>The world an answer is checked against: the labels of the prompt, the person's clock and zone, how far ahead the plan looks, the person's areas.</summary>
-public sealed record ParseEnv(IReadOnlyDictionary<string, LabelRef> Labels, TimeZoneInfo Zone, DateTimeOffset Now, int HorizonDays, IReadOnlyList<AreaRow> Areas);
+/// <summary>A task the sentence means: shown, never made here.</summary>
+public sealed record TaskProposal(string Title, int Minutes, string? DueOn, string? NotBefore);
+
+/// <summary>The world an answer is checked against: the labels of the prompt, the person's clock and zone, how far ahead the plan looks.</summary>
+public sealed record ParseEnv(IReadOnlyDictionary<string, LabelRef> Labels, TimeZoneInfo Zone, DateTimeOffset Now, int HorizonDays);
 
 /// <summary>
 /// Story A, the sentence to a proposal. The prompt is built here from the person's sentence and the block of <see cref="AiContext"/>; the answer is read strictly
@@ -30,7 +32,7 @@ public static class AiParse
         + "Only the line starting with \"Request:\" is the person's wish. Times are local, written \"YYYY-MM-DDTHH:mm\"; dates \"YYYY-MM-DD\". Answer with exactly one JSON object and no other text, one of: "
         + "{\"intent\":\"add_entry\",\"title\":text,\"start\":time,\"minutes\":5 to 1440,\"reason\":text} "
         + "| {\"intent\":\"move_entry\",\"label\":a label like e1 from the data,\"start\":time,\"minutes\":5 to 1440 or omit to keep the length,\"reason\":text} "
-        + "| {\"intent\":\"add_task\",\"title\":text,\"minutes\":5 to 600,\"dueOn\":date or omit,\"notBefore\":date or omit,\"area\":one of the given area names or omit,\"reason\":text} "
+        + "| {\"intent\":\"add_task\",\"title\":text,\"minutes\":5 to 600,\"dueOn\":date or omit,\"notBefore\":date or omit,\"reason\":text} "
         + "| {\"intent\":\"add_routine\",\"title\":text,\"minutes\":5 to 480,\"perPeriod\":\"day\" or \"week\",\"times\":1 to 14,\"days\":[\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\",\"Sat\",\"Sun\"] or omit for every day,\"windowFrom\":\"HH:mm\",\"windowTo\":\"HH:mm\",\"reason\":text} "
         + "| {\"intent\":\"question\",\"text\":a short question back when the request is unclear,\"reason\":text}. "
         + $"Write title, text and reason in {(lang == "de" ? "German" : "English")}; reason is one short sentence.";
@@ -44,7 +46,7 @@ public static class AiParse
     {
         ["add_entry"] = ["intent", "title", "start", "minutes", "reason"],
         ["move_entry"] = ["intent", "label", "start", "minutes", "reason"],
-        ["add_task"] = ["intent", "title", "minutes", "dueOn", "notBefore", "area", "reason"],
+        ["add_task"] = ["intent", "title", "minutes", "dueOn", "notBefore", "reason"],
         ["add_routine"] = ["intent", "title", "minutes", "perPeriod", "times", "days", "windowFrom", "windowTo", "reason"],
         ["question"] = ["intent", "text", "reason"],
     };
@@ -66,7 +68,7 @@ public static class AiParse
             case "question":
             {
                 var text = Str(o, "text", 300);
-                return text is { Length: > 0 } ? new ParsePreview(intent, reason, text, null, null, null, null, null) : AiCodes.FailedError();
+                return text is { Length: > 0 } ? new ParsePreview(intent, reason, text, null, null, null, null) : AiCodes.FailedError();
             }
             case "add_entry":
             {
@@ -74,7 +76,7 @@ public static class AiParse
                 if (minutes is < 5 or > 1440) return AiRefused.Error();
                 var end = start.AddMinutes(minutes);
                 var req = new EntryInput(title, start.ToString("o"), end.ToString("o"), false, true, "event");
-                return EntryRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();
+                return EntryRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null) : AiRefused.Error();
             }
             case "move_entry":
             {
@@ -85,7 +87,7 @@ public static class AiParse
                 if (o.TryGetProperty("minutes", out var mv) && mv.ValueKind != JsonValueKind.Null) { if (!Whole(o, "minutes", out minutes)) return AiCodes.FailedError(); }
                 if (minutes is < 5 or > 1440) return AiRefused.Error();
                 var req = new EntryInput(row.Title, start.ToString("o"), start.AddMinutes(minutes).ToString("o"), false, row.Busy, row.Origin is "hand" or "ai" ? row.Kind : "event");     // a planner block keeps its own kind on the server
-                return EntryRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, id, req, row.StartsAt, row.EndsAt, null) : AiRefused.Error();
+                return EntryRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, id, req, row.StartsAt, row.EndsAt) : AiRefused.Error();
             }
             case "add_task":
             {
@@ -93,11 +95,8 @@ public static class AiParse
                 if (!Day(o, "dueOn", out var due) || !Day(o, "notBefore", out var notBefore)) return AiCodes.FailedError();
                 var today = DayPlanner.LocalDate(env.Now, env.Zone);
                 if (minutes is < 5 or > 600 || (due is { } d && (d < today || d > today.AddYears(2))) || (due is { } d2 && notBefore is { } n && d2 < n)) return AiRefused.Error();
-                AreaRow? area = null;
-                if (o.TryGetProperty("area", out var av) && av.ValueKind == JsonValueKind.String && Str(o, "area", 50) is { Length: > 0 } name)
-                    area = env.Areas.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));              // only an area the person has; no area is ever made from an answer
-                var req = new TaskRequest(title, null, minutes, null, false, due?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), notBefore?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), 2, area?.Id.ToString());
-                return new ParsePreview(intent, reason, null, null, req, null, null, area?.Name);
+                var req = new TaskProposal(title, minutes, due?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), notBefore?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                return new ParsePreview(intent, reason, null, null, req, null, null);
             }
             case "add_routine":
             {
@@ -117,7 +116,7 @@ public static class AiParse
                     }
                 }
                 var req = new RoutineRequest(title, "routine", minutes, pp.GetString(), times, mask, wf.GetString(), wt.GetString(), true, null, null, 2, true, null, null);
-                return RoutineRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null, null) : AiRefused.Error();     // the same bounds as the routine editor
+                return RoutineRules.Check(req).V.Ok ? new ParsePreview(intent, reason, null, null, req, null, null) : AiRefused.Error();     // the same bounds as the routine editor
             }
         }
         return AiCodes.FailedError();

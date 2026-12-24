@@ -274,7 +274,11 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private List<AllDayItem> AllDayOf(DateOnly day)
     {
         var items = new List<AllDayItem>();
-        foreach (var due in _todo.Where(t => t.Day == day)) items.Add(new AllDayItem("☐ " + due.Title, 9, due.Href));          // no tick yet: a link to the item in To-Do
+        // a To-Do item: the tick counts in To-Do, the title opens it there
+        foreach (var due in _todo.Where(t => t.Day == day && (!t.Done || _choices.Done)))
+            items.Add(_canAdd
+                ? new AllDayItem(due.Title, 9, due.Href) { TickAction = "/todo/tick", TickFields = [("id", due.Id.ToString("D")), ("occurrence", due.Occurrence), ("next", _here)], Done = due.Done }
+                : new AllDayItem((due.Done ? "☑ " : "☐ ") + due.Title, 9, due.Href));
         foreach (var e in Rail.AllDay(_entries, day, _zone))
             items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null) { Dialog = true });
         return items;
@@ -301,7 +305,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     private IComponent Month()
     {
-        var shown = ScheduleDays.Group(_entries, _from, _to.DayNumber - _from.DayNumber, _zone, _todo);
+        var shown = ScheduleDays.Group(_entries, _from, _to.DayNumber - _from.DayNumber, _zone, [.. _todo.Where(t => !t.Done)]);
         var days = new Dictionary<DateOnly, MonthDay>(shown.Count);
         foreach (var d in shown)
         {
@@ -315,7 +319,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     private IComponent[] Overview()
     {
-        var days = Schedule.Days(_texts, _entries, _todo, _from, _days, _zone, From, d => Url(CalView.Day, d));
+        var days = Schedule.Days(_texts, _entries, [.. _todo.Where(t => !t.Done)], _from, _days, _zone, From, d => Url(CalView.Day, d));
         IComponent list = days.Count == 0 ? new Muted("schedule.empty") : new Agenda("schedule.label", _today, days);
         // the next stretch loads by itself near the end (the part); without script the link leads to the same start with more days, at the end of what one read holds to the next days
         var next = _date.AddDays(_days);

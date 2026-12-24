@@ -31,20 +31,20 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     public Task<List<ExistingRow>> ExistingAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default) =>
         db.QueryAsync("""
-            select id, plan_key, coalesce(routine_id, task_id), starts_at, ends_at, state, pinned, calendar_id, title from entry
-            where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, task_id) is not null and plan_key is not null and starts_at < $3 and ends_at > $2 and (deleted_at is null or state = 'cancelled')
+            select id, plan_key, coalesce(routine_id, todo_item_id, task_id), starts_at, ends_at, state, pinned, calendar_id, title from entry
+            where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, todo_item_id, task_id) is not null and plan_key is not null and starts_at < $3 and ends_at > $2 and (deleted_at is null or state = 'cancelled')
             """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.Time(3), r.Time(4), r.GetString(5), r.GetBoolean(6), r.IsDBNull(7) ? null : r.GetGuid(7), r.GetString(8)), ct, userId, from, to);
 
-    /// <summary>Blocks whose routine or task is gone (the foreign key was set to null): they have no owner and are swept away by the next run (owner id: empty).</summary>
+    /// <summary>Blocks whose routine or former own task is gone (the foreign key was set to null): they have no owner and are swept away by the next run (owner id: empty).</summary>
     public Task<List<ExistingRow>> OrphansAsync(Guid userId, DateTimeOffset from, CancellationToken ct = default) =>
         db.QueryAsync("""
             select id, plan_key, starts_at, ends_at, state, pinned, calendar_id, title from entry
-            where user_id = $1 and origin in ('routine', 'task') and routine_id is null and task_id is null and plan_key is not null and deleted_at is null and starts_at >= $2
+            where user_id = $1 and origin in ('routine', 'task') and routine_id is null and task_id is null and todo_item_id is null and plan_key is not null and deleted_at is null and starts_at >= $2
             """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), Guid.Empty, r.Time(2), r.Time(3), r.GetString(4), r.GetBoolean(5), r.IsDBNull(6) ? null : r.GetGuid(6), r.GetString(7)), ct, userId, from);
 
-    /// <summary>The people the morning run is for: active, with an active routine or an open task.</summary>
+    /// <summary>The people the morning run is for: active, with an active routine or an open To-Do item.</summary>
     public Task<List<Guid>> MorningUsersAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active) or exists (select 1 from task t where t.user_id = u.id and t.state = 'open'))", r => r.GetGuid(0), ct);
+        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active) or exists (select 1 from todo_item t where t.user_id = u.id))", r => r.GetGuid(0), ct);
 
     /// <summary>Runs and their changes, and the journal's rows, older than ninety days go (the entries stay).</summary>
     public async Task PurgeOldRunsAsync(CancellationToken ct = default)
@@ -72,9 +72,14 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- applying a run ----------
 
-    public sealed record Created(Guid EntryId, string Key, Guid RoutineId, string Title, string Kind, DateTimeOffset Start, DateTimeOffset End, string Reason, string Origin = "routine");
+    public sealed record Created(Guid EntryId, string Key, Guid RoutineId, string Title, string Kind, DateTimeOffset Start, DateTimeOffset End, string Reason, string Origin = "routine")
+    {
+        /// <summary>For a To-Do block (origin task, <see cref="RoutineId"/> is the item): the occurrence.</summary>
+        public string? Occurrence { get; init; }
+    }
     public sealed record Moved(ExistingRow Old, DateTimeOffset Start, DateTimeOffset End, string Reason);
-    public sealed record Removed(ExistingRow Old, string Reason);
+    /// <summary><c>Force</c>: also a block the person placed (its To-Do item is closed).</summary>
+    public sealed record Removed(ExistingRow Old, string Reason, bool Force = false);
     public sealed record Renamed(ExistingRow Old, string Title);
 
     /// <summary>Writes a run: the entries, the queue of writes to Google, the run and every change, and what did not fit, in one transaction (DATA-01).</summary>
@@ -96,16 +101,16 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                     if (c.RoutineId is { } owner)
                     {
                         await using var alive = conn.Cmd(tx, c.Origin == "task"
-                            ? "select exists (select 1 from task where user_id = $1 and id = $2 and state = 'open')"
+                            ? "select exists (select 1 from todo_item where user_id = $1 and item_id = $2)"
                             : "select exists (select 1 from routine where user_id = $1 and id = $2 and active)", userId, owner);
                         if (!(bool)(await alive.ExecuteScalarAsync(ct))!) continue;
                     }
                     // a name that is taken already (by a block that is still active) is not made twice
                     if (await conn.ExecAsync(tx, """
-                        insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, zone, busy, pinned, readonly, routine_id, task_id, plan_key, plan_run_id)
-                        values ($1, $2, $3, $12, $4, $5, $6, $7, $8, true, false, false, $9, $13, $10, $11)
+                        insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, zone, busy, pinned, readonly, routine_id, todo_item_id, plan_key, plan_run_id, todo_occurrence)
+                        values ($1, $2, $3, $12, $4, $5, $6, $7, $8, true, false, false, $9, $13, $10, $11, $14)
                         on conflict (user_id, plan_key) where plan_key is not null and deleted_at is null do nothing
-                        """, ct, c.EntryId, userId, ownCalendar, c.Kind, c.Title, c.Start, c.End, zone, c.Origin == "routine" ? c.RoutineId : null, c.Key, runId, c.Origin, c.Origin == "task" ? c.RoutineId : null) == 0) continue;
+                        """, ct, c.EntryId, userId, ownCalendar, c.Kind, c.Title, c.Start, c.End, zone, c.Origin == "routine" ? c.RoutineId : null, c.Key, runId, c.Origin, c.Origin == "task" ? c.RoutineId : null, c.Occurrence) == 0) continue;
                     applied++;
                     if (ownCalendar is not null) await EntryStore.EnqueueAsync(conn, tx, c.EntryId, userId, "insert", ct);
                     await Change(conn, tx, runId.Value, userId, c.EntryId, "create", null, Json(c.Title, c.Start, c.End, "planned"), c.Reason, ct);
@@ -128,7 +133,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                 }
                 foreach (var r in removed)
                 {
-                    if (await conn.ExecAsync(tx, "update entry set deleted_at = now(), plan_run_id = $3, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and not pinned and deleted_at is null and starts_at = $4", ct, userId, r.Old.EntryId, runId, r.Old.Start) == 0) continue;
+                    if (await conn.ExecAsync(tx, "update entry set deleted_at = now(), plan_run_id = $3, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and (not pinned or $5) and deleted_at is null and starts_at = $4", ct, userId, r.Old.EntryId, runId, r.Old.Start, r.Force) == 0) continue;
                     applied++;
                     if (r.Old.CalendarId is not null) await EntryStore.EnqueueAsync(conn, tx, r.Old.EntryId, userId, "delete", ct);
                     await Change(conn, tx, runId.Value, userId, r.Old.EntryId, "remove", Json(r.Old.Title, r.Old.Start, r.Old.End, "planned"), null, r.Reason, ct);
@@ -246,7 +251,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                 break;
             case "remove":
                 // not when a later run has made the same name again (then the block is already there: this change counts as kept)
-                done = await tx.ExecAsync("update entry set deleted_at = null, pinned = true, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and deleted_at is not null and (origin not in ('routine', 'task') or routine_id is not null or task_id is not null) and (task_id is null or exists (select 1 from task t where t.id = entry.task_id and t.user_id = entry.user_id and t.state = 'open')) and not exists (select 1 from entry e2 where e2.user_id = entry.user_id and e2.plan_key = entry.plan_key and e2.deleted_at is null and e2.id <> entry.id)", ct, userId, c.Entry) == 1;
+                done = await tx.ExecAsync("update entry set deleted_at = null, pinned = true, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and deleted_at is not null and (origin not in ('routine', 'task') or routine_id is not null or todo_item_id is not null) and (todo_item_id is null or exists (select 1 from todo_item t where t.user_id = entry.user_id and t.item_id = entry.todo_item_id and t.occurrence = entry.todo_occurrence)) and not exists (select 1 from entry e2 where e2.user_id = entry.user_id and e2.plan_key = entry.plan_key and e2.deleted_at is null and e2.id <> entry.id)", ct, userId, c.Entry) == 1;
                 break;
         }
         await tx.ExecAsync("update plan_change set undone = $3 where user_id = $1 and id = $2", ct, userId, c.Id, done);

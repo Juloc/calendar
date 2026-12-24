@@ -4,6 +4,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Tasks come from To-Do: the planner lays its open tasks as blocks, a tick on a block or on the chip of the day counts in To-Do and can be taken back, and To-Do is told the planned time.
+- Removed: Calendar's own tasks and areas, the read-in of Google Tasks, and the task paths of the door for other apps (dates stay). Nothing is deleted from the database.
 - The AI adds and changes without asking, but only in calendars you freed one by one with "The AI may change entries here" (also "Plan" and your further calendars; off after the update). Deleting always asks, guests are never touched.
 - Keyboard shortcuts on the calendar (T today, D X W M Y A the views, C new, S search, arrows back and on; "?" lists them and turns them off) and "Print" in the page's menu.
 - Up to five Google accounts per person: each brings its own calendars and can be disconnected by itself. A calendar two accounts see is shown once. For the AI nothing is freed by itself, also "Plan" on a new connection.

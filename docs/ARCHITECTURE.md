@@ -150,7 +150,9 @@ create table outbox (
 
 A row of `outbox` can only be made for an entry whose calendar has `is_own` (a trigger-free check in the one function that enqueues, plus a test; see rule "write only the own calendar" in 2.2).
 
-### 1.3 `012_tasks.sql` (milestone 4; written now so the planner's input is clear)
+### 1.3 `012_tasks.sql` (milestone 4; no longer used)
+
+Own tasks and areas are To-Do's now (7.1). The tables stay with their rows.
 
 ```sql
 create table area (
@@ -707,27 +709,24 @@ One small API, a **door** in the base's sense (`BaseAppOptions.Doors`, `new ApiD
 
 | Call | Does |
 |---|---|
-| `PUT /api/v1/tasks/{ref}` | create or update a task `{title, minutes?, dueOn?, notBefore?, areaName?, note?}`; `{ref}` is the other app's id, idempotent (`unique(user_id, source_app, source_ref)`) |
-| `DELETE /api/v1/tasks/{ref}` | marks it `dropped` (never deletes rows the person made) |
 | `PUT /api/v1/dates/{ref}` | a fixed date `{title, start, end?, allDay?}` shown in the views, **only in the app, never written to Google** (`origin='app'`, `readonly=true`); exams, hand-in dates |
 | `DELETE /api/v1/dates/{ref}` | removes it |
-| `GET /api/v1/tasks/{ref}` | its state (`open/done/dropped`, `plannedAt`) so `notes` can show it |
 
-**What an app can never do:** read anything of the plan, calendars, other tasks or the other person; see Google, tokens or the AI; write an entry into Google directly (a date or task becomes a block only through the planner, and the planner decides); touch a task or date that did not come from the same app (`source_app` is the key's app); change an entry made by hand or by another app; set `pinned`, `origin` or `calendar_id`; use paths other than these five; send more than 200 items per hour; create more than 500 open tasks per app; send HTML or a title over 200 characters (plain text, validated by `Validator`). Calls are audited as a count per app and day, no content. The base's rule on doors applies: the base's own paths cannot be a door (SEC-07).
+**What an app can never do:** read anything of the plan, calendars or the other person; see Google, tokens or the AI; write into Google; touch a date that did not come from the same app. An app delivers dates only: tasks of other apps go to To-Do (the task paths of 0.x are gone). Calls are audited as a count per app and day, no content. The base's rule on doors applies: the base's own paths cannot be a door (SEC-07).
 
-Until an app exists, its **area** is just a label of the person's areas.
+### 7.1 To-Do (the other way: Calendar calls To-Do)
 
-### 7.1 The line of To-Do's due items (the other way: Calendar reads)
+To-Do owns the tasks, Calendar owns their time. Calendar reads To-Do's door `GET /api/v1/plannable` and reports with `PUT /api/v1/items/{id}/{occurrence|-}/progress` (To-Do's ARCHITECTURE, section 9).
 
-Calendar reads To-Do's door `GET /api/v1/plannable` (To-Do's ARCHITECTURE, section 9) and shows its open items with a due day as a small read-only line on that day: `☐ Title` first on its day in the schedule, in the all-day row of Day and Week, as a chip in the month. The tap on a chip of the schedule, the Day or the Week opens the item in To-Do (`<origin>/items/<id>`); a month chip is inside its cell's link and leads to the day.
-
-- **The key** is the base's: the administrator connects at `/settings/connect` as "Another app" with the scope `plan`; the worker finds the connection of kind `app` that holds `plan`, opens its key with `AppConnections` and sends it only to that connection's own address (`TodoClient`, no redirect, 20 s limit). Without such a connection nothing is sent and the copy is removed.
-- **The copy** is two tables (migration 016): `todo_item` (`user_id`, `item_id`, `occurrence`, `title` up to 200, `due_on`, `due_time`, `version`; primary key `(user_id, item_id, occurrence)`; goes with the person) and `todo_cursor` (one row: To-Do's cursor and the origin the links are built on).
-- **The worker** (`TodoSyncWorker`) runs every 5 minutes: a full read (no cursor, a changed origin, or `410 cursor_expired`) replaces every row; a read since the cursor drops what the answer names (done, dropped, a chore's occurrence that moved, an item that lost its day) and the ids in `gone`, then upserts the open ones with a day. The cursor is saved in the same transaction. A failure keeps the copy and logs a fixed code only (`Unreachable`, `Refused`, `Expired`, `Bad`, `TooLarge`), never the other side's words.
-- **The mapper** (`TodoRules.Map`, pure) takes at most 2000 items, cuts a title to 200 characters, drops control and direction characters, and skips a row whose id, state, occurrence, version or due day is not as To-Do writes it; an answer without a cursor is refused as a whole.
-- **People** are matched by `users.hub_sub`; a person who does not sign in through the hub has no match and gets nothing. A page reads only the caller's rows (`user_id`, DATA-03), in the same trip as the entries (`EntryRange.Todo` adds two statements to the batch of `ReadEntries`; the field is not part of the AI tool's input or output).
-- **"As a task" on the new-entry sheet** (`SendAsTask`, `TodoClient.SendTaskAsync`; the lookup of the connection is the shared `TodoLink`): the button posts `act=todo`; the line (the quick entry applied first) goes to `POST /api/v1/items` with `{sub, ref, title, dueOn, dueTime (not all day), note}` and no entry is made. `ref` is a hidden GUID of the rendered sheet, so a double press is the same item. The key goes only to the connection's address, no redirect; the answers become fixed codes (`todo.off` 404, `todo.invalid` 400, `todo.taken` 409, `todo.refused` 401/403, `todo.unreachable`), never To-Do's words. The button shows only with a `plan` connection and a caller with a `hub_sub`.
-- **Not built:** progress back to To-Do, planning items into blocks, items that are overdue (an item shows on its due day only).
+- **The key** is the base's: the administrator connects at `/settings/connect` as "Another app" with the scope `plan`; the key goes only to that connection's own address (`TodoClient`, no redirect, 20 s limit). Without such a connection nothing is sent and the copy is removed.
+- **The copy** (`todo_item`, migrations 016 and 038): every open item of each person who signs in through the hub (`users.hub_sub`), with title, due day and time, minutes (30 when none), part size, splittable, not-before and priority; `todo_cursor` keeps To-Do's cursor and the origin. A page and the planner read only the person's rows (DATA-03).
+- **The worker** (`TodoSyncWorker`): every 5 minutes and after a change (a plan, a move, a delete, a tick). A full read (no cursor, a changed origin, `410`) replaces the copy, a read since the cursor changes what it names. A failure keeps the copy and logs a fixed code only. A changed copy marks the plan dirty.
+- **To-Do blocks.** The planner lays the copy's items like it laid its own tasks (same rules; "overdue" as before; done blocks count against the minutes, skipped ones move the item up). A block is an entry of origin `task` with `todo_item_id` and `todo_occurrence`. At the next read it goes when the item is done, dropped, deleted, has another occurrence or was ticked here, also when the person placed it; when only its due day or not-before moved, the blocks the planner placed go and are laid again, placed ones stay. That removal is a run of the planner (Changes, undo).
+- **The slot** is told as `planned` with start and end for the next block of each item, again only when it changed (`todo_slot`), and without times when it goes. What could not be told is told in the next round.
+- **The tick** (`TodoTicks`): from a block (`set_block_state`, the sheet, the undo of a change) and from the chip in the all-day row (`/todo/tick`, a form to this server). To-Do is asked first: `done`, or `undone`; when it cannot be reached (or says `409 item.changed`) nothing changes here, a toast says so, and there is no queue. A part of a splittable item ticks the item only when the done parts cover its minutes. A tick is kept in `todo_tick` (the chip stays, filled) for 35 days; an item that is open again in To-Do loses it and its blocks are planned again.
+- **Where it opens:** the title of a chip leads to `<origin>/items/<id>`. A block opens its sheet (Done, Skip), which has "Open in To-Do".
+- **"As a task" on the new-entry sheet** (`SendAsTask`): `POST /api/v1/items` with `{sub, ref, title, dueOn, dueTime, note}`; no entry is made. The answers become fixed codes (`todo.off`, `todo.invalid`, `todo.taken`, `todo.refused`, `todo.unreachable`), never To-Do's words.
+- **The former own tasks** (migrations 006 and 008: `area`, `task`, `task_import`, `task_proposal`, `entry.task_id`) are gone from the code; **the tables and their rows stay** in the database (nothing is dropped or deleted). Their blocks are laid no more.
 
 
 ## 8. The pages (content only, phone first)

@@ -194,9 +194,10 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
 /// What is only read is shown and never changed, with the reason. An entry that repeats is opened on one date: the sheet changes this one, this and all following, or all. An entry with guests asks what they are told before anything is sent.
 /// </summary>
 [Page("/entries/{id:guid}", "entries.read")]
-[Budget(Calls = 6, Trips = 16)]          // the plan settings, the entry, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
-public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, ReadPlanSettings readSettings, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, TextCatalog texts) : Page
+[Budget(Calls = 7, Trips = 17)]          // a To-Do block reads where it opens; the plan settings, the entry, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
+public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, ReadPlanSettings readSettings, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, ReadBlockTodo readTodo, TextCatalog texts) : Page
 {
+    private string? _todoHref;               // a To-Do block: where its title leads
     private List<CalendarDto> _calendars = [];
     private CalendarDto? _calendar;
     private SeriesFacts? _facts;
@@ -222,6 +223,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         if (EntryForm.Occurrence(entry.Value, c.Query("on"), _zone) is not { } occurrence) { c.Fail(Error.NotFound()); return; }
         _entry = occurrence;
         _day = EntryForm.LocalDay(_entry.Start, _zone);
+        if (_entry.Origin == "task" && await c.Run(readTodo, _entry.Id) is { Ok: true } todo) _todoHref = todo.Value.Href;
         if (_entry.Mine && !Rail.IsBlock(_entry) && _entry.CalendarId is { } current && (await c.Run(readCalendars, new None())) is { Ok: true } calendars)
         {
             _calendar = calendars.Value.FirstOrDefault(x => x.Id == current);
@@ -405,6 +407,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         {
             if (e.State != "planned") before.Add(new El(Tag.P, new Badge("block.state." + e.State, e.State == "done" ? "ok" : "warn")));
             if (_canWrite) before.Add(new El(Tag.Div, StateButtons(e, close)).Class("cluster"));
+            if (_todoHref is { } todo) before.Add(new El(Tag.P, new LinkButton(todo, "todo.open", ButtonKind.Quiet)));
         }
         if (!Editable) before.AddRange(Why(e));
         if (e.Guests > 0) before.Add(new Muted(new Say("entry.guests", ("n", e.Guests.ToString(CultureInfo.InvariantCulture)))));

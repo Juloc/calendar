@@ -727,8 +727,6 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     public Task<List<NoticeRow>> UnseenNoticesAsync(Guid userId, CancellationToken ct = default) => db.QueryAsync(UnseenNoticesSql, ReadNotice, ct, userId);
 
-    public Task<Guid?> TaskOfAsync(Guid userId, Guid entryId, CancellationToken ct = default) => db.ScalarAsync<Guid?>("select task_id from entry where user_id = $1 and id = $2", ct, userId, entryId);
-
     // ---------- blocks of routines ----------
 
     /// <summary>Done, skipped or open again. Only for the blocks of routines; nothing changes at Google (the state is the app's).</summary>
@@ -738,8 +736,6 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>Blocks that were never decided and whose day is over become "skipped": counted, not dropped (ARCHITECTURE.md 4.6).</summary>
     public async Task<int> SkipPastBlocksAsync(Guid userId, DateTimeOffset before, CancellationToken ct = default)
     {
-        // a task that was skipped moves up in the order (skip_count), so it does not sink for ever
-        await db.ExecAsync("update task set skip_count = skip_count + 1 where user_id = $1 and id in (select task_id from entry where user_id = $1 and origin = 'task' and state = 'planned' and deleted_at is null and ends_at < $2)", ct, userId, before);
         return await db.ExecAsync("update entry set state = 'skipped', updated_at = now() where user_id = $1 and origin in ('routine', 'task') and state = 'planned' and deleted_at is null and ends_at < $2", ct, userId, before);
     }
 

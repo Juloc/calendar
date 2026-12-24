@@ -9,10 +9,10 @@ using Npgsql;
 
 namespace Calendar.Tasks;
 
-public sealed record AppKeyRow(Guid Id, Guid UserId, string App, string KeyHash, Guid? AreaId, DateTimeOffset? LastUsedAt, int Calls, DateTimeOffset CreatedAt);
+public sealed record AppKeyRow(Guid Id, Guid UserId, string App, string KeyHash, DateTimeOffset? LastUsedAt, int Calls, DateTimeOffset CreatedAt);
 
 /// <summary>An identified caller of the small interface: the person and the app come from the key, never from the request.</summary>
-public sealed record AppCaller(Guid KeyId, Guid UserId, string App, Guid? AreaId);
+public sealed record AppCaller(Guid KeyId, Guid UserId, string App);
 
 /// <summary>
 /// The keys of other apps (a door, SEC-07). A key looks like <c>ck_&lt;id&gt;.&lt;secret&gt;</c>; only the SHA-256 of the secret is stored, compared in constant time, also for
@@ -20,7 +20,7 @@ public sealed record AppCaller(Guid KeyId, Guid UserId, string App, Guid? AreaId
 /// </summary>
 public sealed class AppKeys(NpgsqlDataSource db, TimeProvider clock)
 {
-    public const int MaxKeysPerPerson = 10, CallsPerMinute = 120, WrongPerMinute = 10, ChangesPerHour = 200, MaxOpenTasksPerApp = 500, MaxDatesPerApp = 500;
+    public const int MaxKeysPerPerson = 10, CallsPerMinute = 120, WrongPerMinute = 10, ChangesPerHour = 200, MaxDatesPerApp = 500;
     private static readonly byte[] Dummy = SHA256.HashData("no such key"u8.ToArray());
     private readonly ConcurrentDictionary<string, (DateTimeOffset Start, int Count)> _windows = new();
 
@@ -29,24 +29,24 @@ public sealed class AppKeys(NpgsqlDataSource db, TimeProvider clock)
     private static string Hash(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret))).ToLowerInvariant();
 
     /// <returns>The key as it is shown once, and its id.</returns>
-    public async Task<(Guid Id, string Key)?> CreateAsync(Guid userId, string app, Guid? areaId, CancellationToken ct = default)
+    public async Task<(Guid Id, string Key)?> CreateAsync(Guid userId, string app, CancellationToken ct = default)
     {
         var id = Ids.New();
         var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var n = await db.ExecAsync("insert into app_key (id, user_id, app, key_hash, area_id) values ($1, $2, $3, $4, $5) on conflict (user_id, app) do nothing", ct, id, userId, app, Hash(secret), areaId);
+        var n = await db.ExecAsync("insert into app_key (id, user_id, app, key_hash) values ($1, $2, $3, $4) on conflict (user_id, app) do nothing", ct, id, userId, app, Hash(secret));
         return n == 1 ? (id, $"ck_{id:N}.{secret}") : null;
     }
 
     /// <summary>The keys of a person (for a read service: <c>c.Sql</c>). Only the hash of the secret is in it, and no service shows it.</summary>
-    public const string ListSql = "select id, user_id, app, key_hash, area_id, last_used_at, calls, created_at from app_key where user_id = $1 order by app";
+    public const string ListSql = "select id, user_id, app, key_hash, last_used_at, calls, created_at from app_key where user_id = $1 order by app";
 
     public Task<List<AppKeyRow>> ListAsync(Guid userId, CancellationToken ct = default) => db.QueryAsync(ListSql, Read, ct, userId);
 
     public async Task<long> CountAsync(Guid userId, CancellationToken ct = default) => await db.ScalarAsync<long>("select count(*) from app_key where user_id = $1", ct, userId);
 
-    public static AppKeyRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetGuid(4), r.IsDBNull(5) ? null : r.Time(5), r.GetInt32(6), r.Time(7));
+    public static AppKeyRow Read(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.Time(4), r.GetInt32(5), r.Time(6));
 
-    /// <summary>Deletes a key; with <paramref name="withData"/> also the tasks and dates that app delivered (one tap for an app that sent wrong things).</summary>
+    /// <summary>Deletes a key; with <paramref name="withData"/> also the dates that app delivered (one tap for an app that sent wrong things).</summary>
     public async Task<bool> DeleteAsync(Guid userId, Guid id, bool withData, CancellationToken ct = default)
     {
         var row = (await ListAsync(userId, ct)).FirstOrDefault(k => k.Id == id);
@@ -55,7 +55,6 @@ public sealed class AppKeys(NpgsqlDataSource db, TimeProvider clock)
         {
             if (withData)
             {
-                await conn.ExecAsync(tx, "delete from task where user_id = $1 and source_app = $2", ct, userId, row.App);
                 await conn.ExecAsync(tx, "delete from fixed_source where user_id = $1 and kind = 'app' and title = $2", ct, userId, row.App);
             }
             await conn.ExecAsync(tx, "delete from app_key where user_id = $1 and id = $2", ct, userId, id);
@@ -88,11 +87,11 @@ public sealed class AppKeys(NpgsqlDataSource db, TimeProvider clock)
         var dot = key.IndexOf('.');
         if (!key.StartsWith("ck_", StringComparison.Ordinal) || dot != 3 + 32 || dot == key.Length - 1 || key.Length > 200 || !Guid.TryParseExact(key[3..dot], "N", out var id)) return null;
         var secret = key[(dot + 1)..];
-        var row = (await db.QueryAsync("select k.id, k.user_id, k.app, k.key_hash, k.area_id, k.last_used_at, k.calls, k.created_at from app_key k join users u on u.id = k.user_id where k.id = $1 and u.state = 'active'", Read, ct, id)).FirstOrDefault();   // a person who is no longer active has no working key
+        var row = (await db.QueryAsync("select k.id, k.user_id, k.app, k.key_hash, k.last_used_at, k.calls, k.created_at from app_key k join users u on u.id = k.user_id where k.id = $1 and u.state = 'active'", Read, ct, id)).FirstOrDefault();   // a person who is no longer active has no working key
         var expected = row is null ? Dummy : Convert.FromHexString(row.KeyHash);
         var given = SHA256.HashData(Encoding.UTF8.GetBytes(secret));
         var same = CryptographicOperations.FixedTimeEquals(expected, given);                 // the same work for a key that does not exist
-        return row is not null && same ? new AppCaller(row.Id, row.UserId, row.App, row.AreaId) : null;
+        return row is not null && same ? new AppCaller(row.Id, row.UserId, row.App) : null;
     }
 
     /// <summary>Counts a call in a window of a minute; true when the limit is over. <paramref name="peek"/> only looks.</summary>
