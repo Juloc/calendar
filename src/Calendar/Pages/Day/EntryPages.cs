@@ -53,6 +53,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
     private List<CalendarDto> _calendars = [];
     private TextSet _texts = TextSet.Empty;
     private DateOnly _day;
+    private TimeOnly? _start;               // where a new entry of that day starts when nothing said a time
     private IReadOnlyList<CalendarDto> _all = [];
     private Sheet? _sheet;                  // set by "Read the line": the form shows the values the line gave
     private string? _recognised;
@@ -96,10 +97,12 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         _from = FromView.Of(c);
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
-        _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, Days.Zone(settings.Value.Zone));
+        var here = Days.Zone(settings.Value.Zone);
+        _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, here);
+        _start = NewEntryTimes.Start(_day, clock.GetUtcNow(), here);
         await LoadCalendarsAsync(c);
         if (Guid.TryParse(c.Query("copy"), out var of)) { await LoadCopyAsync(c, of, Days.Zone(settings.Value.Zone)); return; }
-        if (c.Query("title") is { Length: > 0 } typed) _sheet = EntryForm.New(_texts, _day) with { Title = typed.Length > 200 ? typed[..200] : typed };          // what was typed in the words field, when there is no AI
+        if (c.Query("title") is { Length: > 0 } typed) _sheet = EntryForm.New(_texts, _day, _start) with { Title = typed.Length > 200 ? typed[..200] : typed };          // what was typed in the words field, when there is no AI
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -112,14 +115,15 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         _from = FromView.Of(c, form);
         var sheet = Sheet.FromForm(form);
         var quick = QuickEntry.Parse(sheet.Title, Days.Parse(sheet.Date) ?? today);
-        var fresh = EntryForm.New(_texts, Days.Parse(sheet.Date) ?? today);
+        _start = NewEntryTimes.Start(Days.Parse(sheet.Date) ?? today, clock.GetUtcNow(), zone);
+        var fresh = EntryForm.New(_texts, Days.Parse(sheet.Date) ?? today, _start);
         await OfferTaskAsync(c, form.Get("ref"));
         await LoadCalendarsAsync(c);
         if (form.Get("act") == "more")
         {
             // "More" of the small window: the whole window with what was typed there; what it does not show starts as for a new entry
             var carried = fresh with { Title = sheet.Title, Date = sheet.Date, EndDate = sheet.EndDate, Start = sheet.Start, End = sheet.End, AllDay = sheet.AllDay, ManyDays = sheet.ManyDays, Calendar = sheet.Calendar };
-            if (quick.Recognised && EntryQuickPage.Untouched(form)) carried = EntryForm.Apply(carried, quick, _texts, today);
+            if (quick.Recognised && EntryQuickPage.Untouched(form)) carried = EntryForm.OtherDay(EntryForm.Apply(carried, quick, _texts, today), quick, carried, today);
             (_sheet, _day) = (carried, Days.Parse(carried.Date) ?? today);
             return PageResult.Render();
         }
@@ -134,13 +138,13 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         if (form.Get("act") == "read")
         {
             // the line is read and the fields are filled; nothing is saved
-            _sheet = quick.Recognised ? EntryForm.Apply(sheet, quick, _texts, today) : sheet;
+            _sheet = quick.Recognised ? EntryForm.OtherDay(EntryForm.Apply(sheet, quick, _texts, today), quick, sheet with { Start = fresh.Start, End = fresh.End }, today) : sheet;
             _recognised = quick.Recognised ? EntryForm.Recognised(_texts, quick) : null;
             _day = Days.Parse(_sheet.Date) ?? today;
             return PageResult.Render();
         }
         // saved straight from the line: when the fields were not touched, the line is read now (so "Dentist Fri 3 pm" and Save is enough)
-        if (_copy is null && quick.Recognised && sheet with { Title = "", Scope = "", Calendar = "", RemindRows = 1 } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.Apply(sheet, quick, _texts, today);
+        if (_copy is null && quick.Recognised && sheet with { Title = "", Scope = "", Calendar = "", RemindRows = 1 } == fresh with { Title = "", Scope = "", Date = sheet.Date }) sheet = EntryForm.OtherDay(EntryForm.Apply(sheet, quick, _texts, today), quick, sheet, today);
         if (form.Get("act") == "todo")
         {
             // no time: the line goes to To-Do as a task on the day of the sheet, never with a time, whatever the time fields hold; nothing is made here
@@ -172,7 +176,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
     public override void Define(PageBody page)
     {
         var close = _from ?? CalendarViews.Url(CalView.Day, _day);
-        var sheet = _sheet ?? EntryForm.New(_texts, _day);
+        var sheet = _sheet ?? EntryForm.New(_texts, _day, _start);
         if (sheet.Calendar.Length == 0) sheet = sheet with { Calendar = EntryForm.StartCalendar(_calendars) };
         IComponent[] copy = _copy is { } of ? [new HiddenField("copy", of.ToString("D")), new HiddenField("span", _span.ToString(CultureInfo.InvariantCulture))] : [];
         var shape = new EntryForm.Shape(true, sheet.Repeat == "keep", _calendars) { Reader = _copy is null, Recognised = _recognised, OpenReminders = _openReminders, FocusTitle = _copy is null, FocusDate = _copy is not null };
