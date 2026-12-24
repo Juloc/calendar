@@ -298,7 +298,7 @@ public class AccountsTests
         Assert.Single(await w.Titled(w.Anna, "Still read (example)"));
         var health = (await w.Anna.Run(w.Svc<ReadSyncHealth>(), new None())).Value;
         Assert.Equal(Job, Assert.Single(health.Lost).Label);
-        foreach (var address in new[] { "/", "/settings/google" })
+        foreach (var address in new[] { "/changes", "/settings/google" })
         {
             var html = await Page(w.Anna, address);
             Assert.Contains(Job, html);

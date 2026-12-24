@@ -115,6 +115,5 @@ public class ViewSettingsTests
 
         // the planner's own data is untouched
         Assert.Equal(4L, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and deleted_at is null", CancellationToken.None, anna.Id));
-        Assert.Equal(System.Net.HttpStatusCode.OK, (await SettingsPageTests.GetAsync(anna, "/?view=week&date=2026-12-15&ahead=1")).Status);
     }
 }

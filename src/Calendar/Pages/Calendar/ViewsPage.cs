@@ -22,10 +22,10 @@ namespace Calendar.Pages;
 // own connections and the entries read marks the Google connection as in use through the store's connection, so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/", "entries.read")]
 // SIZE: the calendar list stands twice (the side menu, and the view sheet of a phone), about 1.3 kB a row in each for its small form; the budget test holds it with 200 calendars and 20 links (512 kB at most), a person has a handful.
-[Budget(Calls = 5, Trips = 15, Kb = 600)]
-public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, ReadYearDays readYear, ReadHints readHints, ReadNotices readNotices, ReadSyncHealth readSync, SetViewSettings saveChoices, TextCatalog texts, TimeProvider clock) : Page
+[Budget(Calls = 4, Trips = 13, Kb = 600)]
+public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, ReadYearDays readYear, ReadSyncHealth readSync, SetViewSettings saveChoices, TextCatalog texts, TimeProvider clock) : Page
 {
-    private const int MaxNotices = 5, MaxHints = 4, MaxMonthChips = 3;
+    private const int MaxMonthChips = 3;
     private const string PlanForm = "plan-now";
 
     private TextSet _texts = TextSet.Empty;
@@ -35,7 +35,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private CalView _view;
     private DateOnly _today, _date, _from, _to;
     private int _days = CalendarViews.Step;
-    private bool _family, _familyAsked, _nobody, _canAdd, _canPlan, _canTick, _ahead;
+    private bool _family, _familyAsked, _canAdd, _canPlan, _canTick;
     private ViewSetup _setup = new(PlanSettingsStore.Defaults, ViewSettings.Defaults);
     private DateOnly _sideMonth;          // the month the small month shows (m=yyyy-MM), else that of the date
     private IReadOnlySet<DateOnly> _dots = new HashSet<DateOnly>();
@@ -46,8 +46,6 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private IReadOnlyList<EntryDto> _entries = [];
     private IReadOnlyList<TodoDue> _todo = [];
     private IReadOnlySet<DateOnly> _busy = new HashSet<DateOnly>();
-    private IReadOnlyList<HintDto> _hints = [];
-    private readonly List<(Guid Id, string Kind, string Title, string? Account)> _notices = [];
 
     public override async ValueTask Load(PageContext c)
     {
@@ -75,8 +73,6 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             var end = Schedule.NextMonth(_to.AddDays(-1));
             _to = end < _from.AddDays(CalendarViews.MaxDays) ? end : _from.AddDays(CalendarViews.MaxDays);
         }
-        // the note of "Today" on a weekend without weekends: only when it really led to the coming week
-        _ahead = _view == CalView.Week && !_choices.Weekend && c.QueryFlag("ahead") == true && IsWeekend(_today) && Days.Monday(_date) == Days.Monday(_today).AddDays(7);
         _sideMonth = Days.Parse(c.Query("m") + "-01") ?? new DateOnly(_date.Year, _date.Month, 1);
         var dots = DotsOf(_sideMonth);
         _now = _today >= _from && _today < _to ? Days.Now(_today, _today, clock.GetUtcNow(), _zone) : null;
@@ -97,7 +93,6 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine.Where(e => !e.Hidden), .. view.Value.Family];
         _dots = view.Value.Dots;
-        _nobody = _family && view.Value.Family.Count == 0;
         if (!_choices.Done)
         {
             var shown = _entries.Where(e => !(e.Mine && Rail.IsBlock(e) && e.State is "done" or "skipped")).ToList();
@@ -105,13 +100,6 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             _entries = shown;
         }
         _todo = view.Value.Todo;
-        if (_view is CalView.Month or CalView.Agenda) return;
-
-        // the hints and the notices are a help: when one fails the page shows the days without it
-        if (_view == CalView.Day && (await c.Run(readHints, new HintRange(Days.Iso(_date), Days.Iso(_date)))) is { Ok: true } hints) _hints = hints.Value.Warnings;
-        if ((await c.Run(readNotices, new None())) is { Ok: true } notices)
-            foreach (var n in notices.Value)
-                if (_texts.Has("notice." + n.Kind)) _notices.Add((n.Id, n.Kind, n.Lost.ValueKind == System.Text.Json.JsonValueKind.Object && n.Lost.TryGetProperty("title", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString()! : "", n.Account));
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -137,20 +125,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         page.Title("nav.calendar").HeadUnseen();
         AddActions(page);
         page.Add(Bar());
-        if (_sync.Any) page.Add(SyncWords.Notice(_texts, _sync, _today, _zone, _here, _canPlan));
-        if (_ahead) page.Add(new Notice("info", new T("week.ahead_note")));
-
-        foreach (var (id, kind, title, account) in _notices.Take(MaxNotices))
-        {
-            List<IComponent> said = [new Say("notice." + kind, ("title", title))];
-            if (account is not null) said.Add(new El(Tag.P, new Say("notice.account", ("account", account))));          // only with several accounts
-            said.Add(new El(Tag.Div, new PostButton("/notices/" + id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", _here)] }).Class("cluster"));
-            page.Add(new Notice("warn", [.. said]));
-        }
-        if (_notices.Count > MaxNotices) page.Add(new Muted(new Say(DateWords.Form("notice.more", _notices.Count - MaxNotices), ("n", (_notices.Count - MaxNotices).ToString(CultureInfo.InvariantCulture)))));
-        if (_hints.Count > 0) page.Add(Hints());
-        if (_nobody) page.Add(new Muted("week.family_none"));          // F29: choosing "show family" must say something when nothing comes
-
+        // nothing ever stands between the bar and the calendar: the layout must not jump (the owner, 24 Dec). What is wrong is told by the mark in the calendar list, the bell and the page "Changes"
         IComponent[] view = _view switch
         {
             CalView.Month => [new Card(null, Month())],
@@ -220,7 +195,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     /// <summary>The key of a view (as in the owner's draft of 22 Dec).</summary>
     private static string KeyOf(CalView view) => view switch { CalView.Day => "d", CalView.ThreeDay => "x", CalView.Week => "w", CalView.Month => "m", CalView.Year => "y", _ => "a" };
 
-    private string TodayUrl => _view == CalView.Week && !_choices.Weekend && IsWeekend(_today) ? Url(_view, Days.Monday(_today).AddDays(7)) + "&ahead=1" : Url(_view, _today);
+    private string TodayUrl => _view == CalView.Week && !_choices.Weekend && IsWeekend(_today) ? Url(_view, Days.Monday(_today).AddDays(7)) : Url(_view, _today);
 
     private string Step(int by) => Url(_view, CalendarViews.Move(_view, _date, by, _choices.Days), days: _days);
 
@@ -252,16 +227,6 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     /// <summary>A switch of the menu: a post that saves it and comes back to where the person is (so it works without script).</summary>
     private MenuItem Choice(string textKey, string name, string value, bool current) => MenuItem.Post(textKey, "/", fields: [(name, value), ("next", _here)]) with { Current = current };
-
-    /// <summary>The hints of the day as small chips; what did not fit and what is too close lead to the routines.</summary>
-    private IComponent Hints()
-    {
-        var chips = new List<Chip>();
-        foreach (var hint in _hints.Take(MaxHints))
-            chips.Add(new Chip("/plan", null, Text: HintWords.Of(_texts, hint), IconName: hint.Kind == "unplaced" ? Ic.Info : Ic.Alert, Tone: hint.Kind == "unplaced" ? null : "warn"));
-        if (_hints.Count > MaxHints) chips.Add(new Chip("/plan", null, Text: DateWords.Say(_texts, DateWords.Form("hint.more", _hints.Count - MaxHints), ("n", (_hints.Count - MaxHints).ToString(CultureInfo.InvariantCulture)))));
-        return new Chips("hint.title", [.. chips]) { Wrap = true };
-    }
 
     /// <summary>
     /// The day: the all-day row and the blocks on the hours, without a head of the day (the bar names it, and a phone has no room to say it twice).

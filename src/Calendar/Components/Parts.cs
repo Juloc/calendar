@@ -58,17 +58,3 @@ public sealed class RowNote(IComponent words) : IComponent
         h.Open(Tag.Span); h.Class("rm"u8); words.Write(ref h); h.Close(Tag.Span);
     }
 }
-
-/// <summary>The sentence for one hint about the plan (what the 0.x page wrote in <c>hintText</c>), as plain words for a chip: a busy time without a title has no name.</summary>
-public static class HintWords
-{
-    public static string Of(TextSet set, HintDto w)
-    {
-        var title = w.Title ?? "";
-        var other = w.Other ?? "";
-        var anon = string.IsNullOrEmpty(w.Other);
-        var key = w.Kind switch { "overlap" => anon ? "hint.overlap.anon" : "hint.overlap", "buffer" => anon ? "hint.buffer.anon" : "hint.buffer", _ => "hint.unplaced" };
-        var why = w.Kind is "overlap" or "buffer" ? "" : set.Has("plan.why." + other) ? DateWords.Plain(set, "plan.why." + other) : other;
-        return DateWords.Say(set, key, ("a", title), ("b", other), ("min", w.Minutes.ToString(CultureInfo.InvariantCulture)), ("buf", w.Buffer.ToString(CultureInfo.InvariantCulture)), ("why", why));
-    }
-}
