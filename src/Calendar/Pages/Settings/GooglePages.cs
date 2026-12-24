@@ -18,7 +18,7 @@ public sealed class GoogleFinishPage(FinishGoogle finish) : Page
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var result = await c.Run(finish, new None());
-        return result.Ok ? PageResult.Redirect("/settings/google", "google.connected_ok") : PageResult.Again(result.Error!);
+        return result.Ok ? PageResult.Redirect(GoogleChoosePage.Address, "google.connected_ok") : PageResult.Again(result.Error!);
     }
 
     public override void Define(PageBody page)
@@ -26,6 +26,61 @@ public sealed class GoogleFinishPage(FinishGoogle finish) : Page
         page.Title("google.finish_title").Back("/settings/google").Layout("narrow stack");
         page.Add(new Card("google.card_title", new Muted("google.finish_text"),
             new Form("/settings/google/finish", new Button("google.finish_go", ButtonKind.Primary) { IconName = Ic.Check, Wide = true })));
+    }
+}
+
+/// <summary>
+/// "Which calendars to show?", the page right after a connect (and from the Google card while none is ticked): one tick per calendar of the person's accounts and one button. The person's own calendars are suggested for an account where nothing is
+/// ticked yet; for the others the ticks say what is read now. The calendars the app made are always read and stand not here. With nothing to choose it goes on to the Google page.
+/// </summary>
+[Page(GoogleChoosePage.Address, "plans.write", MaxBody = 32768)]
+[Budget(Calls = 2, Trips = 6, Kb = 200)]          // a tick for each of up to 200 calendars
+public sealed class GoogleChoosePage(ReadCalendars read, ChooseGoogleCalendars choose) : Page
+{
+    public const string Address = "/settings/google/choose";
+
+    private IReadOnlyList<CalendarDto> _all = [];
+
+    /// <summary>The calendars there is something to choose about.</summary>
+    internal static List<CalendarDto> Open(IEnumerable<CalendarDto> all) => [.. all.Where(x => !x.IsOwn && !x.IsAi)];
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var all = await c.Run(read, new None());
+        if (!all.Ok) { c.Fail(all.Error!); return; }
+        _all = Open(all.Value);
+        if (_all.Count == 0) c.Redirect("/settings/google");
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var all = await c.Run(read, new None());
+        if (!all.Ok) return PageResult.Fail(all.Error!);
+        _all = Open(all.Value);
+        var done = await c.Run(choose, new ChooseCalendarsInput([.. _all.Where(x => form.Get(Name(x)) == "1").Select(x => x.Id)]));
+        if (!done.Ok) return PageResult.Again(done.Error!);
+        return PageResult.Redirect("/", done.Value.Read ? "google.chosen_ok" : "google.chosen_soon");
+    }
+
+    private static string Name(CalendarDto cal) => "c" + cal.Id.ToString("N");
+
+    public override void Define(PageBody page)
+    {
+        page.Title("google.choose_title").Back("/settings/google").Layout("narrow stack");
+        var fresh = _all.GroupBy(x => x.AccountId).Where(g => !g.Any(x => x.Chosen)).Select(g => g.Key).ToHashSet();
+        var several = _all.Select(x => x.AccountId).Distinct().Count() > 1;
+        var body = new List<IComponent> { new Muted("google.choose_text"), new ProblemNotice(Form.Problem) };
+        foreach (var account in _all.GroupBy(x => x.AccountId))
+        {
+            if (several) body.Add(new El(Tag.H3, new Text(account.First().Account ?? "")));
+            foreach (var (title, group) in new[] { ("google.choose_mine", account.Where(x => x.Owned)), ("google.choose_others", account.Where(x => !x.Owned)) })
+            {
+                var rows = group.Select(cal => (IComponent)new FormCheck(Name(cal), "", Form, cal.Chosen || (cal.Owned && fresh.Contains(cal.AccountId))) { PlainLabel = cal.Summary }).ToArray();
+                if (rows.Length > 0) body.Add(new El(Tag.Div, [new El(Tag.P, new T(title)).Class("muted"), .. rows]).Class("stack"));
+            }
+        }
+        body.Add(new Button("google.choose_go", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
+        page.Add(new Card("google.choose_card", new Form(Address, [.. body])));
     }
 }
 

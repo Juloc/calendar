@@ -153,6 +153,9 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
         if (_outcome == "ready") yield return new Notice("ok", new El(Tag.B, new T("google.finish_title")), new Text(" "), new T("google.finish_text"), new El(Tag.Div, new PostButton("/settings/google/finish", "google.finish_go") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check }).Class("cluster"));
         else if (_outcome is "denied" or "failed" or "noclient") yield return new Notice("warn", new T(_outcome switch { "denied" => "google.denied", "noclient" => "google.not_set", _ => "google.failed" }));
         if (_outcome == "noclient" && _canOutside) yield return new RowList(new ListRow(new Lead(Ic.External), new T("google.open_outside"), new T("google.open_outside_sub"), []) { Href = "/settings/outside" });
+        // connected and nothing ticked: the one thing to do next
+        if (_canWrite && _outcome != "ready" && AnyConnected && GoogleChoosePage.Open(_calendars) is { Count: > 0 } open && !open.Any(x => x.Chosen))
+            yield return new Notice("info", new T("google.none_chosen"), new El(Tag.Div, new LinkButton(GoogleChoosePage.Address, "google.choose_card", ButtonKind.Primary) { IconName = Ic.Calendar }).Class("cluster"));
         // the own calendar left with an account: nothing is made a second time by itself, the person says where
         if (_view.OwnWas is { } was && (_view.Accounts.FirstOrDefault(a => a.Connected && a.IsDefault) ?? _view.Accounts.FirstOrDefault(a => a.Connected)) is { } here)
         {

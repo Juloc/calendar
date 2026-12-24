@@ -151,6 +151,53 @@ public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Th
     }
 }
 
+/// <summary>The calendars to read; every other one that can be chosen is not read any more.</summary>
+public sealed record ChooseCalendarsInput(IReadOnlyList<Guid> Chosen);
+
+/// <summary>Whether what was ticked is read already, or comes with the next round.</summary>
+public sealed record ChosenCalendars(bool Read);
+
+/// <summary>
+/// The ticks of "Which calendars to show?" in one go: only what changed is written (un-ticking forgets what was read, as <see cref="UpdateCalendar"/> does), then the ticked ones are read at once. The page does not wait longer than <see cref="Patience"/>:
+/// a large calendar goes on being read behind it. An id that is not one of the person's calendars is refused before anything changes.
+/// </summary>
+[NoTool("the page right after a connect; the AI has choose_calendar for one")]
+public sealed class ChooseGoogleCalendars(GoogleStore store, GoogleSyncWorker worker) : Service<ChooseCalendarsInput, ChosenCalendars>
+{
+    internal static readonly TimeSpan Patience = TimeSpan.FromSeconds(12);
+
+    // Execute: the round calls Google and writes through connections of its own
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<ChosenCalendars>> Run(Call<ChooseCalendarsInput> c)
+    {
+        var me = c.UserId;
+        var open = (await store.ListCalendarsAsync(me, c.Ct)).Where(x => !x.IsOwn && !x.IsAi).ToList();
+        var wanted = c.In.Chosen.ToHashSet();
+        if (wanted.Any(id => open.All(x => x.Id != id))) return Error.NotFound();
+        var off = open.Where(x => x.Chosen && !wanted.Contains(x.Id)).ToList();
+        foreach (var cal in off) if (await store.WritesWaitAsync(me, cal.Id, c.Ct)) return CalendarNames.WritesPending;
+        foreach (var cal in off)
+        {
+            await store.SetCalendarFlagsAsync(me, cal.Id, false, "none", false, null, c.Ct);
+            await store.ForgetCalendarContentAsync(me, cal.Id, c.Ct);
+        }
+        var on = open.Where(x => !x.Chosen && wanted.Contains(x.Id)).ToList();
+        foreach (var cal in on) await store.SetCalendarFlagsAsync(me, cal.Id, true, null, null, null, c.Ct);
+        if (off.Count + on.Count > 0) c.Wrote();
+        if (on.Count == 0) return new ChosenCalendars(true);
+        // not the request's own end: the round goes on when the person has moved on
+        var round = ReadAsync(me);
+        return new ChosenCalendars(await Task.WhenAny(round, Task.Delay(Patience, c.Ct)) == round && await round);
+    }
+
+    private async Task<bool> ReadAsync(Guid me)
+    {
+        try { return await worker.SyncPersonAsync(me, CancellationToken.None, wait: true); }
+        catch (Exception) { return false; }          // the calendars are ticked and due: the worker reads them with its next round and says what is wrong
+    }
+}
+
 /// <summary>"Refresh calendars": reads the person's calendar list at Google again (new calendars show up, gone ones are hidden). At most one call per ten seconds.</summary>
 [Tool]
 public sealed class RefreshGoogleCalendars(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
