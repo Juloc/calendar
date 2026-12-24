@@ -802,6 +802,7 @@ err.calendar.use_undo_delete_plan_entry = Dieser Termin liegt im Kalender für d
 err.calendar.already_undone = Diese Änderung wurde schon zurückgenommen.
 err.calendar.only_ai_calendar = Die KI kann nur ihre eigenen Änderungen zurücknehmen.
 err.calendar.changed_since = Der Termin wurde inzwischen geändert, deshalb wurde nichts zurückgenommen.
+err.calendar.series_shorten = Die KI beendet und kürzt keine Wiederholung. Das geht nur über Löschen.
 err.calendar.not_your_change = Das war nicht die KI, deshalb wurde nichts zurückgenommen.
 err.routine.not_your_change = Diese Routine hat nicht die KI angelegt, oder sie wurde inzwischen geändert.
 err.plan.not_your_run = Diesen Lauf hat nicht die KI gestartet.

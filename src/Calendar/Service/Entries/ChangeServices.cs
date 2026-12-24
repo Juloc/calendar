@@ -325,6 +325,13 @@ public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService date
         if (row.Undone) return Already;
         // an entry the bin removed is as a delete left it
         if (current is null ? !((bool?)after["deleted"] ?? false) : !EntryJournal.Same(EntryJournal.Snapshot(current), after)) return ChangedSince;
+        if (c.Caller.SeesAsAi() && current is not null)
+        {
+            if (!await EntryJournal.SameCalendarAsync(c.Tx, c.UserId, current.CalendarId, after, c.Ct)) return ChangedSince;
+            // taking back deletes (the entry, a date, a repeat) only what the AI made itself
+            if (Removes(current, row.Before is null ? null : JsonNode.Parse(row.Before)!.AsObject()) && !await AiOwn.MadeAsync(c.Tx, c.UserId, row.Entry, c.Ct))
+                return Error.Conflict("calendar.not_your_change", "Taking this back would delete something you did not make, so nothing was undone. The delete tools ask the person.");
+        }
         var by = Writers.By(c);
         var before = row.Before is null ? null : JsonNode.Parse(row.Before)!.AsObject();
         // only a change that moved the entry between calendars moves it back, and only when it is still where that change put it
@@ -339,6 +346,16 @@ public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService date
         var told = current is { Guests: > 0 } ? c.In.Notify ?? "none" : null;
         if (row.Before is null) return await EntryWrites.DeleteAsync(c.Tx, by, row.Entry, clock.GetUtcNow(), c.Ct, c.In.Id, told) ? null : ChangedSince;
         return await EntryWrites.PutAsync(c.Tx, by, row.Entry, before!, clock.GetUtcNow(), c.Ct, undoes: c.In.Id, notify: told) is null ? Error.Conflict("entry.not_restorable", "This entry cannot be put back.") : null;
+    }
+
+    /// <summary>Whether putting <paramref name="before"/> back takes something away: the entry itself, a date of it, or its repeat.</summary>
+    private static bool Removes(EntryRow current, JsonObject? before)
+    {
+        if (before is null) return current.DeletedAt is null;
+        if (current.DeletedAt is null && ((bool?)before["deleted"] ?? false)) return true;
+        var had = (current.Exdates ?? []).Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToHashSet();
+        if (before["exdates"] is JsonArray out_ && out_.Any(d => !had.Contains((string)d!))) return true;
+        return current.Recur is not null && (string?)before["recur"] != current.Recur;
     }
 
     /// <summary>Whether taking back would be heard of by guests: the entry goes or comes back, or its title, time or place change.</summary>

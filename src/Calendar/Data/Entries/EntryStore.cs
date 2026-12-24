@@ -681,6 +681,35 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // the purge of deleted entries after 30 days is base's (Bin, AddBinPurge("entry") in Program.cs); its outbox row goes with the entry (on delete cascade)
 
+    // ---------- the AI's right taken back under a write that holds the person's change too ----------
+
+    /// <summary>
+    /// The entry is again as the person left it (the journal's values before the AI's first change after theirs), the AI's rows are taken back, the person is told what was not sent, and what waits is the person's write.
+    /// </summary>
+    public async Task TakeBackAiAsync(Guid userId, Guid entryId, CancellationToken ct = default)
+    {
+        await using var tx = await SqlTx.BeginAsync(db, ct);
+        const string AiSince = "user_id = $1 and entry_id = $2 and who = 'ai' and undone_at is null and id > coalesce((select max(id) from entry_change where user_id = $1 and entry_id = $2 and who = 'person'), 0)";
+        var told = (await tx.QueryAsync("select title from entry where user_id = $1 and id = $2 for update", r => r.GetString(0), ct, userId, entryId)).FirstOrDefault();
+        if (told is null) return;
+        await tx.ExecAsync($"""
+            update entry e set title = b->>'title', starts_at = (b->>'start')::timestamptz, ends_at = (b->>'end')::timestamptz, all_day = (b->>'allDay')::boolean, busy = (b->>'busy')::boolean, kind = b->>'kind',
+              pinned = (b->>'pinned')::boolean, state = b->>'state', location = b->>'location', notes = b->>'notes', color = b->>'color', recur = b->>'recur', google_color = b->>'googleColor',
+              remind_default = coalesce((b->>'remindDefault')::boolean, false), reminders = array(select x::smallint from jsonb_array_elements_text(b->'reminders') x),
+              exdates = array(select x::date from jsonb_array_elements_text(b->'exdates') x), deleted_at = case when (b->>'deleted')::boolean then coalesce(e.deleted_at, now()) end, updated_at = now()
+            from (select before_json as b from entry_change where {AiSince} and before_json is not null order by id limit 1) was
+            where e.user_id = $1 and e.id = $2
+            """, ct, userId, entryId);
+        await tx.ExecAsync($"update entry_change set undone_at = now() where {AiSince}", ct, userId, entryId);
+        await tx.ExecAsync("""
+            update outbox o set google = o.google || '{"by":"person","mine":false}'::jsonb || case when o.google->>'kind' = 'delete' and e.deleted_at is null then '{"kind":"patch"}'::jsonb else '{}'::jsonb end,
+              op = case when e.deleted_at is not null then 'delete' when e.google_event_id is null then 'insert' else 'update' end, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+            from entry e where o.user_id = $1 and o.entry_id = $2 and e.id = o.entry_id and e.user_id = o.user_id
+            """, ct, userId, entryId);
+        await tx.ExecAsync("insert into sync_notice (id, user_id, entry_id, kind, lost) values ($1, $2, $3, 'refused', $4::jsonb)", ct, Ids.New(), userId, entryId, JsonSerializer.Serialize(new { title = told }, JsonSerializerOptions.Web));
+        await tx.CommitAsync(ct);
+    }
+
     // ---------- notices of edits Google replaced ----------
 
     public Task AddNoticeAsync(Guid userId, Guid entryId, string kind, object lost, CancellationToken ct = default) =>

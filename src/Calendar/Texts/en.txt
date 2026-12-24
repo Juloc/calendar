@@ -802,6 +802,7 @@ err.calendar.use_undo_delete_plan_entry = This entry is in the calendar for the 
 err.calendar.already_undone = This change was taken back already.
 err.calendar.only_ai_calendar = The AI can only take back its own changes.
 err.calendar.changed_since = The entry was changed since, so nothing was undone.
+err.calendar.series_shorten = The AI does not end or shorten a repeating entry. Delete it instead.
 err.calendar.not_your_change = This was not done by the AI, so nothing was undone.
 err.routine.not_your_change = The AI did not add this routine, or it was changed since.
 err.plan.not_your_run = The AI did not start this run.

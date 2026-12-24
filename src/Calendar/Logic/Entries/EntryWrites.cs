@@ -14,7 +14,7 @@ namespace Calendar.Entries;
 /// </summary>
 public static partial class EntryWrites
 {
-    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Author by, Guid calendarId, CheckedEntry e, string zone, CancellationToken ct, string origin = "hand")
+    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Author by, Guid calendarId, CheckedEntry e, string zone, CancellationToken ct, string origin = "hand", JsonObject? from = null)
     {
         // a Google calendar of the person's own (the caller checked that it may be written): stored as one of a calendar the app did not make
         if ((await tx.QueryAsync("select 1 from google_calendar where user_id = $1 and id = $2 and not is_own", r => r.GetInt32(0), ct, by.UserId, calendarId)).Count > 0)
@@ -27,7 +27,8 @@ public static partial class EntryWrites
         await EnqueueAsync(tx, id, by.UserId, "insert", ct);
         await TellAsync(tx, by, id, null, tells: true, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
-        await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct);
+        // <paramref name="from"/> says what the new entry came out of (a date of a series): such an entry is not "made" by its writer
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct, google: from?.ToJsonString());
         return row;
     }
 
@@ -110,7 +111,7 @@ public static partial class EntryWrites
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op, removals, google) values ($1, $2, 'insert', $3::jsonb, $4::jsonb)
             on conflict (entry_id) do update set op = 'insert', removals = $3::jsonb, google = $4::jsonb, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
-            """, ct, before.Id, userId, JsonSerializer.Serialize(removals), new GoogleWrite { Kind = GoogleWrite.Own, By = waiting?.By ?? GoogleWrite.Person, Old = waiting?.Old, Home = home }.ToJson());
+            """, ct, before.Id, userId, JsonSerializer.Serialize(removals), new GoogleWrite { Kind = GoogleWrite.Own, By = waiting?.By ?? GoogleWrite.Person, Mine = waiting?.Mine ?? false, Old = waiting?.Old, Home = home }.ToJson());
         await OwnCancelledAsync(tx, userId, before.Id, target, ct);
     }
 
@@ -309,7 +310,7 @@ public static partial class EntryWrites
         if (op == "none") { await tx.ExecAsync(EntryStore.DropUnbegunSql, ct, userId, entryId); return; }
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op) values ($1, $2, $3)
-            on conflict (entry_id) do update set op = $3, bulk = false, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
+            on conflict (entry_id) do update set op = $3, google = coalesce(outbox.google, '{"kind":"own","by":"person"}'::jsonb), bulk = false, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
             """, ct, entryId, userId, op);
     }
 }

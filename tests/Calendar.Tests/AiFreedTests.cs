@@ -216,6 +216,96 @@ public class AiFreedTests
                 Assert.DoesNotContain(name, new[] { "Guests", "Attendees", "Invite", "Notify" });
     }
 
+    [Fact]
+    public async Task A_date_moved_out_of_a_series_is_not_made_by_the_AI_and_its_undo_deletes_nothing()
+    {
+        await using var w = await StartAsync();
+        var a = w.Anna;
+        await w.Free(a, await w.Plan(a));
+        var series = Ok(await a.Run(w.Svc<AddEntry>(), New("Daily (example)", 11, recur: "FREQ=DAILY")));
+        var day = At(3, 0).ToString("yyyy-MM-dd");
+        var one = Ok(await w.Ai(a, w.Svc<MoveOccurrence>(), new MoveOccurrenceInput(new OccurrenceRef(series.Id, day), New("Moved by the AI (example)", 15))));
+        Assert.Equal("calendar.not_your_change", (await w.Ai(a, w.Svc<UndoAddEntry>(), one.Id)).Error!.Code);
+        var create = await w.Db.Data.ScalarAsync<long>("select id from entry_change where entry_id = $1 and action = 'create'", Ct, one.Id);
+        Assert.Equal("calendar.not_your_change", (await w.Ai(a, w.Svc<UndoChange>(), new UndoChangeInput(create))).Error!.Code);
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1 and deleted_at is not null", Ct, one.Id));
+    }
+
+    [Fact]
+    public async Task An_entry_the_person_moved_to_another_calendar_counts_as_changed()
+    {
+        await using var w = await StartAsync();
+        var a = w.Anna;
+        await w.Free(a, await w.Plan(a));
+        var extra = Ok(await a.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)"))).Id;
+        await w.Free(a, extra);
+        var made = Ok(await w.Ai(a, w.Svc<AddEntry>(), New("By the AI (example)", 9)));
+        Ok(await a.Run(w.Svc<MoveEntry>(), Move(made.Id, "By the AI (example)", 9) with { CalendarId = extra }));
+        Assert.Equal("calendar.changed_since", (await w.Ai(a, w.Svc<UndoAddEntry>(), made.Id)).Error!.Code);
+    }
+
+    [Fact]
+    public async Task The_AI_takes_back_a_series_of_Googles_calendar_only_while_it_never_left()
+    {
+        await using var w = await StartAsync();
+        var a = w.Anna;
+        await w.Free(a, await w.Plan(a));
+        var theirs = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and not is_own and owned limit 1", Ct, a.Id);
+        Ok(await a.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(theirs, true, "all", null, null, null, true)));
+        var fresh = Ok(await w.Ai(a, w.Svc<AddEntry>(), New("Fresh course (example)", 9, theirs, "FREQ=WEEKLY;COUNT=3")));
+        Ok(await w.Ai(a, w.Svc<UndoAddEntry>(), fresh.Id));
+        var sent = Ok(await w.Ai(a, w.Svc<AddEntry>(), New("Sent course (example)", 12, theirs, "FREQ=WEEKLY;COUNT=3")));
+        await w.App.Worker.SyncPersonAsync(a.Id, Ct, wait: true);
+        Assert.Equal("calendar.changed_since", (await w.Ai(a, w.Svc<UndoAddEntry>(), sent.Id)).Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_change_of_the_AI_keeps_what_it_leaves_out_and_does_not_end_or_shorten_a_repeat()
+    {
+        await using var w = await StartAsync();
+        var a = w.Anna;
+        await w.Free(a, await w.Plan(a));
+        var made = Ok(await a.Run(w.Svc<AddEntry>(), New("Course (example)", 9) with { Location = "Room (example)", Notes = "Note (example)", Recur = "FREQ=WEEKLY;COUNT=5", RemindMinutes = 30 }));
+        var moved = Ok(await w.Ai(a, w.Svc<MoveEntry>(), Move(made.Id, "Course later (example)", 10)));
+        Assert.Equal(("Room (example)", "Note (example)", "FREQ=WEEKLY;COUNT=5"), (moved.Location, moved.Notes, moved.Recur));
+        Assert.Equal([30], moved.Reminders!);
+        foreach (var rule in new[] { "", "FREQ=WEEKLY;COUNT=2", "FREQ=MONTHLY;COUNT=5" })
+            Assert.Equal("calendar.series_shorten", (await w.Ai(a, w.Svc<MoveEntry>(), Move(made.Id, "Course (example)", 10) with { Recur = rule })).Error!.Code);
+        Assert.Equal("calendar.series_shorten", (await w.Ai(a, w.Svc<MoveEntry>(), new MoveEntryInput(made.Id, "Course (example)", Iso(At(16, 10)), Iso(At(16, 11))))).Error!.Code);
+        Ok(await w.Ai(a, w.Svc<MoveEntry>(), Move(made.Id, "Course (example)", 10) with { Recur = "FREQ=WEEKLY;COUNT=8" }));
+        Ok(await a.Run(w.Svc<MoveEntry>(), Move(made.Id, "Course (example)", 10)));          // the person's page sends every value and may end it
+    }
+
+    [Fact]
+    public async Task The_persons_waiting_entry_is_sent_when_the_right_is_taken_back_under_the_AIs_change()
+    {
+        await using var w = await StartAsync();
+        var a = w.Anna;
+        var plan = await w.Plan(a);
+        await w.Free(a, plan);
+        var mine = Ok(await a.Run(w.Svc<AddEntry>(), New("By Anna (example)", 9)));
+        Ok(await w.Ai(a, w.Svc<MoveEntry>(), Move(mine.Id, "By the AI (example)", 14)));
+        await w.Free(a, plan, edit: false);
+        for (var i = 0; i < 2; i++)
+        {
+            await w.Db.Data.ExecAsync("update outbox set next_try_at = now()", Ct);
+            await w.App.Worker.SyncPersonAsync(a.Id, Ct, wait: true);
+        }
+        var there = await w.Db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, plan);
+        Assert.Equal(["By Anna (example)"], w.App.Google.EventsOf(a.Email, there!).Select(e => e.Title));
+        Assert.Equal("By Anna (example)", await w.Db.Data.ScalarAsync<string>("select title from entry where id = $1", Ct, mine.Id));
+    }
+
+    [Fact]
+    public async Task Plan_settings_that_are_left_out_stay()
+    {
+        await using var w = await StartAsync();
+        await w.Free(w.Anna, await w.Plan(w.Anna));
+        var before = Ok(await w.Anna.Run(w.Svc<ReadPlanSettings>(), new None()));
+        var after = Ok(await w.Ai(w.Anna, w.Svc<UpdatePlanSettings>(), new PlanSettingsInput(HorizonDays: 3)));
+        Assert.Equal(before with { HorizonDays = 3 }, after);
+    }
+
     private static List<Type> Tools() => [.. typeof(AddEntry).Assembly.GetTypes().Where(ToolMarks.IsTool)];
 
     [Fact]

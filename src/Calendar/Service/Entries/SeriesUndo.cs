@@ -36,6 +36,8 @@ internal static class SeriesUndo
         var forward = GoogleWrite.From(waiting.Google) is { Change: var of } && of == changeId;
         // only a step that was never begun may simply be dropped: one that was begun may be at Google, whole or in part, and is answered by the opposite step
         var notBegun = forward && !waiting.Begun;
+        // once Google may have the series, its dates may have been changed or moved, or hold guests, without the master saying so: the AI takes back only what never left
+        if (by.Who == Author.Ai && !notBegun) return Error.Conflict("calendar.changed_since", "Google has this series already, and its dates may have been changed since, so nothing was undone. delete_entry asks the person.");
         if (!forward && await WriteGate.SeriesWaitsAsync(tx, by.UserId, row.Entry, ct)) return WriteGate.Pending;
         var guests = (int?)keep["guests"] ?? 0;
         if (guests > 0 && notify is null && !notBegun) return WriteGate.AskGuests;

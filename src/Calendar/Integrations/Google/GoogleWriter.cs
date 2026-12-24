@@ -114,6 +114,12 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         }
     }
 
+    private async Task<(WriteResult, string?)> KeepPersonsAsync(OutboxRow row, CancellationToken ct)
+    {
+        await entries.TakeBackAiAsync(row.UserId, row.EntryId, ct);
+        return (WriteResult.Retry, Waits);          // the row is the person's now and has a new version: this try decides nothing
+    }
+
     // ---------- the calendars the app made ----------
 
     private async Task<(WriteResult Result, string? Code)> AppAsync(OutboxRow row, EntryRow entry, CalendarRow own, GoogleWrite? write, List<Removal> removals, List<Removal> here, bool leavesAccount, CancellationToken ct)
@@ -125,10 +131,13 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         var send = write?.Notify ?? GoogleClient.Silent;
         var deleting = row.Op == "delete" || entry.DeletedAt is not null;
         // the AI writes into a calendar of the app only while the person's switch says so ("Plan" too; the AI's own is free)
-        if (ai && !own.IsAi && !own.AiEdit) return (WriteResult.Refused, "not_allowed");
+        var closed = ai && !own.IsAi && !own.AiEdit;
         // nor out of one, by moving an entry away: the move is refused as a whole
         foreach (var from in ai ? removals : [])
-            if (await store.FindCalendarAsync(row.UserId, from.C, ct) is { IsAi: false, AiEdit: false }) return (WriteResult.Refused, "not_allowed");
+            closed |= await store.FindCalendarAsync(row.UserId, from.C, ct) is { IsAi: false, AiEdit: false };
+        // what of the person's waits with it is sent all the same
+        if (write is { Mine: true } && ai && (closed || entry.Guests > 0)) return await KeepPersonsAsync(row, ct);
+        if (closed) return (WriteResult.Refused, "not_allowed");
         // rule E: an entry with guests is deleted only after the person said whether they are told, and never written by the AI
         if (entry.Guests > 0 && (ai || write?.Notify is null && (deleting || leavesAccount))) return (WriteResult.Refused, "has_guests");
         if (!await entries.BeginAsync(row, ct)) return (WriteResult.Retry, Waits);
@@ -341,6 +350,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
 
     private async Task<(WriteResult, string?)> TheirsAsync(OutboxRow row, EntryRow entry, CalendarRow calendar, GoogleWrite write, CancellationToken ct)
     {
+        if (write is { Mine: true, By: GoogleWrite.Ai } && (calendar is not { AiEdit: true, AiVisibility: "all" } || entry.Guests > 0)) return await KeepPersonsAsync(row, ct);
         // rules A to C again, of the rows as they are now: theirs, the right granted, their switch, and for the AI its own switch on top of "everything"
         if (calendar is not { Owned: true, AppEdit: true, MayWrite: true, Chosen: true } || entry.GFixed is not null || write.By == GoogleWrite.Ai && calendar is not { AiEdit: true, AiVisibility: "all" })
             return (WriteResult.Refused, "not_allowed");

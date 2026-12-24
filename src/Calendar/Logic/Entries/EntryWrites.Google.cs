@@ -58,7 +58,7 @@ public static partial class EntryWrites
         if (waiting is null && notify is null && by.Who != Author.Ai) return;
         var write = new GoogleWrite
         {
-            Kind = GoogleWrite.Own, By = by.Who, Notify = tells ? notify : waiting?.Notify, Old = waiting?.Old, Home = waiting?.Home,          // the latest actor; the choice of the latest act guests hear of
+            Kind = GoogleWrite.Own, By = by.Who, Mine = by.Who == Author.Ai && waiting is not null && (waiting.By == GoogleWrite.Person || waiting.Mine), Notify = tells ? notify : waiting?.Notify, Old = waiting?.Old, Home = waiting?.Home,          // the latest actor; the choice of the latest act guests hear of
         };
         await tx.ExecAsync("update outbox set google = $3::jsonb where user_id = $1 and entry_id = $2", ct, by.UserId, entryId, write.ToJson());
     }

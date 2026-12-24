@@ -12,7 +12,7 @@ add_entry.end = When it ends, after the start and at most 14 days later.
 add_entry.allDay = true for an all-day date (it does not block time). Default false.
 add_entry.busy = true (default) when it blocks time, false when the person stays free.
 add_entry.kind = "event" (default), "appointment" (the planner keeps a larger gap around it) or "other".
-move_entry = Changes or moves one of the person's own entries (title, time, kind) and fixes it in place. Pass all values the entry should have afterwards, not only the changed ones. Entries of read-only calendars cannot be changed. In the person's Google calendars only where the person allowed it (read_calendars: aiMayEdit), never an entry with guests, and an invitation, a birthday or an absence is never changed. Of a repeating entry of a Google calendar this changes the one date the id names. In a Google calendar of theirs, what you leave out (place, note, colour, reminders, busy, allDay, kind) stays as it is; an empty text removes it. Works without asking only in a calendar the person freed for you ("Plan" too; read_calendars: aiMayEdit); elsewhere it is refused and says where the person frees it.
+move_entry = Changes or moves one of the person's own entries (title, time, kind) and fixes it in place. Pass all values the entry should have afterwards, not only the changed ones. Entries of read-only calendars cannot be changed. In the person's Google calendars only where the person allowed it (read_calendars: aiMayEdit), never an entry with guests, and an invitation, a birthday or an absence is never changed. Of a repeating entry of a Google calendar this changes the one date the id names. In a Google calendar of theirs, what you leave out (place, note, colour, reminders, busy, allDay, kind) stays as it is; an empty text removes it. Works without asking only in a calendar the person freed for you ("Plan" too; read_calendars: aiMayEdit); elsewhere it is refused and says where the person frees it. What you leave out stays as it is; ending or shortening a repeat is refused (use the delete tool).
 move_entry.id = The id of the entry, from read_entries.
 move_entry.title = The title the entry has afterwards, at most 200 characters.
 move_entry.start = The new start, in the form 2026-12-31T09:00:00+01:00.
@@ -62,11 +62,11 @@ add_entry.recur = A repeat rule in the form FREQ=WEEKLY;BYDAY=MO,WE. Optional; l
 add_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). Leave it out for none.
 add_entry.calendar = The id of another calendar to add into, from read_calendars (only one with aiMayEdit). Leave it out for the person's own calendar.
 add_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
-move_entry.location = The place the entry has afterwards, at most 200 characters. Empty for none.
-move_entry.notes = The note the entry has afterwards, at most 2000 characters. Empty for none.
-move_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Empty for none.
-move_entry.recur = The repeat rule the entry has afterwards, in the form FREQ=WEEKLY;BYDAY=MO,WE. Empty for no repeat.
-move_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). They replace all the entry has; leave them out and it has none.
+move_entry.location = The place the entry has afterwards, at most 200 characters. Empty for none. Leave it out to keep it.
+move_entry.notes = The note the entry has afterwards, at most 2000 characters. Empty for none. Leave it out to keep it.
+move_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Empty for none. Leave it out to keep it.
+move_entry.recur = The repeat rule, in the form FREQ=WEEKLY;BYDAY=MO,WE. Leave it out to keep the repeat; it cannot be ended or shortened here.
+move_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). They replace all the entry has; leave them out and they stay.
 move_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
 read_entry = Shows one entry of the person with all its fields: place, note, colour, repeat rule, reminder and calendar. Use it after read_entries or search_entries when the person asks about one entry. An entry that is gone, or that is not the person's, is not found. An entry of a calendar you may see nothing of is not found; of an "only busy" one only the times are given.
 read_entry.id = The id of the entry, from read_entries or search_entries.
@@ -157,7 +157,7 @@ add_plan_entry.color = One of tomato, tangerine, banana, basil, peacock, blueber
 add_plan_entry.recur = A repeat rule in the form FREQ=WEEKLY;BYDAY=MO,WE. Optional; leave it out for a single entry.
 add_plan_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). Leave it out for none.
 add_plan_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
-move_plan_entry = Changes or moves an entry of the calendar for the AI (a whole series when it repeats). Pass all values the entry should have afterwards, not only the changed ones. An entry of any other calendar is not found: use move_entry for those. This changes data.
+move_plan_entry = Changes or moves an entry of the calendar for the AI (a whole series when it repeats). Pass all values the entry should have afterwards, not only the changed ones. An entry of any other calendar is not found: use move_entry for those. This changes data. What you leave out stays as it is; ending or shortening a repeat is refused (use the delete tool).
 move_plan_entry.id = The id of the entry, from read_entries or add_plan_entry.
 move_plan_entry.title = The title the entry has afterwards, at most 200 characters.
 move_plan_entry.start = The new start, in the form 2026-12-31T09:00:00+01:00.
@@ -165,11 +165,11 @@ move_plan_entry.end = The new end, after the start and at most 14 days later.
 move_plan_entry.allDay = true for an all-day date. Default false.
 move_plan_entry.busy = true (default) when it blocks time.
 move_plan_entry.kind = "event" (default), "appointment" or "other".
-move_plan_entry.location = The place the entry has afterwards, at most 200 characters. Empty for none.
-move_plan_entry.notes = The note the entry has afterwards, at most 2000 characters. Empty for none.
-move_plan_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Empty for none.
-move_plan_entry.recur = The repeat rule the entry has afterwards, in the form FREQ=WEEKLY;BYDAY=MO,WE. Empty for no repeat.
-move_plan_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). They replace all the entry has; leave them out and it has none.
+move_plan_entry.location = The place the entry has afterwards, at most 200 characters. Empty for none. Leave it out to keep it.
+move_plan_entry.notes = The note the entry has afterwards, at most 2000 characters. Empty for none. Leave it out to keep it.
+move_plan_entry.color = One of tomato, tangerine, banana, basil, peacock, blueberry, grape, graphite. Empty for none. Leave it out to keep it.
+move_plan_entry.recur = The repeat rule, in the form FREQ=WEEKLY;BYDAY=MO,WE. Leave it out to keep the repeat; it cannot be ended or shortened here.
+move_plan_entry.reminders = The reminders, at most 5, each the minutes before the start (0 to 10080). They replace all the entry has; leave them out and they stay.
 move_plan_entry.remindMinutes = One reminder, the old way of saying it; ignored when reminders is given.
 delete_plan_entry = Deletes an entry of the calendar for the AI (a whole series when it repeats). An entry of any other calendar is not found. It always asks the person first; the person can put it back from "what my AI did".
 delete_plan_entry.id = The id of the entry, from read_entries or add_plan_entry.

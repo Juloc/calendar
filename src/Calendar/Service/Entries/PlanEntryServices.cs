@@ -72,12 +72,19 @@ internal static class AiFreed
 /// <summary>"Undo without asking": only what the AI did itself and nobody changed since. Everything else is refused, with the way that asks.</summary>
 internal static class AiOwn
 {
+    /// <summary>Whether the AI made this entry anew. A date that came out of a series is the series', not made.</summary>
+    public static async ValueTask<bool> MadeAsync(SqlTx tx, Guid userId, Guid entryId, CancellationToken ct) =>
+        (await tx.QueryAsync("select 1 from entry_change where user_id = $1 and entry_id = $2 and action = 'create' and who = 'ai' and undone_at is null and undoes is null and coalesce(google->>'kind', '') <> 'from-series'",
+            r => r.GetInt32(0), ct, userId, entryId)).Count > 0;
+
     public static async ValueTask<Error?> RefusalAsync(SqlTx tx, Guid userId, EntryRow now, string action, string instead, CancellationToken ct)
     {
-        var last = (await tx.QueryAsync("select who, after_json::text from entry_change where user_id = $1 and entry_id = $2 and action = $3 and undone_at is null and undoes is null order by id desc limit 1",
-            r => (Who: r.GetString(0), After: r.TextOrNull(1)), ct, userId, now.Id, action)).FirstOrDefault();
-        if (last.Who != Author.Ai || last.After is null) return Error.Conflict("calendar.not_your_change", "This was not done by you, so nothing was undone. " + instead);
-        return EntryJournal.Same(EntryJournal.Snapshot(now), JsonNode.Parse(last.After)!.AsObject()) ? null : Error.Conflict("calendar.changed_since", "It was changed since, so nothing was undone. " + instead);
+        var last = (await tx.QueryAsync("select who, after_json::text, coalesce(google->>'kind', '') from entry_change where user_id = $1 and entry_id = $2 and action = $3 and undone_at is null and undoes is null order by id desc limit 1",
+            r => (Who: r.GetString(0), After: r.TextOrNull(1), Kind: r.GetString(2)), ct, userId, now.Id, action)).FirstOrDefault();
+        if (last.Who != Author.Ai || last.After is null || last.Kind == "from-series") return Error.Conflict("calendar.not_your_change", "This was not made by you, so nothing was undone. " + instead);
+        var after = JsonNode.Parse(last.After)!.AsObject();
+        return EntryJournal.Same(EntryJournal.Snapshot(now), after) && await EntryJournal.SameCalendarAsync(tx, userId, now.CalendarId, after, ct) ? null
+            : Error.Conflict("calendar.changed_since", "It was changed since, so nothing was undone. " + instead);
     }
 }
 
@@ -117,6 +124,8 @@ public sealed class MovePlanEntry(GoogleStore google, PlanStore plans) : Service
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
         if (existing.Guests > 0) return WriteGate.HasGuests;
         if (existing.GFixed is { } why) return WriteGate.Fixed(why);
+        entry = AiKeeps.LeftOut(c.In.Entry, entry, existing);
+        if (!c.In.KeepRepeat && AiKeeps.Shortens(existing, entry, "delete_plan_entry") is { } shorter) return shorter;
         var row = await EntryWrites.MoveAsync(c.Tx, Writers.By(c), existing, entry, c.In.KeepRepeat, c.Ct);
         if (row is null) return Error.NotFound();
         await plans.MarkDirtyAsync(c.UserId, c.Ct);

@@ -171,14 +171,11 @@ public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<Mov
         if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseMove) is { } refused) return refused;
         var existing = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (existing is null || existing.DeletedAt is not null) return Error.NotFound();
-        // in a Google calendar of the person's own, what a tool leaves out stays as it is (an empty text removes it): a real appointment must not lose its note because a model did not repeat it
-        if (existing.Readonly && c.Caller.SeesAsAi())
-            entry = entry with
-            {
-                Location = c.In.Location is null ? existing.Location : entry.Location, Notes = c.In.Notes is null ? existing.Notes : entry.Notes, Color = c.In.Color is null ? existing.Color : entry.Color,
-                Reminders = c.In.Reminders is null && c.In.RemindMinutes is null ? existing.Reminders : entry.Reminders,
-                Busy = c.In.Busy is null ? existing.Busy : entry.Busy, AllDay = c.In.AllDay is null ? existing.AllDay : entry.AllDay, Kind = c.In.Kind is null ? existing.Kind : entry.Kind,
-            };
+        if (c.Caller.SeesAsAi())
+        {
+            entry = AiKeeps.LeftOut(c.In.Entry, entry, existing);
+            if (!c.In.KeepRepeat && AiKeeps.Shortens(existing, entry, "delete_entry (delete_occurrence for one date)") is { } shorter) return shorter;
+        }
         entry = WriteGate.KeepTimes(entry, existing);
         var wantsRepeat = c.In.KeepRepeat ? existing.Recur : entry.Recur;
         var tells = Calendar.Google.EventBody.Tells(EntryWrites.Differences(existing, entry with { Recur = wantsRepeat }))
@@ -228,11 +225,13 @@ public sealed class MoveOccurrence(GoogleStore google, PlanStore plans) : Servic
         // "this one only" makes an entry of its own without the guests: they would lose this date
         if (series.Guests > 0) return Error.Conflict("entry.series_guests", "This series has guests: one date of it is not changed here. Change all dates, or change this one at Google.");
         if (Recurrence.On(series.StartsAt, series.EndsAt, series.AllDay, series.Zone, series.Recur, series.Exdates ?? [], c.In.At.Day!.Value) is null) return Error.NotFound();
+        if (c.Caller.SeesAsAi()) entry = AiKeeps.LeftOut(c.In.Entry, entry, series);          // the new single entry has what the series has, where the AI says nothing
         if (!await EntryWrites.AddExdateAsync(c.Tx, Writers.By(c), series.Id, c.In.At.Day!.Value, c.Ct)) return Error.Conflict("entry.too_many_changes", "This series has too many changed days.");
         var into = c.In.Entry.CalendarId ?? series.CalendarId.Value;
         if (into != series.CalendarId && await google.FindCalendarAsync(c.UserId, into, c.Ct) is var target && target is not { IsOwn: true })
             return target is { Editable: true } ? WriteGate.SameCalendar : Error.NotFound();
-        var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), into, entry with { Recur = null }, series.Zone, c.Ct);
+        var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), into, entry with { Recur = null }, series.Zone, c.Ct,
+            from: new JsonObject { ["kind"] = "from-series", ["series"] = series.Id.ToString("D"), ["date"] = c.In.At.Date });
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return EntryDtos.Own(row);
     }
