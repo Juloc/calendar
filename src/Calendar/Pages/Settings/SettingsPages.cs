@@ -452,13 +452,13 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         var fields = new List<IComponent>(6) { new HiddenField("seenVisibility", cal.AiVisibility), new HiddenField("seenEdit", OffersAiEdit(cal) ? cal.AiMayEdit ? "1" : "0" : "") };
         fields.Add(new FormSegmented("aiVisibility", "cal.ai", Form, Ai, cal.AiVisibility));
         // only the person gives this right, and only while the AI may see everything of the calendar
-        if (OffersAiEdit(cal)) { fields.Add(new FormSwitch("aiEdit", "cal.ai_edit", Form, cal.AiMayEdit)); fields.Add(new Muted("cal.ai_edit_hint")); }
-        else if (cal.IsExtra || cal.Owned && cal.MayWrite) fields.Add(new Muted("cal.ai_edit_needs_all"));
+        if (OffersAiEdit(cal)) { fields.Add(new FormSwitch("aiEdit", "cal.ai_edit", Form, cal.AiMayEdit)); }
+        else if (cal.IsOwn || cal.Owned && cal.MayWrite) fields.Add(new Muted("cal.ai_edit_needs_all"));
         return new Card("cal.ai_card", new Form("/settings/calendars/" + cal.Id.ToString("D") + "/ai", [.. fields]) { Autosave = _canWrite, Reload = "aiVisibility aiEdit" });
     }
 
-    /// <summary>The switch "the AI may change entries here": for calendars the person made and their own Google ones, once the AI may see everything of them.</summary>
-    internal static bool OffersAiEdit(CalendarDto c) => (c.IsExtra || c.Editable) && c.AiVisibility == "all";
+    /// <summary>The switch "the AI may change entries here": for "Plan", the calendars the person made and their own Google ones, once the AI may see everything of them.</summary>
+    internal static bool OffersAiEdit(CalendarDto c) => !c.IsAi && (c.IsOwn || c.Editable) && c.AiVisibility == "all";
 
     public override void Define(PageBody page)
     {

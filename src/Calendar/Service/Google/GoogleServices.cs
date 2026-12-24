@@ -83,7 +83,7 @@ public sealed record DisconnectGoogleInput(bool DeleteOwnCalendar = false, strin
 public sealed class DisconnectGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google, GoogleStore store) : Service<DisconnectGoogleInput, None>
 {
     // Execute: a call to Google must not sit inside an open transaction
-    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true };
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true, GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<DisconnectGoogleInput> c)
     {
@@ -136,7 +136,7 @@ public sealed record SyncNowResult(bool Worked);
 public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Throttle throttle, TimeProvider clock) : Service<None, SyncNowResult>
 {
     // Execute: the round calls Google and writes through connections of its own
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
 
     protected override async ValueTask<Result<SyncNowResult>> Run(Call<None> c)
     {
@@ -155,7 +155,7 @@ public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Th
 [Tool]
 public sealed class RefreshGoogleCalendars(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<None> c)
     {
@@ -169,13 +169,14 @@ public sealed class RefreshGoogleCalendars(GoogleService google, PlanSettingsSto
 
 /// <summary>F37: "Make the own calendar again" on the Google card: only for the person whose own writes keep failing with NotFound (her own rows, DATA-03). At most one call per ten seconds.</summary>
 [Tool]
-public sealed class RecreateOwnCalendar(GoogleService google, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
+public sealed class RecreateOwnCalendar(GoogleService google, GoogleStore store, PlanSettingsStore plan, Throttle throttle) : Service<None, None>
 {
     // Execute: a call to Google must not sit inside an open transaction
-    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
 
     protected override async ValueTask<Result<None>> Run(Call<None> c)
     {
+        if (await AiFreed.RefusalAsync(c, store) is { } closed) return closed;
         if (throttle.Check(c.UserId, "google-own", TimeSpan.FromSeconds(10)) is > 0 and var wait) return Error.TooMany(wait);
         var done = await google.RecreateOwnCalendarAsync(c.UserId, (await plan.GetAsync(c.UserId, c.Ct)).Zone, !c.Caller.SeesAsAi(), c.Ct);
         if (!done.Ok) return done.Error!;

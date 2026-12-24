@@ -215,8 +215,8 @@ public class McpToolTests
     {
         await using var w = await PlanWorld.StartAsync();
         var tools = w.App.Services.GetServices<IService>().Where(s => ToolMarks.IsTool(s.GetType())).ToDictionary(s => ToolMarks.Name(s.GetType()), s => s);          // the start check (ToolMarks.Verify) ran when the app started
-        string[] dangerous = ["delete_fixed_birthday", "delete_fixed_source", "delete_occurrence", "delete_routine", "disconnect_google"];
-        string[] routine = ["add_fixed_birthday", "update_fixed_birthday", "refresh_fixed_source", "move_occurrence", "undo_delete", "update_routine", "recreate_own_calendar", "refresh_google_calendars", "sync_google_now", "send_as_task", "update_plan_settings", "write_notice_seen"];
+        string[] dangerous = ["delete_fixed_birthday", "delete_fixed_source", "delete_occurrence", "delete_routine", "disconnect_google", "undo_delete"];
+        string[] routine = ["add_fixed_birthday", "update_fixed_birthday", "refresh_fixed_source", "move_occurrence", "update_routine", "recreate_own_calendar", "refresh_google_calendars", "sync_google_now", "send_as_task", "update_plan_settings", "write_notice_seen"];
         Assert.Equal(17, dangerous.Length + routine.Length);
         Assert.All(dangerous, n => Assert.Equal(Danger.Dangerous, tools[n].Info.Danger));
         Assert.All(routine, n => Assert.Equal(Danger.Routine, tools[n].Info.Danger));

@@ -49,7 +49,7 @@ public static partial class EntryWrites
         if (calendarId is { } target && row.CalendarId != target)
         {
             if (row.CalendarId is null) await tx.ExecAsync("update entry set calendar_id = $3 where user_id = $1 and id = $2", ct, userId, id, target);
-            else await RehomeAsync(tx, userId, row, target, ct);
+            else await RehomeAsync(tx, userId, row, target, Author.Person, ct);
             if (row.CalendarId is null) await EnqueueAsync(tx, id, userId, "insert", ct);
         }
         await tx.ExecAsync("update outbox set bulk = true where user_id = $1 and entry_id = $2", ct, userId, id);

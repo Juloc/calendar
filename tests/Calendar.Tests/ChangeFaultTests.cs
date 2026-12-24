@@ -125,7 +125,7 @@ public class ChangeFaultTests
         Ok(await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(made.Id, day.ToString("yyyy-MM-dd"))));
         async Task<string> Ex() => (await w.Db.Data.ScalarAsync<string>("select exdates::text from entry where id = $1", Ct, made.Id))!;
         var before = await Ex();
-        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MovePlanEntry>(), Move(made.Id, "Series later (example)", 11)));                 // without a repeat: the entry becomes a single one
+        Ok(await w.Anna.RunVia(Via.Platform, w.Svc<MovePlanEntry>(), Move(made.Id, "Series later (example)", 11)));                 // without a repeat: the AI leaves it as it is
         Assert.Equal(before, await Ex());
         Ok(await w.Anna.RunVia(Via.Platform, w.Svc<UndoMovePlanEntry>(), made.Id));
         Assert.Equal(before, await Ex());

@@ -14,7 +14,7 @@ namespace Calendar.Entries;
 /// </summary>
 public static partial class EntryWrites
 {
-    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Author by, Guid calendarId, CheckedEntry e, string zone, CancellationToken ct, string origin = "hand")
+    public static async ValueTask<EntryRow> CreateHandAsync(SqlTx tx, Author by, Guid calendarId, CheckedEntry e, string zone, CancellationToken ct, string origin = "hand", JsonObject? from = null)
     {
         // a Google calendar of the person's own (the caller checked that it may be written): stored as one of a calendar the app did not make
         if ((await tx.QueryAsync("select 1 from google_calendar where user_id = $1 and id = $2 and not is_own", r => r.GetInt32(0), ct, by.UserId, calendarId)).Count > 0)
@@ -27,7 +27,8 @@ public static partial class EntryWrites
         await EnqueueAsync(tx, id, by.UserId, "insert", ct);
         await TellAsync(tx, by, id, null, tells: true, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
-        await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct);
+        // <paramref name="from"/> says what the new entry came out of (a date of a series): such an entry is not "made" by its writer
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct, google: from?.ToJsonString());
         return row;
     }
 
@@ -55,7 +56,7 @@ public static partial class EntryWrites
             """, ct, by.UserId, id, e.Title, e.Start, e.End, e.AllDay, e.Busy, e.Kind, e.Location, e.Notes, e.Color, e.Recur, EntryStore.Smallints(e.Reminders), shift);
         if (n == 0) return null;
         var moved = calendarId is { } target && before.CalendarId is { } from && target != from;
-        if (moved) await RehomeAsync(tx, by.UserId, before, calendarId!.Value, ct);
+        if (moved) await RehomeAsync(tx, by.UserId, before, calendarId!.Value, by.Who, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         if (row.CalendarId is not null && !moved) await EnqueueAsync(tx, id, by.UserId, "update", ct);
         if (row.CalendarId is not null) await TellAsync(tx, by, id, notify, moved || EventBody.Tells(Differences(before, e)), ct);
@@ -93,7 +94,7 @@ public static partial class EntryWrites
     /// <summary>
     /// Moves an entry into another calendar the app made (the caller checked both are the person's). At Google the event is removed from the old calendar and made in the new one in one outbox step; the entry keeps its id, reminders and repeats.
     /// </summary>
-    private static async ValueTask RehomeAsync(SqlTx tx, Guid userId, EntryRow before, Guid target, CancellationToken ct)
+    private static async ValueTask RehomeAsync(SqlTx tx, Guid userId, EntryRow before, Guid target, string who, CancellationToken ct)
     {
         var row = (await tx.QueryAsync("select removals::text, google::text, sent is not null from outbox where user_id = $1 and entry_id = $2 for update",
             r => (Removals: r.TextOrNull(0), Google: r.TextOrNull(1), Begun: r.GetBoolean(2)), ct, userId, before.Id)).FirstOrDefault();
@@ -110,7 +111,7 @@ public static partial class EntryWrites
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op, removals, google) values ($1, $2, 'insert', $3::jsonb, $4::jsonb)
             on conflict (entry_id) do update set op = 'insert', removals = $3::jsonb, google = $4::jsonb, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
-            """, ct, before.Id, userId, JsonSerializer.Serialize(removals), new GoogleWrite { Kind = GoogleWrite.Own, By = waiting?.By ?? GoogleWrite.Person, Old = waiting?.Old, Home = home }.ToJson());
+            """, ct, before.Id, userId, JsonSerializer.Serialize(removals), new GoogleWrite { Kind = GoogleWrite.Own, By = waiting?.By ?? who, Mine = waiting?.Mine ?? false, Old = waiting?.Old, Home = home }.ToJson());
         await OwnCancelledAsync(tx, userId, before.Id, target, ct);
     }
 
@@ -268,7 +269,7 @@ public static partial class EntryWrites
             // a move taken back: the entry returns to the calendar it left, when that is still one of the person's the app made
             if (!deleted && existing.CalendarId is { } now_ && Guid.TryParse((string?)target["calendarId"], out var back) && back != now_
                 && (await tx.QueryAsync("select id from google_calendar where id = $1 and user_id = $2 and is_own", x => x.GetGuid(0), ct, back, by.UserId)).Count > 0)
-                await RehomeAsync(tx, by.UserId, existing, back, ct);
+                await RehomeAsync(tx, by.UserId, existing, back, by.Who, ct);
             else if (existing.CalendarId is not null)
             {
                 if (deleted) { if (existing.DeletedAt is null) await EnqueueAsync(tx, id, by.UserId, "delete", ct); }

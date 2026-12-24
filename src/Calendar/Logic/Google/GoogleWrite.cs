@@ -23,6 +23,8 @@ public sealed record GoogleWrite
 
     public string Kind { get; init; } = Patch;
     public string By { get; init; } = Person;
+    /// <summary>Of a write that is the AI's (<c>By</c>): a change of the person waits in it too. Taken back the right, that change is still sent (<c>EntryStore.TakeBackAiAsync</c>).</summary>
+    public bool Mine { get; init; }
     public string? Notify { get; init; }
     public string[] Fields { get; init; } = [];
     public string? Target { get; init; }
@@ -69,6 +71,7 @@ public sealed record GoogleWrite
         {
             Kind = kind, Change = next.Change ?? waiting.Change,          // and By, of next: the latest actor
             Notify = Choice(waiting, next),
+            Mine = next.By == Ai && (waiting.By == Person || waiting.Mine),
             Fields = [.. waiting.Fields.Union(next.Fields)],
         };
     }

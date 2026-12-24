@@ -184,7 +184,8 @@ public class ChangeTests
         var p = w.Anna;
         var own = Ok(await p.RunVia(Via.Platform, w.Svc<AddEntry>(), Input("Own (example)", 9)));
         var created = await w.Last(p, own.Id);
-        Assert.Equal("calendar.only_ai_calendar", (await p.RunVia(Via.Platform, w.Svc<UndoChange>(), new UndoChangeInput(created))).Error!.Code);
+        await w.Db.Data.ExecAsync("update google_calendar set ai_edit = false where user_id = $1 and is_own and not is_ai", Ct, p.Id);          // the person took the right back
+        Assert.Equal("calendar.not_free", (await p.RunVia(Via.Platform, w.Svc<UndoChange>(), new UndoChangeInput(created))).Error!.Code);
         Ok(await p.Run(w.Svc<DeleteEntry>(), own.Id));
         Assert.Equal("calendar.only_ai_calendar", (await p.RunVia(Via.Platform, w.Svc<UndoChange>(), new UndoChangeInput(await w.Last(p, own.Id)))).Error!.Code);
         Assert.NotNull((await w.Row(p, own.Id)).DeletedAt);

@@ -17,6 +17,9 @@ public sealed record AccountRow(Guid UserId, Guid Id, string Label, string Scope
     public bool Connected => Status == "connected";
 }
 
+/// <summary>A calendar as a write of the AI sees it (<see cref="GoogleStore.AiTargetSql"/>).</summary>
+public sealed record AiTarget(Guid Id, string Summary, bool Freed, bool Seen, bool IsPlan);
+
 /// <summary>
 /// One calendar as one account of the person sees it. <c>Twin</c>: the same Google calendar is read through another account of the person; this row is never read, never shown and holds nothing. <c>AccountId</c> is null only for a row
 /// whose connection ended without the app being told (before several accounts).
@@ -273,6 +276,18 @@ public sealed partial class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
             on conflict (user_id, account_id, google_id) do update set is_own = true, is_ai = true, chosen = true, ai_visibility = 'all', hidden_at = null, twin = false
             """, ct, Ids.New(), account.UserId, googleId, summary, account.Id);
 
+    /// <summary>
+    /// The calendar a write of the AI goes into ($1 the person, $2 its id, null: "Plan"): whether the person freed it (<c>ai_edit</c> on top of "everything"; the AI's own is free by its making), whether the AI may see it all, and whether it is "Plan".
+    /// </summary>
+    internal const string AiTargetSql = """
+        select g.id, g.summary, coalesce(g.is_ai or (g.ai_edit and g.ai_visibility = 'all'), false), coalesce(g.is_ai or g.ai_visibility = 'all', false), g.is_own and not g.is_ai and not g.is_extra
+        from google_calendar g where g.user_id = $1 and case when $2::uuid is null then g.is_own and not g.is_ai and not g.is_extra else g.id = $2 end
+        """;
+
+    internal static AiTarget ReadAiTarget(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetBoolean(3), r.GetBoolean(4));
+
+    public Task<AiTarget?> AiTargetAsync(Guid userId, Guid? calendarId, CancellationToken ct = default) => db.FirstAsync(AiTargetSql, ReadAiTarget, ct, userId, calendarId);
+
     public const int MaxExtraCalendars = 20;
 
     public async Task<int> ExtraCountAsync(Guid userId, CancellationToken ct = default) =>
@@ -324,7 +339,7 @@ public sealed partial class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
         }, ct);
 
     /// <remarks>
-    /// The AI's right to write a calendar goes with what it may see: it stays only while that is "everything", and only on a calendar of the person's own that is not THE own one or the AI's (those have their own rules). On a Google
+    /// The AI's right to write a calendar goes with what it may see: it stays only while that is "everything", and only on a calendar the app made (not the AI's, which is free by its making) or a Google one of the person's own. On a Google
     /// calendar of the person's own it also goes with "edit in the app": taken back there, it does not come back with that switch.
     /// </remarks>
     public Task<int> SetCalendarFlagsAsync(Guid userId, Guid id, bool? chosen, string? aiVisibility, bool? shared, string? familyVisibility, CancellationToken ct = default, bool? appEdit = null, bool? aiEdit = null) =>
@@ -336,7 +351,7 @@ public sealed partial class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
               family_visibility = coalesce($6, family_visibility),
               next_sync_at = case when coalesce($3, chosen) and not chosen then now() else next_sync_at end,
               app_edit = case when owned and not is_own then coalesce($7, app_edit) else app_edit end,
-              ai_edit = coalesce($8, ai_edit) and coalesce($4, ai_visibility) = 'all' and (is_extra or (owned and not is_own and coalesce($7, app_edit)))
+              ai_edit = coalesce($8, ai_edit) and coalesce($4, ai_visibility) = 'all' and not is_ai and (is_own or (owned and coalesce($7, app_edit)))
             where user_id = $1 and id = $2 and not twin
             """, ct, userId, id, chosen, aiVisibility, shared, familyVisibility, appEdit, aiEdit);
 
