@@ -46,7 +46,8 @@ public sealed record Place(string Path, string TextKey, string Icon, string Perm
     /// </summary>
     public bool PhoneBar { get; init; }
 
-    /// <summary>The key of a small heading above this place in the side list (and above the following places until another group starts), for example "Mine"; none for a plain list. The phone's pill ignores it.</summary>
+    /// <summary>The key of a small heading above this place in the side list (and above the following places until another group starts), for example "Mine"; none for a plain list. The phone's pill ignores it.
+    /// An area of the administration may name one too: then the administration's side menu and its list on a phone have these headings.</summary>
     public string? NavGroup { get; init; }
 
     /// <summary>
@@ -363,8 +364,8 @@ internal static class ShellFrame
         foreach (var p in info.Places)
         {
             if (!p.IsArea || p.Parent != parent || !Visible(scope, p) || (parent is null && p.IsAdminArea != admin)) continue;
-            // the group's big title over its areas (decision 877: a set-in tray with raised entries); the administration and a list of sub areas are one group without a title
-            var title = parent is null && !admin ? p.SettingsGroup : null;
+            // the group's big title over its areas (decision 877: a set-in tray with raised entries); the administration has titles only when its places name a NavGroup, a list of sub areas has none
+            var title = parent is null ? AreaHeading(p, admin) : null;
             if (!open || title != group)
             {
                 if (open) h.Close(Tag.Section);
@@ -387,6 +388,9 @@ internal static class ShellFrame
         }
         h.Close(Tag.Nav);
     }
+
+    /// <summary>The heading an area stands under: its settings group, or in the administration the <see cref="Place.NavGroup"/> it names (none: no heading, as before).</summary>
+    private static string? AreaHeading(Place p, bool admin) => admin ? p.NavGroup : p.SettingsGroup;
 
     /// <summary>One area in the list: icon, name (with its tag), the line under it and an arrow.</summary>
     private static void AreaLine(ref Html h, Place p, bool current, bool tag)
@@ -505,7 +509,7 @@ internal static class ShellFrame
         foreach (var p in info.Places)
         {
             if (!p.IsArea || p.Parent is not null || p.IsAdminArea != admin || !Visible(scope, p)) continue;
-            if (!admin && p.SettingsGroup != group) { group = p.SettingsGroup; h.Open(Tag.Div); h.Class("nav-label"u8); h.T(group!); h.Close(Tag.Div); }
+            if (AreaHeading(p, admin) is var title && title != group) { group = title; if (title is not null) { h.Open(Tag.Div); h.Class("nav-label"u8); h.T(title); h.Close(Tag.Div); } }
             AreaItem(ref h, p, ReferenceEquals(p, here), BadgeOf(badges, p, info, caller));
         }
     }

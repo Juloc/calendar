@@ -351,7 +351,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     {
         var chosen = _chosenByPerson ? _chosen : null;
         var pane = new Schedule.Pane(e => CalendarViews.Url(CalView.Agenda, _date, _familyAsked, _days, e.Id, e.OccurrenceDate), _chosen?.Id, _chosen?.OccurrenceDate);
-        return new SplitView(new SplitPane(new SwapPart(ListPart, AgendaList(pane, chosen))), new SplitPane(new SwapPart(ChosenPart, Chosen())) { Title = _chosen is { } e ? Rail.Title(_texts, e) : null, TitlePart = HeadPart }) { Narrow = new SwapPart(ViewPart, AgendaList(null, null)) };
+        return new SplitView(new SplitPane(new SwapPart(ListPart, AgendaList(pane, chosen))), new SplitPane(new SwapPart(ChosenPart, Chosen())) { Title = _chosen is { } e ? Rail.Title(_texts, e) : null, TitlePart = HeadPart }) { Divider = SplitDivider.Side, Narrow = new SwapPart(ViewPart, AgendaList(null, null)) };
     }
 
     /// <summary>The list and its pager; with <paramref name="pane"/> the form beside the chosen entry.</summary>
