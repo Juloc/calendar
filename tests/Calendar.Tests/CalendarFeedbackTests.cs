@@ -148,7 +148,7 @@ public partial class CalendarFeedbackTests
         var first = await EntryAsync(w, w.Anna, "Sooner (example)", day + "T09:00", day + "T10:00");
         var second = await EntryAsync(w, w.Anna, "Later (example)", later + "T09:00", later + "T10:00");
         var today = DateOnly.FromDateTime(now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        static string Side(string html) => Regex.Match(html, "data-swap=\"cal-side\".*?data-swap=\"cal-mini\"", RegexOptions.Singleline).Value;
+        static string Side(string html) => Regex.Match(html, "data-swap=\"cal-side\".*", RegexOptions.Singleline).Value;
 
         var plain = await Page(w.Anna, "/?view=agenda&date=" + today);
         Assert.Contains("split-narrow", plain);
