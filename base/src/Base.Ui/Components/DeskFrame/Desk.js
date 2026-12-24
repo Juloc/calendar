@@ -1091,6 +1091,7 @@ class BDesk extends HTMLElement {
   #frameOf(win) { return win.querySelector(':scope > .d-wbody > iframe'); }
 
   #message = (e) => {
+    if (this.#appAsk(e)) return;      // on a phone too
     if (matchMedia(PHONE).matches) return;      // the phone's desk is for a later round
     // the window is found by the source of the message: the frame this desk made, never a name in the message
     const win = this.#all.find((w) => { const f = this.#frameOf(w); return f && f.contentWindow && f.contentWindow === e.source; });
@@ -1104,6 +1105,47 @@ class BDesk extends HTMLElement {
     if (ask.kind === 'title') this.#retitle(win, ask.title);
     else this.#openUrl(win, ask.url, ask.title);
   };
+
+  // ---- a page of this server asks for an app of this desk (decision 1049, OpenInDesk.js) ----
+
+  // yes or no over the port the page sent; yes opens only when the page says "go" (a page that stopped waiting never says it, so exactly one of window and new tab happens). True: the message was this kind.
+  #appAsk(e) {
+    if (e.data?.t !== 'base.desk.app') return false;
+    const port = e.ports?.[0];
+    const win = this.#all.find((w) => { const f = this.#frameOf(w); return f && f.contentWindow && f.contentWindow === e.source; });
+    if (!port || !win) return true;
+    // only tiles the desk page itself wrote: what a window shows is in its frame and not in this document
+    const apps = [...document.querySelectorAll('a.tl[data-app][data-frame]')].map((link) => ({ id: link.dataset.app, href: absolute(link.getAttribute('href') ?? ''), link }));
+    const ask = acceptOpen(e, this.#frameOf(win).contentWindow, this.#originOf(win), { origin: location.origin, apps });
+    const tile = ask && apps.find((a) => a.id === ask.app && a.href.startsWith(new URL(ask.url).origin))?.link;
+    const full = tile && !this.#windowsOf(ask.app).length && this.#all.length >= MAX && !matchMedia(PHONE).matches;
+    const yes = !!tile && !full;
+    if (yes) { port.addEventListener('message', (m) => { if (m.data === 'go') this.#openApp(tile, ask); }); port.start(); }
+    port.postMessage(yes);      // only true or false leaves the desk here
+    return true;
+  }
+
+  // as a click on the tile: an open window of the app only comes to the front (what the person does in it stays), a new one shows the asked address
+  #openApp(tile, { url, title }) {
+    const open = this.#windowsOf(tile.dataset.app);
+    const have = open.find((w) => absolute(w.dataset.href ?? '') === url) ?? open.at(-1);
+    if (have) this.#focus(have);
+    else {
+      if (!this.openLink(tile)) return;
+      const win = this.#windowsOf(tile.dataset.app)[0];
+      if (!win) return;
+      if (!win.hasAttribute('data-own') && absolute(win.dataset.href ?? '') !== url) this.#showAt(win, url);
+      if (title) this.#retitle(win, title);
+    }
+    if (matchMedia(PHONE).matches) this.classList.add('sw-app');
+  }
+
+  #showAt(win, url) {
+    win.dataset.href = url;
+    const frame = this.#frameOf(win);
+    if (frame) frame.src = url;
+    win.querySelector('.d-wbar a.menu-item')?.setAttribute('href', apart(url));
+  }
 
   // ---- a program with sessions of other machines in its window (the Remote app; the owner's reference of 18 Dec) ----
 

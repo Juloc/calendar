@@ -83,6 +83,18 @@ public static class TimeGrid
     /// <summary>How many rows a block of <paramref name="minutes"/> covers from <paramref name="row"/>: whole quarters up, at least one, and never past the last row of the grid.</summary>
     public static int Span(int minutes, int row, int fromHour, int toHour) => Math.Clamp((Math.Max(1, minutes) + Step - 1) / Step, 1, Math.Max(1, (toHour - fromHour) * 60 / Step - row + 1));
 
+    private static readonly string[] HeadKeys = ["", "fmt.weekday.1", "fmt.weekday.2", "fmt.weekday.3", "fmt.weekday.4", "fmt.weekday.5", "fmt.weekday.6", "fmt.weekday.7"];
+
+    /// <summary>The head of one day column (<c>gd</c>, styled by TimeGrid.css): the short weekday over the round date, today filled; a link when the day has an address. The one head of <see cref="WeekGrid"/> and <see cref="DayMarks"/>.</summary>
+    internal static void Head(ref Html h, DayHead d)
+    {
+        h.Open(d.Href is null ? Tag.Div : Tag.A); h.Class("gd"u8); if (d.Today) { h.Class("today"u8); h.Set(Attr.AriaCurrent, "date"); }
+        if (d.Href is not null) h.Set(Attr.Href, d.Href);
+        h.Open(Tag.Span); h.Class("gd-w"u8); h.T(HeadKeys[Math.Clamp(d.Weekday, 1, 7)]); h.Close(Tag.Span);
+        h.Open(Tag.B); h.Class("gd-n"u8); h.Number(d.DayOfMonth); h.Close(Tag.B);
+        h.Close(d.Href is null ? Tag.Div : Tag.A);
+    }
+
     /// <summary>"09:30–10:15" for a block (the end past midnight is written as the time of the next day).</summary>
     public static string Range(int start, int minutes) => Clock(start) + "–" + Clock(start + minutes);
 
@@ -416,8 +428,6 @@ public sealed class DayRail(string labelKey, IReadOnlyList<TimeBlock> blocks) : 
 /// </summary>
 public sealed class WeekGrid(string labelKey, IReadOnlyList<DayHead> days, IReadOnlyList<(int Day, TimeBlock Block)> blocks) : IComponent
 {
-    private static readonly string[] WeekdayKeys = ["", "fmt.weekday.1", "fmt.weekday.2", "fmt.weekday.3", "fmt.weekday.4", "fmt.weekday.5", "fmt.weekday.6", "fmt.weekday.7"];
-
     public int FromHour { get; init; } = 8;
     public int ToHour { get; init; } = 18;
 
@@ -442,15 +452,7 @@ public sealed class WeekGrid(string labelKey, IReadOnlyList<DayHead> days, IRead
         h.Open(Tag.Div); h.Class("wk"u8); h.Class("calgrid"u8); h.Class(TimeGrid.ColsClass(n)); h.Set(Attr.Role, "group"); h.AttrT(Attr.AriaLabel, labelKey);
         h.Open(Tag.Div); h.Class("gh"u8);
         h.Open(Tag.Span); h.Close(Tag.Span);
-        for (var i = 0; i < Math.Min(7, days.Count); i++)
-        {
-            var d = days[i];
-            h.Open(d.Href is null ? Tag.Div : Tag.A); h.Class("gd"u8); if (d.Today) { h.Class("today"u8); h.Set(Attr.AriaCurrent, "date"); }
-            if (d.Href is not null) h.Set(Attr.Href, d.Href);
-            h.Open(Tag.Span); h.Class("gd-w"u8); h.T(WeekdayKeys[Math.Clamp(d.Weekday, 1, 7)]); h.Close(Tag.Span);
-            h.Open(Tag.B); h.Class("gd-n"u8); h.Number(d.DayOfMonth); h.Close(Tag.B);
-            h.Close(d.Href is null ? Tag.Div : Tag.A);
-        }
+        for (var i = 0; i < Math.Min(7, days.Count); i++) TimeGrid.Head(ref h, days[i]);
         h.Close(Tag.Div);
         TimeGrid.AllDayRow(ref h, AllDay, n, AllDayMoreHref);
         h.Open(Tag.Div); h.Class("tg"u8); h.Class(n == 1 ? "tg-day" : "tg-week"); h.Class(TimeGrid.RowsClass(rows));

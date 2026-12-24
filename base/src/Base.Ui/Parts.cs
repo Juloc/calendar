@@ -663,6 +663,10 @@ public sealed class LinkButton(string href, string labelKey, ButtonKind kind) : 
     /// </summary>
     public bool OwnWindow { get; init; }
 
+    /// <summary>In a window of the desk a plain click opens the app of this address as a window of the desk, as a click on its tile does (decision 1049): only for a page of the desk's own server and an address of an app the desk shows as a tile.
+    /// Everywhere else the link stays as it is written (use it with <see cref="NewTab"/>); where the desk does not take it, a new tab opens. Default false.</summary>
+    public bool InDesk { get; init; }
+
     /// <summary>The address is a dialog page (a <see cref="DialogCard"/>): with script the link opens that card as a dialog over the page the person is on (<c>DialogHost.js</c>, decision 483); without script it is a page of the shell.</summary>
     public bool Dialog { get; init; }
 
@@ -701,6 +705,7 @@ public sealed class LinkButton(string href, string labelKey, ButtonKind kind) : 
         }
         if (Rel is { } rel && !NewTab && !OwnWindow) h.Set(Attr.Rel, rel);
         PartWords.Data(ref h, Data);
+        if (InDesk) DeskLink.Mark(ref h);
         if (Dialog) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); }
         if (menu) { ButtonLook.MenuInside(ref h, labelKey, IconName, Words); h.Close(Tag.A); return; }
         ButtonLook.Content(ref h, labelKey, IconName, iconOnly);
