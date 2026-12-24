@@ -4,6 +4,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Week and day open at your day (settings), no longer at midnight because of a night shift; what lies before it is said in a pale line above the hours ("Night drive until 06:00").
+- The overview's bar stands at the same height as in the other views.
 - Overview on a wide screen: a narrow list, beside it the chosen appointment (or the next one) with "Edit" and "Delete"; the line between them can be dragged.
 - A change that was lost or replaced at Google also appears under the bell, once, and opens "Changes".
 - Calendar list: right click or long press offers "Show only this one" (with Undo), "Change colour" and "Settings".
