@@ -466,13 +466,13 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         page.TitleOf(cal.Summary).SubOf(cal.IsOwn ? DateWords.Plain(_texts, cal.IsAi ? "cal.ai_own" : cal.IsExtra ? "cal.extra" : "cal.own") : CalendarWords.Role(_texts, cal)).Back("/settings/google").Layout("narrow stack");
         var fields = new List<IComponent>(9);
         if (cal.IsExtra) fields.Add(new FormControl("name", "cal.name", Form, maxLength: CalendarNames.Max, start: cal.Summary).Required());
-        if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); fields.Add(new Muted("cal.read_hint")); }       // the hint under the switch is cut to one line on a phone
+        if (!cal.IsOwn) { fields.Add(new FormSwitch("read", "cal.read", Form, cal.Chosen)); }
         fields.Add(new FormSwitch("shown", "cal.shown", Form, cal.Shown));
-        fields.Add(new Muted("cal.shown_hint"));
+        if (!cal.Shown) fields.Add(new Muted("cal.shown_hint"));          // only what one could not know: it still counts
         fields.Add(new FormSelect("colour", "cal.colour", Form, CalendarWords.Colours, cal.ColourChoice?.ToString(CultureInfo.InvariantCulture) ?? ""));
         if (cal.Owned)
         {
-            if (cal.MayWrite) { fields.Add(new FormSwitch("appEdit", "cal.app_edit", Form, cal.AppEdit)); fields.Add(new Muted("cal.app_edit_hint")); }
+            if (cal.MayWrite) { fields.Add(new FormSwitch("appEdit", "cal.app_edit", Form, cal.AppEdit)); }
             else fields.Add(new Muted("cal.reconnect_to_edit"));
         }
         fields.Add(new FormSegmented("share", "cal.share", Form, Share, CalendarWords.Share(cal)));

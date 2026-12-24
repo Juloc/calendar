@@ -91,13 +91,13 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
                 : [];
             rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
         }
-        return new Card("fixed.title", new Muted("fixed.intro"), rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
+        return new Card("fixed.title", rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
     }
 
     /// <summary>Low rows with every second one tinted, so a long list stays readable: the name, its day at the end of the row.</summary>
     private IComponent Birthdays()
     {
-        var parts = new List<IComponent>(3) { new Muted("bd.intro") };
+        var parts = new List<IComponent>(3);
         if (_birthdays.Count == 0) parts.Add(new EmptyState(Ic.Calendar, "bd.empty_title", "bd.empty"));
         else
             parts.Add(new RowList(_birthdays.Take(MaxBirthdayRows).Select(b => (IComponent)new ListRow(null, new Text(b.Name), null,
