@@ -222,7 +222,6 @@ plan.title = Plan
 plan.run = Plan now
 plan.nothing_new = The plan is up to date.
 plan.done = Planned: {c} new, {m} moved, {r} removed.
-plan.waiting = Something changed. The plan is made again in a minute.
 plan.unplaced = What did not fit
 plan.not_placed = not placed
 plan.week_of = week of {d}
