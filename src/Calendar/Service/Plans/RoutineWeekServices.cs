@@ -165,11 +165,11 @@ internal static class RoutineFit
             .OrderBy(u => u.Day).ToList();
 
     private const string BlocksSql = """
-        select id, coalesce(routine_id, todo_item_id, task_id), starts_at, ends_at, state, false, plan_key from entry
-        where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, todo_item_id, task_id) is not null and deleted_at is null and state <> 'cancelled' and starts_at < $3 and ends_at > $2
+        select id, coalesce(routine_id, todo_item_id, task_id, '00000000-0000-0000-0000-000000000000'), starts_at, ends_at, state, false, plan_key from entry
+        where user_id = $1 and origin in ('routine', 'task') and deleted_at is null and state <> 'cancelled' and starts_at < $3 and ends_at > $2
         """;
 
-    /// <summary>The dates, the family's busy times and the blocks from a day on (one day more on each side: a buffer reaches over midnight).</summary>
+    /// <summary>The dates, the family's busy times and the blocks (also one whose routine or task is gone: it still takes its time) from a day on (one day more on each side: a buffer reaches over midnight).</summary>
     public static async ValueTask<(List<Blocker> Dates, List<WeekBlock> Blocks)> LoadAsync(ISqlRead sql, Guid userId, DateOnly from, DateOnly to, TimeZoneInfo zone, CancellationToken ct)
     {
         var start = DayPlanner.ToInstant(from, TimeOnly.MinValue, zone).AddDays(-1);

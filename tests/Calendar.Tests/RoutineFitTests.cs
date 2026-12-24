@@ -80,6 +80,21 @@ public class RoutineFitTests
     }
 
     [Fact]
+    public async Task A_block_whose_routine_is_gone_still_takes_its_time()
+    {
+        var (w, id) = await FullSaturdayAsync();
+        await using var _ = w;
+        var note = (await Row(w)).NoFit!;
+        var start = note.Suggestion!.Start;
+        // a ticked block of a routine that was removed for good: routine_id is empty
+        await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, plan_key, state) values ($1, $2, 'routine', 'routine', 'Gone (example)', $3, $3 + interval '90 minutes', 'Europe/Berlin', 'gone', 'done')",
+            Ct, Guid.CreateVersion7(), w.Anna.Id, start.ToUniversalTime());
+        var next = (await Row(w)).NoFit!.Suggestion!;
+        Assert.False(next.Start < start.AddMinutes(90) && next.Start.AddMinutes(90) > start);
+        Assert.Equal("routine.slot_taken", (await w.Anna.Run(w.Svc<PlaceRoutine>(), new PlaceRoutineInput(id, start.ToString("o"), Iso(note.For)))).Error!.Code);
+    }
+
+    [Fact]
     public async Task A_place_taken_in_between_is_refused()
     {
         var (w, id) = await FullSaturdayAsync();
