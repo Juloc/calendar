@@ -41,9 +41,14 @@ internal static class CalendarWords
         return set.Has(key) ? DateWords.Plain(set, key) : c.Role;
     }
 
-    /// <summary>"Owner · AI: only busy · Family: not shared" (the own calendar says what it is instead of the role).</summary>
+    /// <summary>"Owner · AI: only busy · Family: as busy" (the own calendar says what it is instead of the role). What the AI or the family does not get is not said.</summary>
     public static string Line(TextSet set, CalendarDto c) =>
-        DateWords.Say(set, c.IsAi ? "cal.ai_line" : c.IsExtra ? "cal.extra_line" : c.IsOwn ? "cal.own_line" : "cal.line", ("role", Role(set, c)), ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility)), ("family", DateWords.Plain(set, "cal.share." + Share(c))));
+        string.Join(" · ", new[]
+        {
+            c.IsAi ? DateWords.Plain(set, "cal.line.ai") : c.IsExtra ? DateWords.Plain(set, "cal.line.extra") : c.IsOwn ? DateWords.Plain(set, "cal.line.own") : Role(set, c),
+            c.AiVisibility == "none" ? null : DateWords.Say(set, "cal.line.sight", ("ai", DateWords.Plain(set, "cal.ai." + c.AiVisibility))),
+            Share(c) == "off" ? null : DateWords.Say(set, "cal.line.family", ("family", DateWords.Plain(set, "cal.share." + Share(c)))),
+        }.Where(x => x is not null));
 }
 
 /// <summary>The accounts a new calendar can be made in, as the choices of a field: the address, the default one chosen at first.</summary>
@@ -167,7 +172,7 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
     private IComponent Disconnect(AccountRow account)
     {
         var at = "/settings/google/disconnect?account=" + account.Id.ToString("D");
-        return new El(Tag.Div, new PostButton(at, "google.disconnect") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Logout, ConfirmHref = at }).Class("cluster");
+        return new El(Tag.Div, new LinkButton(at, "google.disconnect", ButtonKind.QuietDanger) { IconName = Ic.Logout, Dialog = true }).Class("cluster");
     }
 
     /// <summary>A connection made before the right to write the own calendars keeps reading; connecting that account again gives it.</summary>
