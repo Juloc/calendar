@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Fix: whole-day entries stood one day too early in the week, three days and the day when an ad blocker was on (base 2.0.1-dev.105).
 - The app is called "Kalender" in German.
 - On a phone a week shows an all-day entry of one day on one line.
 - The icon keys in the foot of a window are round and easy to hit; on a phone no keyboard jumps up when a window opens.
