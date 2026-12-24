@@ -91,7 +91,8 @@ public sealed class SchedulePart(ReadViewSetup readSetup, ReadEntries readEntrie
         var parts = new List<IComponent>(2);
         // the rows go into the card that stands (no second card, no month named twice)
         if (days.Count > 0) parts.Add(new Agenda("schedule.label", today, days) { After = from.AddDays(-1), Narrow = pane is not null });
-        parts.Add(new Pager(next) { Part = days.Count == 0 ? null : shown is { } at ? Schedule.PaneAddress(to, asked, at, chosen, on) : Schedule.Address(to, asked) });
+        parts.Add(new Pager(next) { Part = days.Count == 0 ? null : shown is { } at ? Schedule.PaneAddress(to, asked, at, chosen, on) : Schedule.Address(to, asked),
+            Keep = shown is not null, Back = shown is { } day ? "agenda:" + Days.Iso(day) + (asked ? ":family" : "") : null });
         _rows = new El(Tag.Ul, [.. parts]);
     }
 

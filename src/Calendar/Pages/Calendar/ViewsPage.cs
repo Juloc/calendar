@@ -164,12 +164,12 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         page.SideSlot(new SidePanel(new SwapPart(MonthPart, SmallMonth()), List("cs")));
     }
 
-    private const string ViewPart = "cal-view", MonthPart = "cal-mini", ListPart = "cal-list", ChosenPart = "cal-side";
+    private const string ViewPart = "cal-view", MonthPart = "cal-mini", ListPart = "cal-list", ChosenPart = "cal-side", HeadPart = "cal-head";
 
     /// <summary>This page as it is, without the family of the address (a tick of the list says that itself).</summary>
     private string Back => Url(_view, _date, false, _days) + (_sideMonth == new DateOnly(_date.Year, _date.Month, 1) ? "" : "&m=" + _sideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture));
 
-    private CalendarList List(string id) => SideCalendars.List(id, _texts, _setup, _sync, _family, _canTick, Back, _view == CalView.Agenda ? [ViewPart, ListPart, ChosenPart, MonthPart] : [ViewPart, MonthPart]);
+    private CalendarList List(string id) => SideCalendars.List(id, _texts, _setup, _sync, _family, _canTick, Back, _view == CalView.Agenda ? [ViewPart, ListPart, ChosenPart, HeadPart, MonthPart] : [ViewPart, MonthPart]);
 
     /// <summary>The small month: a day leads to that day in this view, the arrows turn only the month.</summary>
     private MiniMonth SmallMonth()
@@ -351,7 +351,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     {
         var chosen = _chosenByPerson ? _chosen : null;
         var pane = new Schedule.Pane(e => CalendarViews.Url(CalView.Agenda, _date, _familyAsked, _days, e.Id, e.OccurrenceDate), _chosen?.Id, _chosen?.OccurrenceDate);
-        return new SplitView(new SplitPane(new SwapPart(ListPart, AgendaList(pane, chosen))), new SplitPane(new SwapPart(ChosenPart, Chosen())) { Title = _chosen is { } e ? Rail.Title(_texts, e) : null }) { Narrow = new SwapPart(ViewPart, AgendaList(null, null)) };
+        return new SplitView(new SplitPane(new SwapPart(ListPart, AgendaList(pane, chosen))), new SplitPane(new SwapPart(ChosenPart, Chosen())) { Title = _chosen is { } e ? Rail.Title(_texts, e) : null, TitlePart = HeadPart }) { Narrow = new SwapPart(ViewPart, AgendaList(null, null)) };
     }
 
     /// <summary>The list and its pager; with <paramref name="pane"/> the form beside the chosen entry.</summary>
@@ -364,8 +364,9 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var next = _to;
         var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: CalendarViews.Days((shown + CalendarViews.Step).ToString(CultureInfo.InvariantCulture))) : Url(CalView.Agenda, next);
         var address = pane is null ? Schedule.Address(next, _familyAsked) : Schedule.PaneAddress(next, _familyAsked, _date, pane.Chosen, pane.On);
-        // the pager stands right after the list's card: the next rows go into it
-        return new Stack(list, new Pager(more) { Part = days.Count > 0 ? address : null });
+        // the pager stands right after the list's card: the next rows go into it. Beside the chosen entry the list keeps its place through choosing, editing and deleting (its own name, as the chosen entry is in the address)
+        var keep = pane is not null;
+        return new Stack(list, new Pager(more) { Part = days.Count > 0 ? address : null, Keep = keep, Back = keep ? "agenda:" + Days.Iso(_date) + (_familyAsked ? ":family" : "") : null });
     }
 
     /// <summary>The chosen entry under its heading: the rows of its window as they are read, "Edit" (the window) and "Delete".</summary>
