@@ -70,6 +70,8 @@ day-balance
 day-lead
 day-list
 day-list-without-a-date
+day-marks
+day-marks-on-a-phone
 days-as-cards
 dense-list
 desktop-shell--dock--window--launcher
@@ -202,6 +204,7 @@ needs-columns
 needs-list
 notices-and-badges
 notification-buttons
+notification-keys
 notifications
 notifications-tray
 number-boxes
@@ -210,6 +213,7 @@ number-trio-with-a-tone
 one-at-a-time
 one-press-chooses
 only-wide-and-only-phone
+open-an-app-in-the-desk
 open-pages-as-tabs
 optional-day-and-time
 own-entry
