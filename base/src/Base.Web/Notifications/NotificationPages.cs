@@ -84,19 +84,21 @@ internal sealed class NotificationsPanelPart(ReadNotifications read, BaseAppOpti
     private string _app = "";
     private NotificationList _list = new([], 0, null);
     private string? _next;
+    private bool _keys;
 
     public override string? TitleKey => "notif.title";
 
     public override async ValueTask Load(PageContext c)
     {
         _app = options.NameOnPage(c);
+        _keys = c.Query(DeskPanel.KeysQuery) == "1";
         _next = RequestChecks.LocalOrNull(c.Query("next"));
         var result = await c.Run(read, new NotificationQuery(null, null, 100));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _list = result.Value;
     }
 
-    public override IComponent Define() => new NoticeList(NoticeEntries.Of(_list.Items, _app, app), Bell.Address, _next);
+    public override IComponent Define() => new NoticeList(NoticeEntries.Of(_list.Items, _app, app), Bell.Address, _next) { Keys = _keys };
 }
 
 /// <summary>The toast of one of the person's own notifications (<c>?id=</c>), which <c>b-notify</c> fetches when the live channel names a new one; another person's id is "not found".</summary>

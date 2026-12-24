@@ -130,18 +130,37 @@ export function cleanPrograms(list) {
   return out;
 }
 
+// ---- a page of the desk's own server asks for an app of the desk (decision 1049): the address must lie at the origin of a tile the desk page wrote ----
+function cleanApp(data, appOrigin, own) {
+  if (!own || appOrigin !== own.origin || typeof data.url !== 'string' || !/^https?:[/]{2}/i.test(data.url) || (data.title !== undefined && typeof data.title !== 'string')) return null;
+  let found = null, deep = -1;
+  for (const app of own.apps ?? []) {
+    let at;
+    try { at = new URL(app.href); } catch { continue; }
+    const url = cleanUrl(data.url, at.origin);
+    if (!url) continue;
+    // several apps behind one origin: the one whose tile leads deepest into the asked path
+    const path = new URL(url).pathname, base = at.pathname.replace(/\/+$/, '');
+    const depth = path === base || path.startsWith(base + '/') ? base.length : 0;
+    if (depth > deep) { found = { kind: 'app', app: app.id, url, title: cleanTitle(data.title ?? '') }; deep = depth; }
+  }
+  return found;
+}
+
 /**
  * What the desk may do for this message, or null (drop it): {kind: 'open', url, title} or {kind: 'title', title}; from a program with sessions also
  * {kind: 'hello'}, {kind: 'session', id, name, windows, pins, path, mark, programs} (null when not sent or, for path and mark, not right; an empty list of windows is a session without windows), {kind: 'session', id, end: true}, {kind: 'front', id, win}, {kind: 'bar', tools} and {kind: 'keys', all}.
  * @param event       {data, origin, source} of the message event
  * @param frameWindow the contentWindow of the app's iframe the desk holds (the source must be exactly this window)
  * @param appOrigin   the origin of the address the window shows (never taken from the message)
+ * @param own         only for {t: "base.desk.app"}: {origin: the desk's own origin, apps: [{id, href}] of the tiles the desk page wrote}; the result is {kind: 'app', app, url, title}
  */
-export function acceptOpen(event, frameWindow, appOrigin) {
+export function acceptOpen(event, frameWindow, appOrigin, own) {
   if (!event || !frameWindow || event.source !== frameWindow) return null;
   if (typeof appOrigin !== 'string' || appOrigin === '' || appOrigin === 'null' || event.origin !== appOrigin) return null;
   const data = event.data;
   if (!plain(data)) return null;
+  if (data.t === 'base.desk.app') return cleanApp(data, appOrigin, own);
   if (data.t === 'base.desk.open') {
     const url = cleanUrl(data.url, appOrigin);
     if (!url) return null;
