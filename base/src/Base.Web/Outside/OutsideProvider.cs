@@ -147,12 +147,12 @@ public sealed partial record OutsideProvider(string Name, string AuthorizeUrl, s
     }
 
     /// <summary>
-    /// The address the person lands on after the callback: the app's return path with the provider and a result word (<c>ready</c>, <c>denied</c>, <c>failed</c>, <c>noclient</c>). Built only from the local path the app named and a fixed set of words,
+    /// The address the person lands on after the callback: the app's return path with the provider and a result word (<c>ready</c>, <c>denied</c>, <c>failed</c>, <c>noclient</c>, and <c>allowed</c> after the right at the hub was granted). Built only from the local path the app named and a fixed set of words,
     /// never from anything the provider sent.
     /// </summary>
     public string LandingFor(string result)
     {
-        if (result is not ("ready" or "denied" or "failed" or "noclient")) throw new ArgumentOutOfRangeException(nameof(result));
+        if (result is not ("ready" or "denied" or "failed" or "noclient" or "allowed")) throw new ArgumentOutOfRangeException(nameof(result));
         return ConnectRules.WithQuery(ReturnPath, ("outside", Name), ("result", result));
     }
 }

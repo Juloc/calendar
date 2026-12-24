@@ -10,7 +10,7 @@
 .dm-name { display: flex; align-items: center; min-width: 0; padding: 4px var(--s2) 4px 0; }
 .dm-who { display: flex; align-items: center; gap: var(--s2); width: 100%; min-width: 0; min-height: 44px; border-radius: var(--r-s); color: var(--text); text-decoration: none; }
 .dm-who:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.dm-row.sel .dm-who { background: var(--surface-2); }
+.dm-row.sel .dm-who:not(.dm-not-wide) { background: var(--surface-2); }
 .dm-sym { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-s); background: var(--cat); color: var(--on-cat); box-shadow: var(--raised-small); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 .dm-sym .icon { width: 18px; height: 18px; }
 .dm-words { display: flex; flex-direction: column; min-width: 0; }
@@ -42,6 +42,14 @@ button.dm-sg:disabled { cursor: progress; }
 .dm-under > .dm-tint { grid-row: 1; }
 .dm-tint.dm-c1 { grid-column: 2; } .dm-tint.dm-c2 { grid-column: 3; } .dm-tint.dm-c3 { grid-column: 4; } .dm-tint.dm-c4 { grid-column: 5; } .dm-tint.dm-c5 { grid-column: 6; } .dm-tint.dm-c6 { grid-column: 7; } .dm-tint.dm-c7 { grid-column: 8; }
 .dm-full { position: relative; grid-column: 1 / -1; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); min-width: 0; padding: 0 0 var(--s2) calc(32px + var(--s2)); }
+/* a row with a panel beside it on a very wide window (WideHref) */
+@media (max-width: 1999.9px) { .dm-who.dm-wide { display: none; } }
+@media (min-width: 2000px) { .dm-who.dm-not-wide { display: none; } }
+/* the small form: a look back over weeks in a window */
+.dm-small { --dm-days: 7; display: grid; gap: 4px; }
+.dm-small-row { display: grid; grid-template-columns: 56px repeat(var(--dm-days), 28px); align-items: center; gap: var(--s2); }
+.dm-small-cell { display: grid; place-items: center; height: 24px; }
+.dm-small-cell > .dm-mk { width: 20px; height: 20px; font-size: 12px; }
 @container (max-width: 699px) {
   .dm { padding: 0 var(--s2) var(--s2); }
   .dm-line, .dm-under { grid-template-columns: repeat(var(--dm-days), minmax(0, 1fr)); }

@@ -272,7 +272,22 @@ class BDesk extends HTMLElement {
         win.append(handle);
       }
     }
+    this.#apartAt(win, win.querySelector('.d-wbar a.d-wopen')?.getAttribute('href'));
+    this.#sizes.observe(win);
     if (this.#state(win) !== 'min') this.#live(win);
+  }
+
+  // a narrow window leaves the sign for a new tab out before its title is cut to nothing (decision 1051); the menu keeps the line
+  #sizes = new ResizeObserver((all) => { for (const e of all) e.target.classList.toggle('d-narrow', e.contentRect.width < 340); });
+
+  // the address for a tab of its own stands twice in a title bar, on the sign beside reload and on the menu's line (the menu's other links are the '#' ones the script answers): both are set here
+  #apartAt(win, href) {
+    if (!href) return;
+    for (const a of win.querySelectorAll('.d-wbar a.d-wopen, .d-wbar a.menu-item:not([href^="#"])')) {
+      a.setAttribute('href', apart(href));
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    }
   }
 
   // what the host lets the program of an app ask the browser for (data-asks, decision 966)
@@ -876,7 +891,7 @@ class BDesk extends HTMLElement {
     if (!item || !bar) return;
     const session = key.dataset.sid;
     sortRow(e, {
-      item, bar, desk: this,
+      item, bar, desk: this, room: program ? null : bar.closest('.d-dock'),
       items: () => (program ? [...bar.children] : key.classList.contains('d-gpin') ? [item] : [...bar.querySelectorAll(':scope > b-context.d-item, :scope > .d-gr')].filter((n) => n.checkVisibility())),
       name: program ? (n) => n.dataset.wid : barName,
       onStart: () => this.#closePop(),
@@ -1144,7 +1159,7 @@ class BDesk extends HTMLElement {
     win.dataset.href = url;
     const frame = this.#frameOf(win);
     if (frame) frame.src = url;
-    win.querySelector('.d-wbar a.menu-item')?.setAttribute('href', apart(url));
+    this.#apartAt(win, url);
   }
 
   // ---- a program with sessions of other machines in its window (the Remote app; the owner's reference of 18 Dec) ----
@@ -1278,8 +1293,7 @@ class BDesk extends HTMLElement {
     if (label) label.textContent = name;
     const mark = win.querySelector('.d-wbar .ico');
     if (mark && icon) mark.replaceWith(icon.cloneNode(true));
-    const open = win.querySelector('.d-wbar a.menu-item');
-    if (open) { open.setAttribute('href', apart(href)); open.setAttribute('target', '_blank'); open.setAttribute('rel', 'noopener noreferrer'); }
+    this.#apartAt(win, href);
     this.#place(win, startPlace(this.#all.length, this.#work.getBoundingClientRect().height));      // under the wall's icon row (decision 843)
     this.#work.append(win);
     this.#adopt(win);

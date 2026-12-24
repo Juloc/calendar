@@ -37,7 +37,7 @@ internal sealed class NotificationsPage(ReadNotifications read, MarkNotification
         {
             _running = activity.For(who.UserId);
             _ended = activity.ResultsFor(who.UserId);        // what the row showed until now ...
-            activity.Opened(who.UserId);                      // ... is seen from here on: the row is quiet again, the next opening drops it
+            if (!c.FromOutside) activity.Opened(who.UserId);                      // ... is seen from here on: the row is quiet again, the next opening drops it
         }
     }
 
@@ -140,7 +140,7 @@ internal sealed class ProfileStatePart(ReadNotifications read, ShellInfo info) :
     {
         _caller = c.Caller;
         if (_caller is null) { c.Fail(Base.Core.Error.NotFound()); return; }
-        if (c.Query("open") == "1") info.Activity?.Opened(_caller.UserId, keepShown: true);
+        if (c.Query("open") == "1" && !c.FromOutside) info.Activity?.Opened(_caller.UserId, keepShown: true);
         var result = await c.Run(read, new NotificationQuery(null, null, 1));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _unread = result.Value.Unread;
@@ -194,7 +194,7 @@ internal sealed class ActivitiesPage(ShellInfo info) : Page
         {
             _running = activity.For(who.UserId);
             _ended = activity.ResultsFor(who.UserId);
-            activity.Opened(who.UserId);
+            if (!c.FromOutside) activity.Opened(who.UserId);
         }
         return ValueTask.CompletedTask;
     }

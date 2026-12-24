@@ -38,6 +38,13 @@ public sealed class OutsideClientResolver(OutsideStore store, OutsideHubClient h
     /// <summary>The client as <see cref="OutsideStore.GetClientAsync"/> gave it, from whichever source.</summary>
     public async Task<OutsideClientRow?> GetClientAsync(string provider, CancellationToken ct) => (await ResolveAsync(provider, ct))?.Client;
 
+    /// <summary>For a person's press of "connect" that found no client (decision 1054): the hub's client, asked at once within its cap. Null when an own client is stored (it cannot be opened then, and the hub's never stands in).</summary>
+    public async Task<ResolvedOutsideClient?> ResolveForPressAsync(string provider, CancellationToken ct)
+    {
+        if (await store.HasClientAsync(provider, ct)) return null;
+        return await hub.GetForPressAsync(provider, ct) is { } fromHub ? new(fromHub, OutsideClientSource.Hub) : null;
+    }
+
     /// <summary>The client of the linked hub, also when the app has its own (the copy is kept, the own one still wins): null when the hub gives none.</summary>
     public Task<OutsideClientRow?> HubClientAsync(string provider, CancellationToken ct) => hub.GetAsync(provider, ct);
 
@@ -84,7 +91,8 @@ public sealed class OutsideClientResolver(OutsideStore store, OutsideHubClient h
 /// The copy is kept sealed in the row <see cref="OutsideStore.HubRow"/> of <c>outside_clients</c> (the base's own sealing, bound to that row), never in a log, never in a page, and read again from there at every use: nothing but the version number and the times
 /// of the calls is kept in memory. A call is made when one is needed (a connect, a refresh of a token, the setup step, the page of the clients) and at most once every <see cref="RefreshEvery"/> after a good answer; <c>401</c>, <c>403</c> and <c>404</c>
 /// drop the copy and wait <see cref="AfterRefusal"/>; <c>429</c>, a fault of the hub, an answer that does not fit and no answer keep the last good copy and wait a back-off that grows from <see cref="BackoffStart"/> to an hour (or the <c>Retry-After</c> of a 429).
-/// A failed exchange with the provider (<see cref="Suspect"/>) allows the next call after <see cref="Floor"/>; a changed link (another key or other rights) allows one at once. Never more than twelve calls an hour, the hub itself answers 30.
+/// A failed exchange with the provider (<see cref="Suspect"/>) allows the next call after <see cref="Floor"/>; a changed link (another key or other rights) allows one at once. Never more than twelve calls an hour by itself; a right that was taken and given again, a finished connect with the hub and a person's press of "connect" ask at once, the press at most
+/// every <see cref="PressFloor"/> and <see cref="PressCallsPerHour"/> extra times an hour (decision 1054). The hub itself answers 30.
 /// </para>
 /// </summary>
 public sealed class OutsideHubClient : IDisposable
@@ -113,6 +121,12 @@ public sealed class OutsideHubClient : IDisposable
 
     public static readonly TimeSpan LongestWait = TimeSpan.FromHours(1);
 
+    /// <summary>The least time between two calls that a press of "connect" may force (<see cref="GetForPressAsync"/>).</summary>
+    public static readonly TimeSpan PressFloor = TimeSpan.FromSeconds(10);
+
+    /// <summary>How many calls a press may force in one hour, on top of the ones that are due anyway.</summary>
+    public const int PressCallsPerHour = 6;
+
     private readonly OutsideStore _store;
     private readonly AppConnectionStore _connections;
     private readonly HubKeyStore _keys;
@@ -129,6 +143,8 @@ public sealed class OutsideHubClient : IDisposable
     private long? _version;
     private int _failures;
     private int _suspected;                 // set by Suspect from any thread, applied under the lock
+    private int _again;                     // set from any thread, applied under the lock: ask at once, as for a new link
+    private readonly Queue<DateTimeOffset> _pressed = new();       // under the lock: the calls a press forced, of the last hour
     private bool _noCopy;                   // the copy is known to be absent: no delete per use
     private volatile bool _none;            // the hub's last answer on this link was 404: it has no Google client
 
@@ -159,11 +175,21 @@ public sealed class OutsideHubClient : IDisposable
     /// <summary>The next call is allowed after <see cref="Floor"/> from the last one: a token exchange with the provider failed, so the copy may be old.</summary>
     public void Suspect() => Interlocked.Exchange(ref _suspected, 1);
 
+    /// <summary>The next call asks at once, whatever the last answer was: a connect with the hub has just been finished, so a refusal of before says nothing any more (decision 1054).</summary>
+    public void AskAgain() => Interlocked.Exchange(ref _again, 1);
+
     /// <summary>
     /// The hub's client of this provider, or null: the app does not hold the right (the copy, if any, is dropped), or the hub has none or refused. Asks the hub first when a call is due (see the class text); a failure keeps the last good copy.
     /// A copy that was fetched through another link (another hub, another key: the link is stored with it) is dropped and never used. Nothing here throws except for the caller's own cancellation: any other fault is logged by its type and counts as no client.
     /// </summary>
-    public async Task<OutsideClientRow?> GetAsync(string provider, CancellationToken ct)
+    public Task<OutsideClientRow?> GetAsync(string provider, CancellationToken ct) => GetAsync(provider, false, ct);
+
+    /// <summary>
+    /// The same for a person's press of "connect" while there is no client (decision 1054): a wait after a refusal or a fault does not hold the press back, at most once every <see cref="PressFloor"/> and <see cref="PressCallsPerHour"/> extra calls an hour.
+    /// </summary>
+    internal Task<OutsideClientRow?> GetForPressAsync(string provider, CancellationToken ct) => GetAsync(provider, true, ct);
+
+    private async Task<OutsideClientRow?> GetAsync(string provider, bool press, CancellationToken ct)
     {
         if (!Applies(provider)) return null;
         try
@@ -172,6 +198,7 @@ public sealed class OutsideHubClient : IDisposable
             if (hub is null)
             {
                 if (!_noCopy) { await _store.RemoveHubClientAsync(provider, ct); _noCopy = true; }        // the right is gone (unlinked, taken back, another key): nothing of the hub's is kept or used
+                AskAgain();          // the right is gone: when it is granted again, also with the same key, the hub is asked at once
                 return null;
             }
             var link = ConnectRules.Hash(hub.Key!) + "|" + hub.CallUrl;
@@ -179,12 +206,18 @@ public sealed class OutsideHubClient : IDisposable
             try
             {
                 var now = _clock.GetUtcNow();
+                if (Interlocked.Exchange(ref _again, 0) == 1) _link = null;
                 if (link != _link)
                 {
                     _link = link; _nextCall = DateTimeOffset.MinValue; _failures = 0; _version = null; _none = false;       // another link (or the first look since the start): ask at once
                     if (await _store.RemoveHubClientOfOtherLinkAsync(provider, link, ct)) _log.LogInformation("OutsideHubClient: a copy of another link was dropped");
                 }
                 if (Interlocked.Exchange(ref _suspected, 0) == 1 && _nextCall > _lastCall + Floor) _nextCall = _lastCall + Floor;
+                if (press && now < _nextCall && now - _lastCall >= PressFloor)
+                {
+                    while (_pressed.TryPeek(out var old) && now - old >= TimeSpan.FromHours(1)) _pressed.Dequeue();
+                    if (_pressed.Count < PressCallsPerHour) { _pressed.Enqueue(now); _nextCall = now; }
+                }
                 if (now >= _nextCall) await FetchAsync(provider, hub, link, now, ct);
                 var copy = await _store.GetHubClientAsync(provider, link, ct);
                 if (copy is not null) _noCopy = false;

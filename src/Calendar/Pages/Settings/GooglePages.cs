@@ -7,31 +7,41 @@ using Calendar.Services;
 namespace Calendar.Pages;
 
 /// <summary>
-/// The last step of connecting Google, on a page of its own: Google sent the person back to "Google and calendars" (<c>?outside=google&amp;result=ready</c>), where a button leads here; the button posts, and only the person's own session finishes the connect
-/// (the base keeps the code in THEIR flow for THIS session). The sign-in itself is the base's door (<c>POST /outside/google/connect</c>, <c>GET /outside/google/callback</c>). An error stays on this page with its text; a good end leads back there.
+/// The last step of connecting Google: Google sent the person back to "Google and calendars" (<c>?outside=google&amp;result=ready</c>), where the base's part presses this post by itself (<c>OutsideFinish</c>); only the person's own session finishes the
+/// connect (the base keeps the code in THEIR flow for THIS session). A good end leads on to the choice of the calendars, or back when some are read already. A flow is good for one try, so an error stands here with its text and the way to begin again.
 /// </summary>
 [Page("/settings/google/finish", "plans.write")]
-public sealed class GoogleFinishPage(FinishGoogle finish) : Page
+[Budget(Calls = 3, Trips = 16)]          // the finish talks to Google; then the calendars, and the suggested ones are ticked
+public sealed class GoogleFinishPage(FinishGoogle finish, ReadCalendars readCalendars, ChooseGoogleCalendars choose) : Page
 {
+    // no way on from here: an error of the post is shown on this page, which is loaded again for it
     public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var result = await c.Run(finish, new None());
-        return result.Ok ? PageResult.Redirect(GoogleChoosePage.Address, "google.connected_ok") : PageResult.Again(result.Error!);
+        // "back" in the browser presses a finish that is done a second time: the account is there, so it goes on
+        if (!result.Ok && result.Error!.Code != "outside.flow") return PageResult.Again(result.Error);
+        var read = await c.Run(readCalendars, new None());
+        if (!result.Ok && read is not { Ok: true, Value.Count: > 0 }) return PageResult.Again(result.Error!);
+        // an account nothing is read of yet: the person's own calendars are ticked at once, so they are there also when the next page is closed; that page is where to change it
+        var open = read.Ok ? GoogleChoosePage.Open(read.Value) : [];
+        var fresh = open.GroupBy(x => x.AccountId).Where(g => !g.Any(x => x.Chosen)).SelectMany(g => g).ToList();
+        if (fresh.Count == 0) return PageResult.Redirect("/settings/google", result.Ok ? "google.connected_ok" : null);
+        await c.Run(choose, new ChooseCalendarsInput([.. open.Where(x => x.Chosen).Concat(fresh.Where(GoogleChoosePage.Mine)).Select(x => x.Id)]));          // a failure leaves the ticks to the page
+        return PageResult.Redirect(GoogleChoosePage.Address, "google.connected_ok");
     }
 
     public override void Define(PageBody page)
     {
         page.Title("google.finish_title").Back("/settings/google").Layout("narrow stack");
-        page.Add(new Card("google.card_title", new Muted("google.finish_text"),
-            new Form("/settings/google/finish", new Button("google.finish_go", ButtonKind.Primary) { IconName = Ic.Check, Wide = true })));
+        page.Add(new Card("google.card_title", new ProblemNotice(Form.Problem), SyncWords.Connect("google.again_go")));
     }
 }
 
 /// <summary>
-/// "Which calendars to show?", the page right after a connect (and from the Google card while none is ticked): one tick per calendar of the person's accounts and one button. The person's own calendars are suggested for an account where nothing is
-/// ticked yet; for the others the ticks say what is read now. The calendars the app made are always read and stand not here. With nothing to choose it goes on to the Google page.
+/// "Which calendars to show?", the page right after a connect (and from the Google card while none is ticked): one tick per calendar of the person's accounts and one button. The person's own calendars are ticked by the connect already;
+/// for an account where nothing is ticked they are suggested. The calendars the app made are always read and stand not here. With nothing to choose it goes on to the Google page.
 /// </summary>
 [Page(GoogleChoosePage.Address, "plans.write", MaxBody = 32768)]
 [Budget(Calls = 2, Trips = 6, Kb = 200)]          // a tick for each of up to 200 calendars
@@ -59,8 +69,11 @@ public sealed class GoogleChoosePage(ReadCalendars read, ChooseGoogleCalendars c
         _all = Open(all.Value);
         var done = await c.Run(choose, new ChooseCalendarsInput([.. _all.Where(x => form.Get(Name(x)) == "1").Select(x => x.Id)]));
         if (!done.Ok) return PageResult.Again(done.Error!);
-        return PageResult.Redirect("/", done.Value.Read ? "google.chosen_ok" : "google.chosen_soon");
+        return PageResult.Redirect(GoogleReadPage.Address);
     }
+
+    /// <summary>What Google lists under "My calendars".</summary>
+    internal static bool Mine(CalendarDto cal) => cal.Role == "owner";
 
     private static string Name(CalendarDto cal) => "c" + cal.Id.ToString("N");
 
@@ -73,14 +86,35 @@ public sealed class GoogleChoosePage(ReadCalendars read, ChooseGoogleCalendars c
         foreach (var account in _all.GroupBy(x => x.AccountId))
         {
             if (several) body.Add(new El(Tag.H3, new Text(account.First().Account ?? "")));
-            foreach (var (title, group) in new[] { ("google.choose_mine", account.Where(x => x.Owned)), ("google.choose_others", account.Where(x => !x.Owned)) })
+            foreach (var (title, group) in new[] { ("google.choose_mine", account.Where(Mine)), ("google.choose_others", account.Where(x => !Mine(x))) })
             {
-                var rows = group.Select(cal => (IComponent)new FormCheck(Name(cal), "", Form, cal.Chosen || (cal.Owned && fresh.Contains(cal.AccountId))) { PlainLabel = cal.Summary }).ToArray();
+                var rows = group.Select(cal => (IComponent)new FormCheck(Name(cal), "", Form, cal.Chosen || (Mine(cal) && fresh.Contains(cal.AccountId))) { PlainLabel = cal.Summary }).ToArray();
                 if (rows.Length > 0) body.Add(new El(Tag.Div, [new El(Tag.P, new T(title)).Class("muted"), .. rows]).Class("stack"));
             }
         }
         body.Add(new Button("google.choose_go", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
         page.Add(new Card("google.choose_card", new Form(Address, [.. body])));
+    }
+}
+
+/// <summary>The moment between the ticks and the calendar: it says that the entries are being read and presses its own button (<c>AutoStart</c>; without script the person does), so nobody looks at a page that seems to do nothing.</summary>
+[Page(GoogleReadPage.Address, "plans.write")]
+public sealed class GoogleReadPage(ReadChosenCalendars read) : Page
+{
+    public const string Address = "/settings/google/read";
+
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var done = await c.Run(read, new None());
+        return PageResult.Redirect("/", done is { Ok: true, Value.Read: true } ? "google.chosen_ok" : "google.chosen_soon");
+    }
+
+    public override void Define(PageBody page)
+    {
+        page.Title("google.choose_title").Back(GoogleChoosePage.Address).Layout("narrow stack");
+        page.Add(new Card("google.choose_card", new Muted("google.reading"), new AutoStart(new Form(Address, new Button("google.to_calendar", ButtonKind.Primary) { IconName = Ic.Calendar, Wide = true }))));
     }
 }
 

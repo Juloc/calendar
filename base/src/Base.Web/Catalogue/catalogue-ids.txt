@@ -60,6 +60,7 @@ colour-choice
 columns-of-cards
 confirm
 confirm-dialog
+connect-an-outside-account
 context-menu
 continue-reading
 copy-text
@@ -71,6 +72,7 @@ day-lead
 day-list
 day-list-without-a-date
 day-marks
+day-marks--small
 day-marks-on-a-phone
 days-as-cards
 dense-list
@@ -109,6 +111,7 @@ filter-bar
 filter-chips-with-counts
 filter-dialog
 filter-sheet
+finish-a-connect
 flag
 flash
 floating-window
@@ -271,6 +274,7 @@ settings-with-a-placeholder
 share-bar-with-legend
 short-date
 shown-when
+side-column-of-a-very-wide-window
 side-menu
 side-menu-with-groups
 side-panel
@@ -354,6 +358,7 @@ wake-a-sleeping-resource
 week-grid-and-weekday-strip
 week-square-year-grid
 weekday-chips
+what-is-missing-to-connect
 which-medium-a-page-shows--on-a-phone
 widget-grid
 widget-tiles

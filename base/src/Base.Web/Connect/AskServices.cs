@@ -182,7 +182,7 @@ public sealed class BeginConnectAsk(AppConnectionStore store, AppInfo info, AppR
 /// answer is the fixed code <c>key_missing</c> and nothing is stored (the next start then asks for a new key). Every step is a line in the history, never the state, a code, a verifier or a key. Execute: it calls another server and the stores own their statements (a comment for the budget, PERF-02).
 /// </summary>
 [NoTool("part of the connect flow: it stores a key it just received")]
-public sealed class FinishConnectAsk(DataSources data, AppConnectionStore store, ConnectClient client, HubKeyStore hubKeys, HubSettingsStore hubSettings, HubDirectory directory, AuditStore audit) : Service<ConnectBackInput, ConnectDone>
+public sealed class FinishConnectAsk(DataSources data, AppConnectionStore store, ConnectClient client, HubKeyStore hubKeys, HubSettingsStore hubSettings, HubDirectory directory, AuditStore audit, OutsideHubClient outsideHub) : Service<ConnectBackInput, ConnectDone>
 {
     public override ServiceInfo Info => new(Op.Execute, BasePermissions.Settings, Area.Admin) { Danger = Danger.Dangerous };
 
@@ -295,6 +295,7 @@ public sealed class FinishConnectAsk(DataSources data, AppConnectionStore store,
             await audit.AddAsync(who, "connect.link.failed", ip, $"{ask.Granter} storing failed; nothing was stored", done);
             throw;
         }
+        outsideHub.AskAgain();          // a new right or a new key: the Google client of the hub is asked for at once (decision 1054)
         // the sign-in button reads the hub's settings from memory: tell it, after the commit
         if (signin is not null) { await hubSettings.RefreshAsync(done); directory.Forget(); }
         return result;

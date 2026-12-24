@@ -1,6 +1,7 @@
 # The texts of the door (sign-in, setup, sign-out). The wording is that of the 0.x door (ui/i18n), so the family keeps one voice.
 
 auth.title = Sign in
+auth.already_in = You were signed in already.
 auth.user = User name
 auth.password = Password
 auth.code = Code from the app

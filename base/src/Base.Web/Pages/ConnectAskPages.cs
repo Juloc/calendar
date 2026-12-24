@@ -12,7 +12,7 @@ namespace Base.Web.Pages;
 /// connected to, each with a link to disconnect. How a connect ended stands in a notice from a fixed list of words (<see cref="ConnectOutcome"/>, in the language of the page), never as a text of the granter. Everything works without script (PAGE-01).
 /// </summary>
 [Page(ConnectAskPage.Address, BasePermissions.Settings, MaxBody = 8192)]
-internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin, BaseAppOptions options, TextCatalog texts, ShellInfo? shell = null) : Page
+internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin, BaseAppOptions options, TextCatalog texts, AppId app, ShellInfo? shell = null) : Page
 {
     public const string Address = "/settings/connect";
 
@@ -63,6 +63,7 @@ internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin,
             if (view.Ok) _view = view.Value;
             return PageResult.Again(started.Error!);
         }
+        OutsideAllow.Forget(c.Request.HttpContext, app);          // a connect started here ends here, whatever an abandoned "Allow" left
         return PageResult.GoOn(started.Value.Url);
     }
 
@@ -115,7 +116,7 @@ internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin,
 // Budget: the exchange is a call to another server and the stores own their statements (the ask, the settings, the history), PERF-02.
 [Budget(Calls = 3, Trips = 3)]
 [Page(ConnectBackPage.Address, BasePermissions.Settings, BounceCrossSite = true)]
-internal sealed class ConnectBackPage(FinishConnectAsk finish) : Page
+internal sealed class ConnectBackPage(FinishConnectAsk finish, OutsideRegistry outside, AppId app) : Page
 {
     public const string Address = "/connect/back";
 
@@ -123,6 +124,8 @@ internal sealed class ConnectBackPage(FinishConnectAsk finish) : Page
     {
         string? One(string name) => c.QueryOnce(name);
         var done = await c.Run(finish, new ConnectBackInput(One("code"), One("state"), One("iss"), One("error"), c.Origin));
+        // a connect that was started to allow Google at the hub (decision 1054) goes back to that provider's landing page, when it worked
+        if (OutsideAllow.Take(c.Request.HttpContext, app, outside) is { } back && done.Ok) { c.Redirect(OutsideDoors.End(back.Provider, "allowed", back.Window)); return; }
         c.Redirect(ConnectAskPage.Address + "?r=" + (done.Ok ? ConnectOutcome.Ok : ConnectOutcome.Of(done.Error!)));
     }
 

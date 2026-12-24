@@ -115,6 +115,26 @@ const open = async (from, href, init) => {
   return '';
 };
 
+// a page that names what a window may change (SwapPart.AfterDialog, decision 1053): only those parts are taken from the page the save led to, when it is this one; nothing loads again and the scroll place stays
+const swapped = async (to) => {
+  const names = [...document.querySelectorAll('[data-swap][data-swap-dialog]')].map((n) => n.dataset.swap);
+  const url = new URL(to, location.href);
+  if (!names.length || url.pathname !== location.pathname) return false;
+  try {
+    const answer = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
+    if (!answer.ok || new URL(answer.url).pathname !== location.pathname) return false;
+    await styled(answer);
+    const next = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    const ask = new CustomEvent('base:swap-parts', { detail: { next, names, ok: false } });       // Swap.js does it; the page with such a part has linked it
+    const x = scrollX, y = scrollY;
+    document.dispatchEvent(ask);
+    if (!ask.detail.ok) return false;
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+    scrollTo(x, y);
+    return true;
+  } catch { return false; }
+};
+
 const done = async (to) => {
   posted = false;
   const last = saving;
@@ -125,6 +145,7 @@ const done = async (to) => {
   const key = opener?.closest?.('b-jobkey');
   close();
   if (key?.follow) { key.follow(target || location.href); return; }
+  if (await swapped(target || location.href)) return;
   let alive = false;
   try { alive = (await fetch(location.pathname + location.search, { credentials: 'same-origin', headers: { 'X-Base-Probe': '1' } })).ok; } catch { /* the page is not there */ }
   if (alive) location.reload(); else location.replace(target || '/');
