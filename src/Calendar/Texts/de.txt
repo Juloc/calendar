@@ -1029,3 +1029,6 @@ entry.file_back = Datei wieder da
 discard.keep = Zurück
 change.lost = Nicht bei Google angekommen
 block.on_top = Liegt auf „{other}“
+cal.list.only = Nur diesen zeigen
+cal.list.colour = Farbe ändern
+cal.list.only_done = Nur noch dieser eine wird gezeigt.

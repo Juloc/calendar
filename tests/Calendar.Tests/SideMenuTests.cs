@@ -223,4 +223,52 @@ public partial class SideMenuTests
         Assert.DoesNotContain("data-part", await Page(w.Anna, "/schedule/rows?date=2027-06-01"));
         Assert.DoesNotContain("Later-entry", await Page(w.Ben, "/schedule/rows?date=2027-04-01"));
     }
+
+    [Fact]
+    public async Task Only_this_one_draws_one_source_and_undo_brings_back_what_was_drawn()
+    {
+        await using var w = await StartAsync();
+        await Tick(w.Anna, "tasks", false);
+        const string from = "/?view=day&date=" + Day;
+        var school = "cal-" + w.School.ToString("N");
+        async Task<string> Ticks() => await w.Db.Data.ScalarAsync<string>("""
+            select concat_ws(' ', (select string_agg(shown::text, ',' order by id) from google_calendar where user_id = $1),
+              (select string_agg(shown::text, ',' order by id) from fixed_source where user_id = $1),
+              (select concat_ws(',', routines::text, tasks::text, family::text) from view_settings where user_id = $1))
+            """, Ct, w.Anna.Id) ?? "";
+        var before = await Ticks();
+
+        var (status, _) = await SettingsPageTests.PostAsync(w.Anna, from, "/calendars/only", ("source", school), ("next", from));
+        Assert.True((int)status is 302 or 303, status.ToString());
+        var only = View(await Page(w.Anna, "/?view=week&date=" + Day));
+        foreach (var (source, title) in Sources(w))
+            if (source == school) Assert.Contains(title, only);
+            else Assert.DoesNotContain(title, only);
+        // Ben cannot show only one of Anna's
+        var mine = await Ticks();
+        await SettingsPageTests.PostAsync(w.Ben, from, "/calendars/only", ("source", school), ("next", from));
+        Assert.Equal(mine, await Ticks());
+
+        var sources = await w.Anna.Run(w.App.Svc<ShowOnly>(), new ShowOnlyInput("routines"));
+        Assert.True(sources.Ok);
+        Assert.True((await w.Anna.Run(w.App.Svc<ShowAgain>(), sources.Value)).Ok);
+        Assert.Equal(mine, await Ticks());
+        // the mask of the first post is what was drawn at the start
+        var first = await w.Anna.Run(w.App.Svc<ShowOnly>(), new ShowOnlyInput(school));
+        await w.Anna.Run(w.App.Svc<ShowAgain>(), first.Value);
+        Assert.Equal(mine, await Ticks());
+        Assert.NotEqual(before, mine);
+        Assert.False((await w.Anna.Run(w.App.Svc<ShowAgain>(), new ShownBefore("2.3"))).Ok);
+    }
+
+    [Fact]
+    public async Task The_menu_of_a_row_offers_only_this_one_the_colour_and_the_settings()
+    {
+        await using var w = await StartAsync();
+        var html = await Page(w.Anna, "/?view=week&date=" + Day);
+        Assert.Contains("action=\"/calendars/only\"", html);
+        Assert.Contains("Show only this one", html);
+        Assert.Contains("Change colour", html);
+        Assert.Contains("href=\"/settings/calendars/" + w.School.ToString("D") + "\"", html);
+    }
 }

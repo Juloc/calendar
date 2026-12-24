@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Calendar list: right click or long press offers "Show only this one" (with Undo), "Change colour" and "Settings".
 - Year and small month: up to three dots per day in the colours of its appointments.
 - A block that lies on another appointment shows a small sign ("Liegt auf …"), and its window says the same.
 - Day, days and week: an entry over several days is one bar in the all-day row; a full row says "+n" and leads to the day.

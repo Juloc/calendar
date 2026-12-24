@@ -14,6 +14,9 @@ internal static class SideCalendars
     /// <summary>Where a tick posts (<see cref="CalendarShownPage"/>).</summary>
     public const string Action = "/calendars/shown";
 
+    /// <summary>"Show only this one" and its Undo (<see cref="CalendarOnlyPage"/>).</summary>
+    public const string Only = "/calendars/only";
+
     /// <summary>The values of the posted field <c>source</c>: a calendar and a source of fixed dates carry their id after the dash.</summary>
     public const string Calendar = "cal-", Feed = "feed-", Routines = "routines", Tasks = "tasks", Family = "family";
 
@@ -23,9 +26,18 @@ internal static class SideCalendars
         var unread = sync.Calendars.Select(c => c.Id).ToHashSet();
         var lost = sync.ConnectionLost ? DateWords.Plain(set, "cal.list.unread") : null;
 
+        // what a right click or a long press opens; a calendar has its colour on its own page, which is its settings
+        MenuItem[]? Menu(string source, string? settings)
+        {
+            var items = new List<MenuItem>(3);
+            if (mayTick) items.Add(MenuItem.Post("cal.list.only", Only, Ic.Eye, fields: [("source", source), ("next", next)]));
+            if (settings is not null && source.StartsWith(Calendar, StringComparison.Ordinal)) items.Add(MenuItem.Link("cal.list.colour", settings, Ic.Palette));
+            if (settings is not null) items.Add(MenuItem.Link("callist.settings", settings, Ic.Settings));
+            return items.Count > 0 ? [.. items] : null;
+        }
         CalendarRow Row(string source, string name, bool on, CalendarColour colour, string? settings, string? mark = null) => mayTick
-            ? new CalendarRow(source, name, on, colour) { Action = Action, Fields = [("source", source), ("next", next)], SettingsHref = settings, Mark = mark }
-            : new CalendarRow(source, name, on, colour) { Href = next, SettingsHref = settings, Mark = mark };
+            ? new CalendarRow(source, name, on, colour) { Action = Action, Fields = [("source", source), ("next", next)], SettingsHref = settings, Mark = mark, Menu = Menu(source, settings) }
+            : new CalendarRow(source, name, on, colour) { Href = next, SettingsHref = settings, Mark = mark, Menu = Menu(source, settings) };
 
         // with the connection lost the account's head says it once; else the calendar that is no longer read
         CalendarRow Of(SideCalendar c) => Row(Calendar + c.Id.ToString("N"), c.Name, c.Shown, CalendarColour.Category(c.Colour), "/settings/calendars/" + c.Id.ToString("D"),
@@ -58,6 +70,31 @@ internal static class SideCalendars
         if (own.Count > 0) groups.Add(new CalendarGroup("", own) { NameKey = "cal.list.app" });
 
         return new CalendarList(id, [.. groups]) { AddHref = "/settings/google", AddKey = "cal.list.add", SwapParts = swap };
+    }
+}
+
+/// <summary>
+/// "Show only this one" of a row's menu: ticks it and unticks all others, with Undo in the toast; the Undo posts what was drawn before (<c>undo</c>).
+/// </summary>
+[Page(SideCalendars.Only, "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class CalendarOnlyPage(ShowOnly only, ShowAgain again) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        if (c.Query("undo") is { } mask)
+        {
+            var back = RequestChecks.LocalOrNull(c.Query("next")) ?? "/";
+            var undone = await c.Run(again, new ShownBefore(mask));
+            return undone.Ok ? PageResult.Redirect(back) : PageResult.From(undone.Error!);
+        }
+        var next = RequestChecks.LocalOrNull(form.Get("next")) ?? "/";
+        var done = await c.Run(only, new ShowOnlyInput(form.Get("source")));
+        if (!done.Ok) return PageResult.From(done.Error!);
+        return PageResult.Redirect(next, "cal.list.only_done", null, new HintAction(SideCalendars.Only + "?undo=" + done.Value.Mask + "&next=" + Uri.EscapeDataString(next), "common.undo", Post: true));
     }
 }
 

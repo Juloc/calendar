@@ -1029,3 +1029,6 @@ entry.file_back = File restored
 discard.keep = Go back
 change.lost = Did not arrive at Google
 block.on_top = Lies on “{other}”
+cal.list.only = Show only this one
+cal.list.colour = Change colour
+cal.list.only_done = Only this one is shown now.
