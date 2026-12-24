@@ -162,3 +162,6 @@ b-copy.copied > .btn.copy-btn { --own: var(--tile-ok); --btn-ink: var(--on-tile)
   :root:not([data-scheme="light"]) .rs2 .pcrow .btn { background: transparent !important; box-shadow: none !important; }
   :root:not([data-scheme="light"]) .rs2 .pcrow .btn:hover, :root:not([data-scheme="light"]) .rs2 .pcrow .btn[aria-expanded="true"] { background: var(--accent-soft) !important; }
 }
+
+/* ---------- the round arrows and the close of a gallery (decision 984) ---------- */
+.btn.gal-key.icon-only { height: 44px; border-radius: 50%; }

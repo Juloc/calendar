@@ -19,6 +19,9 @@ public readonly record struct TimelineEntry(string? Day, string State, string? T
     /// </summary>
     public DateTimeOffset? At { get; init; }
 
+    /// <summary>The picture of what the entry is about (a path of this server, <c>IsOwnImagePath</c>): it stands in the node in place of the icon; the state is then said by the words of the entry and by the colour of the node's ring.</summary>
+    public string? ImageHref { get; init; }
+
     public string? MetaKey { get; init; }
 
     /// <summary>The words of the data in the text of <see cref="MetaKey"/> (<c>{actor}</c>), each encoded, as <see cref="TitleValues"/>.</summary>
@@ -111,7 +114,10 @@ public sealed class Timeline(string labelKey, IReadOnlyList<TimelineEntry> entri
             _ => throw new ArgumentException("A timeline entry has no state '" + e.State + "' (ok, warn or danger)."),
         };
         h.Open(Tag.Li); h.Class("timeline-item"u8); h.Class(e.State);
-        h.Open(Tag.Span); h.Class("timeline-node"u8); Icon.WriteSmall(ref h, e.IconName ?? icon); h.Close(Tag.Span);
+        h.Open(Tag.Span); h.Class("timeline-node"u8);
+        if (e.ImageHref is { } picture && Base.Service.RequestChecks.IsOwnImagePath(picture)) { h.Class("pic"u8); h.Open(Tag.Img); h.Set(Attr.Src, picture); h.Set(Attr.Alt, ""); h.Close(Tag.Img); }
+        else Icon.WriteSmall(ref h, e.IconName ?? icon);
+        h.Close(Tag.Span);
         h.Open(Tag.Div); h.Class("timeline-card"u8);
         h.Open(Tag.Div); h.Class("timeline-top"u8);
         h.Open(Tag.Strong);

@@ -216,7 +216,7 @@ public sealed class MediaCard(string title, string href) : IComponent
     /// <summary>The ring round an availability tag: a track and an arc of <paramref name="arc"/> percent (0: the track only), written as markup of our own (numbers only), as the activity ring is. Shared with <see cref="MediaItem"/>.</summary>
     internal static void WriteRing(ref Html h, int arc)
     {
-        var text = "<svg class=\"media-ring\" viewBox=\"0 0 36 36\" aria-hidden=\"true\" focusable=\"false\"><circle class=\"media-ring-track\" cx=\"18\" cy=\"18\" r=\"15\"/>"
+        var text = "<svg class=\"media-ring\" viewBox=\"0 0 36 36\" aria-hidden=\"true\"><circle class=\"media-ring-track\" cx=\"18\" cy=\"18\" r=\"15\"/>"
             + (arc > 0 ? "<circle class=\"media-ring-arc\" cx=\"18\" cy=\"18\" r=\"15\" pathLength=\"100\" stroke-dasharray=\"" + arc.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 100\" transform=\"rotate(-90 18 18)\"/>" : "") + "</svg>";
         h.Raw(System.Text.Encoding.ASCII.GetBytes(text));
     }

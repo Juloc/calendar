@@ -646,6 +646,8 @@ body:has(.selection-bar) .action-bar, body:has(.selection-bar) .float-bar { disp
 .timeline-item.warn .timeline-node { background: var(--warn-soft); color: var(--on-warn-soft); }
 .timeline-item.danger .timeline-node { background: var(--danger-soft); color: var(--on-danger-soft); }
 .timeline-node .icon { width: 18px; height: 18px; }
+.timeline-node.pic { background: transparent; }
+.timeline-node.pic > img { width: 36px; height: 36px; display: block; object-fit: contain; border-radius: 10px; }
 .timeline-card { flex: 1 1 auto; min-width: 0; padding: 14px 16px; border-radius: calc(18px * var(--r-k)); background: var(--surface); box-shadow: var(--shadow-card); }
 .timeline-top { display: flex; align-items: center; gap: var(--s2); }
 .timeline-top b { flex: 1 1 auto; min-width: 0; font-weight: 700; }

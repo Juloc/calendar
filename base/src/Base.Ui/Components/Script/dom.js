@@ -23,7 +23,6 @@ export function icon(host, name) {
   const filled = host.dataset.pack === 'filled';
   svg.setAttribute('class', filled ? 'icon filled' : 'icon');
   svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
   const use = document.createElementNS(SVG, 'use');
   use.setAttribute('href', host.dataset.icons + '#' + name.replace(/-filled$/, ''));
   svg.append(use);
