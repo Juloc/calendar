@@ -202,6 +202,8 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             actions.Add(new Button("cal.replan", ButtonKind.Quiet) { FormId = PlanForm, IconName = Ic.Refresh });
             page.Add(new Form("/plan/now", new HiddenField("next", _here)) { Id = PlanForm, Layout = "" });
         }
+        // the phone's way to the search: behind the "⋮", so the date keeps its one line (the wide bar has its own key)
+        actions.Add(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, InMenu = true });
         actions.Add(new PrintButton());          // a rare action: behind the "⋮"
         page.Add(new ActionBar(null, null, [.. actions])).Add(new PageKeys([.. keys]));
     }
@@ -237,8 +239,8 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             "/date?view=" + CalendarViews.Name(_view) + "&date=" + Days.Iso(_date) + (_familyAsked ? "&family=1" : ""), ViewKey(_view), [.. views])
         {
             DateDialog = true, Trailing = new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, IconOnly = true },
-            // below 900 px the bar stands in the phone's top bar: the date opens the small month with "Today", the view opens the views, the switches, the search and the calendar list
-            InTopBar = true, Month = SmallMonth(), MenuExtra = new SidePanel(new LinkButton("/search", "search.title", ButtonKind.Quiet) { IconName = Ic.Search, Wide = true }, List("cm")),
+            // below 900 px the bar stands in the phone's top bar: the date opens the small month with "Today", the view opens the views, the switches and the calendar list
+            InTopBar = true, Month = SmallMonth(), MenuExtra = List("cm"),
         };
     }
 
