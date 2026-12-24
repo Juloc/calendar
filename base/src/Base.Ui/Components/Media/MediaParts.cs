@@ -33,7 +33,7 @@ public sealed class MediaRow(params MediaCard[] cards) : IComponent
             h.Open(Tag.Div); h.Class("cluster"u8); h.Class("between"u8);
             h.Open(Tag.H2); h.Class("ct"u8); if (TitleKey is not null) h.T(TitleKey); else if (Title is not null) h.Text(Title); h.Close(Tag.H2);
             h.Open(Tag.Div); h.Class("cluster"u8); h.Class("media-row-tools"u8);
-            if (AllHref is not null) { h.Open(Tag.A); h.Class("media-all"u8); h.Set(Attr.Href, AllHref); h.Open(Tag.Span); h.T(AllKey); h.Close(Tag.Span); Icon.Write(ref h, Ic.Right); h.Close(Tag.A); }
+            if (AllHref is not null) { h.Open(Tag.A); h.Class("media-all"u8); h.Set(Attr.Href, AllHref); h.Open(Tag.Span); h.T(AllKey); h.Close(Tag.Span); Icon.WriteSmall(ref h, Ic.Right); h.Close(Tag.A); }
             if (!Wrap) { h.Use("c/MediaRow.js"); WriteArrow(ref h, "media.row.previous", Ic.Left, "-1"); WriteArrow(ref h, "media.row.next", Ic.Right, "1"); }
             h.Close(Tag.Div);
             h.Close(Tag.Div);
@@ -92,7 +92,7 @@ public sealed class RankList(string? titleKey, params RankItem[] items) : ICompo
             h.Open(Tag.H3); h.Class("media-title"u8); h.Open(Tag.A); h.Class("media-link"u8); h.Set(Attr.Href, it.Href); h.Text(it.Title); h.Close(Tag.A); h.Close(Tag.H3);
             if (it.Kind is not null || it.Year is not null)
             {
-                h.Open(Tag.Div); h.Class("media-meta"u8); h.Open(Tag.Span); h.Class("media-kind"u8); Icon.Write(ref h, it.KindIcon);
+                h.Open(Tag.Div); h.Class("media-meta"u8); h.Open(Tag.Span); h.Class("media-kind"u8); Icon.WriteSmall(ref h, it.KindIcon);
                 h.Open(Tag.Span); if (it.Kind is not null) h.Text(it.Kind); if (it.Kind is not null && it.Year is not null) h.Text(" \u00b7 "); if (it.Year is not null) h.Text(it.Year); h.Close(Tag.Span);
                 h.Close(Tag.Span); h.Close(Tag.Div);
             }
@@ -104,7 +104,7 @@ public sealed class RankList(string? titleKey, params RankItem[] items) : ICompo
     }
 }
 
-/// <summary>The colour of the dot in front of a <see cref="MediaTag"/>: none, or one of the family's tones (in the library, accent, waiting, busy, quiet).</summary>
+/// <summary>The state symbol in front of a <see cref="MediaTag"/>: none, or one of the family's tones (in the library, accent, waiting, busy, quiet).</summary>
 public enum MediaDot { None, Ok, Accent, Warn, Info, Quiet }
 
 /// <summary>
@@ -200,7 +200,7 @@ public sealed class MediaHero(string title, string text) : IComponent
         else if (Rating is not null || Facts.Length > 0)
         {
             h.Open(Tag.P); h.Class("media-facts"u8);
-            if (Rating is not null) { h.Open(Tag.Span); h.Class("media-rating"u8); Icon.Write(ref h, Ic.Star); h.Open(Tag.Span); h.Text(Rating); h.Close(Tag.Span); h.Close(Tag.Span); }
+            if (Rating is not null) { h.Open(Tag.Span); h.Class("media-rating"u8); Icon.WriteSmall(ref h, Ic.Star); h.Open(Tag.Span); h.Text(Rating); h.Close(Tag.Span); h.Close(Tag.Span); }
             if (Facts.Length > 0) { h.Open(Tag.Span); h.Text((Rating is not null ? " \u00b7 " : "") + string.Join(" \u00b7 ", Facts)); h.Close(Tag.Span); }
             h.Close(Tag.P);
         }
@@ -210,7 +210,7 @@ public sealed class MediaHero(string title, string text) : IComponent
             if (pr.Percent < 0 || pr.Percent > 100) throw new ArgumentOutOfRangeException(nameof(Progress), "A progress is a whole percent from 0 to 100.");
             h.Open(Tag.Div); h.Class("media-hero-progress"u8);
             h.Open(Tag.P); h.Open(Tag.B); h.Text(pr.Title); h.Close(Tag.B); if (pr.Detail is not null) { h.Open(Tag.Span); h.Text(pr.Detail); h.Close(Tag.Span); } h.Close(Tag.P);
-            new Meter(pr.Percent, 100) { Bare = true, LabelKey = "media.progress" }.Write(ref h);
+            new Meter(pr.Percent, 100) { Bare = true, Form = PartForm.A, LabelKey = "media.progress" }.Write(ref h);
             h.Close(Tag.Div);
         }
         if (Primary is not null || Secondary is not null || More.Length > 0)
@@ -232,9 +232,14 @@ public sealed class MediaHero(string title, string text) : IComponent
         {
             var link = t.Href is not null;
             h.Open(link ? Tag.A : Tag.Span); h.Class("media-tag"u8); if (link) h.Set(Attr.Href, t.Href!);
-            if (t.Dot != MediaDot.None) { h.Open(Tag.I); h.Class("media-dot"u8); h.Class(t.Dot switch { MediaDot.Ok => "ok", MediaDot.Accent => "accent", MediaDot.Warn => "warn", MediaDot.Info => "info", _ => "quiet" }); h.Set(Attr.AriaHidden, "true"); h.Close(Tag.I); }
+            if (t.Dot != MediaDot.None)
+            {
+                // the symbol of the state in its tone, never a dot
+                var (tone, symbol) = t.Dot switch { MediaDot.Ok => ("ok", Ic.CheckCircle), MediaDot.Accent => ("accent", Ic.Spark), MediaDot.Warn => ("warn", Ic.Alert), MediaDot.Info => ("info", Ic.Info), _ => ("quiet", Ic.Pause) };
+                h.Open(Tag.I); h.Class("media-dot"u8); h.Class(tone); h.Set(Attr.AriaHidden, "true"); Icon.WriteSmall(ref h, symbol); h.Close(Tag.I);
+            }
             if (t.Lead is not null) h.Text(t.Lead + (t.IconName is null ? " " : ""));
-            if (t.IconName is not null) Icon.Write(ref h, t.IconName);
+            if (t.IconName is not null) Icon.WriteSmall(ref h, t.IconName);
             h.Text(t.Text);
             h.Close(link ? Tag.A : Tag.Span);
         }

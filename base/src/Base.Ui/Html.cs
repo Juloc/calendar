@@ -19,12 +19,6 @@ public sealed class PageUses
 
     /// <summary>A component of this page may show a frame of the Files app (the dialog of the pick or of the save): the answer then allows that origin, and only that one, in <c>frame-src</c> (SEC-02, decision 887).</summary>
     internal bool FramesFiles { get; set; }
-
-    /// <summary>The person turned single-key shortcuts off (decision 950); set by the pipeline from the caller.</summary>
-    internal bool KeysOff { get; set; }
-
-    /// <summary>The path and query of the page being written, so a form of a part can lead back to it; "/" where nothing set it.</summary>
-    internal string Here { get; set; } = "/";
 }
 
 /// <summary>
@@ -56,9 +50,13 @@ public ref struct Html
         FormToken = formToken;
         Icons = icons ?? IconSet.Default;
         Posted = posted;
+        Forms = PartForms.Default;
     }
 
     public readonly string? FormToken { get; }
+
+    /// <summary>The app's default forms of charts and small measures (<see cref="Look.Forms"/>, decision 953); the pipeline sets it, a part of a test has <see cref="PartForms.Default"/>.</summary>
+    internal PartForms Forms { readonly get; set; }
 
     /// <summary>The id of the form being written (<see cref="Form.Id"/>), so a control knows whether the post that is answered was its own form's; null outside a form or in one without an id.</summary>
     internal string? FormId;
@@ -90,12 +88,6 @@ public ref struct Html
 
     /// <summary>Says that this page may show a frame of the Files app: the pipeline then writes its origin into <c>frame-src</c> (and no other page gets one). A writer without a collector ignores it.</summary>
     internal readonly void UseFilesFrame() { if (_uses is { } u) u.FramesFiles = true; }
-
-    /// <summary>The person turned single-key shortcuts off (decision 950).</summary>
-    internal readonly bool KeysOff => _uses?.KeysOff ?? false;
-
-    /// <summary>The path and query of the page being written.</summary>
-    internal readonly string Here => _uses?.Here ?? "/";
 
     /// <summary>The icon file and the pack of the app (KIT-01).</summary>
     public readonly IconSet Icons { get; }
@@ -216,17 +208,16 @@ public ref struct Html
     }
 
     /// <summary>
-    /// The address of one icon of the sprite: the file, <c>#</c>, the name (and <c>-filled</c> in the filled pack). Written piece by piece, so an icon in a row of a list allocates nothing.
+    /// The address of one icon of the sprite: the file (the small drawing when asked), <c>#</c>, the id of the name (<see cref="IconSprite.IdOf"/>). Written piece by piece, so an icon in a row of a list allocates nothing.
     /// The name must be one of the sprite (the icons of the components are constants, the places of the app are checked at start).
     /// </summary>
-    internal void IconHref(IconSet icons, string name)
+    internal void IconHref(IconSet icons, string name, bool small = false)
     {
         BeforeAttr();
         Put(Attr.Href.Prefix);
-        EncodeText(icons.File);
+        EncodeText(small ? icons.Small : icons.File);
         Put("#"u8);
-        EncodeText(name);
-        if (icons.Filled) Put("-filled"u8);
+        EncodeText(IconSprite.IdOf(name, icons.Filled));
         Put("\""u8);
     }
 
