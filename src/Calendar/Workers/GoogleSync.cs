@@ -177,5 +177,6 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         return local.GoogleEtag is null && ev.Cancelled;
     }
 
-    private static bool Differs(EntryRow local, GoogleEvent ev) => EventBody.Differing(local, ev).Any() || ev.Extras is { } x && local.Recur != x.Recur;
+    // the dates taken out of a series count too: a date that comes back was deleted by the person, and that is not lost in silence
+    private static bool Differs(EntryRow local, GoogleEvent ev) => EventBody.Differing(local, ev).Any() || ev.Extras is { } x && (local.Recur != x.Recur || local.Recur is not null && !(local.Exdates ?? []).Order().SequenceEqual(x.Exdates.Order()));
 }

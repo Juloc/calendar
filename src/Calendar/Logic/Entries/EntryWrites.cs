@@ -96,31 +96,35 @@ public static partial class EntryWrites
     /// </summary>
     private static async ValueTask RehomeAsync(SqlTx tx, Guid userId, EntryRow before, Guid target, string who, CancellationToken ct)
     {
-        var row = (await tx.QueryAsync("select removals::text, google::text, sent is not null from outbox where user_id = $1 and entry_id = $2 for update",
-            r => (Removals: r.TextOrNull(0), Google: r.TextOrNull(1), Begun: r.GetBoolean(2)), ct, userId, before.Id)).FirstOrDefault();
+        var row = (await tx.QueryAsync("select removals::text, google::text, sent is not null, sent::text from outbox where user_id = $1 and entry_id = $2 for update",
+            r => (Removals: r.TextOrNull(0), Google: r.TextOrNull(1), Begun: r.GetBoolean(2), Sent: r.TextOrNull(3)), ct, userId, before.Id)).FirstOrDefault();
         var removals = row.Removals is null ? [] : JsonSerializer.Deserialize<List<Removal>>(row.Removals)!;
         var id = Calendar.Google.GoogleClient.EventId(before.Id);
         var waiting = GoogleWrite.From(row.Google);
         // where the entry really is at Google, noted at the first move: null when Google cannot have it anywhere
         var home = row.Removals is not null ? waiting?.Home : before.GoogleEventId is not null || row.Begun ? new Removal(before.CalendarId!.Value, before.GoogleEventId ?? id) : null;
         // always asked to be removed, also when the insert was never confirmed: an answer that was lost would leave the event behind
-        removals.Add(new Removal(before.CalendarId!.Value, before.GoogleEventId ?? id));
-        removals.RemoveAll(r => r.C == target && r.E == id);          // back where it was: the insert under this id finds the event and writes it again
+        var leaving = before.GoogleEventId ?? id;
+        var tried = Sent.From(row.Sent) is { } sent && sent.Tried(before.CalendarId!.Value, leaving) ? sent.States : null;
+        removals.Add(new Removal(before.CalendarId!.Value, leaving, tried, before.GoogleEtag is "-" ? null : before.GoogleEtag));
+        // back where it was: the insert under this id finds the event and writes it again, over what the app left there
+        var back = removals.FirstOrDefault(r => r.C == target && r.E == id);
+        removals.RemoveAll(r => r.C == target && r.E == id);
         await tx.ExecAsync("delete from google_removal where user_id = $1 and calendar_id = $2 and event_id = $3", ct, userId, target, id);          // nor is it removed there any more
-        await tx.ExecAsync("update entry set calendar_id = $3, google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and id = $2", ct, userId, before.Id, target);
+        await tx.ExecAsync("update entry set calendar_id = $3, google_event_id = $4, google_etag = $5, google_updated = null where user_id = $1 and id = $2", ct, userId, before.Id, target, back?.Etag is null ? null : id, back?.Etag);
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op, removals, google) values ($1, $2, 'insert', $3::jsonb, $4::jsonb)
             on conflict (entry_id) do update set op = 'insert', removals = $3::jsonb, google = $4::jsonb, attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version')
             """, ct, before.Id, userId, JsonSerializer.Serialize(removals), new GoogleWrite { Kind = GoogleWrite.Own, By = waiting?.By ?? who, Mine = waiting?.Mine ?? false, Old = waiting?.Old, Home = home }.ToJson());
-        await OwnCancelledAsync(tx, userId, before.Id, target, ct);
+        await OwnCancelledAsync(tx, userId, before.Id, target, ct, back?.Tried);
     }
 
     /// <summary>
     /// Notes on a queued new event that a cancelled one under its id in that calendar is the app's own doing (a delete taken back, a move back): the writer confirms it again, also when the first try did not get that far.
     /// </summary>
-    private static async ValueTask OwnCancelledAsync(SqlTx tx, Guid userId, Guid entryId, Guid calendarId, CancellationToken ct) =>
+    private static async ValueTask OwnCancelledAsync(SqlTx tx, Guid userId, Guid entryId, Guid calendarId, CancellationToken ct, string[]? tried = null) =>
         await tx.ExecAsync("update outbox set sent = $3::jsonb where user_id = $1 and entry_id = $2", ct, userId, entryId,
-            new Sent(calendarId, Calendar.Google.GoogleClient.EventId(entryId), [EventState.Cancelled]).ToJson());
+            new Sent(calendarId, Calendar.Google.GoogleClient.EventId(entryId), [EventState.Cancelled, .. tried ?? []]).ToJson());
 
     /// <summary>The new values of an existing entry, for move_entry and move_plan_entry: a block of a routine or task keeps its kind, and a kept repeat stays the entry's own rule.</summary>
     public static ValueTask<EntryRow?> MoveAsync(SqlTx tx, Author by, EntryRow existing, CheckedEntry e, bool keepRepeat, CancellationToken ct, Guid? calendarId = null, string? notify = null) =>
