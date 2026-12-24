@@ -7,6 +7,9 @@ public sealed class SplitPane(IComponent body)
     public string? Title { get; init; }
     public IComponent? Bar { get; init; }
 
+    /// <summary>The name of the heading as a swapped part (<see cref="SwapPart"/>), when a form on the page changes what is chosen without a load. Null: the heading stays until the next load.</summary>
+    public string? TitlePart { get; init; }
+
     internal IComponent Body => body;
 }
 
@@ -45,7 +48,7 @@ public sealed class SplitView(SplitPane? list, SplitPane entry) : IComponent, IM
     {
         if (pane.TitleKey is not null || pane.Title is not null)
         {
-            h.Open(heading); h.Class("split-title"u8); if (heading == Tag.Div) h.Set(Attr.AriaHidden, "true");
+            h.Open(heading); h.Class("split-title"u8); if (heading == Tag.Div) h.Set(Attr.AriaHidden, "true"); if (pane.TitlePart is not null) h.Set(Swap.PartAttr, pane.TitlePart);
             if (pane.TitleKey is { } key) h.T(key); else h.Text(pane.Title!);
             h.Close(heading);
         }

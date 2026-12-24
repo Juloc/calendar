@@ -17,8 +17,7 @@ a.mm-d.sel::before { background: var(--accent-soft); }
 a.mm-d.today { color: var(--on-accent); }
 a.mm-d.today::before { --own: var(--accent); background: var(--accent); }
 a.mm-d:focus-visible, .mm-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--r-s); }
-.mm-d.marked::after, .mm-d > .day-dots { position: absolute; top: 24px; }
-.mm-d.marked::after { content: ""; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
-.mm-d > .day-dots { left: 0; right: 0; display: flex; justify-content: center; gap: 2px; }
+.mm-d.marked::after { content: ""; position: absolute; top: 24px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+.mm-d > .day-dots { position: absolute; top: 24px; left: 0; right: 0; display: flex; justify-content: center; gap: 2px; }
 .mm-d > .day-dots > i { flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--cat); }
 @media (forced-colors: active) { a.mm-d.today::before { outline: 2px solid Highlight; } a.mm-d.sel::before { outline: 1px solid CanvasText; } .mm-d.marked::after { background: CanvasText; } }
