@@ -1,11 +1,16 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Base.Core;
 
 namespace Calendar.Plans;
 
-/// <summary>A routine as a person (or a model) gives it. What is left out has a default: a routine, one a day, every day, active, flexible, priority 2.</summary>
+/// <summary>
+/// A routine as a person (or a model) gives it. What is left out has a default: a routine, one a day, every day, active, flexible, priority 2. The mark (colour and symbol) is the person's page only, no tool takes or says it; on a
+/// change it is kept unless <c>SetMark</c> says to write it (then an empty one is the app's default).
+/// </summary>
 public sealed record RoutineRequest(string? Title, string? Kind = null, int? Minutes = null, string? PerPeriod = null, int? Times = null, int? DaysOfWeek = null, string? WindowFrom = null, string? WindowTo = null, bool? Flexible = null,
-    int? MinGapMinutes = null, int? AfterWorkMinutes = null, int? Priority = null, bool? Active = null, string? StartsOn = null, string? EndsOn = null);
+    int? MinGapMinutes = null, int? AfterWorkMinutes = null, int? Priority = null, bool? Active = null, string? StartsOn = null, string? EndsOn = null,
+    [property: JsonIgnore] int? Colour = null, [property: JsonIgnore] string? Icon = null, [property: JsonIgnore] bool SetMark = false);
 
 /// <summary>A routine to change: its id and all the values it has afterwards.</summary>
 public sealed record UpdateRoutineInput(Guid Id, RoutineRequest Routine);
@@ -39,11 +44,13 @@ public static class RoutineRules
         var priority = v.Int("priority", b.Priority ?? 2, 1, 3);
         var starts = Date(v, "startsOn", b.StartsOn);
         var ends = Date(v, "endsOn", b.EndsOn);
+        if (b.Colour is < 0 or > 9) v.Fail("colour", Validator.OutOfRange);
+        if (b.Icon is not null && !RoutineMarks.Icons.Contains(b.Icon)) v.Fail("icon", Validator.NotValid);
         if (v.Ok && (to.CompareTo(from) <= 0 || (TimeOnly.Parse(to) - TimeOnly.Parse(from)).TotalMinutes < minutes)) v.Fail("windowTo", Validator.OutOfRange);      // the window must hold the block
         if (v.Ok && starts is { } s && ends is { } e && e < s) v.Fail("endsOn", Validator.OutOfRange);
         if (v.Ok && per == "week" && times > BitCount(days)) v.Fail("times", Validator.OutOfRange);
         if (v.Ok && !(b.Flexible ?? true) && per == "day" && times > 1) v.Fail("times", Validator.OutOfRange);      // a fixed routine sits at the start of its window: twice a day cannot be
-        return v.Ok ? (v, new RoutineInput(title, kind, minutes, per, times, days, from, to, b.Flexible ?? true, gap, after, priority, b.Active ?? true, starts, ends)) : (v, null);
+        return v.Ok ? (v, new RoutineInput(title, kind, minutes, per, times, days, from, to, b.Flexible ?? true, gap, after, priority, b.Active ?? true, starts, ends, b.Colour, b.Icon, b.SetMark)) : (v, null);
     }
 
     public static (Validator V, DateOnly From, DateOnly To) Hints(HintRange r)

@@ -647,6 +647,10 @@ The trigger is 3.5. The run's `Range` is from the earliest changed day to `Now +
 
 A table of cases (given fixed dates and routines → expected blocks): buffer around a date; daily limit; fixed routine with an occupied slot; weekly routine spreads over days; a break rule; due date beats no due date; splittable task; unplaced with reason; new date pushes only colliding blocks; pinned never moves; running twice changes nothing; summer-time change keeps the local time of a routine; midnight-crossing events; all-day dates; the other person's busy blocks; 100 tasks on 14 days run in under 200 ms.
 
+### 4.9 Routines: mark, week and the person's acts
+
+**Mark** (`040_routine_marks.sql`): `routine.colour` (0 to 9) and `routine.icon` (a name of `RoutineMarks.Icons`), both may be empty. `RoutineMarks.Effective` (pure) gives the rest when read: colours in the order of creation from a fixed order without 8 (red), one twice only when nine are taken; the symbol after a word of the title, else `check-circle`. No tool takes or says either; a change keeps them unless the person's page sets `SetMark`.
+
 ## 5. Plan runs in practice
 
 `Plans.Run(user, range, by)`: loads inputs (1 query per table, only the person's rows plus the shared flags), calls `Planner.Plan`, compares `input_hash` with the last run's (equal and nothing dirty → no new run), applies blocks/moves/removals to `entry` + writes `plan_run` + `plan_change` + `outbox` in **one transaction** (DATA-01). The morning run is `by='morning'` at `replan_from_hour` local time (the worker checks every minute against the person's zone; once per day, recorded). A run triggered by a page is synchronous and returns the summary; by an event, asynchronous.

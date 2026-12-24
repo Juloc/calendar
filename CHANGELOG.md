@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Routines can have a colour and a symbol; without one the app gives a fixed one.
 - Base 2.0.1-dev.101.
 - The app is called "Kalender" in German.
 - On a phone a week shows an all-day entry of one day on one line.

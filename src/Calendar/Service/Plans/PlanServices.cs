@@ -27,10 +27,12 @@ public sealed class ReadRoutines(TimeProvider clock) : Service<None, IReadOnlyLi
         var now = clock.GetUtcNow();
         var batch = c.Sql.Batch();
         var routines = batch.Add(RoutineStore.ListSql, RoutineStore.Read, c.UserId);
+        var stored = batch.Add(RoutineStore.MarksSql, RoutineStore.ReadMark, c.UserId);
         var stats = batch.Add(RoutineStore.StatsSql, RoutineStore.ReadStats, c.UserId, now.AddDays(-7), now.AddDays(-28), now);
         await batch.RunAsync(c.Ct);
         var byRoutine = stats.Items.ToDictionary(s => s.Item1, s => s.Item2);
-        return routines.Items.Select(r => new RoutineView(r, byRoutine.GetValueOrDefault(r.Id, new RoutineStats(0, 0, 0, 0, 0, 0)))).ToList();
+        var marks = RoutineMarks.Effective(stored.Items);
+        return routines.Items.Select(r => new RoutineView(r with { Colour = marks[r.Id].Colour, Icon = marks[r.Id].Icon }, byRoutine.GetValueOrDefault(r.Id, new RoutineStats(0, 0, 0, 0, 0, 0)))).ToList();
     }
 }
 
@@ -50,7 +52,7 @@ public sealed class AddRoutine : Service<RoutineRequest, RoutineRow>
         var count = (await c.Tx.QueryAsync(RoutineStore.CountSql, r => r.GetInt64(0), c.Ct, c.UserId))[0];
         if (count >= RoutineStore.MaxRoutines) return Error.Conflict("routine.too_many", "That is enough routines.");
         var id = Ids.New();
-        await c.Tx.ExecAsync(RoutineStore.InsertSql, c.Ct, [id, c.UserId, .. RoutineStore.Values(input!)]);
+        await c.Tx.ExecAsync(RoutineStore.InsertSql, c.Ct, [id, c.UserId, .. RoutineStore.InsertValues(input!)]);
         await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);
         var made = (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, id))[0];
         if (c.Caller.SeesAsAi()) await c.Tx.ExecAsync("update routine set ai_made = $3::jsonb where user_id = $1 and id = $2", c.Ct, c.UserId, id, AiRecords.Shown(made).ToJsonString());          // what its undo may take back
@@ -98,7 +100,7 @@ public sealed class UpdateRoutine : Service<UpdateRoutineInput, RoutineRow>
     {
         var (_, input) = RoutineRules.Check(c.In.Routine);
         if (await AiFreed.RefusalAsync(c, calendar: null) is { } closed) return closed;
-        if (await c.Tx.ExecAsync(RoutineStore.UpdateSql, c.Ct, [c.UserId, c.In.Id, .. RoutineStore.Values(input!)]) == 0) return Error.NotFound();
+        if (await c.Tx.ExecAsync(RoutineStore.UpdateSql, c.Ct, [c.UserId, c.In.Id, .. RoutineStore.UpdateValues(input!)]) == 0) return Error.NotFound();
         await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);
         return (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, c.In.Id))[0];
     }
