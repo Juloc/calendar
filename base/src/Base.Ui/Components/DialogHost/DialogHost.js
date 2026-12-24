@@ -4,7 +4,7 @@
 // shows there; a card that comes back (a mistake in a field, the next step) replaces the content of the dialog, and closing it after that loads the page again. Without this script the address is a page of the shell (PAGE-01). A card that is already a page (the address typed or reloaded)
 // posts the same way and replaces its history entry, so Back never returns to a form that was saved (A32). Focus goes into the dialog and back to what opened it.
 import { dialogUrl } from './DialogUrl.js';
-import { styled, onPage } from './dom.js';
+import { styled, onPage, inert } from './dom.js';
 import './LeaveGuard.js';        // an edit in the dialog asks before it is closed unsaved
 import './FoldRow.js';           // a row of an entry sheet in a dialog keeps its head in step: a card brings no scripts of its own
 import './DatePicker.js';        // a date in a dialog looks as on a page
@@ -70,7 +70,7 @@ const fill = (el, card) => {
   uniqueForms(card);
   el.className = card.className.replace('as-page', '').trim() + (el === host ? ' blocking' : ' as-page');
   el.setAttribute('aria-labelledby', card.getAttribute('aria-labelledby') || '');
-  el.replaceChildren(...[...card.childNodes].map((n) => document.adoptNode(n)));
+  el.replaceChildren(...[...inert(card).childNodes].map((n) => document.adoptNode(n)));
 };
 
 // with a finger a field gets the focus only where the page asks for it (autofocus): it would open the keyboard over a card one only wants to read
@@ -114,7 +114,10 @@ const open = async (from, href, init) => {
 const done = async (to) => {
   posted = false;
   const target = dialogUrl(to, location.href);
+  // the question of a job key (JobKey.js, decision 995): the page stays, the key reads where the post led and goes on
+  const key = opener?.closest?.('b-jobkey');
   close();
+  if (key?.follow) { key.follow(target || location.href); return; }
   let alive = false;
   try { alive = (await fetch(location.pathname + location.search, { credentials: 'same-origin', headers: { 'X-Base-Probe': '1' } })).ok; } catch { /* the page is not there */ }
   if (alive) location.reload(); else location.replace(target || '/');
