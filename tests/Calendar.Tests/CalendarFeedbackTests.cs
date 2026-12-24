@@ -73,6 +73,21 @@ public partial class CalendarFeedbackTests
     }
 
     [Fact]
+    public async Task The_all_day_row_draws_one_bar_square_at_the_edges_and_leads_to_the_day_when_full()
+    {
+        await using var w = await StartAsync();
+        await EntryAsync(w, w.Anna, "Trip (example)", "2027-03-05T00:00", "2027-03-17T00:00", allDay: true);
+        foreach (var n in new[] { 1, 2, 3, 4, 5 }) await EntryAsync(w, w.Anna, "Extra " + n + " (example)", "2027-03-10T00:00", "2027-03-11T00:00", allDay: true);
+
+        var week = View(await Page(w.Anna, "/?view=week&date=2027-03-10"));
+        Assert.Equal(1, Count(week, ">Trip \\(example\\)<"));
+        Assert.Contains("href=\"/?view=day&date=2027-03-10\"", week);
+        Assert.Matches("\\+\\d", week);
+        var three = View(await Page(w.Anna, "/?view=3day&date=2027-03-10"));
+        Assert.Equal(1, Count(three, ">Trip \\(example\\)<"));
+    }
+
+    [Fact]
     public async Task The_month_draws_one_day_with_its_time_and_all_day_or_longer_as_bars()
     {
         await using var w = await StartAsync();

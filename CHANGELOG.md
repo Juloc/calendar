@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Day, days and week: an entry over several days is one bar in the all-day row; a full row says "+n" and leads to the day.
 - An entry with a colour of its own shows its calendar's colour as a stripe.
 - Month: an entry of one day has its time, all-day ones and those over several days are bars across the days.
 - Nothing appears or disappears above the calendar any more: what did not arrive at Google, and a lost connection, stand on top of "Changes" (and at the account in the calendar list).

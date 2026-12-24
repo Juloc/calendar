@@ -253,7 +253,13 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
                 ? new AllDayItem(due.Title, 9, due.Href) { TickAction = "/todo/tick", TickFields = [("id", due.Id.ToString("D")), ("occurrence", due.Occurrence), ("next", _here)], Done = due.Done }
                 : new AllDayItem((due.Done ? "☑ " : "☐ ") + due.Title, 9, due.Href));
         foreach (var e in Rail.AllDay(_entries, day, _zone))
-            items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null) { Dialog = true, Edge = Rail.Edge(e) });
+            {
+            var (first, last) = Rail.Days(e, _zone);
+            items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null)
+            {
+                Dialog = true, Edge = Rail.Edge(e), Span = last > first ? Rail.SpanKey(e, first) : null, Before = first < _from, After = last >= _to,
+            });
+        }
         return items;
     }
 
@@ -273,7 +279,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             foreach (var p in placed[i]) blocks.Add((i, Block(p)));
             allDay.Add(AllDayOf(days[i]));
         }
-        return new WeekGrid("week.grid", heads, blocks) { FromHour = from, ToHour = to, Now = _now, AllDay = allDay, SlotHref = Slot };
+        return new WeekGrid("week.grid", heads, blocks) { FromHour = from, ToHour = to, Now = _now, AllDay = allDay, AllDayMoreHref = i => Url(CalView.Day, days[i]), SlotHref = Slot };
     }
 
     private IComponent Month()
