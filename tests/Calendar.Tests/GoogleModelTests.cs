@@ -38,6 +38,7 @@ public class GoogleModelTests
         foreach (var seed in new[] { 1023, 30574, 30763, 31757 }) seeds.Add(true, seed, true, true);
         // two accounts with shared calendars: a delete after a move back dropped the write while the event still stood at home
         foreach (var seed in new[] { 50001, 50360, 50394, 51074, 51274, 51428, 51495, 51774, 51987 }) seeds.Add(true, seed, true, true);
+        seeds.Add(true, 1047, true, true);          // an event made at Google, with guests, moved away and back: events.move into its own calendar, for ever
         return seeds;
     }
 

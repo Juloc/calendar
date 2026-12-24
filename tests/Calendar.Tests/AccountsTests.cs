@@ -554,6 +554,27 @@ public class AccountsTests
     }
 
     [Fact]
+    public async Task A_move_there_and_back_of_an_event_made_at_Google_keeps_that_event_and_its_guests()
+    {
+        await using var w = await StartAsync();
+        var made = await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)"));
+        var sport = await w.Google_(made.Value.Id);
+        var plan = w.Google.ByAppCalendars(Anna).First(c => c != sport);
+        var at = DateTimeOffset.UtcNow.Date.AddDays(2).AddHours(10);
+        var id = w.Google.AddEvent(Anna, plan, "From the phone (example)", at, at.AddHours(1));
+        w.Google.SetField(Anna, plan, id, "attendees", new JsonArray(new JsonObject { ["email"] = "guest@example.com" }));
+        await w.Sync();
+        var entry = Assert.Single(await w.Titled(w.Anna, "From the phone (example)"));
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), World.Into(entry, made.Value.Id, "none"))).Ok);
+        Assert.True((await w.Anna.Run(w.Svc<MoveEntry>(), World.Into(entry, entry.CalendarId!.Value, "none"))).Ok);
+        await w.Sync();
+        Assert.Equal(0, await w.Count("select count(*) from outbox"));
+        Assert.Equal(id, Assert.Single(w.Google.EventsOf(Anna, plan)).Id);
+        Assert.Equal("guest@example.com", w.Google.BodyOf(Anna, plan, id)?["attendees"]?[0]?["email"]?.GetValue<string>());
+        Assert.Empty(w.Google.EventsOf(Anna, sport));
+    }
+
+    [Fact]
     public async Task A_sync_notice_and_the_changes_name_the_account_only_when_there_are_several()
     {
         await using var w = await StartAsync();

@@ -143,16 +143,29 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                 if (await store.FindCalendarAsync(row.UserId, gone.C, ct) is not { IsOwn: true } left) continue;
                 var source = await RawAsync(account, left.GoogleId, gone.E, ct);
                 var alive = source is { } s && !Cancelled(s);
-                // an event with guests is MOVED (events.move keeps it and its guests); deleting it and making a new one would drop them without a word
+                // an event with guests is never deleted and made anew, which would drop them without a word
                 if (alive && !deleting && WriteRules.Facts(source!.Value).Guests > 0)
                 {
-                    // the person says whether the guests hear of it; a move that was given up goes back without telling anybody
+                    // the entry came back to the calendar this very event is in (it was made at Google, under an id of its own): it stays, and takes the entry's values
+                    if (left.Id == own.Id)
+                    {
+                        await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, null, ct);
+                        entry = entry with { GoogleEventId = gone.E, GoogleEtag = null };
+                        continue;
+                    }
+                    // the person says whether the guests hear of the move; a move that was given up goes back without telling anybody
                     if (!returning && (ai || write?.Notify is null)) return (WriteResult.Refused, "ask_guests");
-                    await attempt.SeenAsync(gone.E, EventState.Absent, EventState.Of(source), ct);
-                    var moved = await access.RunAsync(account, t => client.MoveEvent(t, left.GoogleId, gone.E, own.GoogleId, returning ? GoogleClient.Silent : send, zone, ct), ct);
-                    await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, moved.Etag, ct);
-                    entry = entry with { GoogleEventId = gone.E, GoogleEtag = moved.Etag };
-                    continue;
+                    if (await RawAsync(account, own.GoogleId, gone.E, ct) is not { } held || Cancelled(held))
+                    {
+                        // events.move keeps the event and its guests
+                        await attempt.SeenAsync(gone.E, EventState.Absent, EventState.Of(source), ct);
+                        var moved = await access.RunAsync(account, t => client.MoveEvent(t, left.GoogleId, gone.E, own.GoogleId, returning ? GoogleClient.Silent : send, zone, ct), ct);
+                        await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, moved.Etag, ct);
+                        entry = entry with { GoogleEventId = gone.E, GoogleEtag = moved.Etag };
+                        continue;
+                    }
+                    // that calendar holds an event under this id already: the one with the guests stays where it is
+                    if (!returning) return (WriteResult.Refused, "refused");
                 }
                 // moved before and the answer was lost: it is here already, as it was moved (never an event that was here all along, or one changed at Google since)
                 if (!alive && !deleting && attempt.Any && await RawAsync(account, own.GoogleId, gone.E, ct) is { } arrived && !Cancelled(arrived) && attempt.Left(gone.E, EventState.Of(arrived)))
