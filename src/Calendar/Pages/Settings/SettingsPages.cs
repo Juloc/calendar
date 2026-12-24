@@ -494,7 +494,8 @@ public sealed class CalendarPage(ReadCalendars read, UpdateCalendar update, SetC
         page.Add(new Card("settings.calendars_title", new Form("/settings/calendars/" + cal.Id.ToString("D"), [.. fields]) { Id = FormId, Autosave = saves, Reload = "read appEdit" }));
         if (!cal.IsAi) page.Add(AiChoices(cal));          // its own calendar is always open to the AI
         if (cal.IsExtra && _canWrite)
-            page.Add(new Card(null, new RowList([new ListRow(new Lead(Ic.Trash), new T("cal.delete_title"), new T("cal.delete_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendars/" + cal.Id.ToString("D") + "/delete" }])));
+            // delete stands apart and is red; its question is a window over this page
+            page.Add(new El(Tag.Div, new LinkButton("/settings/calendars/" + cal.Id.ToString("D") + "/delete", "cal.delete_title", ButtonKind.QuietDanger) { IconName = Ic.Trash, Dialog = true }).Class("cluster"));
     }
 }
 

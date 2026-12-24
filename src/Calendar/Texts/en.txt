@@ -108,7 +108,6 @@ cal.make = Create
 cal.made = The calendar is made.
 cal.extra = Your calendar (the app writes here)
 cal.delete_title = Delete calendar
-cal.delete_sub = At Google too
 cal.delete_text.one = "{name}" is deleted at Google too. It holds 1 entry. At Google this cannot be undone.
 cal.delete_text.other = "{name}" is deleted at Google too. It holds {n} entries. At Google this cannot be undone.
 cal.delete_keep = The entries stay for 30 days under Changes, Deleted.

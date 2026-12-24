@@ -108,7 +108,6 @@ cal.make = Anlegen
 cal.made = Der Kalender ist angelegt.
 cal.extra = Dein Kalender (hier schreibt die App)
 cal.delete_title = Kalender löschen
-cal.delete_sub = Auch bei Google
 cal.delete_text.one = „{name}“ wird auch bei Google gelöscht. Darin steht 1 Termin. Bei Google lässt sich das nicht rückgängig machen.
 cal.delete_text.other = „{name}“ wird auch bei Google gelöscht. Darin stehen {n} Termine. Bei Google lässt sich das nicht rückgängig machen.
 cal.delete_keep = Die Termine bleiben 30 Tage unter „Änderungen“, „Gelöscht“.

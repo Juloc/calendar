@@ -87,7 +87,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
             var failed = s.Error is { Length: > 0 };
             IComponent[] end = _canWrite
                 ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
-                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }]
+                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
                 : [];
             rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
         }
@@ -102,7 +102,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         else
             parts.Add(new RowList(_birthdays.Take(MaxBirthdayRows).Select(b => (IComponent)new ListRow(null, new Text(b.Name), null,
                 _canWrite
-                    ? [new Text(FixedWords.Birthday(_texts, b)), new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true }]
+                    ? [new Text(FixedWords.Birthday(_texts, b)), new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
                     : [new Text(FixedWords.Birthday(_texts, b))])))
             { Variant = ListVariant.Dense });
         if (_birthdays.Count > MaxBirthdayRows) parts.Add(new Muted(new Say(DateWords.Form("bd.more", _birthdays.Count - MaxBirthdayRows), ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture)))));
