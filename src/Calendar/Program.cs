@@ -45,7 +45,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write", "keys.read", "keys.write"]),
     ],
     // attachments of entries (ARCHITECTURE 3.13): base's file store without links, and base's pick with "save in Files"
-    Files = new Base.Web.Files.FilesOptions { Share = false },
+    Files = new FilesOptions { Share = false },
     FilePick = new FilePickOptions(),
     Widgets = Calendar.Pages.CalendarWidgetList.All,
     AiTab = new AiAppTab(Calendar.Pages.AiCalendarPage.Address, "set.ai_tab", "calendar"),      // the AI area (base) with the app's own tab first

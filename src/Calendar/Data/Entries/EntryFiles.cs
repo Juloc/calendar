@@ -44,8 +44,8 @@ public static class EntryFiles
     private const string Columns = "insert into entry_file (user_id, entry_id, file_id, series, name, size, position) ";
 
     /// <summary>A date taken out of a series, or the new series of "this and all following" ($2 the old entry, $3 the new): it shows what the series shows.</summary>
-    public static Task CopyAsync(SqlTx tx, Guid userId, Guid from, Guid to, CancellationToken ct) =>
-        tx.ExecAsync(Columns + "select user_id, $3, file_id, null, name, size, position from entry_file where user_id = $1 and entry_id = $2 on conflict do nothing", ct, userId, from, to);
+    public static async ValueTask CopyAsync(SqlTx tx, Guid userId, Guid from, Guid to, CancellationToken ct) =>
+        await tx.ExecAsync(Columns + "select user_id, $3, file_id, null, name, size, position from entry_file where user_id = $1 and entry_id = $2 on conflict do nothing", ct, userId, from, to);
 
     /// <summary>One date of a series of the app's own calendar was changed at Google and read as an entry of its own.</summary>
     public static Task CopyByEventAsync(NpgsqlDataSource db, Guid userId, Guid calendarId, string seriesEvent, string dateEvent, CancellationToken ct) => db.ExecAsync(Columns + """

@@ -11,18 +11,18 @@ namespace Calendar.Services;
 
 /// <summary>The files an entry of the caller shows, in the order they were added. Another person's entry, a gone one and a subscription's date are not found. The AI never reads them: attachments stay in this app (ARCHITECTURE 3.13).</summary>
 [NoTool("attachments are the person's own and stay in this app")]
-public sealed class ReadEntryFiles : Service<Guid, IReadOnlyList<EntryFile>>
+public sealed class ReadEntryFiles : Service<Guid, EntryFile[]>
 {
     public override ServiceInfo Info => new(Op.Read, "entries.read");
 
-    protected override async ValueTask<Result<IReadOnlyList<EntryFile>>> Run(Call<Guid> c)
+    protected override async ValueTask<Result<EntryFile[]>> Run(Call<Guid> c)
     {
         if (c.Caller.SeesAsAi()) return Error.NotFound();
         var batch = c.Sql.Batch();
         var holder = batch.Add(EntryFiles.HolderSql, static _ => true, c.UserId, c.In);
         var files = batch.Add(EntryFiles.ListSql, EntryFiles.Read, c.UserId, c.In);
         await batch.RunAsync(c.Ct);
-        return holder.Items.Count == 0 ? Error.NotFound() : Result<IReadOnlyList<EntryFile>>.Success(files.Items);
+        return holder.Items.Count == 0 ? Error.NotFound() : files.Items.ToArray();
     }
 }
 
