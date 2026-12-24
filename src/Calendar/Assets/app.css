@@ -6,12 +6,3 @@
 #dialog-form:not(:has(select[name="repeat"] > option[value="custom"]:checked)) .fld-pair:has([name="every"]) { display: none; }
 #dialog-form:has(select[name="repeat"] > option[value="none"]:checked) .field:has([name="until"]) { display: none; }
 #dialog-form:not(:has(select[name="kind"] > option[value="break"]:checked)) .field:has([name="afterWorkMinutes"]) { display: none; }
-
-/* Attachments of an entry: the name's link covers its whole row, the menu stays above it (an open one above the other rows). */
-.entry-files .row { position: relative; }
-.entry-files .rn a { color: inherit; }
-.entry-files .rn a::after { content: ""; position: absolute; inset: 0; }
-.entry-files .menu-wrap { z-index: 1; }
-.entry-files .menu-wrap[open] { z-index: 2; }
-/* "Save" stands only when a file is picked; without script the element is never defined and it always stands. */
-form:has(b-pick:defined .pick-chips[hidden]) .files-save { display: none; }

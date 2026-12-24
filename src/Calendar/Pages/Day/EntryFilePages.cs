@@ -33,9 +33,9 @@ internal static class EntryFileParts
     }
 
     /// <summary>
-    /// The saved files on their page, each once: a tap on the row opens it (the name's link covers the row, app.css), the menu holds the rest, "Remove" apart and last. The row itself is no link: a menu inside a link would break the page.
+    /// The saved files on their page, each once: a tap on its name opens it, the menu holds the rest, "Remove" apart and last. The row itself is no link: base's ListRow with Href would put the menu's links inside a link.
     /// </summary>
-    public static IComponent List(Guid entry, IReadOnlyList<EntryFile> files, string query, string? from) => new El(Tag.Div, new RowList([.. files.Select(f =>
+    public static IComponent List(Guid entry, IReadOnlyList<EntryFile> files, string query, string? from) => new RowList([.. files.Select(f =>
     {
         var items = new List<MenuItem>(5);
         if (FileMenu.OpensInBrowser(f.MediaType)) items.Add(MenuItem.Link("files.open", FilePaths.Inline(f.Id), Ic.External));
@@ -44,7 +44,7 @@ internal static class EntryFileParts
         items.Add(MenuItem.Separator());
         items.Add(MenuItem.Post("entry.file_remove", Step(entry, f.Id, "remove", query, from), Ic.Trash, danger: true));
         return new ListRow(new Lead("file"), new El(Tag.A, new Text(f.Name)).Set(Attr.Href, Address(f)), new FileSize(f.Size), new Menu("files.actions", [.. items]));
-    })])).Class("entry-files");
+    })]);
 
     /// <summary>The address of "remove" or "undo" of one file.</summary>
     public static string Step(Guid entry, Guid file, string step, string query, string? from) => FromView.Add("/entries/" + entry.ToString("D") + "/files/" + file.ToString("D") + "/" + step + query, from);
@@ -85,7 +85,7 @@ public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, D
         var done = false;
         try
         {
-            if (chosen.Value.Count == 0) return PageResult.Redirect(_back);          // only without script, where "Save" always stands
+            if (chosen.Value.Count == 0) return PageResult.Redirect(_back);          // "Save" with nothing picked
             if (mine.Value.Length + chosen.Value.Count > EntryFiles.Max) return Refused(WriteEntryFiles.TooMany);
             foreach (var file in chosen.Value)
             {
@@ -117,10 +117,9 @@ public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, D
     {
         page.Title("entry.files").Back(_back).Layout("narrow stack");
         if (_files.Count > 0) page.Add(new Card(null, EntryFileParts.List(_id, _files, _query, _from)));
-        // "Save" stands only when something is picked (app.css); without script it always stands
         page.Add(new Card(null, new Form(EntryFileParts.Page(_id, _query, _from),
             FilePick.Field(Field, "entry.files_add"),
-            new El(Tag.Div, new FormActions(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check })).Class("files-save"))
+            new FormActions(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check }))
         { Multipart = true }));
     }
 }
