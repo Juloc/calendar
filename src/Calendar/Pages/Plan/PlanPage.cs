@@ -91,7 +91,7 @@ public sealed class PlanPage(ReadRoutines readRoutines, ReadPlanState readState,
             var why = _texts.Has("plan.why." + u.Reason) ? DateWords.Plain(_texts, "plan.why." + u.Reason) : u.Reason;
             rows.Add(new ListRow(new Lead(Ic.Alert, "d"), new Text(u.Title), new Text(when + " · " + why), new Badge("plan.not_placed", "warn")));
         }
-        return new Card("plan.unplaced", new Muted("plan.unplaced_hint"), new RowList(rows));
+        return new Card("plan.unplaced", new RowList(rows));
     }
 
     /// <summary>One word for how a routine does: paused, does not fit, often skipped, going well (everything due this week is done) or running.</summary>
