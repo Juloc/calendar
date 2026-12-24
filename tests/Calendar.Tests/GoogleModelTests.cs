@@ -813,7 +813,7 @@ public class GoogleModelTests
                         && !(_confirmed.TryGetValue(entry, out var saved) && saved.Contains(w.Body["summary"]!.GetValue<string>()))) _broken ??= $"the AI's waiting change of {of} was sent with its switch off";
                     if (w.Method == "DELETE" && w.Event is not null && _aiWaitsGone.ContainsKey(w.Event)) _broken ??= $"the AI's delete of {w.Event} was sent with its switch off";
                     foreach (var name in new[] { "summary", "location", "description" })
-                        if (w.Body?[name]?.GetValue<string>() is { } value && _aiWaits.TryGetValue(value, out var entries) && entries.Count > 0) _broken ??= $"the AI wrote \"{value}\" with its switch off";
+                        if (w.Body?[name]?.GetValue<string>() is { } value && _aiWaits.TryGetValue(value, out var entries) && entries.Any(id => !(_confirmed.TryGetValue(id, out var saved) && saved.Contains(value)))) _broken ??= $"the AI wrote \"{value}\" with its switch off";
                 }
             return Task.CompletedTask;
         }
