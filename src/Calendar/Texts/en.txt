@@ -1102,3 +1102,6 @@ entry.files_add = Add
 entry.files_saved = Attachments saved
 form.error.entry_files_max = At most 10 files per entry.
 form.error.entry_files_quota = The space for files is used up.
+entry.file_remove = Remove
+entry.file_removed = File removed
+entry.file_back = File restored

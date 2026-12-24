@@ -434,7 +434,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
         var shape = new EntryForm.Shape(!isBlock, was.Repeat == "keep", _calendars) { Held = _calendar, OpenReminders = _openReminders, Files = Attached() };
         page.Title("entry.edit").HeadInBar().AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, shape), .. FromView.Hidden(_from)],
-            before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]]));
+            before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]],
+            guard: true));          // leaving for the files (or anywhere) with something typed asks first (base's LeaveGuard)
     }
 
     /// <summary>Opens the sheet of a new entry with these values; nothing is made here.</summary>

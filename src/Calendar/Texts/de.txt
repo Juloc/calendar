@@ -1102,3 +1102,6 @@ entry.files_add = Hinzufügen
 entry.files_saved = Anhang gespeichert
 form.error.entry_files_max = Höchstens 10 Dateien je Termin.
 form.error.entry_files_quota = Der Speicherplatz für Dateien ist voll.
+entry.file_remove = Entfernen
+entry.file_removed = Datei entfernt
+entry.file_back = Datei wieder da

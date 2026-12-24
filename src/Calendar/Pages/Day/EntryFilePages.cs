@@ -32,18 +32,25 @@ internal static class EntryFileParts
         { Icon = Ic.Paperclip, Value = files.Count == 0 ? null : string.Join(", ", files.Select(f => f.Name)) };
     }
 
-    /// <summary>The saved files, each with its menu.</summary>
-    public static IComponent List(IReadOnlyList<EntryFile> files) => new RowList([.. files.Select(f =>
+    /// <summary>
+    /// The saved files on their page, each once: a tap on the row opens it (the name's link covers the row, app.css), the menu holds the rest, "Remove" apart and last. The row itself is no link: a menu inside a link would break the page.
+    /// </summary>
+    public static IComponent List(Guid entry, IReadOnlyList<EntryFile> files, string query, string? from) => new El(Tag.Div, new RowList([.. files.Select(f =>
     {
-        var items = new List<MenuItem>(3);
+        var items = new List<MenuItem>(5);
         if (FileMenu.OpensInBrowser(f.MediaType)) items.Add(MenuItem.Link("files.open", FilePaths.Inline(f.Id), Ic.External));
         items.Add(MenuItem.Link("files.download", FilePaths.Download(f.Id), "download"));
         items.Add(FilePick.SaveLine(f.Id.ToString("D")));
-        return Row(f, new Menu("files.actions", [.. items]));
-    })]);
+        items.Add(MenuItem.Separator());
+        items.Add(MenuItem.Post("entry.file_remove", Step(entry, f.Id, "remove", query, from), Ic.Trash, danger: true));
+        return new ListRow(new Lead("file"), new El(Tag.A, new Text(f.Name)).Set(Attr.Href, Address(f)), new FileSize(f.Size), new Menu("files.actions", [.. items]));
+    })])).Class("entry-files");
+
+    /// <summary>The address of "remove" or "undo" of one file.</summary>
+    public static string Step(Guid entry, Guid file, string step, string query, string? from) => FromView.Add("/entries/" + entry.ToString("D") + "/files/" + file.ToString("D") + "/" + step + query, from);
 }
 
-/// <summary>"Anhang" of one entry on a page: the pick (this device, the app Files), what it has (keep or remove) and Save. Only the person's own entry; another's is not found.</summary>
+/// <summary>"Anhang" of one entry on a page: what it has, each once with its menu, and below the pick to add (this device, the app Files). Only the person's own entry; another's is not found.</summary>
 [Page("/entries/{id:guid}/files", "entries.write", MaxBody = MaxPost)]
 [Budget(Calls = 2, Trips = 8)]
 public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, DeleteFile delete, PickedFiles picked, FileSaver saver) : Page
@@ -53,7 +60,8 @@ public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, D
 
     private IReadOnlyList<EntryFile> _files = [];
     private Guid _id;
-    private string _back = "/", _here = "/";
+    private string _back = "/", _query = "";
+    private string? _from;
 
     public override async ValueTask Load(PageContext c)
     {
@@ -61,10 +69,9 @@ public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, D
         var result = await c.Run(read, _id);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _files = result.Value;
-        var from = FromView.Of(c);
-        var query = Days.Parse(c.Query("on")) is { } on ? "?on=" + Days.Iso(on) : "";
-        _back = FromView.Add("/entries/" + _id.ToString("D") + query, from);
-        _here = EntryFileParts.Page(_id, query, from);
+        _from = FromView.Of(c);
+        _query = Days.Parse(c.Query("on")) is { } on ? "?on=" + Days.Iso(on) : "";
+        _back = _from ?? "/";          // the calendar the person came from, not the entry as a page of its own
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -78,17 +85,15 @@ public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, D
         var done = false;
         try
         {
-            // only what this page offered can be taken off: a file added elsewhere meanwhile stays
-            var kept = form.GetAll(Field + FilePick.KeepSuffix);
-            Guid[] remove = [.. form.GetAll("offered").Where(o => !kept.Contains(o)).Select(o => Guid.TryParse(o, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty)];
-            if (mine.Value.Count(f => !remove.Contains(f.Id)) + chosen.Value.Count > EntryFiles.Max) return Refused(WriteEntryFiles.TooMany);
+            if (chosen.Value.Count == 0) return PageResult.Redirect(_back);          // only without script, where "Save" always stands
+            if (mine.Value.Length + chosen.Value.Count > EntryFiles.Max) return Refused(WriteEntryFiles.TooMany);
             foreach (var file in chosen.Value)
             {
                 var saved = await saver.SaveAsync(c.Caller!.UserId, file.Stream, file.Name, "entry:" + _id.ToString("N"), c.Ct);
                 if (!saved.Ok) return Refused(saved.Error!.Code switch { "files.too_large" => "pick_too_large", "files.quota" or "files.too_many" => "entry_files_quota", _ => "pick_failed" });
                 stored.Add(new EntryFile(saved.Value.Id, saved.Value.Name, saved.Value.Size, saved.Value.MediaType));
             }
-            var written = await c.Run(write, new EntryFilesChange(_id, remove, stored));
+            var written = await c.Run(write, new EntryFilesChange(_id, [], stored));
             if (!written.Ok) return written.Error!.Code == WriteEntryFiles.TooMany ? Refused(WriteEntryFiles.TooMany) : PageResult.Fail(written.Error!);
             done = true;
             return PageResult.Redirect(_back, "entry.files_saved");
@@ -110,11 +115,62 @@ public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, D
 
     public override void Define(PageBody page)
     {
-        List<IComponent> fields = [FilePick.Field(Field, "entry.files_add", [.. _files.Select(f => new HeldFile(f.Id.ToString("D"), f.Name, f.Size))])];
-        fields.AddRange(_files.Select(f => new HiddenField("offered", f.Id.ToString("D"))));
-        fields.Add(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check });
-        page.Title("entry.files").Back(_back);
-        page.Add(new Card(null, new Form(_here, [.. fields]) { Multipart = true }));
-        if (_files.Count > 0) page.Add(new Card(null, EntryFileParts.List(_files)));
+        page.Title("entry.files").Back(_back).Layout("narrow stack");
+        if (_files.Count > 0) page.Add(new Card(null, EntryFileParts.List(_id, _files, _query, _from)));
+        // "Save" stands only when something is picked (app.css); without script it always stands
+        page.Add(new Card(null, new Form(EntryFileParts.Page(_id, _query, _from),
+            FilePick.Field(Field, "entry.files_add"),
+            new El(Tag.Div, new FormActions(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check })).Class("files-save"))
+        { Multipart = true }));
+    }
+}
+
+/// <summary>"Remove" in a file's menu: the file is off the entry at once; the toast's Undo brings it back (it waits in base's bin). A post with the form token; the services name the owner (DATA-03).</summary>
+[Page("/entries/{id:guid}/files/{file:guid}/remove", "entries.write", PostOnly = true, MaxBody = 4096)]
+public sealed class EntryFileRemovePage(ReadEntryFiles read, WriteEntryFiles write) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        var file = c.RouteGuid("file") ?? Guid.Empty;
+        var held = await c.Run(read, id);
+        if (!held.Ok) return PageResult.Fail(held.Error!);
+        if (held.Value.All(f => f.Id != file)) return PageResult.Fail(Error.NotFound());
+        var written = await c.Run(write, new EntryFilesChange(id, [file], []));
+        if (!written.Ok) return PageResult.Fail(written.Error!);
+        var from = FromView.Of(c);
+        var query = Days.Parse(c.Query("on")) is { } on ? "?on=" + Days.Iso(on) : "";
+        return PageResult.Redirect(EntryFileParts.Page(id, query, from), "entry.file_removed", null, new HintAction(EntryFileParts.Step(id, file, "undo", query, from), "common.undo", Post: true));
+    }
+}
+
+/// <summary>"Undo" of the toast after "Remove": the caller's file leaves base's bin and is on the entry again.</summary>
+[Page("/entries/{id:guid}/files/{file:guid}/undo", "entries.write", PostOnly = true, MaxBody = 4096)]
+public sealed class EntryFileUndoPage(ReadEntryFiles read, WriteEntryFiles write, RestoreFile restore, OpenFile open) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var id = c.RouteGuid("id") ?? Guid.Empty;
+        var file = c.RouteGuid("file") ?? Guid.Empty;
+        var held = await c.Run(read, id);
+        if (!held.Ok) return PageResult.Fail(held.Error!);
+        await c.Run(restore, file);          // not in the bin when another entry still shows it
+        var stored = await c.Run(open, file);
+        if (!stored.Ok) return PageResult.Fail(stored.Error!);
+        if (held.Value.All(f => f.Id != file))
+        {
+            var written = await c.Run(write, new EntryFilesChange(id, [], [new EntryFile(file, stored.Value.Name, stored.Value.Size, stored.Value.MediaType)]));
+            if (!written.Ok) return PageResult.Fail(written.Error!);
+        }
+        var query = Days.Parse(c.Query("on")) is { } on ? "?on=" + Days.Iso(on) : "";
+        return PageResult.Redirect(EntryFileParts.Page(id, query, FromView.Of(c)), "entry.file_back");
     }
 }

@@ -302,9 +302,9 @@ internal static class EntryForm
 
     public static string OnQuery(EntryDto e) => e.OccurrenceDate is { } d ? "?on=" + Days.Iso(d) : "";
 
-    public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start) =>
+    public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start, bool guard = false) =>
         new(titleKey, closeHref,
-            [.. before, new Form(action, [EnterSaves(), .. fields]) { Id = Id }],
+            [.. before, new Form(action, [EnterSaves(), .. fields]) { Id = Id, Guard = guard }],
             start,
             [new LinkButton(closeHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button(saveKey, ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }],
             'l');

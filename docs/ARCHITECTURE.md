@@ -559,7 +559,7 @@ Settings, "Google and calendars", card "As a file (.ics)".
 
 ### 3.13 Files of an entry (`037_entry_files.sql`)
 
-A person attaches up to 10 files to an entry of their own (also a read-only one of a calendar of theirs; not a subscription's or a fixed date, whose rows are made anew at each read). The bytes and their row are base's (FILE-01: sniffed type, `files.max_mb`, the person's space; no links, `Share = false`); `entry_file` says which entry shows them. A file is reached only as its owner (base's `/files/{id}`; html and every other type not on base's list is a download). The window of an entry lists them and leads to `/entries/{id}/files` (base's `FilePick`, which cannot stand in a dialog); "In Dateien speichern" is in a file's menu.
+A person attaches up to 10 files to an entry of their own (also a read-only one of a calendar of theirs; not a subscription's or a fixed date, whose rows are made anew at each read). The bytes and their row are base's (FILE-01: sniffed type, `files.max_mb`, the person's space; no links, `Share = false`); `entry_file` says which entry shows them. A file is reached only as its owner (base's `/files/{id}`; html and every other type not on base's list is a download). The window of an entry lists them and leads to `/entries/{id}/files` (base's `FilePick`, which cannot stand in a dialog): each file once with its menu (open, download, "In Dateien speichern", "Entfernen" with Undo), below it the pick; saving goes back to the calendar the person came from. The window of a saved entry asks before it is left with something typed (base's `LeaveGuard`).
 
 **Attachments stay in this app: nothing of them goes to Google, to the AI's tools, to .ics files or to the family's view.**
 

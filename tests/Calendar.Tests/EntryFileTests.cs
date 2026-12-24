@@ -34,18 +34,26 @@ public class EntryFileTests
         return (response.StatusCode, WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
     }
 
-    /// <summary>The page's form as a browser posts it: the files of the device, what it offered and what stays ticked.</summary>
-    private static async Task<(HttpStatusCode Status, string Html)> Post(Person p, Guid entry, (string Name, byte[] Bytes)[] files, Guid[]? offered = null, Guid[]? kept = null, string? token = null)
+    /// <summary>The page's form as a browser posts it: the files of the device, here: the files of the device.</summary>
+    private static async Task<(HttpStatusCode Status, string Html)> Post(Person p, Guid entry, (string Name, byte[] Bytes)[] files, string? token = null)
     {
         var form = new MultipartFormDataContent { { new StringContent(token ?? await p.FormTokenAsync()), "_token" } };
-        foreach (var id in offered ?? []) form.Add(new StringContent(id.ToString("D")), "offered");
-        foreach (var id in kept ?? offered ?? []) form.Add(new StringContent(id.ToString("D")), "files.keep");
         foreach (var (name, bytes) in files) form.Add(new ByteArrayContent(bytes), "files", name);
         var request = new HttpRequestMessage(HttpMethod.Post, "/entries/" + entry.ToString("D") + "/files") { Content = form };
         request.Headers.Add("Cookie", p.Cookie);
         request.Headers.Add("Origin", TestApp.Origin);
         var response = await p.Http.SendAsync(request);
         return (response.StatusCode, WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync()));
+    }
+
+    /// <summary>A post of the form token alone ("remove", "undo"); where it leads.</summary>
+    private static async Task<(HttpStatusCode Status, string To)> Press(Person p, string url, string? token = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent([new("_token", token ?? await p.FormTokenAsync())]) };
+        request.Headers.Add("Cookie", p.Cookie);
+        request.Headers.Add("Origin", TestApp.Origin);
+        var response = await p.Http.SendAsync(request);
+        return (response.StatusCode, response.Headers.Location?.OriginalString ?? "");
     }
 
     private static (string, byte[]) File(string name, string text = "made up (example)") => (name, Encoding.UTF8.GetBytes(text));
@@ -92,7 +100,7 @@ public class EntryFileTests
         Assert.Equal(HttpStatusCode.NotFound, (await Get(w.Ben, "/entries/" + id + "/files")).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await Get(w.Ben, "/files/" + html.Id)).Status);
         var token = await w.Anna.FormTokenAsync();
-        Assert.False(Saved((await Post(w.Ben, id, [File("bens.txt")], token: token)).Status));
+        Assert.Equal(HttpStatusCode.NotFound, (await Post(w.Ben, id, [File("bens.txt")])).Status);
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<ReadEntryFiles>(), id)).Error!.Kind);
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<WriteEntryFiles>(), new EntryFilesChange(id, [html.Id], []))).Error!.Kind);
         var mine = await Add(w, w.Anna, "Second (example)");
@@ -104,12 +112,29 @@ public class EntryFileTests
         await using (var open = await hook.OpenAsync(await CallerOf(w, w.Anna), html.Id.ToString("D"), Ct)) Assert.Equal(html.Size, open!.Length);
         Assert.Equal(2, await Count(w, "select count(*) from entry_file"));
 
-        // the cross on one file, then Save
-        var all = (await Files(w, w.Anna, id)).Select(f => f.Id).ToArray();
-        Assert.True(Saved((await Post(w.Anna, id, [], all, [all[0]])).Status));
+        // one list, each file with its menu; "remove" takes one off at once, "undo" brings it back
+        var listed = (await Get(w.Anna, "/entries/" + id + "/files")).Html;
+        Assert.DoesNotContain("files.keep", listed);
+        var remove = "/entries/" + id + "/files/" + html.Id + "/remove";
+        Assert.Contains("action=\"" + remove, listed);
+        Assert.Contains("data-guard", (await Get(w.Anna, "/entries/" + id)).Html);
+        Assert.Equal(HttpStatusCode.NotFound, (await Press(w.Ben, remove)).Status);
+        Assert.True(Saved((await Press(w.Anna, remove)).Status));
         Assert.Equal("note.txt", await Names(w, id));
         Assert.Equal(1, await Count(w, "select count(*) from files where id = $1 and deleted_at is not null", html.Id));
         Assert.Null(await hook.DescribeAsync(await CallerOf(w, w.Anna), html.Id.ToString("D"), Ct));
+        var undo = "/entries/" + id + "/files/" + html.Id + "/undo";
+        Assert.False(Saved((await Press(w.Ben, undo)).Status));
+        Assert.True(Saved((await Press(w.Anna, undo)).Status));
+        Assert.Equal("note.txt,page.html", await Names(w, id));
+
+        // saving goes back to the calendar the person came from
+        var request2 = new MultipartFormDataContent { { new StringContent(token), "_token" }, { new ByteArrayContent([1, 2, 3]), "files", "more.bin" } };
+        var view = "/?view=week&date=" + PlanWorld.TodayLocal().ToString("yyyy-MM-dd");
+        var posted = new HttpRequestMessage(HttpMethod.Post, "/entries/" + id + "/files?from=" + Uri.EscapeDataString(view)) { Content = request2 };
+        posted.Headers.Add("Cookie", w.Anna.Cookie);
+        posted.Headers.Add("Origin", TestApp.Origin);
+        Assert.Equal(view, (await w.Anna.Http.SendAsync(posted)).Headers.Location?.OriginalString);
     }
 
     [Fact]
