@@ -697,7 +697,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         {
             // a widget: the tile's content and nothing around it (SHELL-04); the stylesheet makes the page transparent. Opened at its own address a part is still a page (PAGE-01): a heading nobody sees
             // (the widget's title, else the app's name) and the title of the document, so a screen reader and a tab say what it is
-            b.Open(Tag.H1); b.Class("sr-only"u8); if (body.TitleKey is not null) b.T(body.TitleKey); else if (body.TitleText is not null) b.Text(body.TitleText); else b.Text(shell?.AppName ?? ""); b.Close(Tag.H1);
+            b.Open(Tag.H1); b.Class("sr-only"u8); if (body.TitleKey is not null) b.T(body.TitleKey); else if (body.TitleText is not null) b.Text(body.TitleText); else b.Text(shell?.NameFor(set.Language) ?? ""); b.Close(Tag.H1);
             foreach (var c in body.Children) c.Write(ref b);
         }
         else if (body.IsDoor)
@@ -778,7 +778,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
                 if (Base.Service.SecurityHeaders.FrameOrigin(origin) is { } ok && !frames.Contains(ok)) frames.Add(ok);
             if (frames.Count > 0) { ctx.Items[Base.Service.SecurityHeaders.FrameSrcKey] = frames; Base.Service.SecurityHeaders.Apply(ctx); }
         }
-        PageDocument.WriteHead(new Html(head, set), body.TitleKey, body.TitleText, shell?.AppName, set, caller, assets, uses, (shell?.Installable ?? false) && !body.FramedBySelf, shell?.Look, ctx.Items[Base.Service.SecurityHeaders.StyleNonceKey] as string,
+        PageDocument.WriteHead(new Html(head, set), body.TitleKey, body.TitleText, shell?.NameFor(set.Language), set, caller, assets, uses, (shell?.Installable ?? false) && !body.FramedBySelf, shell?.Look, ctx.Items[Base.Service.SecurityHeaders.StyleNonceKey] as string,
             shell is { Dock: true } && caller is not null ? ctx.Items[Base.Service.SecurityHeaders.FrameKey] as string : null, shell?.DesignedIcons ?? false, body.Scheme, shell?.KeyboardResizes ?? false, shell?.AppTouch ?? false);
         var t3 = Stopwatch.GetTimestamp();
 

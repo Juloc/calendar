@@ -172,6 +172,12 @@ public sealed class ShellInfo
     }
 
     public string AppName { get; }
+
+    /// <summary>The app's name per language (<c>BaseAppOptions.LocalName</c>, decision 994); null (default): <see cref="AppName"/> in every language.</summary>
+    public Func<string, string>? LocalName { get; init; }
+
+    /// <summary>The name in the language of the page.</summary>
+    public string NameFor(string language) => LocalName?.Invoke(language) ?? AppName;
     public Glyph Mark { get; }
 
     /// <summary>The app serves its own <c>/icon.svg</c> from its wwwroot (its logo, the one the installed app shows): the brand tile of the side list and of the phone's top bar shows that image instead of the glyph. false: the glyph, as always.</summary>
@@ -409,7 +415,7 @@ internal static class ShellFrame
         if (info.OwnLogo || info.DesignedIcons) { h.Open(Tag.Img); h.Set(Attr.Src, "/icon.svg"); h.Set(Attr.Alt, ""); }      // the app brings its own /icon.svg (its wwwroot or its designed set): the tile shows that image, from this origin (img-src 'self')
         else info.Mark.Write(ref h);
         h.Close(Tag.Span);
-        h.Open(Tag.B); h.Text(info.AppName); h.Close(Tag.B);
+        h.Open(Tag.B); h.Text(info.NameFor(h.Texts.Language)); h.Close(Tag.B);
         h.Close(Tag.A);
     }
 
@@ -760,7 +766,7 @@ internal static class ShellFrame
 
     private static BarPlan Plan(TextSet texts, ShellInfo info, PageActions? acts, Toolbar? toolbar, MenuItem[]? headMenu, List<(Place Head, List<Place> Places)>? groups, string? titleKey, string? titleText, string? back, int fixedKeys, bool headSlot, bool searchInPage, bool fitTitle, IComponent? slot)
     {
-        var name = titleKey is not null ? WebUtility.HtmlDecode(Encoding.UTF8.GetString(texts.Get(titleKey))) : titleText ?? (back is null ? "    " + info.AppName : "");      // no page name: the app stands there, its tile as wide as four letters
+        var name = titleKey is not null ? WebUtility.HtmlDecode(Encoding.UTF8.GetString(texts.Get(titleKey))) : titleText ?? (back is null ? "    " + info.NameFor(texts.Language) : "");      // no page name: the app stands there, its tile as wide as four letters
         var fit = new BarFit(fixedKeys, name, back is not null, CalendarBar.RoomOf(slot)) { NoSearch = searchInPage, Small = fitTitle };
         var filterCount = toolbar?.Filters.Length ?? 0;
         var movable = acts?.Movable(filterCount) ?? filterCount;

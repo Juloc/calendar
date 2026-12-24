@@ -188,6 +188,7 @@ meter-with-a-threshold-mark
 money
 monotext
 month-grid
+month-with-bars-and-times
 more-link
 move-and-new-in-a-time-grid
 notices-and-badges

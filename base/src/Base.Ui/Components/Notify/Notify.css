@@ -5,7 +5,8 @@
 .l-top .d-person { flex: none; }
 .bell-count { display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: var(--on-danger); font: 700 10px/1 var(--font); }
 .notice-list { display: grid; gap: var(--s3); }
-.notice-bulk { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.notice-bulk { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s1); margin-bottom: var(--s3); }      /* the head: the title and the keys for the whole list */
+.notice-bulk .grid-title { margin: 0 auto 0 0; }
 .notice-group { display: grid; gap: var(--s1); }
 .notice-app { margin: 0; padding: 0 var(--s1); color: var(--text-2); font: 650 var(--text-xs)/1.3 var(--font); letter-spacing: 0.04em; text-transform: uppercase; }
 .notice-items { display: grid; gap: var(--s1); margin: 0; padding: 0; list-style: none; }

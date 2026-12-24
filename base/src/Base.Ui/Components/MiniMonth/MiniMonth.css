@@ -15,4 +15,8 @@ a.mm-d.today { --own: var(--accent); background: var(--accent); color: var(--on-
 a.mm-d:focus-visible, .mm-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mm-d.marked::after { content: ""; position: absolute; left: calc(50% - 1.5px); bottom: 2px; width: 3px; height: 3px; border-radius: 50%; background: var(--accent); }
 .mm-d.today.marked::after { background: var(--on-accent); }
+/* the dots of the entries' colours under the number; on today's accent circle each has a light ring, so none vanishes */
+.mm-d > .day-dots { position: absolute; bottom: 1px; left: 0; right: 0; display: flex; justify-content: center; gap: 2px; }
+.mm-d > .day-dots > i { flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--cat); }
+.mm-d.today > .day-dots > i { outline: 1px solid var(--on-accent); }
 @media (forced-colors: active) { a.mm-d.today { outline: 2px solid Highlight; } a.mm-d.sel { outline: 1px solid CanvasText; } .mm-d.marked::after { background: CanvasText; } }

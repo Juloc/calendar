@@ -32,6 +32,15 @@ internal sealed record ShownPages(BasePageSet Set);
 public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
 {
     /// <summary>
+    /// The name a person reads, per language (decision 994), e.g. <c>new Localized("Machines", "Rechner")</c>. Null (the default): <see cref="Name"/> everywhere, nothing changes. <see cref="Name"/> stays the one name of the app where it is an identity or no person's language
+    /// is known (authenticator and passkey issuer, logs, history, the tool door, the connect ask, the service worker, file names). Each text is checked at start like <see cref="Name"/>.
+    /// </summary>
+    public Localized? LocalName { get; init; }
+
+    /// <summary>The name in a language (the page's): the local name of that language, else <see cref="Name"/>.</summary>
+    public string NameFor(string lang) => lang switch { "en" => LocalName?.En, "de" => LocalName?.De, _ => null } ?? Name;
+
+    /// <summary>
     /// The languages of the app (decision 561): German and English, which stay complete in every texts file. An app adds one (<c>"id"</c>) here and ships <c>texts/id.txt</c> with the keys it has a translation for: a key that file lacks reads as English, and
     /// the app stops at start when it lists a language without that file. The person's choice, the language cookie and the browser's <c>Accept-Language</c> pick only among these. Each language needs the text <c>lang.&lt;code&gt;</c> (its own name) in de and en.
     /// </summary>

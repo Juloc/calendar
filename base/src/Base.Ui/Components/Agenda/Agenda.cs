@@ -7,6 +7,15 @@ public readonly record struct AgendaEntry(string Title, string When, int Cat = 0
 {
     /// <summary>The page behind <see cref="Href"/> opens as a dialog over this one (<see cref="LinkButton.Dialog"/>); without script it is a page of its own.</summary>
     public bool Dialog { get; init; }
+
+    /// <summary>The category colour (0 to 9) of the calendar the entry is in, as a stripe at the left of its plate or line, when the entry's own colour (<see cref="Cat"/>) differs; null: no stripe.</summary>
+    public int? Edge { get; init; }
+
+    /// <summary>Where it is: a column of its own after the title on a wide screen, so the time column stays a time; on a phone a line in the plate. Write only the time in <see cref="When"/> then.</summary>
+    public string? Place { get; init; }
+
+    /// <summary>The entry whose details stand beside the list (<c>aria-current</c>).</summary>
+    public bool Selected { get; init; }
 }
 
 /// <summary>One day of an <see cref="Agenda"/>: the day, its entries in the order to show and, perhaps, the page of the day (the weekday and date at the left are then a link).</summary>
@@ -18,14 +27,20 @@ public sealed record AgendaDay(DateOnly Day, IReadOnlyList<AgendaEntry> Entries,
 /// </summary>
 public sealed class Agenda(string labelKey, DateOnly today, IReadOnlyList<AgendaDay> days) : IComponent
 {
+    /// <summary>A narrow list, for the left side of a <see cref="SplitView"/>: at every width the title first, the time and place in a quiet line below, a dot in the colour, the <see cref="AgendaEntry.Selected"/> entry marked.</summary>
+    public bool Narrow { get; init; }
+
+    /// <summary>For a piece that is loaded later: any day of the last month the list already shows. It writes no card around the rows (they go into the list) and no heading for that month again.</summary>
+    public DateOnly? After { get; init; }
+
     private static readonly string[] WeekdayKeys = ["", "fmt.weekday.1", "fmt.weekday.2", "fmt.weekday.3", "fmt.weekday.4", "fmt.weekday.5", "fmt.weekday.6", "fmt.weekday.7"];
     private static readonly string[] MonthKeys = [.. Enumerable.Range(0, 13).Select(i => "day.mon." + i.ToString(CultureInfo.InvariantCulture))];
 
     public void Write(ref Html h)
     {
         h.Use("c/Agenda.css");
-        h.Open(Tag.Section); h.Class("card"u8); h.Class("sched"u8); h.AttrT(Attr.AriaLabel, labelKey);
-        var month = (Year: 0, Month: 0);
+        if (After is null) { h.Open(Tag.Section); h.Class("card"u8); h.Class("sched"u8); if (Narrow) h.Class("narrow"u8); h.AttrT(Attr.AriaLabel, labelKey); }
+        var month = After is { } after ? (after.Year, after.Month) : (Year: 0, Month: 0);
         foreach (var d in days)
         {
             if ((d.Day.Year, d.Day.Month) != month)
@@ -43,16 +58,23 @@ public sealed class Agenda(string labelKey, DateOnly today, IReadOnlyList<Agenda
             h.Open(Tag.Div); h.Class("se-list"u8);
             foreach (var e in d.Entries)
             {
-                h.Open(e.Href is null ? Tag.Div : Tag.A); h.Class("se"u8); h.Class(PartWords.Category(e.Cat)); TimeGrid.StateClass(ref h, e.State);
+                h.Open(e.Href is null ? Tag.Div : Tag.A); h.Class("se"u8); h.Class(PartWords.Category(e.Cat)); TimeGrid.StateClass(ref h, e.State); TimeGrid.EdgeClass(ref h, e.Edge);
                 if (e.Href is not null) h.Set(Attr.Href, e.Href);
+                if (e.Selected) h.Set(Attr.AriaCurrent, "true");
                 if (e is { Href: not null, Dialog: true }) TimeGrid.OpensDialog(ref h);
                 h.Open(Tag.B); TimeGrid.Marks(ref h, e.Mark, e.State); h.Text(e.Title); TimeGrid.StateWord(ref h, e.State); h.Close(Tag.B);
-                h.Open(Tag.Span); h.Text(e.When); h.Close(Tag.Span);
+                h.Open(Tag.Span); h.Text(e.When);
+                if (e.Place is { Length: > 0 } place)
+                {
+                    if (Narrow) { h.Text(" · "); h.Text(place); }
+                    else { h.Close(Tag.Span); h.Open(Tag.Span); h.Class("se-place"u8); h.Text(place); }
+                }
+                h.Close(Tag.Span);
                 h.Close(e.Href is null ? Tag.Div : Tag.A);
             }
             h.Close(Tag.Div);
             h.Close(Tag.Div);
         }
-        h.Close(Tag.Section);
+        if (After is null) h.Close(Tag.Section);
     }
 }
