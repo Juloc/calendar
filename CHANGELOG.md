@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Taking a change back on the Changes page asks about the guests as saving does (the buttons are no longer squeezed).
 - The overview reads on as one list: a month that goes on in a loaded piece is not named again.
 - Changes says what really changed ("End from 15:00 to 16:00"), takes a repeat rule written another way as the same, and counts of one read in the singular.
 - The search shows what is nearest first, also behind many later entries, and loads on by itself instead of stopping at 20.
