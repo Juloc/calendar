@@ -32,7 +32,7 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
             r.Flexible, r.MinGapMinutes, r.AfterWorkMinutes, r.Priority, r.StartsOn, r.EndsOn)).ToList();
         var openTasks = await todoStore.PlannableAsync(userId, ct);          // To-Do's open items (ARCHITECTURE.md, "To-Do blocks")
         var taskSpecs = openTasks.Select((t, i) => new TaskSpec(t.Id, t.Title, Math.Max(0, t.Minutes - t.DoneMinutes), t.MinPart, t.Splittable, t.DueOn, t.NotBefore, t.Priority, t.Skips, i, Repeats: t.Occurrence != "-")).Where(t => t.MinutesLeft > 0).ToList();
-        var existing = await plans.ExistingAsync(userId, from.AddDays(-1), to.AddDays(1), ct);
+        var existing = await plans.ExistingAsync(userId, from.AddDays(-1), to.AddDays(1), ct, standsFrom: today);
         existing = [.. existing, .. await plans.OrphansAsync(userId, started, ct)];        // blocks of a routine or task that is gone are swept away by this run
         var mine = await plans.BusyAsync(userId, from.AddDays(-1), to.AddDays(1), ct);
         var others = (await entries.ListFamilyAsync(userId, from.AddDays(-1), to.AddDays(1), 1000, ct)).Where(e => !e.AllDay).Select(e => new BusySpan(e.Start, e.End, "event", Other: true));

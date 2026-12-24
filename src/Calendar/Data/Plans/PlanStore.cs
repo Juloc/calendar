@@ -29,11 +29,12 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- input of a run ----------
 
-    public Task<List<ExistingRow>> ExistingAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default) =>
+    /// <summary><paramref name="standsFrom"/>: also a routine block the person placed that lies earlier but stands for this day or a later one (<see cref="DayPlanner.StandsFor"/>).</summary>
+    public Task<List<ExistingRow>> ExistingAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default, DateOnly? standsFrom = null) =>
         db.QueryAsync("""
             select id, plan_key, coalesce(routine_id, todo_item_id, task_id), starts_at, ends_at, state, pinned, calendar_id, title from entry
-            where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, todo_item_id, task_id) is not null and plan_key is not null and starts_at < $3 and ends_at > $2 and (deleted_at is null or state = 'cancelled')
-            """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.Time(3), r.Time(4), r.GetString(5), r.GetBoolean(6), r.IsDBNull(7) ? null : r.GetGuid(7), r.GetString(8)), ct, userId, from, to);
+            where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, todo_item_id, task_id) is not null and plan_key is not null and starts_at < $3 and (ends_at > $2 or (origin = 'routine' and pinned and split_part(plan_key, '|', 2) >= $4)) and (deleted_at is null or state = 'cancelled')
+            """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.Time(3), r.Time(4), r.GetString(5), r.GetBoolean(6), r.IsDBNull(7) ? null : r.GetGuid(7), r.GetString(8)), ct, userId, from, to, standsFrom?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? "9999");
 
     /// <summary>Blocks whose routine or former own task is gone (the foreign key was set to null): they have no owner and are swept away by the next run (owner id: empty).</summary>
     public Task<List<ExistingRow>> OrphansAsync(Guid userId, DateTimeOffset from, CancellationToken ct = default) =>

@@ -65,9 +65,12 @@ public static class DayPlanner
         var usedKeys = input.Existing.Select(e => e.Key).ToHashSet();
         var previous = input.Existing.Where(e => e.State == "planned" && !e.Pinned && e.Start >= frozenUntil).ToDictionary(e => e.Key);
 
-        // what exists and is not ours to move counts toward the quota of its routine and day
-        int Count(Guid routine, DateOnly day, Func<ExistingBlock, bool>? filter = null) =>
-            input.Existing.Count(e => e.RoutineId == routine && LocalDate(e.Start, zone) == day && (filter?.Invoke(e) ?? true) && !previous.ContainsKey(e.Key));
+        // what exists and is not ours to move counts toward the quota of its routine and of the day it stands for (StandsFor)
+        int Count(Guid routine, DateOnly day) =>
+            input.Existing.Count(e => e.RoutineId == routine && StandsFor(e, zone) == day && !previous.ContainsKey(e.Key));
+        // one block of a routine a day: does one that is not ours to move lie on it?
+        bool Lies(Guid routine, DateOnly day) =>
+            input.Existing.Any(e => e.RoutineId == routine && LocalDate(e.Start, zone) == day && !previous.ContainsKey(e.Key));
 
         foreach (var r in routines.Where(r => r.Kind != "break"))
         {
@@ -107,7 +110,7 @@ public static class DayPlanner
                     var need = Math.Min(r.Times, runs) - WeekCount(r, monday, blocks, input, previous, zone);
                     if (need <= 0) continue;
                     var candidates = Enumerable.Range(0, 7).Select(i => monday.AddDays(i)).Where(d => days.ContainsKey(d) && Allowed(r, d)
-                        && Count(r.Id, d) == 0 && !blocks.Any(b => b.RoutineId == r.Id && LocalDate(b.Start, zone) == d)).ToList();
+                        && !Lies(r.Id, d) && Count(r.Id, d) == 0 && !blocks.Any(b => b.RoutineId == r.Id && LocalDate(b.Start, zone) == d)).ToList();
                     var order = SpreadOrder(candidates, need);
                     var placed = 0; string? failure = null;
                     foreach (var d in order)
@@ -379,9 +382,9 @@ public static class DayPlanner
     private static int WeekCount(RoutineSpec r, DateOnly anyDay, List<PlannedBlock> blocks, PlanInput input, Dictionary<string, ExistingBlock> previous, TimeZoneInfo zone)
     {
         var monday = Monday(anyDay);
-        bool In(DateTimeOffset t) { var d = LocalDate(t, zone); return d >= monday && d < monday.AddDays(7); }
-        return blocks.Count(b => b.RoutineId == r.Id && In(b.Start))
-            + input.Existing.Count(e => e.RoutineId == r.Id && In(e.Start) && !previous.ContainsKey(e.Key) && (e.State == "done" || (e.State == "planned")));
+        bool InDay(DateOnly d) => d >= monday && d < monday.AddDays(7);
+        return blocks.Count(b => b.RoutineId == r.Id && InDay(LocalDate(b.Start, zone)))
+            + input.Existing.Count(e => e.RoutineId == r.Id && InDay(StandsFor(e, zone)) && !previous.ContainsKey(e.Key) && (e.State == "done" || (e.State == "planned")));
     }
 
     /// <summary>The days a weekly routine is tried on, in order: spread over the week (a routine three times a week prefers Monday, Wednesday and Friday to three days in a row), then the rest.</summary>
@@ -400,6 +403,10 @@ public static class DayPlanner
     private static int BufferAfter(PlanRules r, BusySpan b) => b.Kind == "appointment" ? r.BufferAppointmentAfter : r.BufferEventAfter;
 
     // ---------- time ----------
+
+    /// <summary>The day a block counts for: one the person placed or moved (pinned) keeps the day in its name (<c>routine|day|number</c>; of a weekly routine the Monday), wherever it lies now; any other the day it lies on.</summary>
+    public static DateOnly StandsFor(ExistingBlock e, TimeZoneInfo zone) =>
+        e.Pinned && e.Key.Split('|') is [_, var name, ..] && DateOnly.TryParseExact(name, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : LocalDate(e.Start, zone);
 
     public static DateOnly LocalDate(DateTimeOffset t, TimeZoneInfo zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(t, zone).DateTime);
     public static DateOnly Monday(DateOnly d) => d.AddDays(-(((int)d.DayOfWeek + 6) % 7));

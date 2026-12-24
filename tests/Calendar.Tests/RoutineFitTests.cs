@@ -65,6 +65,21 @@ public class RoutineFitTests
     }
 
     [Fact]
+    public async Task A_placed_block_that_lies_long_before_the_day_it_stands_for_still_counts_for_it()
+    {
+        var w = await PlanWorld.StartAsync();
+        await using var _ = w;
+        var id = (await w.AddRoutine(w.Anna, PlanWorld.Walk())).Id;
+        var day = Today.AddDays(2);
+        await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone, routine_id, plan_key, pinned) values ($1, $2, 'routine', 'routine', 'Walk (example)', $3, $3 + interval '30 minutes', 'Europe/Berlin', $4, $5, true)",
+            Ct, Guid.CreateVersion7(), w.Anna.Id, On(Today.AddDays(-4), 12), id, $"{id:N}|{Iso(day)}|pabc");
+        await w.Run(w.Anna);
+        var laid = (await w.Blocks(w.Anna)).Select(b => DayPlanner.LocalDate(b.Start, Berlin)).ToList();
+        Assert.DoesNotContain(day, laid);
+        Assert.Contains(day.AddDays(1), laid);
+    }
+
+    [Fact]
     public async Task A_place_taken_in_between_is_refused()
     {
         var (w, id) = await FullSaturdayAsync();

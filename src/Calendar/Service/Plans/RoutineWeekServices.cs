@@ -215,7 +215,8 @@ internal static class RoutineFit
     {
         var end = u.Week ? u.Day.AddDays(6) : u.Day;
         var prefix = PlaceKeyPrefix(r.Id, u.Day);
-        var there = own.Count(b => (DayPlanner.LocalDate(b.Start, zone) is var d && d >= u.Day && d <= end) || (b.Key?.StartsWith(prefix, StringComparison.Ordinal) ?? false));
+        // a placed block counts for the day in its name only, any other for the day it lies on
+        var there = own.Count(b => b.Key?.Contains("|p", StringComparison.Ordinal) == true ? b.Key.StartsWith(prefix, StringComparison.Ordinal) : DayPlanner.LocalDate(b.Start, zone) is var d && d >= u.Day && d <= end);
         var needed = u.Week ? Math.Min(r.Times, Enumerable.Range(0, 7).Count(i => Allowed(r, u.Day.AddDays(i)))) : r.Times;
         return there >= needed;
     }
