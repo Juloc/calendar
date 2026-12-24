@@ -260,7 +260,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
                 : new AllDayItem((due.Done ? "☑ " : "☐ ") + due.Title, 9, due.Href));
         foreach (var e in Rail.AllDay(_entries, day, _zone))
             {
-            var (first, last) = Rail.Days(e, _zone);
+            var (first, last) = Rail.DayRange(e, _zone);
             items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null)
             {
                 Dialog = true, Edge = Rail.Edge(e), Span = last > first ? Rail.SpanKey(e, first) : null, Before = first < _from, After = last >= _to,
@@ -309,7 +309,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     /// <summary>One entry of one day of the month: with its time, or, all day or over several days, the piece of a bar that the grid draws over the days of the same key.</summary>
     private MonthChip Chip(EntryDto e, DateOnly day)
     {
-        var (first, last) = Rail.Days(e, _zone);
+        var (first, last) = Rail.DayRange(e, _zone);
         var bar = e.AllDay || last > first;
         // a bar is as quiet as a whole: past when its last day is
         var chip = new MonthChip(Rail.Plain(_texts, e), (bar ? last : day) < _today, Rail.Cat(e)) { Edge = Rail.Edge(e) };
