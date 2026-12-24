@@ -14,7 +14,7 @@ namespace Calendar.Notices;
 /// <summary>
 /// What the app tells a person about their day, through base's <see cref="Notifier"/> (the bell, and the phones that switched push on; no push of its own), each once:
 /// in the morning one line about what the day holds, with a link to the day (nothing on an empty day); "does not fit today" when the plan leaves a routine out, at most once a day and inside the morning notice when both come together;
-/// "Google is disconnected" when the connection was lost, once until it is back. The morning starts when the person's day starts (their own setting, 07:00 at first; never before the planner's morning run) and ends at noon, or three hours later for a late start; the day is their local day.
+/// "Google is disconnected" when the connection was lost, once until it is back; an edit that was lost or replaced at Google, once, with a link to "Changes". The morning starts when the person's day starts (their own setting, 07:00 at first; never before the planner's morning run) and ends at noon, or three hours later for a late start; the day is their local day.
 /// </summary>
 public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore plans, PlanSettingsStore settings, RoutineStore routines, ReminderStore languages, Notifier notifier, TextCatalog texts, ILogger<DayNotices> log)
 {
@@ -40,6 +40,13 @@ public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore 
                 var body = accounts > 1 ? DateWords.Say(set, "notify.google.body_account", ("account", label)) : DateWords.Plain(set, "notify.google.body");
                 if (await store.MarkAsync(user, "google", account.ToString(), ct))
                     await notifier.SendAsync(user, new NotificationDraft("google", DateWords.Plain(set, "notify.google.title"), Cut(body, NotificationRules.MaxBody), "/settings/google", "warn"), ct);
+            }, ct);
+        foreach (var (user, notice, kind, title) in await store.LostEditsAsync(ct))
+            await GuardAsync(async () =>
+            {
+                var set = texts.For(await languages.LanguageAsync(user, ct));
+                if (set.Has("notice." + kind) && await store.MarkAsync(user, "lost", notice.ToString("N"), ct))
+                    await notifier.SendAsync(user, new NotificationDraft("lost", DateWords.Plain(set, "change.lost"), Cut(DateWords.Say(set, "notice." + kind, ("title", Plain(title))), NotificationRules.MaxBody), "/changes", "warn", "lost-" + notice.ToString("N")), ct);
             }, ct);
         foreach (var user in await store.ActiveUsersAsync(ct))
             await GuardAsync(() => DayAsync(user, now, ct), ct);

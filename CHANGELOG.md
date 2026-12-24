@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A change that was lost or replaced at Google also appears under the bell, once, and opens "Changes".
 - Calendar list: right click or long press offers "Show only this one" (with Undo), "Change colour" and "Settings".
 - Year and small month: up to three dots per day in the colours of its appointments.
 - A block that lies on another appointment shows a small sign ("Liegt auf …"), and its window says the same.

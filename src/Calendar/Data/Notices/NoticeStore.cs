@@ -28,5 +28,14 @@ public sealed class NoticeStore(NpgsqlDataSource db)
     public Task ForgetBackConnectionsAsync(CancellationToken ct) =>
         db.ExecAsync("delete from day_notice n where n.kind = 'google' and not exists (select 1 from outside_accounts a where a.user_id = n.user_id and a.id::text = n.key and a.provider = 'google' and a.state = 'needs_reconnect')", ct);
 
+    /// <summary>The edits that were lost or replaced at Google (<c>sync_notice</c>) that the person has not seen and was not told of. Only of the last 30 days, so what was told is still remembered (<see cref="PurgeOldAsync"/>).</summary>
+    public Task<List<(Guid User, Guid Notice, string Kind, string Title)>> LostEditsAsync(CancellationToken ct) =>
+        db.QueryAsync("""
+            select n.user_id, n.id, n.kind, coalesce(n.lost ->> 'title', '') from sync_notice n join users u on u.id = n.user_id
+            where n.seen_at is null and u.state = 'active' and n.created_at > now() - interval '30 days'
+              and not exists (select 1 from day_notice d where d.user_id = n.user_id and d.kind = 'lost' and d.key = replace(n.id::text, '-', ''))
+            order by n.created_at limit 100
+            """, r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3)), ct);
+
     public Task PurgeOldAsync(CancellationToken ct) => db.ExecAsync("delete from day_notice where kind <> 'google' and sent_at < now() - interval '40 days'", ct);
 }
