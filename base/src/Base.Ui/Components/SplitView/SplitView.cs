@@ -17,12 +17,17 @@ public sealed class SplitPane(IComponent body)
 /// </summary>
 public sealed class SplitView(SplitPane? list, SplitPane entry) : IComponent, IMarksFrame
 {
+    /// <summary>What stands instead of both panes below 1280 px, for a page whose small form is neither the list nor the entry alone (the calendar's overview). Null (the default): the entry alone, as before.</summary>
+    public IComponent? Narrow { get; init; }
+
     PageMarks IMarksFrame.Marks => list is not null && (entry.TitleKey is not null || entry.Title is not null) ? PageMarks.SplitTitle : PageMarks.None;
 
     public void Write(ref Html h)
     {
         h.Use("c/SplitView.css");
-        h.Open(Tag.Div); h.Class("split-view"u8); if (list is not null) h.Class("two"u8);
+        var narrow = list is null ? null : Narrow;
+        h.Open(Tag.Div); h.Class("split-view"u8); if (list is not null) h.Class("two"u8); if (narrow is not null) h.Class("has-narrow"u8);
+        if (narrow is not null) { h.Open(Tag.Div); h.Class("split-narrow"u8); narrow.Write(ref h); h.Close(Tag.Div); }
         if (list is not null)
         {
             h.Open(Tag.Section); h.Class("split-pane"u8); h.Class("split-side"u8);
