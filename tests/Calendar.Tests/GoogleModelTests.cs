@@ -39,6 +39,7 @@ public class GoogleModelTests
         // two accounts with shared calendars: a delete after a move back dropped the write while the event still stood at home
         foreach (var seed in new[] { 50001, 50360, 50394, 51074, 51274, 51428, 51495, 51774, 51987 }) seeds.Add(true, seed, true, true);
         seeds.Add(true, 1047, true, true);          // an event made at Google, with guests, moved away and back: events.move into its own calendar, for ever
+        seeds.Add(true, 57189, true, true);          // a moved event keeps its id: what the person chose for its guests counts for it (the model's own record)
         return seeds;
     }
 
@@ -403,6 +404,13 @@ public class GoogleModelTests
             _told.Add(e.Id.ToString("N"));
             if (e.GoogleSeries is { } series) _told.Add(series);
             if (await _db.Data.ScalarAsync<string>("select google_event_id from entry where id = $1", Ct, e.Id) is { } id) _told.Add(id);
+            await NoteLeftAsync(e.Id);
+        }
+
+        /// <summary>An event on its way to another calendar keeps its id (events.move): the choice for the entry is one for it too.</summary>
+        private async Task NoteLeftAsync(Guid entry)
+        {
+            foreach (var moving in await _db.Data.QueryAsync("select x->>'E' from outbox o, jsonb_array_elements(o.removals) x where o.entry_id = $1", r => r.GetString(0), Ct, entry)) _told.Add(moving);
         }
 
         private async Task DeleteAsync()
@@ -446,6 +454,7 @@ public class GoogleModelTests
             if (notify != "all") return;
             _told.Add(id.ToString("N"));
             foreach (var x in await _db.Data.QueryAsync("select coalesce(google_event_id, ''), coalesce(g_series, '') from entry where id = $1", r => (r.GetString(0), r.GetString(1)), Ct, id)) { _told.Add(x.Item1); _told.Add(x.Item2); }
+            await NoteLeftAsync(id);
         }
 
         /// <summary>After a taking back: what the app shows now is what the person made of it.</summary>
