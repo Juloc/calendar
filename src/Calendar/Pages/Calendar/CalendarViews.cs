@@ -66,8 +66,10 @@ public static class CalendarViews
                 return Span(set, date, date.AddDays(span - 1), phone);
             case CalView.Week:
                 var monday = Pages.Days.Monday(date);
+                // a phone's bar has room for the week's number only; the grid under it names the days
+                if (phone) return DateWords.Say(set, "cal.kw", ("n", N(DateWords.WeekNumber(monday))));
                 var week = Span(set, monday, monday.AddDays(weekend ? 6 : 4), phone);
-                return phone ? week : week + " · " + DateWords.Say(set, "cal.kw", ("n", N(DateWords.WeekNumber(monday))));
+                return week + " · " + DateWords.Say(set, "cal.kw", ("n", N(DateWords.WeekNumber(monday))));
             case CalView.Year:
                 return N(date.Year);
             default:

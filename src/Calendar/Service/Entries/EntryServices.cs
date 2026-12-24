@@ -16,6 +16,9 @@ public sealed record EntryRange(string From, string To, string? Scope = null)
 {
     /// <summary>The pages ask for To-Do's due items of these days along with the entries (one more statement in the same trip). Never part of the AI tool's input.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Calendar.TodoLine.TodoSpan? Todo { get; init; }
+
+    /// <summary>The calendar page asks for the days of its small month that hold something (two more statements in the same trip). Never part of the AI tool's input.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public DotSpan? Dots { get; init; }
 }
 
 /// <summary>What a day or week shows: the person's own entries, the busy times the family shares with them, and whether a list was cut at its limit.</summary>
@@ -23,6 +26,9 @@ public sealed record EntriesView(IReadOnlyList<EntryDto> Mine, IReadOnlyList<Ent
 {
     /// <summary>The person's own open items of To-Do with a due day in the range asked for (<see cref="EntryRange.Todo"/>); read only, never part of what the AI reads.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Calendar.TodoLine.TodoDue> Todo { get; init; } = [];
+
+    /// <summary>The days of <see cref="EntryRange.Dots"/> with something that is drawn.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlySet<DateOnly> Dots { get; init; } = new HashSet<DateOnly>();
 }
 
 /// <summary>
@@ -49,10 +55,13 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         // To-Do's due items of the person (DATA-03: by their id), in the same trip
         var due = c.In.Todo is { } span ? batch.Add(Calendar.TodoLine.TodoStore.DueSql, Calendar.TodoLine.TodoStore.ReadDue, c.UserId, span.From, span.To) : null;
         var origin = due is null ? null : batch.Add(Calendar.TodoLine.TodoStore.OriginSql, r => r.GetString(0));
+        var dots = c.In.Dots;
+        var dotsMine = dots is null || ai ? null : batch.Add(ReadYearDays.MineSql, ReadYearDays.Row, c.UserId, dots.Start, dots.End, ReadYearDays.MaxRows);
+        var dotsFamily = dotsMine is null || family is null ? null : batch.Add(ReadYearDays.FamilySql, ReadYearDays.Row, c.UserId, dots!.Start, dots.End, ReadYearDays.MaxRows);
         await batch.RunAsync(c.Ct);
         var others = family is null ? [] : EntryStore.FamilyOccurrences(family.Items, from, to, EntryRules.MaxRows);
         IReadOnlyList<Calendar.TodoLine.TodoDue> todo = due is null || origin!.Items.Count == 0 ? [] : [.. due.Items.Select(d => new Calendar.TodoLine.TodoDue(d.Id, d.Title, d.Day, d.Time, Calendar.TodoLine.TodoRules.Href(origin.Items[0], d.Id)))];
-        return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows) { Todo = todo };
+        return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows) { Todo = todo, Dots = dotsMine is null ? new HashSet<DateOnly>() : ReadYearDays.Days(EntryStore.Occurrences(dotsFamily is null ? dotsMine.Items : [.. dotsMine.Items, .. dotsFamily.Items], dots!.Start, dots.End, ReadYearDays.MaxRows), dots.First, dots.To.AddDays(-1), dots.Zone) };
     }
 }
 

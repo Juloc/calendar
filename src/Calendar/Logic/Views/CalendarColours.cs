@@ -17,23 +17,29 @@ public static class CalendarColours
     ];
 
     /// <summary>
-    /// The colour of an entry: the colour chosen for the entry, else its calendar's. Routines, tasks, fixed dates (also birthdays and feeds) and what the family shares keep their own.
+    /// The colour of an entry: the colour chosen for the entry, else that of where it comes from (<see cref="OfSource"/>), which the box of the calendar list uses too.
     /// </summary>
     public static int OfEntry(Calendar.Entries.EntryDto e) => e.Color switch
     {
         // the eight colours of the entry sheet (Google's names) on the kit's nearest category colour; the kit has no grey, so graphite takes caramel
         "blueberry" => 0, "banana" => 1, "basil" => 2, "peacock" => 4, "tangerine" => 5, "grape" => 6, "tomato" => 8, "graphite" => 9,
-        _ => e.Origin is "family" or "fixed" or "routine" or "task" ? OfOrigin(e) : e.CalendarCat ?? OfOrigin(e),
+        _ => OfSource(e.Origin, e.Kind, e.Readonly, e.CalendarCat),
     };
 
-    private static int OfOrigin(Calendar.Entries.EntryDto e) => e.Origin switch
+    /// <summary>
+    /// The colour of a source of entries. Routines, tasks, fixed dates (also birthdays and feeds) and what the family shares have their own; anything else is its calendar's (<paramref name="calendar"/>, from <see cref="OfCalendar"/>).
+    /// </summary>
+    public static int OfSource(string origin, string kind, bool readOnly, int? calendar) => origin switch
     {
         "family" => 3,
-        "fixed" => e.Kind == "birthday" ? 8 : 1,
+        "fixed" => kind == "birthday" ? 8 : 1,
         "routine" => 2,
         "task" => 5,
-        _ => e.Readonly ? 6 : 0,
+        _ => calendar ?? (readOnly ? 6 : 0),
     };
+
+    /// <summary>The colour of a calendar: the person's choice or the nearest to Google's (<see cref="Of"/>), else blue for one the app made and purple for another.</summary>
+    public static int OfCalendar(int? colour, bool made) => colour ?? (made ? 0 : 6);
 
     /// <summary>The colour of a calendar: the person's choice, else the nearest to Google's, else null (the app's own rule by where an entry comes from).</summary>
     public static int? Of(int? choice, string? googleHex) => choice ?? Nearest(googleHex);
