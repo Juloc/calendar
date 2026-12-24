@@ -105,7 +105,7 @@ public sealed class TodoStore(NpgsqlDataSource db)
         return applied;
     }
 
-    private static async Task<Dictionary<(Guid User, Guid Item, string Occurrence), (string Days, string Rest)>> SnapshotAsync(NpgsqlConnection conn, NpgsqlTransaction tx, CancellationToken ct)
+    private static async Task<Dictionary<(Guid User, Guid Item, string Occurrence), (string Days, string Other)>> SnapshotAsync(NpgsqlConnection conn, NpgsqlTransaction tx, CancellationToken ct)
     {
         var map = new Dictionary<(Guid, Guid, string), (string, string)>();
         await using var cmd = conn.Cmd(tx, "select user_id, item_id, occurrence, concat_ws('|', due_on, not_before), concat_ws('|', title, minutes, min_part, splittable, priority) from todo_item");
