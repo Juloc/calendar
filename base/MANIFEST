@@ -1,4 +1,4 @@
-5d2a1b9d9aed389cda30b9342fa844e6cce58e6e1a95bb32b2e1d3b62940ddbf  COMMIT
+e80aeaaf01dc836a14145b309ecfddc9e6a84209e9d78b4c8d34ff1384bb3e2b  COMMIT
 88b94a3f6322328dcd8aa5decf7e3ae2431da056402aaea65dd51bceae3a59bc  GUIDE-CONTENTS.md
 60d4dbaddaef295552918e30b0daa7c8d3fa23743ed37903d61e3f8c29f7fb7e  GUIDE.md
 b174a87cf532a3c3ebb43ca29f7c2901f781481ce99b7a8999c703f2ead774f7  LESSONS.md
@@ -1014,7 +1014,7 @@ a24df738fabc735908628053d801a629a001819d904cdd2713df3db2bd27f266  src/Base.Ui/St
 3fdeb99317209451ba316d4012243d1b3c726ddbcdfec8b7c0b4abe13103357c  src/Base.Ui/Styles/legacy-late-5.css
 58f85e265a0c7cefee516a086a091a2fc2e3896bad0785ad7818d61f41146204  src/Base.Ui/Styles/legacy-late-6.css
 1d0cba5032e2ed25e22386d119e95e4219d2e3662cc173302d3a1f01ce6e669b  src/Base.Ui/Styles/legacy-late.css
-ee7733b207d7c3c37a9c375af78a7682160743512588405c5b7d43b05fd0fe96  src/Base.Ui/Styles/legacy.css
+eaa82253173fafcf2135e8bdcdbe3343520ee174a335541feb3374709ac9eab3  src/Base.Ui/Styles/legacy.css
 d8da73091f87e34ddf1f7e4c99eac2dc4f7a23824056968a5b5a2a88f8f07dfe  src/Base.Ui/Tag.cs
 13bb611d3d52c2ddd1a2dda6a8d253d154efbc2789084e2f2f2f545e0c85a996  src/Base.Ui/Texts.cs
 a3bede8563cfa1c1ecb9580c142f7d5101a11da49a2aff2aed1c191051b41e4a  src/Base.Ui/Texts/de.txt
