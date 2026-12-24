@@ -18,17 +18,17 @@ namespace Calendar.Services;
 /// leaves the account connected (the sync reads it again); the answer is then its error.
 /// </summary>
 [NoTool("Connecting an account needs the person's own browser session.")]
-public sealed class FinishGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google) : Service<None, None>
+public sealed class FinishGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google) : Service<None, Guid>
 {
     // Execute: a call to Google must not sit inside an open transaction
     public override ServiceInfo Info => new(Op.Execute, "plans.write") { Secret = true };
 
-    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    protected override async ValueTask<Result<Guid>> Run(Call<None> c)
     {
         var done = await connect.FinishAsync(c.Caller, registry.Find(GoogleProvider.Name)!, c.Client, c.Ct);
         if (!done.Ok) return done.Error!;
         var listed = await google.AfterConnectAsync(c.UserId, done.Value.Account, c.Ct);
-        return listed.Ok ? new None() : listed.Error!;
+        return listed.Ok ? done.Value.Account : listed.Error!;
     }
 }
 

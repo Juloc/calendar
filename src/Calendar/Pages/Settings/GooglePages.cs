@@ -11,24 +11,26 @@ namespace Calendar.Pages;
 /// connect (the base keeps the code in THEIR flow for THIS session). A good end leads on to the choice of the calendars, or back when some are read already. A flow is good for one try, so an error stands here with its text and the way to begin again.
 /// </summary>
 [Page("/settings/google/finish", "plans.write")]
-[Budget(Calls = 3, Trips = 16)]          // the finish talks to Google; then the calendars, and the suggested ones are ticked
-public sealed class GoogleFinishPage(FinishGoogle finish, ReadCalendars readCalendars, ChooseGoogleCalendars choose) : Page
+[Budget(Calls = 4, Trips = 20)]          // the finish talks to Google; the accounts before it, the calendars after it, and the suggested ones are ticked
+public sealed class GoogleFinishPage(FinishGoogle finish, ReadGoogleAccounts readAccounts, ReadCalendars readCalendars, ChooseGoogleCalendars choose) : Page
 {
     // no way on from here: an error of the post is shown on this page, which is loaded again for it
     public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
+        var before = await c.Run(readAccounts, new None());
+        if (!before.Ok) return PageResult.Fail(before.Error!);
         var result = await c.Run(finish, new None());
-        // "back" in the browser presses a finish that is done a second time: the account is there, so it goes on
-        if (!result.Ok && result.Error!.Code != "outside.flow") return PageResult.Again(result.Error);
+        if (!result.Ok)
+            // "back" in the browser presses a finish that is done a second time (or one that ran out): with an account there the person goes back to it and is told that nothing new came
+            return result.Error!.Code == "outside.flow" && before.Value.Accounts.Count > 0 ? PageResult.Redirect("/settings/google", "google.nothing_new") : PageResult.Again(result.Error);
+        // a NEW account: the person's own calendars of it are ticked at once, so they are there also when the next page is closed; that page is where to change it. An account that is connected again keeps its ticks
+        if (before.Value.Accounts.Any(a => a.Id == result.Value)) return PageResult.Redirect("/settings/google", "google.connected_ok");
         var read = await c.Run(readCalendars, new None());
-        if (!result.Ok && read is not { Ok: true, Value.Count: > 0 }) return PageResult.Again(result.Error!);
-        // an account nothing is read of yet: the person's own calendars are ticked at once, so they are there also when the next page is closed; that page is where to change it
         var open = read.Ok ? GoogleChoosePage.Open(read.Value) : [];
-        var fresh = open.GroupBy(x => x.AccountId).Where(g => !g.Any(x => x.Chosen)).SelectMany(g => g).ToList();
-        if (fresh.Count == 0) return PageResult.Redirect("/settings/google", result.Ok ? "google.connected_ok" : null);
-        await c.Run(choose, new ChooseCalendarsInput([.. open.Where(x => x.Chosen).Concat(fresh.Where(GoogleChoosePage.Mine)).Select(x => x.Id)]));          // a failure leaves the ticks to the page
+        if (!open.Any(x => x.AccountId == result.Value)) return PageResult.Redirect("/settings/google", "google.connected_ok");
+        await c.Run(choose, new ChooseCalendarsInput([.. open.Where(x => x.Chosen || (x.AccountId == result.Value && GoogleChoosePage.Mine(x))).Select(x => x.Id)]));          // a failure leaves the ticks to the page
         return PageResult.Redirect(GoogleChoosePage.Address, "google.connected_ok");
     }
 
