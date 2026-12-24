@@ -61,6 +61,7 @@ public static partial class EntryWrites
             """, ct, newId, by.UserId, before.CalendarId, e.Kind, e.Title, e.Start, e.End, e.AllDay, before.Zone, e.Busy, e.Location, e.Notes, e.Color, rule, EntryStore.Smallints(e.Reminders),
             before.Origin == "google" ? "hand" : before.Origin, exdates.Where(d => d >= at).Select(d => d.AddDays(shift)).ToArray());
         await tx.ExecAsync("insert into outbox (entry_id, user_id, op, google) values ($1, $2, 'insert', $3::jsonb)", ct, newId, by.UserId, new GoogleWrite { Kind = GoogleWrite.Own, By = by.Who, Old = id }.ToJson());
+        await EntryFiles.CopyAsync(tx, by.UserId, id, newId, ct);          // both sides show them
         var row = (await FirstAsync(tx, by.UserId, newId, ct))!;
         var cutRow = (await FirstAsync(tx, by.UserId, id, ct))!;
         var main = await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, cutRow, ct, google: new JsonObject { ["kind"] = "split-own", ["other"] = newId.ToString("D") }.ToJsonString());

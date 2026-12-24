@@ -152,6 +152,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         {
             case SyncAction.Create:
                 await entries.InsertFromGoogleAsync(cal.UserId, cal.Id, cal.IsOwn, zoneId, ev.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, extras, ct, facts);
+                if (cal.IsOwn && ev.RecurringEventId is { } of) await entries.CopyFilesByEventAsync(cal.UserId, cal.Id, of, ev.Id, ct);
                 return true;
             case SyncAction.Update:
                 await entries.UpdateFromGoogleAsync(local!.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, d.Pin, extras, ct);
@@ -176,5 +177,6 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         return local.GoogleEtag is null && ev.Cancelled;
     }
 
-    private static bool Differs(EntryRow local, GoogleEvent ev) => EventBody.Differing(local, ev).Any() || ev.Extras is { } x && local.Recur != x.Recur;
+    // the dates taken out of a series count too: a date that comes back was deleted by the person, and that is not lost in silence
+    private static bool Differs(EntryRow local, GoogleEvent ev) => EventBody.Differing(local, ev).Any() || ev.Extras is { } x && (local.Recur != x.Recur || local.Recur is not null && !(local.Exdates ?? []).Order().SequenceEqual(x.Exdates.Order()));
 }

@@ -49,8 +49,11 @@ public static class EntryDtos
 /// </summary>
 public sealed record OutboxRow(Guid EntryId, Guid UserId, string Op, int Attempts, long Version = 0, string? Removals = null, string? Google = null, string? Sent = null);
 
-/// <summary>An event still to be removed from the calendar an entry has left: the calendar's row and the event id.</summary>
-public sealed record Removal(Guid C, string E);
+/// <summary>
+/// An event still to be removed from the calendar an entry has left: the calendar's row and the event id. With it what the app knew of the event when the entry left (<c>Tried</c>: the states a try without an answer may have left it in,
+/// <see cref="Calendar.Google.Sent"/>; <c>Etag</c>: the version an answer named): an entry that moves back before the removal writes over that event, and must know it as its own.
+/// </summary>
+public sealed record Removal(Guid C, string E, string[]? Tried = null, string? Etag = null);
 
 /// <summary>What Google knows of an event besides title and time: place, note, colour name, repeat (canonical rule, dates taken out), reminder minutes.</summary>
 /// <param name="GoogleColor">The Google colour id when it is one the app shows as another colour (1, 2, 4); kept so a save without a colour change writes it back.</param>
@@ -494,7 +497,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             if (await r.ReadAsync(ct)) (target, removals) = (r.IsDBNull(0) ? null : r.GetGuid(0), r.TextOrNull(1));
         var leftovers = removals is null ? [] : JsonSerializer.Deserialize<List<Removal>>(removals)!;
         if (target is { } into) leftovers.Add(new Removal(into, Calendar.Google.Sent.From(sent) is { Id: { } tried, Cal: var of } && of == into ? tried : Calendar.Google.GoogleClient.EventId(entryId)));
-        leftovers = [.. leftovers.Where(x => x != home).Distinct()];
+        leftovers = [.. leftovers.Where(x => (x.C, x.E) != (home.C, home.E)).DistinctBy(x => (x.C, x.E))];
         // the event at home is wanted again, whatever was still to remove of it
         await conn.ExecAsync(tx, "delete from google_removal where user_id = $1 and calendar_id = $2 and event_id = $3", ct, userId, home.C, home.E);
         await conn.ExecAsync(tx, "update entry set calendar_id = $3, google_event_id = $4, google_etag = '-', deleted_at = null, state = case when state = 'cancelled' and origin in ('routine', 'task') then 'planned' else state end where user_id = $1 and id = $2", ct,
@@ -619,6 +622,9 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             on conflict (calendar_id, google_event_id) where google_event_id is not null do nothing
             """, ct, Ids.New(), userId, calendarId, googleEventId, etag, updated, title, start, end, allDay, zone, busy, own, !own,
             extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], Smallints(extras?.Reminders), extras?.GoogleColor, extras?.RemindDefault ?? false, facts.Series, facts.Original, facts.Fixed, facts.Guests);
+
+    /// <summary>A date of a series changed at Google is an entry of its own: it shows the series' files.</summary>
+    public Task CopyFilesByEventAsync(Guid userId, Guid calendarId, string seriesEvent, string dateEvent, CancellationToken ct = default) => EntryFiles.CopyByEventAsync(db, userId, calendarId, seriesEvent, dateEvent, ct);
 
     /// <param name="keepExdates">Dates taken out here that Google's version does not name (an edited occurrence of the series, told by its own event) stay out.</param>
     public Task UpdateFromGoogleAsync(Guid id, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, string? etag, DateTimeOffset? updated, bool pin, EntryExtras? extras = null, CancellationToken ct = default) =>

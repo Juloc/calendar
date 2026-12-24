@@ -231,6 +231,7 @@ public sealed class MoveOccurrence(GoogleStore google, PlanStore plans) : Servic
             return target is { Editable: true } ? WriteGate.SameCalendar : Error.NotFound();
         var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), into, entry with { Recur = null }, series.Zone, c.Ct,
             from: new JsonObject { ["kind"] = "from-series", ["series"] = series.Id.ToString("D"), ["date"] = c.In.At.Date });
+        await EntryFiles.CopyAsync(c.Tx, c.UserId, series.Id, row.Id, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return EntryDtos.Own(row);
     }

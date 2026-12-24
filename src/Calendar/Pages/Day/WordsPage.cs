@@ -99,7 +99,6 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
             before.Add(new QuietLine(Ic.Bolt, new Say("ai.words.said", ("text", _said))));
             before.Add(new ProblemNotice(_error));
         }
-        else before.Add(new Muted("ai.words.intro"));
         page.AddDialog(new DialogCard("ai.words.title", close,
             [.. before, new Form("/words", new FormControl("text", "ai.parse.label", Form, ControlKind.Multiline, 500, _said).Required().Placeholder("ai.parse.example"), new HiddenField("day", Days.Iso(_day))) { Id = AskForm }],
             [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), CalendarViews.Url(CalView.Day, _day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }],
@@ -137,7 +136,6 @@ public sealed class WordsPage(HubAi hubAi, ParseWords parse, ReadPlanSettings re
         };
         if (p.Kind == "add_task") body.Add(new Muted("ai.words.task_note"));
         else if (p.Kind == "add_routine") body.Add(new Muted("ai.words.routine_note"));
-        else if (p.Kind != "question") body.Add(new Notice("info", new T("ai.parse.hint")));
         if (form.Count > 0) body.Add(new Form("/words", [.. form]) { Id = ConfirmForm });
         page.AddDialog(new DialogCard("ai.words.title", close, [.. body], [new LinkButton(FromView.Add("/entries/new?day=" + Days.Iso(_day), CalendarViews.Url(CalView.Day, _day)), "ai.words.by_hand", ButtonKind.Quiet) { IconName = Ic.Plus }], foot));
     }

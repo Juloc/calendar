@@ -462,7 +462,7 @@ public partial class GoogleWriteTests
         }
         else
         {
-            Assert.Matches("(angekommen|at Google): 1 ", await Page(w, "/settings/google/disconnect"));
+            Assert.Matches("(bei|at) Google: 1[.]", await Page(w, "/settings/google/disconnect"));
             Ok(await w.Anna.DisconnectAsync());
         }
         Assert.Equal(["dropped"], await w.Notices());

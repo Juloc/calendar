@@ -90,6 +90,7 @@ internal static class EntryForm
         public bool OpenReminders { get; init; }
         public bool FocusTitle { get; init; }
         public bool FocusDate { get; init; }
+        public IComponent? Files { get; init; }          // "Anhang", only of a saved entry
     }
 
     public static IComponent[] Fields(FormState state, TextSet set, Sheet s, Shape o)
@@ -104,7 +105,9 @@ internal static class EntryForm
         if (CalendarRow(state, s, o) is { } calendar) upper.Add(calendar);
         upper.Add(ReminderRow(state, set, s, o.OpenReminders));
         first.Add(new FoldRows([.. upper]));
-        var lower = new List<IComponent>(5) { RepeatRow(state, set, s, o.KeepRepeat), PlaceRow(state, s), NotesRow(state, s), LookRow(state, set, s) };
+        var lower = new List<IComponent>(6) { RepeatRow(state, set, s, o.KeepRepeat), PlaceRow(state, s), NotesRow(state, s) };
+        if (o.Files is not null) lower.Add(o.Files);
+        lower.Add(LookRow(state, set, s));
         if (o.KindChoice)
             lower.Add(new FoldRow("entry.kind", new FormSelect("kind", "entry.kind", state, Kinds, s.Kind)) { Icon = Ic.Bookmark, Value = DateWords.Plain(set, "entry.kind." + (s.Kind.Length > 0 ? s.Kind : "event")), Live = true, State = state, Names = ["kind"] });
         return [new DialogCols([.. first], [new FoldRows([.. lower])]) { LateColumns = true }];
@@ -299,9 +302,9 @@ internal static class EntryForm
 
     public static string OnQuery(EntryDto e) => e.OccurrenceDate is { } d ? "?on=" + Days.Iso(d) : "";
 
-    public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start) =>
+    public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start, bool guard = false) =>
         new(titleKey, closeHref,
-            [.. before, new Form(action, [EnterSaves(), .. fields]) { Id = Id }],
+            [.. before, new Form(action, [EnterSaves(), .. fields]) { Id = Id, Guard = guard }],
             start,
             [new LinkButton(closeHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button(saveKey, ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }],
             'l');
