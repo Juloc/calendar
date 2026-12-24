@@ -33,6 +33,32 @@ public static partial class EntryWrites
     }
 
     /// <summary>
+    /// Puts a block of a routine at a time the person chose ("passt nicht"): pinned, like a block moved by hand, so the planner leaves it; journalled. The calendar is the person's own, or none while Google is not connected.
+    /// </summary>
+    public static async ValueTask<EntryRow> PlaceBlockAsync(SqlTx tx, Author by, Guid? calendarId, Guid routineId, string title, string kind, DateTimeOffset start, DateTimeOffset end, string zone, string planKey, CancellationToken ct)
+    {
+        var id = Ids.New();
+        await tx.ExecAsync("""
+            insert into entry (id, user_id, calendar_id, origin, kind, title, starts_at, ends_at, zone, busy, pinned, readonly, routine_id, plan_key)
+            values ($1, $2, $3, 'routine', $4, $5, $6, $7, $8, true, true, false, $9, $10)
+            """, ct, id, by.UserId, calendarId, kind, title, start, end, zone, routineId, planKey);
+        if (calendarId is not null) await EnqueueAsync(tx, id, by.UserId, "insert", ct);
+        var row = (await FirstAsync(tx, by.UserId, id, ct))!;
+        await EntryJournal.WriteAsync(tx, by, EntryJournal.Create, id, null, row, ct);
+        return row;
+    }
+
+    /// <summary>
+    /// Takes a placed block away again (<paramref name="undoes"/>: the journal row of the placing). Deleted but not "cancelled": the day is free to be laid again, as if it had never been there.
+    /// </summary>
+    public static async ValueTask<bool> UnplaceBlockAsync(SqlTx tx, Author by, Guid id, long undoes, DateTimeOffset now, CancellationToken ct)
+    {
+        if (!await DeleteAsync(tx, by, id, now, ct, undoes)) return false;
+        await tx.ExecAsync("update entry set state = 'planned' where user_id = $1 and id = $2 and deleted_at is not null and origin = 'routine'", ct, by.UserId, id);
+        return true;
+    }
+
+    /// <summary>
     /// Edits an entry that may be written. Pins it (the person has placed it) and queues the write. An entry with guests is changed in time, place or title only with <paramref name="notify"/> ("all" or "none": what the person chose
     /// for the guests), and never by the AI. Null when no row changed.
     /// </summary>

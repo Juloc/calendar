@@ -1,0 +1,105 @@
+using Base.Core;
+using Base.Data;
+using Base.Service;
+using Calendar.Planner;
+using Calendar.Plans;
+using Calendar.Services;
+
+namespace Calendar.Tests;
+
+/// <summary>"Passt nicht" (ARCHITECTURE.md 4.9): the reason, the one suggestion, taking it and taking that back.</summary>
+public class RoutineFitTests
+{
+    private static readonly CancellationToken Ct = CancellationToken.None;
+    private static readonly TimeZoneInfo Berlin = PlanWorld.Berlin;
+    private static T Ok<T>(Result<T> r) => PlanWorld.Ok(r);
+    private static DateOnly Today => PlanWorld.TodayLocal();
+    private static DateOnly Saturday => Enumerable.Range(1, 7).Select(i => Today.AddDays(i)).First(d => d.DayOfWeek == DayOfWeek.Saturday);
+    private static DateOnly Monday(DateOnly d) => d.AddDays(-(((int)d.DayOfWeek + 6) % 7));
+    private static DateTimeOffset On(DateOnly d, int h) => DayPlanner.ToInstant(d, new TimeOnly(h, 0), Berlin);
+    private static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd");
+
+    private static RoutineRequest Cleaning => PlanWorld.Walk("Cleaning (example)", 90, 9, 12, 1, "week", 32);
+
+    private static async Task<RoutineWeekRow> Row(PlanWorld w) => Ok(await w.Anna.Run(w.Svc<ReadRoutineWeek>(), new RoutineWeekInput(Iso(Monday(Saturday))))).Routines.Single();
+
+    private static async Task<(PlanWorld W, Guid Routine)> FullSaturdayAsync(Func<PlanWorld, Task>? more = null)
+    {
+        var w = await PlanWorld.StartAsync();
+        var id = (await w.AddRoutine(w.Anna, Cleaning)).Id;
+        Ok(await w.AddEntry(w.Anna, "Visit (example)", On(Saturday, 8), On(Saturday, 20), "appointment"));
+        if (more is not null) await more(w);
+        await w.Run(w.Anna);
+        return (w, id);
+    }
+
+    [Fact]
+    public async Task A_date_that_fills_the_day_is_named_and_the_free_place_can_be_taken_and_taken_back()
+    {
+        var (w, id) = await FullSaturdayAsync();
+        await using var _ = w;
+        var note = (await Row(w)).NoFit!;
+        Assert.Equal(("full", Saturday), (note.Code, note.Day));
+        Assert.Contains("Visit (example)", note.Sentence);
+        var best = note.Suggestion!;
+        Assert.InRange(best.Day, Today, Today.AddDays(6));
+        Assert.False(best.Start < On(Saturday, 20).AddMinutes(15) && best.Start.AddMinutes(90) > On(Saturday, 8).AddMinutes(-30));
+
+        var input = new PlaceRoutineInput(id, best.Start.ToString("o"), Iso(note.For));
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<PlaceRoutine>(), input)).Error!.Kind);
+        var placed = Ok(await w.Anna.Run(w.Svc<PlaceRoutine>(), input));
+        Assert.Null((await Row(w)).NoFit);
+        var block = (await w.Blocks(w.Anna)).Single(b => b.Id == placed.EntryId);
+        Assert.True(block.Pinned);
+        Assert.Equal("routine.slot_taken", (await w.Anna.Run(w.Svc<PlaceRoutine>(), input)).Error!.Code);
+        Assert.Contains(Ok(await w.Anna.Run(w.Svc<ReadChanges>(), new ChangesInput())).Items, i => i.Lines.Any(l => l.EntryId == placed.EntryId && l.Action == "create"));
+        await w.Run(w.Anna);          // a plan run leaves it where it is
+        Assert.Equal(block.Start, (await w.Blocks(w.Anna)).Single(b => b.Id == placed.EntryId).Start);
+
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoPlaceRoutine>(), placed.EntryId)).Error!.Kind);
+        Ok(await w.Anna.Run(w.Svc<UndoPlaceRoutine>(), placed.EntryId));
+        Assert.DoesNotContain(await w.Blocks(w.Anna), b => b.Id == placed.EntryId);
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where id = $1 and state = 'cancelled'", Ct, placed.EntryId));
+        await w.Run(w.Anna);
+        Assert.Equal("full", (await Row(w)).NoFit!.Code);
+    }
+
+    [Fact]
+    public async Task A_place_taken_in_between_is_refused()
+    {
+        var (w, id) = await FullSaturdayAsync();
+        await using var _ = w;
+        var note = (await Row(w)).NoFit!;
+        Ok(await w.AddEntry(w.Anna, "Late call (example)", note.Suggestion!.Start, note.Suggestion.Start.AddMinutes(30)));
+        var result = await w.Anna.Run(w.Svc<PlaceRoutine>(), new PlaceRoutineInput(id, note.Suggestion.Start.ToString("o"), Iso(note.For)));
+        Assert.Equal("routine.slot_taken", result.Error!.Code);
+        Assert.DoesNotContain(await w.Blocks(w.Anna), b => b.Pinned);
+    }
+
+    [Theory]
+    [InlineData("busy")]
+    [InlineData("all")]
+    public async Task A_date_of_the_family_is_never_named(string visibility)
+    {
+        var w = await PlanWorld.StartAsync();
+        await using var _ = w;
+        await w.AddRoutine(w.Anna, Cleaning);
+        await w.Db.Data.ExecAsync("update google_calendar set shared_with_family = true, family_visibility = $2 where id = $1", Ct, w.BenCal, visibility);
+        Ok(await w.AddEntry(w.Ben, "Secret party (example)", On(Saturday, 8), On(Saturday, 20)));
+        await w.Db.Data.ExecAsync("update entry set calendar_id = $2 where user_id = $1", Ct, w.Ben.Id, w.BenCal);
+        await w.Run(w.Anna);
+        var note = (await Row(w)).NoFit!;
+        Assert.Equal("full", note.Code);
+        Assert.DoesNotContain("Secret", note.Sentence);
+    }
+
+    [Fact]
+    public async Task Two_dates_to_blame_give_the_planners_reason()
+    {
+        var (w, _) = await FullSaturdayAsync(async w => Ok(await w.AddEntry(w.Anna, "Fair (example)", On(Saturday, 9), On(Saturday, 13))));
+        await using var __ = w;
+        var note = (await Row(w)).NoFit!;
+        Assert.Equal((null, "no_free_window"), (note.Day, note.Code));
+        Assert.DoesNotContain("(example)", note.Sentence);
+    }
+}

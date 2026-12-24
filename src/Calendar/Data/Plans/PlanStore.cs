@@ -53,22 +53,26 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
         await db.ExecAsync(EntryJournal.PurgeSql, ct);          // the journal of the person's and the AI's changes is kept as long
     }
 
+    /// <summary>The dates of the person that block time ($1 person, $2 from, $3 to, $4 through the AI's eyes): busy, with a time of day, not made by the planner. Read with <see cref="ReadBusy"/>, spread with <see cref="Expand"/>.</summary>
+    public static readonly string BusySql = $"""
+        select e.starts_at, e.ends_at, e.kind, e.all_day, e.recur, e.exdates, e.zone, e.title from entry e left join google_calendar g on g.id = e.calendar_id
+        where e.user_id = $1 and e.origin not in ('routine', 'task') and e.busy and not e.all_day and e.deleted_at is null and e.state in ('planned', 'done') and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
+          and (not $4 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
+        """;
+
+    public sealed record BusyRow(DateTimeOffset Start, DateTimeOffset End, string Kind, string? Recur, DateOnly[] Exdates, string Zone, string? Title);
+
+    public static BusyRow ReadBusy(NpgsqlDataReader r) => new(r.Time(0), r.Time(1), r.GetString(2) == "appointment" ? "appointment" : "event", r.TextOrNull(4), r.GetFieldValue<DateOnly[]>(5), r.GetString(6), r.TextOrNull(7));
+
+    /// <summary>The times a row blocks: a repeat blocks time on every one of its days.</summary>
+    public static IEnumerable<(BusySpan Span, string? Title)> Expand(BusyRow e, DateTimeOffset from, DateTimeOffset to) =>
+        e.Recur is null
+            ? [(new BusySpan(e.Start, e.End, e.Kind), e.Title)]
+            : Calendar.Entries.Recurrence.Expand(e.Start, e.End, false, e.Zone, e.Recur, e.Exdates, from, to).Select(o => (new BusySpan(o.Start, o.End, e.Kind), e.Title));
+
     /// <summary>The person's own dates in the range that block time: busy, with a time of day, not made by the planner (those are the "existing" blocks). With <paramref name="aiEyes"/> a calendar the AI may see nothing of does not count.</summary>
-    public async Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default, bool aiEyes = false)
-    {
-        var rows = await db.QueryAsync($"""
-            select e.starts_at, e.ends_at, e.kind, e.all_day, e.recur, e.exdates, e.zone from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.origin not in ('routine', 'task') and e.busy and not e.all_day and e.deleted_at is null and e.state in ('planned', 'done') and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
-              and (not $4 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
-            """, r => (Start: r.Time(0), End: r.Time(1), Kind: r.GetString(2) == "appointment" ? "appointment" : "event", Recur: r.TextOrNull(4), Ex: r.GetFieldValue<DateOnly[]>(5), Zone: r.GetString(6)), ct, userId, from, to, aiEyes);
-        var spans = new List<BusySpan>();
-        foreach (var e in rows)
-        {
-            if (e.Recur is null) { spans.Add(new BusySpan(e.Start, e.End, e.Kind)); continue; }
-            foreach (var o in Calendar.Entries.Recurrence.Expand(e.Start, e.End, false, e.Zone, e.Recur, e.Ex, from, to)) spans.Add(new BusySpan(o.Start, o.End, e.Kind));          // a repeat blocks time on every one of its days
-        }
-        return spans;
-    }
+    public async Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default, bool aiEyes = false) =>
+        [.. (await db.QueryAsync(BusySql, ReadBusy, ct, userId, from, to, aiEyes)).SelectMany(r => Expand(r, from, to)).Select(x => x.Span)];
 
     // ---------- applying a run ----------
 

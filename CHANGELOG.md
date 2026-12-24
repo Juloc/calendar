@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A routine that does not fit says why and suggests a free place you can take (and take back).
 - The app tells a block it skipped itself from one you left out.
 - Routines can have a colour and a symbol; without one the app gives a fixed one.
 - Base 2.0.1-dev.101.
