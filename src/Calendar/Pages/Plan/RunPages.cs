@@ -58,7 +58,7 @@ public static class ChangeColumns
 public sealed class ChangesPage(ReadChanges read, ReadNotices readNotices, ReadSyncHealth readSync, UndoChange undo, ImportRunner runner, IClientReader clients, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
 {
     // a page stays small: this many items, and of a run this many changes before "show all"
-    private const int PageItems = 15, RunLines = 5;
+    private const int PageItems = 15, RunLines = 5, MaxLost = 5;          // read ones make room for the next
     private const string ListId = "changes-list";
 
     private TextSet _texts = TextSet.Empty;
@@ -96,7 +96,7 @@ public sealed class ChangesPage(ReadChanges read, ReadNotices readNotices, ReadS
         if (_cursor is not null || _deleted || _who != "all") return;
         _today = Days.Today(clock, _zone);
         if ((await c.Run(readSync, new None())) is { Ok: true } sync) _sync = sync.Value;
-        if ((await c.Run(readNotices, new None())) is { Ok: true } notices) _lost = [.. notices.Value.Where(n => _texts.Has("notice." + n.Kind))];
+        if ((await c.Run(readNotices, new None())) is { Ok: true } notices) _lost = [.. notices.Value.Where(n => _texts.Has("notice." + n.Kind)).Take(MaxLost)];
     }
 
     /// <summary>The changes that were lost or replaced at Google, one line each, until the person says they have read it.</summary>

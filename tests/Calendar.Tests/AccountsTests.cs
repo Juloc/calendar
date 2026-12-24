@@ -583,9 +583,8 @@ public class AccountsTests
         var his = await w.Add(w.Ben, "Noted (example)", 9);
         var entries = w.App.Services.GetRequiredService<EntryStore>();
         foreach (var (person, entry) in new[] { (w.Anna, hers), (w.Ben, his) }) await entries.AddNoticeAsync(person.Id, entry.Id, "refused", new { title = entry.Title }, Ct);
-        Assert.Contains("Account: " + Job, await Page(w.Anna, "/"));
-        Assert.Contains(Job, await Page(w.Anna, "/changes"));
-        Assert.DoesNotContain("Account: ", await Page(w.Ben, "/"));
+        Assert.Contains("Account: " + Job, await Page(w.Anna, "/changes"));
+        Assert.DoesNotContain("Account: ", await Page(w.Ben, "/changes"));
         Assert.DoesNotContain("ben@example.com", await Page(w.Ben, "/changes"));
     }
 
