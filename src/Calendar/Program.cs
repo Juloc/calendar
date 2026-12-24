@@ -22,6 +22,7 @@ var urls = standIn ? GoogleUrls.StandIn(outsideStandIn.Origin!) : GoogleUrls.Rea
 // The one place where the app says what it is (read by /api/about, the sign-in pages and the people management).
 builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assembly)
 {
+    LocalName = new Localized("Calendar", "Kalender"),
     Description = new Localized("The plan of the day: reads the family's calendars and writes realistic blocks into a calendar of its own.",
         "Der Plan des Tages: liest die Kalender der Familie und schreibt realistische Blöcke in einen eigenen Kalender."),
     Icon = "clock",
