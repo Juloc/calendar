@@ -59,6 +59,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
 {
     // a page stays small: this many items, and of a run this many changes before "show all"
     private const int PageItems = 15, RunLines = 5;
+    private const string ListId = "changes-list";
 
     private TextSet _texts = TextSet.Empty;
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
@@ -66,6 +67,8 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
     private bool _canWrite, _canPlan, _deleted;
     private (HashSet<Guid> Importing, HashSet<Guid> Undoing) _busy = ([], []);
     private string _who = "all", _here = "/changes";
+    private DateOnly? _before;          // the day the piece before ended with: its name is not said again
+    private string? _cursor;
     private (string Name, string Value)[]? _ask;          // what was asked to be taken back, when the guests' question is open
 
     public override async ValueTask Load(PageContext c)
@@ -74,9 +77,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         _canWrite = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
         _busy = runner.Busy(c.Caller!.UserId);
-        _here = c.Here;
         _who = c.Query("who") is { } w && ChangesInput.Whos.Contains(w) ? w : "all";
         _deleted = c.QueryFlag("deleted") == true;
+        // where a button leads back to: the list's own address, not the piece that was loaded later
+        _here = _deleted ? "/changes?deleted=1" : _who == "all" ? "/changes" : "/changes?who=" + _who;
+        _before = Days.Parse(c.Query("day"));
+        _cursor = c.Query("cursor");
         var settings = await c.Run(readSettings, new None());
         if (!settings.Ok) { c.Fail(settings.Error!); return; }
         _zone = Days.Zone(settings.Value.Zone);
@@ -143,42 +149,44 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
             new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
 
-        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column
-        var ai = new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }]));
-        if (_view.Items.Count == 0)
+        // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column of the last piece
+        var ai = _view.Next is null ? new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])) : null;
+        if (_view.Items.Count == 0 && _cursor is null)
         {
             page.Add(_deleted ? new EmptyState(Ic.Trash, "change.bin_empty_title", "change.bin_empty_text") : new EmptyState(Ic.List, "change.empty_title", "change.empty_text"));
-            page.Add(ai);
+            page.Add(ai!);
+            return;
         }
-        else
+        var cards = Cards();
+        var split = ChangeColumns.Split(cards);
+        // both columns begin with the same day: its name stands once above them
+        DateOnly? shared = split > 0 && split < cards.Count && cards[0].Day == cards[split].Day ? cards[0].Day : null;
+        var piece = new List<IComponent>(3);
+        if (shared is { } common && common != _before) piece.Add(new BlockTitle(new Text(DayName(common))));
+        var shown = shared ?? _before;
+        List<IComponent> Column(IEnumerable<ChangeCard> column)
         {
-            var cards = Cards();
-            var split = ChangeColumns.Split(cards);
-            // both columns begin with the same day: its name stands once above them
-            DateOnly? shared = split > 0 && split < cards.Count && cards[0].Day == cards[split].Day ? cards[0].Day : null;
-            if (shared is { } common) page.Add(new BlockTitle(new Text(DayName(common))));
-            var shown = shared;
-            List<IComponent> Column(IEnumerable<ChangeCard> column)
+            var parts = new List<IComponent>();
+            foreach (var card in column)
             {
-                var parts = new List<IComponent>();
-                foreach (var card in column)
-                {
-                    if (card.Day != shown) parts.Add(new BlockTitle(new Text(DayName(card.Day))));
-                    shown = card.Day;
-                    parts.Add(new Card(null, new RowList(card.Rows)));
-                }
-                return parts;
+                if (card.Day != shown) parts.Add(new BlockTitle(new Text(DayName(card.Day))));
+                shown = card.Day;
+                parts.Add(new Card(null, new RowList(card.Rows)));
             }
-            var first = Column(cards.Take(split));
-            // the second column starts with its own day, also when the day began in the first one
-            shown = shared;
-            var second = Column(cards.Skip(split));
-            (second.Count > 0 ? second : first).Add(ai);
-            // from 1200 px two columns (base's grid of a page, here inside it), below one
-            var left = new El(Tag.Div, [.. first]).Class("stack");
-            page.Add(second.Count > 0 ? new El(Tag.Div, left, new El(Tag.Div, [.. second]).Class("stack")).Class("page").Class("columns") : left);
+            return parts;
         }
-        if (_view.Next is { } next) page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next)));
+        var first = Column(cards.Take(split));
+        // the second column starts with its own day, also when the day began in the first one
+        if (split > 0) shown = shared;
+        var second = Column(cards.Skip(split));
+        if (ai is not null) (second.Count > 0 ? second : first).Add(ai);
+        // from 1200 px two columns (base's grid of a page, here inside it), below one
+        var left = new El(Tag.Div, [.. first]).Class("stack");
+        piece.Add(second.Count > 0 ? new El(Tag.Div, left, new El(Tag.Div, [.. second]).Class("stack")).Class("page").Class("columns") : left);
+        // endless (base's Pager): the pieces of the next pages are added to the list; each has an id of its own, or the pager would take it for one it holds
+        page.Add(new El(Tag.Div, new El(Tag.Div, [.. piece]).Class("stack").Set(Attr.Id, "changes-" + (_cursor is null ? "0" : string.Concat(_cursor.Where(char.IsAsciiLetterOrDigit))))).Class("stack").Set(Attr.Id, ListId));
+        if (_view.Next is { } next)
+            page.Add(new Pager("/changes?" + (_deleted ? "deleted=1&" : _who == "all" ? "" : "who=" + _who + "&") + "cursor=" + Uri.EscapeDataString(next) + (cards.Count > 0 ? "&day=" + Days.Iso(cards[^1].Day) : "")) { Into = ListId });
     }
 
     private string DayName(DateOnly day)
