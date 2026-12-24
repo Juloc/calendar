@@ -1,5 +1,11 @@
 /* The window form of the banner (MediaHero with Tone: a window, Shot, or a mark on a category's ground) and a carousel that holds such banners: the store's form (decision 1038). It keeps its own look: facts as glass pills with their icon, a low glass pill under the slides with
    small dots, small glass arrows, the words and keys where its approved draft has them. Linked after Media.css and MediaKeys.css by such a banner; every other banner is theirs alone. */
+/* the glass of this form: a ring of one pixel, and for a key a lift too (the desk's tokens of the same name are its frosted glass) */
+:is(.media-hero.has-shot, .hero-carousel:has(.media-hero.has-shot)) {
+  --glass-ring: color-mix(in oklab, var(--on-scrim) 24%, transparent);
+  --glass-lift: inset 0 1px color-mix(in oklab, var(--on-scrim) 40%, transparent), inset 0 -1px color-mix(in oklab, var(--scrim-cover) 40%, transparent), 0 8px 18px -10px var(--scrim-cover);
+  --glass-line: inset 0 0 0 1px var(--glass-ring); --glass-key: var(--glass-line), var(--glass-lift);
+}
 .media-hero.has-shot .media-tags { gap: var(--s1); font: inherit; }
 .media-hero.has-shot .media-tag { height: calc(var(--s5) - var(--s1)); padding-inline: var(--s2); border-radius: var(--r-full); background: var(--glass-fill); color: var(--on-scrim); box-shadow: var(--glass-line); backdrop-filter: blur(10px); font: 500 var(--text-xs)/1 var(--font); }
 .media-hero.has-shot .media-tag::after { content: none; }

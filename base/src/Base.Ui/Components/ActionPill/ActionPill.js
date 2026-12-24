@@ -48,8 +48,10 @@ const fitKeys = ({ box, bar, more, menu, movable }) => {
   for (const k of menu?.querySelectorAll(':scope > [data-moved]') ?? []) { k.removeAttribute('data-moved'); k.className = k.dataset.was; delete k.dataset.was; bar.insertBefore(k, more); }   // start again from the full bar
   const holds = () => !!menu && [...menu.children].some((c) => !c.classList.contains('menu-label'));
   const sync = () => { if (more) more.hidden = !holds(); };
-  const main = document.querySelector('.shell-main'), max = parseFloat(getComputedStyle(box).maxWidth) || Infinity;
-  const room = Math.min(max, (main ? main.clientWidth : innerWidth) - 48);
+  // a dock in the content has its column for room
+  const under = box.classList.contains('under');
+  const main = under ? box.parentElement : document.querySelector('.shell-main'), max = parseFloat(getComputedStyle(box).maxWidth) || Infinity;
+  const room = Math.min(max, (main ? main.clientWidth : innerWidth) - (under ? 0 : 48));
   const over = () => box.scrollWidth > room + 1;
   sync();
   let k;
@@ -86,7 +88,11 @@ onPage(() => {
   fitDocks();
   document.fonts?.ready.then(fitDocks);
   const main = document.querySelector('.shell-main');
-  if (main && 'ResizeObserver' in window) (watched = new ResizeObserver(fitDocks)).observe(main);
+  if (main && 'ResizeObserver' in window) {
+    watched = new ResizeObserver(fitDocks);
+    watched.observe(main);
+    for (const dock of document.querySelectorAll('.actions-dock.under')) watched.observe(dock.parentElement);      // a column is dragged without the content changing its width
+  }
 });
 
 // <b-changed data-select-form="id"> inside an action bar or the top bar's change group (decision 488, UI-12): the bar of Save and Cancel appears only once something in that form has changed. Without this script the bar stays, so the page keeps all its buttons (PAGE-01).

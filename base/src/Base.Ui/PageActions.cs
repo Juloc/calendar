@@ -19,6 +19,8 @@ internal sealed class PageActions
     private string? _watched;
     private string? _textKey;
     private ActionBar? _selection;
+    /// <summary>A bar of the page says <see cref="ActionPlace.Under"/>: the dock stands in the content, not floating over it.</summary>
+    public bool Under { get; private set; }
     private readonly Dictionary<IComponent, string> _fit = new(ReferenceEqualityComparer.Instance);      // the actions that may leave the bar, with the class that says from which width on they stand in it
 
     private PageActions() { }
@@ -31,6 +33,7 @@ internal sealed class PageActions
         foreach (var bar in bars)
         {
             if (bar is { Pill: true, SelectionForm: not null } && acts._selection is null) acts._selection = bar;
+            if (bar.Place == ActionPlace.Under) acts.Under = true;
             var first = true;
             foreach (var a in bar.Actions)
             {
@@ -198,11 +201,11 @@ internal sealed class PageActions
     /// The dock of a wide screen (<c>BaseAppOptions.ActionsDock</c>): ONE floating bar at the bottom with the page's main action and "⋮" (<see cref="WriteButtons"/>), which the selection pill of the page's ActionBar replaces while rows are chosen
     /// (the script marks the bar <c>selecting</c>). Without actions of its own it is only the selection bar. Drawn from 900 px; a phone keeps the top bar.
     /// </summary>
-    public void WriteDock(ref Html h, string menuId)
+    public void WriteDock(ref Html h, string menuId, bool under = false)
     {
         var acts = HasActions;
         h.Use("c/ActionPill.js");      // fits the dock: names beside the icons, or icons only when the names do not fit
-        h.Open(Tag.Div); h.Class("action-bar"u8); h.Class("float-bar"u8); h.Class("action-pill"u8); h.Class("actions-dock"u8); if (!acts) h.Class("sel-only"u8);
+        h.Open(Tag.Div); h.Class("action-bar"u8); h.Class("float-bar"u8); h.Class("action-pill"u8); h.Class("actions-dock"u8); if (under) h.Class("under"u8); if (!acts) h.Class("sel-only"u8);
         h.Set(Attr.Role, "region"); h.AttrT(Attr.AriaLabel, _textKey ?? "bar.actions");
         WriteButtons(ref h, menuId, "dock-acts", dock: true);
         _selection?.WriteSelection(ref h);

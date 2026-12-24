@@ -34,7 +34,7 @@
   .jk.jk-round { width: var(--touch); grid-template-columns: minmax(0, 1fr); container: jk / inline-size; }
 }
 @container jk (max-width: 80px) {
-  .jk-say { contain: none; justify-self: end; width: max-content; max-width: 170px; text-align: end; }
+  .jk .jk-say { contain: none; justify-self: end; width: max-content; max-width: 170px; text-align: end; }
   .jk-words :is(.jk-text, .jk-short, .jk-of, .jk-reserve) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .jk-pct { min-width: 0; font-size: 11px; letter-spacing: 0; }
   .jk-pct.none { display: none; }
