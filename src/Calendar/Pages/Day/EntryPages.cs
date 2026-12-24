@@ -200,8 +200,8 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
 /// What is only read is shown and never changed, with the reason. An entry that repeats is opened on one date: the sheet changes this one, this and all following, or all. An entry with guests asks what they are told before anything is sent.
 /// </summary>
 [Page("/entries/{id:guid}", "entries.read")]
-[Budget(Calls = 8, Trips = 19)]          // the plan settings, the entry, its files, where a To-Do block opens, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
-public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntryFailing readFailing, ReadPlanSettings readSettings, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, ReadBlockTodo readTodo, TextCatalog texts) : Page
+[Budget(Calls = 9, Trips = 21)]          // the plan and view settings, the entry, what it lies on, the entry, its files, where a To-Do block opens, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
+public sealed class EntryPage(ReadEntry read, ReadEntries readEntries, ReadEntryFiles readFiles, ReadEntryFailing readFailing, ReadViewSetup readSetup, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, ReadBlockTodo readTodo, TextCatalog texts) : Page
 {
     private bool _todoBlock;                 // a To-Do block: the task is To-Do's, only its day and times change here
     private string? _todoHref;               // and where it opens there
@@ -217,15 +217,16 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
     private ChangeQuestion? _question;       // what has to be answered before the save
     private string? _from;
     private IReadOnlyList<EntryFile>? _files;          // null: this entry has no attachments (a subscription's date)
+    private string? _onTopOf;                          // the title of what this block lies on
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("entries.write");
         _from = FromView.Of(c);
-        var settings = await c.Run(readSettings, new None());
-        if (!settings.Ok) { c.Fail(settings.Error!); return; }
-        _zone = Days.Zone(settings.Value.Zone);
+        var setup = await c.Run(readSetup, new None());
+        if (!setup.Ok) { c.Fail(setup.Error!); return; }
+        _zone = Days.Zone(setup.Value.Plan.Zone);
         var entry = await c.Run(read, c.RouteGuid("id") ?? Guid.Empty);
         if (!entry.Ok) { c.Fail(entry.Error!); return; }
         if (EntryForm.Occurrence(entry.Value, c.Query("on"), _zone) is not { } occurrence) { c.Fail(Error.NotFound()); return; }
@@ -239,6 +240,15 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
             if (Editable && !_entry.Foreign) _calendars = EntryForm.Writable(calendars.Value, current);          // an entry of a Google calendar is not moved to another one here
         }
         if (Editable && IsSeries && await c.Run(readSeries, _entry.Id) is { Ok: true } facts) _facts = facts.Value;
+        // the same words as the sign of the block in the views, with the family's entries when the person draws them
+        if (_entry is { Mine: true, AllDay: false, Readonly: false, State: "planned" })
+        {
+            var family = setup.Value.View.Family || _from?.Contains("family=1", StringComparison.Ordinal) == true;
+            var range = new EntryRange(_entry.Start.ToString("o", CultureInfo.InvariantCulture), _entry.End.ToString("o", CultureInfo.InvariantCulture), family ? "family" : null);
+            if (await c.Run(readEntries, range) is { Ok: true } around
+                && Clashes.Find([.. around.Value.Mine.Where(e => !e.Hidden), .. around.Value.Family]).TryGetValue((_entry.Id, _entry.OccurrenceDate), out var other))
+                _onTopOf = Rail.Plain(_texts, other);
+        }
         if (_entry.Pending && _entry.Mine) _failing = (await c.Run(readFailing, _entry.Id)) is { Ok: true, Value: true };          // F37: written to Google has failed again and again
     }
 
@@ -435,6 +445,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
             if (e.State != "planned") before.Add(new El(Tag.P, new Badge("block.state." + e.State, e.State == "done" ? "ok" : "warn")));
             if (_canWrite) before.Add(new El(Tag.Div, StateButtons(e, close)).Class("cluster"));
         }
+        if (_onTopOf is { } under) before.Add(new Muted(new Say("block.on_top", ("other", under))));
         if (_todoBlock && Editable)
         {
             TodoWindow(page, close, here, query, before);

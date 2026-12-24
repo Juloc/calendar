@@ -44,6 +44,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private int? _now;
     private SyncHealth _sync = SyncHealth.Fine;
     private IReadOnlyList<EntryDto> _entries = [];
+    private Dictionary<(Guid, DateOnly?), EntryDto> _clashes = [];
     private IReadOnlyList<TodoDue> _todo = [];
     private IReadOnlySet<DateOnly> _busy = new HashSet<DateOnly>();
 
@@ -93,6 +94,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _entries = [.. view.Value.Mine.Where(e => !e.Hidden), .. view.Value.Family];
         _dots = view.Value.Dots;
+        _clashes = Clashes.Find(_entries);
         if (!_choices.Done)
         {
             var shown = _entries.Where(e => !(e.Mine && Rail.IsBlock(e) && e.State is "done" or "skipped")).ToList();
@@ -239,7 +241,11 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     }
 
     // what the person may change is dragged and stretched with a mouse (base's BlockMove)
-    private TimeBlock Block(Placed p) => _canAdd && Moves.May(p.Entry, _zone) ? Rail.Block(_texts, p, From) with { Move = Moves.Of(p.Entry, From) } : Rail.Block(_texts, p, From);
+    private TimeBlock Block(Placed p)
+    {
+        var block = Rail.Block(_texts, p, From, _clashes);
+        return _canAdd && Moves.May(p.Entry, _zone) ? block with { Move = Moves.Of(p.Entry, From) } : block;
+    }
 
     /// <summary>A tap on an empty time opens the small dialog of a new entry with that day and time; only where the person may add.</summary>
     private SlotHref? Slot => _canAdd ? new SlotHref(FromView.Add("/entries/quick?day={date}&at={time}", From)) : null;

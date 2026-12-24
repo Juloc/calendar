@@ -80,11 +80,27 @@ public partial class CalendarFeedbackTests
         foreach (var n in new[] { 1, 2, 3, 4, 5 }) await EntryAsync(w, w.Anna, "Extra " + n + " (example)", "2027-03-10T00:00", "2027-03-11T00:00", allDay: true);
 
         var week = View(await Page(w.Anna, "/?view=week&date=2027-03-10"));
-        Assert.Equal(1, Count(week, ">Trip \\(example\\)<"));
+        Assert.Equal(1, Count(week, "class=\"ad-t\">Trip "));
         Assert.Contains("href=\"/?view=day&date=2027-03-10\"", week);
         Assert.Matches("\\+\\d", week);
         var three = View(await Page(w.Anna, "/?view=3day&date=2027-03-10"));
-        Assert.Equal(1, Count(three, ">Trip \\(example\\)<"));
+        Assert.Equal(1, Count(three, "class=\"ad-t\">Trip "));
+    }
+
+    [Fact]
+    public async Task A_block_on_another_entry_says_so_in_the_views_and_in_its_window()
+    {
+        await using var w = await StartAsync();
+        await EntryAsync(w, w.Anna, "Dentist (example)", "2027-03-10T09:00", "2027-03-10T11:00");
+        var block = await EntryAsync(w, w.Anna, "Run (example)", "2027-03-10T10:00", "2027-03-10T12:00", origin: "routine");
+
+        foreach (var view in new[] { "day", "week" })
+        {
+            var html = View(await Page(w.Anna, "/?view=" + view + "&date=2027-03-10"));
+            Assert.Equal((view, 1), (view, Count(html, "class=\"tg-alert\"")));
+            Assert.Contains("Lies on “Dentist (example)”", html);
+        }
+        Assert.Contains("Lies on “Dentist (example)”", await Page(w.Anna, "/entries/" + block.ToString("D")));
     }
 
     [Fact]

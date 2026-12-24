@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A block that lies on another appointment shows a small sign ("Liegt auf …"), and its window says the same.
 - Day, days and week: an entry over several days is one bar in the all-day row; a full row says "+n" and leads to the day.
 - An entry with a colour of its own shows its calendar's colour as a stripe.
 - Month: an entry of one day has its time, all-day ones and those over several days are bars across the days.
