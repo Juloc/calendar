@@ -39,7 +39,8 @@ a.mg-day:focus-visible { outline: none; box-shadow: var(--ring); }
 /* lanes (Google's month): every chip of a coloured grid has one height, so a bar keeps its lane through the week. An entry with a time has no fill: a dot, the time, the title, faded out at the end */
 .mgrid.cats .mg-chip { flex: none; box-sizing: border-box; height: 18px; position: relative; }
 .mgrid.cats .mg-chip.mg-gap { padding: 0; background: none; box-shadow: none; }
-.mgrid.cats .mg-chip.mg-timed { --mg-show: flex; display: flex; align-items: center; gap: 4px; padding: 0; background: none; box-shadow: none; color: var(--text); font-weight: 500; -webkit-mask-image: linear-gradient(to right, black calc(100% - 10px), transparent); mask-image: linear-gradient(to right, black calc(100% - 10px), transparent); text-overflow: clip; }
+.mgrid.cats .mg-chip.mg-timed:not(.mg-x) { display: flex; }     /* the lanes beyond the room stay hidden until their row of @container shows them */
+.mgrid.cats .mg-chip.mg-timed { --mg-show: flex; align-items: center; gap: 4px; padding: 0; background: none; box-shadow: none; color: var(--text); font-weight: 500; -webkit-mask-image: linear-gradient(to right, black calc(100% - 10px), transparent); mask-image: linear-gradient(to right, black calc(100% - 10px), transparent); text-overflow: clip; }
 .mgrid.cats .mg-chip.mg-timed.past { color: var(--text-2); }
 .mgrid.cats .mg-chip.edged.edged { background-image: linear-gradient(90deg, var(--edge) 4px, transparent 4px); padding-left: 10px; }
 .mgrid.cats .mg-chip.mg-timed.edged.edged { background-image: linear-gradient(var(--edge), var(--edge)); background-size: 3px 12px; background-position: left center; background-repeat: no-repeat; padding-left: 6px; }
@@ -70,7 +71,7 @@ a.mg-day:focus-visible { outline: none; box-shadow: var(--ring); }
 }
 /* on a tall one a day shows as many chips as fit whole: the grid writes up to ten and a "+n" for each count, the height of the day picks (no script) */
 @media (min-width: 900px) and (max-width: 1899px) and (min-height: 960px) {
-  .mgrid.cats .mg-day { container: mgday / size; overflow: visible clip; }
+  .mgrid.cats .mg-day { container: mgday / size; overflow: visible clip; min-height: 120px; }
   @container mgday (min-height: 107px) { .mgrid.cats .mg-chip.mg-x3 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m2 { display: none; } .mgrid.cats .mg-more.mg-m3 { display: block; } }
   @container mgday (min-height: 127px) { .mgrid.cats .mg-chip.mg-x4 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m3 { display: none; } .mgrid.cats .mg-more.mg-m4 { display: block; } }
   @container mgday (min-height: 148px) { .mgrid.cats .mg-chip.mg-x5 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m4 { display: none; } .mgrid.cats .mg-more.mg-m5 { display: block; } }
@@ -88,7 +89,7 @@ a.mg-day:focus-visible { outline: none; box-shadow: var(--ring); }
   .mgrid.cats .mg-more { font-size: 14px; line-height: 18px; }
 }
 @media (min-width: 1900px) and (min-height: 960px) {
-  .mgrid.cats .mg-day { container: mgday / size; overflow: visible clip; }
+  .mgrid.cats .mg-day { container: mgday / size; overflow: visible clip; min-height: 145px; }
   @container mgday (min-height: 132px) { .mgrid.cats .mg-chip.mg-x3 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m2 { display: none; } .mgrid.cats .mg-more.mg-m3 { display: block; } }
   @container mgday (min-height: 158px) { .mgrid.cats .mg-chip.mg-x4 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m3 { display: none; } .mgrid.cats .mg-more.mg-m4 { display: block; } }
   @container mgday (min-height: 184px) { .mgrid.cats .mg-chip.mg-x5 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m4 { display: none; } .mgrid.cats .mg-more.mg-m5 { display: block; } }
@@ -97,6 +98,17 @@ a.mg-day:focus-visible { outline: none; box-shadow: var(--ring); }
   @container mgday (min-height: 262px) { .mgrid.cats .mg-chip.mg-x8 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m7 { display: none; } .mgrid.cats .mg-more.mg-m8 { display: block; } }
   @container mgday (min-height: 288px) { .mgrid.cats .mg-chip.mg-x9 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m8 { display: none; } .mgrid.cats .mg-more.mg-m9 { display: block; } }
   @container mgday (min-height: 314px) { .mgrid.cats .mg-chip.mg-x10 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m9 { display: none; } .mgrid.cats .mg-more.mg-m10 { display: block; } }
+}
+/* a phone and a tablet: the same, in rows of 18 px */
+@media (max-width: 899px) {
+  @container mgday (min-height: 92px) { .mgrid.cats .mg-chip.mg-x3 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m2 { display: none; } .mgrid.cats .mg-more.mg-m3 { display: block; } }
+  @container mgday (min-height: 110px) { .mgrid.cats .mg-chip.mg-x4 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m3 { display: none; } .mgrid.cats .mg-more.mg-m4 { display: block; } }
+  @container mgday (min-height: 128px) { .mgrid.cats .mg-chip.mg-x5 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m4 { display: none; } .mgrid.cats .mg-more.mg-m5 { display: block; } }
+  @container mgday (min-height: 146px) { .mgrid.cats .mg-chip.mg-x6 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m5 { display: none; } .mgrid.cats .mg-more.mg-m6 { display: block; } }
+  @container mgday (min-height: 164px) { .mgrid.cats .mg-chip.mg-x7 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m6 { display: none; } .mgrid.cats .mg-more.mg-m7 { display: block; } }
+  @container mgday (min-height: 182px) { .mgrid.cats .mg-chip.mg-x8 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m7 { display: none; } .mgrid.cats .mg-more.mg-m8 { display: block; } }
+  @container mgday (min-height: 200px) { .mgrid.cats .mg-chip.mg-x9 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m8 { display: none; } .mgrid.cats .mg-more.mg-m9 { display: block; } }
+  @container mgday (min-height: 218px) { .mgrid.cats .mg-chip.mg-x10 { display: var(--mg-show, block); } .mgrid.cats .mg-more.mg-m9 { display: none; } .mgrid.cats .mg-more.mg-m10 { display: block; } }
 }
 /* a phone: seven narrow columns cannot hold a title, so a day is its number and a dot with the count of its entries; the list under the grid has the words */
 @media (max-width: 599px) {
@@ -111,7 +123,7 @@ a.mg-day:focus-visible { outline: none; box-shadow: var(--ring); }
 @media (max-width: 899px) {
   .mgrid.cats { border-spacing: 2px; --mg-pad: 2px; --mg-sp: 2px; }
   .mgrid.cats th { padding-inline: 2px; text-align: center; letter-spacing: 0; }
-  .mgrid.cats .mg-day { min-height: 74px; align-items: stretch; gap: 2px; padding: 3px 2px; border-radius: var(--r-s); }
+  .mgrid.cats .mg-day { container: mgday / size; overflow: visible clip; min-height: 98px; align-items: stretch; gap: 2px; padding: 3px 2px; border-radius: var(--r-s); }
   .mgrid.cats .mg-num { align-self: center; height: 24px; line-height: 24px; font-size: 12px; }
   .mgrid.cats .mg-chips { display: flex; gap: 2px; }
   .mgrid.cats .mg-chip { height: 16px; padding: 1px 2px; font-size: 10px; line-height: 14px; border-radius: 4px; text-overflow: clip; }
