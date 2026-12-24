@@ -56,6 +56,23 @@ public partial class CalendarFeedbackTests
     private static int Count(string html, string pattern) => Regex.Matches(html, pattern).Count;
 
     [Fact]
+    public async Task A_stripe_marks_the_calendar_only_when_the_entry_has_another_colour_of_its_own()
+    {
+        await using var w = await StartAsync();
+        var sport = await CalendarAsync(w, w.Anna, "Sport (example)", 4);
+        await EntryAsync(w, w.Anna, "Plain (example)", "2027-03-10T08:00", "2027-03-10T09:00", sport);
+        // tomato is 8, the calendar is 4; peacock is 4 and so no other colour
+        await EntryAsync(w, w.Anna, "Red (example)", "2027-03-10T10:00", "2027-03-10T11:00", sport, colour: "tomato");
+        await EntryAsync(w, w.Anna, "Same (example)", "2027-03-10T12:00", "2027-03-10T13:00", sport, colour: "peacock");
+
+        foreach (var view in new[] { "day", "week", "month", "agenda" })
+        {
+            var html = View(await Page(w.Anna, "/?view=" + view + "&date=2027-03-10"));
+            Assert.Equal((view, 1), (view, Count(html, "edged edge-4")));
+        }
+    }
+
+    [Fact]
     public async Task The_month_draws_one_day_with_its_time_and_all_day_or_longer_as_bars()
     {
         await using var w = await StartAsync();

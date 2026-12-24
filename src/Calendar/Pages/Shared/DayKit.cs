@@ -79,6 +79,8 @@ internal static class Rail
 
     public static int Cat(EntryDto e) => Calendar.Views.CalendarColours.OfEntry(e);
 
+    public static int? Edge(EntryDto e) => Calendar.Views.CalendarColours.Edge(e);
+
     /// <summary>The title of an entry; a busy time of the family has none.</summary>
     public static string Plain(TextSet set, EntryDto e) => string.IsNullOrEmpty(e.Title) ? DateWords.Plain(set, "entry.busy.short") : e.Title;
 
@@ -148,7 +150,7 @@ internal static class Rail
         var sub = !e.Mine ? string.IsNullOrEmpty(e.Title) ? null : DateWords.Plain(set, "entry.busy.short")
             : IsBlock(e) ? DateWords.Plain(set, e.Origin == "task" ? "cal.todo" : "cal.routine")
             : string.IsNullOrEmpty(e.Location) ? null : e.Location;
-        return new TimeBlock(Plain(set, e), p.Start, p.Minutes, Cat(e), e.Mine ? Href(e, from) : null, state, IsBlock(e) ? Ic.Spark : null, sub) { Dialog = true };
+        return new TimeBlock(Plain(set, e), p.Start, p.Minutes, Cat(e), e.Mine ? Href(e, from) : null, state, IsBlock(e) ? Ic.Spark : null, sub) { Dialog = true, Edge = Edge(e) };
     }
 
     /// <summary>The window of the rail in whole hours: the person's day, widened to hold every block.</summary>

@@ -253,7 +253,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
                 ? new AllDayItem(due.Title, 9, due.Href) { TickAction = "/todo/tick", TickFields = [("id", due.Id.ToString("D")), ("occurrence", due.Occurrence), ("next", _here)], Done = due.Done }
                 : new AllDayItem((due.Done ? "☑ " : "☐ ") + due.Title, 9, due.Href));
         foreach (var e in Rail.AllDay(_entries, day, _zone))
-            items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null) { Dialog = true });
+            items.Add(new AllDayItem(Rail.Plain(_texts, e), Rail.Cat(e), e.Mine ? Rail.Href(e, From) : null) { Dialog = true, Edge = Rail.Edge(e) });
         return items;
     }
 
@@ -300,7 +300,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var (first, last) = Rail.Days(e, _zone);
         var bar = e.AllDay || last > first;
         // a bar is as quiet as a whole: past when its last day is
-        var chip = new MonthChip(Rail.Plain(_texts, e), (bar ? last : day) < _today, Rail.Cat(e));
+        var chip = new MonthChip(Rail.Plain(_texts, e), (bar ? last : day) < _today, Rail.Cat(e)) { Edge = Rail.Edge(e) };
         return bar ? chip with { Span = Rail.SpanKey(e, first) } : chip with { Time = EntryForm.Clock(e.Start, _zone) };
     }
 

@@ -28,7 +28,7 @@ internal static class Schedule
             {
                 var block = Rail.Block(set, new Placed(item.Entry, item.Start, item.AllDay ? 0 : (int)(item.Entry.End - item.Entry.Start).TotalMinutes), back);
                 var when = item.AllDay ? DateWords.Plain(set, "day.all_day") : EntryForm.Clock(item.Entry.Start, zone) + "–" + EntryForm.Clock(item.Entry.End, zone);
-                rows.Add(new AgendaEntry(block.Title, block.Sub is null ? when : when + " · " + block.Sub, block.Cat, block.Href, block.Mark, block.State) { Dialog = block.Dialog });
+                rows.Add(new AgendaEntry(block.Title, block.Sub is null ? when : when + " · " + block.Sub, block.Cat, block.Href, block.Mark, block.State) { Dialog = block.Dialog, Edge = block.Edge });
             }
             days.Add(new AgendaDay(d.Day, rows, dayHref(d.Day)));
         }
