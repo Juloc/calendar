@@ -32,6 +32,33 @@ public sealed record RoutineWeekRow(RoutineRow Routine, IReadOnlyList<RoutineDay
 
 public sealed record RoutineWeekView(DateOnly Monday, DateOnly Today, IReadOnlyList<RoutineWeekRow> Routines);
 
+/// <summary>One of the four weeks before and with this one: its Monday, how many of the routine's blocks were done of how many.</summary>
+public sealed record RoutinePastWeek(DateOnly Monday, int Done, int Of);
+
+/// <summary>The last four weeks of one routine, the oldest first, the running one last.</summary>
+[NoTool("the window of the routine page; the AI reads routines and entries")]
+public sealed class ReadRoutinePast(PlanSettingsStore settings, TimeProvider clock) : Service<Guid, IReadOnlyList<RoutinePastWeek>>
+{
+    public const int Weeks = 4;
+
+    public override ServiceInfo Info => new(Op.Read, "plans.read");
+
+    protected override async ValueTask<Result<IReadOnlyList<RoutinePastWeek>>> Run(Call<Guid> c)
+    {
+        var zone = GoogleWriter.Zone((await settings.GetAsync(c.UserId, c.Ct)).Zone);
+        var now = clock.GetUtcNow();
+        var first = DayPlanner.Monday(DayPlanner.LocalDate(now, zone)).AddDays(-7 * (Weeks - 1));
+        var blocks = (await c.Sql.QueryAsync(RoutineWeekSql.Blocks, RoutineWeekSql.Read, c.Ct, c.UserId,
+            DayPlanner.ToInstant(first, TimeOnly.MinValue, zone), DayPlanner.ToInstant(first.AddDays(7 * Weeks), TimeOnly.MinValue, zone))).Where(b => b.RoutineId == c.In).ToList();
+        return Enumerable.Range(0, Weeks).Select(i =>
+        {
+            var monday = first.AddDays(7 * i);
+            var own = blocks.Where(b => DayPlanner.Monday(DayPlanner.LocalDate(b.Start, zone)) == monday).ToList();
+            return new RoutinePastWeek(monday, own.Count(b => RoutineWeeks.Of(b, now) == RoutineWeeks.Done), own.Count);
+        }).ToList();
+    }
+}
+
 /// <summary>A day of a routine to tick (<c>yyyy-MM-dd</c>).</summary>
 public sealed record TickRoutineInput(Guid RoutineId, string Day);
 

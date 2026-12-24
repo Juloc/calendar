@@ -14,7 +14,12 @@ namespace Calendar.Services;
 // that takes its own connection); the Tasks and Google packages move those statements into Logic over a transaction handed in.
 
 /// <summary>A routine with how it went lately: the blocks of the last seven and twenty-eight days, how many were done and how many skipped.</summary>
-public sealed record RoutineView(RoutineRow Routine, RoutineStats Stats);
+public sealed record RoutineView(RoutineRow Routine, RoutineStats Stats)
+{
+    /// <summary>The colour and symbol the person chose, null where the app gives one (the page's window shows the choice; no tool takes or says it).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public StoredMark? Own { get; init; }
+}
 
 /// <summary>The person's routines (what to do, how long, how often, when it fits), with how each did lately. Use it to see what is planned regularly.</summary>
 [Tool]
@@ -32,7 +37,8 @@ public sealed class ReadRoutines(TimeProvider clock) : Service<None, IReadOnlyLi
         await batch.RunAsync(c.Ct);
         var byRoutine = stats.Items.ToDictionary(s => s.Item1, s => s.Item2);
         var marks = RoutineMarks.Effective(stored.Items);
-        return routines.Items.Select(r => new RoutineView(r with { Colour = marks[r.Id].Colour, Icon = marks[r.Id].Icon }, byRoutine.GetValueOrDefault(r.Id, new RoutineStats(0, 0, 0, 0, 0, 0)))).ToList();
+        var own = stored.Items.ToDictionary(m => m.Id);
+        return routines.Items.Select(r => new RoutineView(r with { Colour = marks[r.Id].Colour, Icon = marks[r.Id].Icon }, byRoutine.GetValueOrDefault(r.Id, new RoutineStats(0, 0, 0, 0, 0, 0))) { Own = own.GetValueOrDefault(r.Id) }).ToList();
     }
 }
 

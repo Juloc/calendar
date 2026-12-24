@@ -59,7 +59,7 @@ public class PlanPageTests
         Assert.DoesNotContain("/plan/runs/" + run.Id, (await GetAsync(w.Ben, "/changes")).Html);
 
         // the pages of her routine and of her run: found for her, not found for him (a post to change or delete would be as little found)
-        foreach (var url in new[] { "/routines/" + annas.Id, "/routines/" + annas.Id + "/delete" })
+        foreach (var url in new[] { "/routines/" + annas.Id })
         {
             Assert.Equal(HttpStatusCode.OK, (await GetAsync(w.Anna, url)).Status);
             Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(w.Ben, url)).Status);
@@ -69,6 +69,38 @@ public class PlanPageTests
 
         // what the pages did not touch
         Assert.Equal("Annas walk (example)", await w.Db.Data.ScalarAsync<string>("select title from routine where id = $1", PlanWorld.Ct, annas.Id));
+    }
+
+    private static async Task<HttpStatusCode> TapAsync(Person p, string url)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent([new("_token", await p.FormTokenAsync())]) };
+        req.Headers.Add("Cookie", p.Cookie);
+        req.Headers.Add("Origin", TestApp.Origin);
+        return (await p.Http.SendAsync(req)).StatusCode;
+    }
+
+    [Fact]
+    public async Task The_window_of_a_routine_says_its_values_shows_an_error_at_its_row_and_deletes_with_an_undo()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var id = (await w.AddRoutine(w.Anna, PlanWorld.Walk("Annas walk (example)") with { Minutes = 50 })).Id;
+        var page = "/routines/" + id;
+        var html = (await GetAsync(w.Anna, page)).Html;
+        foreach (var word in new[] { "50 Min", "täglich", "Jeden Tag", "12–18 Uhr", "Automatisch", "nichts Besonderes", "Letzte vier Wochen" }) Assert.Contains(word, html);
+        Assert.DoesNotContain("fr invalid", html);
+
+        var fields = new (string, string)[] { ("title", "Annas walk (example)"), ("kind", "routine"), ("minutes", "50"), ("perPeriod", "day"), ("times", "1"), ("days", "1"), ("windowFrom", "18:00"), ("windowTo", "12:00"), ("priority", "2"), ("flexible", "1"), ("active", "1") };
+        (_, html) = await SettingsPageTests.PostAsync(w.Anna, page, page, fields);
+        Assert.Contains("fr invalid", html);                                                          // the row of the time window opens with its error
+        (_, html) = await SettingsPageTests.PostAsync(w.Anna, page, page, [.. fields.Where(f => f.Item1 != "days")]);
+        Assert.Contains("fr invalid", html);                                                          // no day chosen: at the row of the days
+
+        var (status, _) = await SettingsPageTests.PostAsync(w.Anna, page, page, [.. fields, ("act", "delete")]);
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.Equal(HttpStatusCode.NotFound, (await GetAsync(w.Anna, page)).Status);
+        var mark = await w.Db.Data.ScalarAsync<int>("select revision from routine where id = $1", PlanWorld.Ct, id);
+        Assert.Equal(HttpStatusCode.SeeOther, await TapAsync(w.Anna, $"/plan/act?do=undo-delete&id={id}&mark={mark}"));
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(w.Anna, page)).Status);
     }
 
     [Fact]

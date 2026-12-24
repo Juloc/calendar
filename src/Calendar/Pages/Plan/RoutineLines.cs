@@ -22,6 +22,37 @@ internal static class RoutineLines
         return string.Join(" · ", parts);
     }
 
+    /// <summary>"30 min".</summary>
+    public static string Minutes(TextSet set, int minutes) => N(minutes) + " " + DateWords.Plain(set, "routine.min");
+
+    /// <summary>"daily", "5 times a week", "twice a day".</summary>
+    public static string Often(TextSet set, RoutineRequest r)
+    {
+        var times = r.Times ?? 1;
+        if (r.PerPeriod == "week") return DateWords.Say(set, "routine.per_week", ("n", N(times)));
+        return times == 1 && (r.DaysOfWeek ?? 127) == 127 ? DateWords.Plain(set, "routine.daily") : DateWords.Say(set, "routine.per_day", ("n", N(times)));
+    }
+
+    /// <summary>"12–18 Uhr"; with minutes "07:30–09:00 Uhr".</summary>
+    public static string Window(TextSet set, string from, string to)
+    {
+        var whole = from.EndsWith(":00", StringComparison.Ordinal) && to.EndsWith(":00", StringComparison.Ordinal);
+        string Hour(string t) => whole && int.TryParse(t.AsSpan(0, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var h) ? N(h) : t;
+        return DateWords.Say(set, "routine.window", ("from", Hour(from)), ("to", Hour(to)));
+    }
+
+    /// <summary>What "Genauer" holds that differs from the plain routine, else null.</summary>
+    public static string? More(TextSet set, RoutineRequest r)
+    {
+        var parts = new List<string>(4);
+        if (r.Kind == "break") parts.Add(DateWords.Say(set, "routine.after_work", ("n", N(r.AfterWorkMinutes ?? 0))));
+        if (r.Flexible == false) parts.Add(DateWords.Plain(set, "routine.fixed"));
+        if (r.MinGapMinutes > 0) parts.Add(DateWords.Say(set, "routine.gap", ("n", N(r.MinGapMinutes ?? 0))));
+        if (Pages.Days.Parse(r.StartsOn) is { } starts) parts.Add(DateWords.Say(set, "routine.from", ("d", DateWords.Short(set, starts))));
+        if (Pages.Days.Parse(r.EndsOn) is { } ends) parts.Add(DateWords.Say(set, "routine.until", ("d", DateWords.Short(set, ends))));
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
+    }
+
     /// <summary>"Mon, Wed, Fri" from the mask of days (bit 0 is Monday, as the planner reads it).</summary>
     public static string Days(TextSet set, int mask)
     {
