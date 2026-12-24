@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Files can be attached to an entry, from this device or from the Files app (up to 10 per entry), opened, saved to Files and removed (with Undo). The window of an entry asks before it is left with unsaved changes. They stay in this app: nothing of them goes to Google, the AI, .ics files or the family.
 - The AI adds and changes without asking, but only in calendars you freed one by one with "The AI may change entries here" (also "Plan" and your further calendars; off after the update). Deleting always asks, guests are never touched.
 - Keyboard shortcuts on the calendar (T today, D X W M Y A the views, C new, S search, arrows back and on; "?" lists them and turns them off) and "Print" in the page's menu.
 - Up to five Google accounts per person: each brings its own calendars and can be disconnected by itself. A calendar two accounts see is shown once. For the AI nothing is freed by itself, also "Plan" on a new connection.

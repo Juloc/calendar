@@ -152,6 +152,7 @@ public sealed class GoogleSync(GoogleStore store, GoogleAccess access, GoogleCli
         {
             case SyncAction.Create:
                 await entries.InsertFromGoogleAsync(cal.UserId, cal.Id, cal.IsOwn, zoneId, ev.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, extras, ct, facts);
+                if (cal.IsOwn && ev.RecurringEventId is { } of) await entries.CopyFilesByEventAsync(cal.UserId, cal.Id, of, ev.Id, ct);
                 return true;
             case SyncAction.Update:
                 await entries.UpdateFromGoogleAsync(local!.Id, ev.Title ?? "", ev.Start!.Value, ev.End!.Value, ev.AllDay, ev.Busy, ev.Etag, ev.Updated, d.Pin, extras, ct);

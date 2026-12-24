@@ -32,6 +32,7 @@
 /settings/calendars/{{select id from google_calendar where google_id = 'sport@example.com'}}/delete
 # the sheet with three reminders and the calendar choice, and its copy
 /entries/{{select id from entry where title = 'Swimming' limit 1}}
+/entries/{{select id from entry where title = 'Swimming' limit 1}}/files
 /entries/new?copy={{select id from entry where title = 'Swimming' limit 1}}
 # the two add dialogs of the fixed dates
 /settings/fixed/links/new
