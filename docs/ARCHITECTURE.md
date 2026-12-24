@@ -843,3 +843,21 @@ The calendar is a source of base's search (`Logic/Search/CalendarSearch.cs`, `IS
 - Base: `README.md`, `docs/RULES.md`, `docs/CONTRACT.md` (version 0.3.4); hub: `docs/AI-GATEWAY.md` in the JulOS repository.
 
 Parts of the Google research were done through page-reading helpers whose summaries of long pages may be lossy; the points marked **unconfirmed** above are the ones no page stated in so many words. **Not checked at all:** the console's real menu wording, the sensitivity class of the scopes, anything that needs a signed-in Google account.
+
+## 13. Several Google accounts (`035_accounts.sql`)
+
+A person connects up to five (`GoogleStore.MaxAccounts`; base's `MaxAccounts`, decision 912). Each account is read, written, shown, broken and disconnected by itself.
+
+**Data.** `google_calendar.account_id` says which account a row is read and written through; one row per person, account and Google calendar. `google_account` keeps what is about one account (list read last, the app's calendars kept at a disconnect), `google_state` what is about the person (`active_until`, `own_left`). The update gives every row the person's one account; rows left without a connection keep a null account until a connect lists them.
+
+**No token crosses accounts.** `GoogleAccess` takes an `AccountKey`, which comes from the calendar's row or the person's own list of accounts, never from a request. A number a page posts is looked up among the person's rows first.
+
+**Rounds.** The worker runs each account's round by itself (at most eight at once) under a lock of that account: its waiting writes, then removals, its calendar list, its due calendars. A broken or slow account holds up no other. Changes of calendar rows take the person's lock after the account's.
+
+**One calendar seen twice.** Read through one account: the one the person picked, else owner before writer before reader, else the default account; a working one before a broken one; a calendar the app made stays with the account that made it. The row that holds it (id, entries, the person's choices) stays; only its account changes (`GoogleStore.SettleAsync`). The other rows are `twin`: never read, never shown, empty; the settings say "Schon über … da" with "Hier lesen". **Through another account both AI switches are off**, also on a new or reconnected account and on a newly made "Plan": nothing is freed by itself. The AI's own calendar is the one the person made for it.
+
+**A move between accounts** (app calendars only; Google's "move" works within one account). The entry's write makes it in the new calendar first. Only when that succeeded is the old event noted in `google_removal`, which the old account's round removes (`GoogleWriter.RemoveAsync`); until then reading the old calendar ignores that event. So a broken target leaves the event where it was, and a broken source never holds up or doubles the entry. With guests the person is asked first, as for a delete; the AI never moves such an entry.
+
+**The app's own calendars.** "Plan" is made in the default account; a further calendar or the AI's in the account the person chooses. Disconnecting an account keeps its app calendars' entries and remembers their ids, as disconnecting the only account always did; a reconnect of the same account takes them back under the same row ids. When "Plan" left with an account while others stay, nothing is made by itself: the settings ask, with one button.
+
+**Disconnect** is one account: the app's part runs in the base's transaction too (`OnDisconnect`), so a connection ended any other way (client removed, the hub's order) forgets the same. The AI's tool takes the exact address when there are several.

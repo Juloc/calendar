@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Up to five Google accounts per person: each brings its own calendars and can be disconnected by itself. A calendar two accounts see is shown once. For the AI nothing is freed by itself, also "Plan" on a new connection.
 - New-entry dialog: "More options" opens the full form (before, the dialog just closed).
 - The plan follows routine edits: a shortened routine or a fixed routine with a new start is laid again, and a new title of a routine or task renames its planned blocks (Changes shows it and can take it back).
 - The morning plan also runs for people who only have tasks.

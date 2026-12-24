@@ -39,7 +39,7 @@ The app is one Compose stack (the app, PostgreSQL, a one-time `init` step; one v
 ## 3. In the app, once (as the administrator)
 
 - *Settings, Installation, Google:* paste **Client ID** and **Client secret**. The page shows only the last four characters afterwards.
-- *Settings, Google:* **Connect**, choose your account, Advanced, Continue, keep all permissions ticked. Tick the calendars to read. The app makes a calendar of its own in your Google account. Your own Google calendars can also be edited in the app (switch per calendar, on by default); calendars of others are only read. Per calendar you can also let the AI change entries there (off by default).
+- *Settings, Google:* **Connect**, choose your account, Advanced, Continue, keep all permissions ticked. Tick the calendars to read. The app makes a calendar of its own in your Google account. Your own Google calendars can also be edited in the app (switch per calendar, on by default); calendars of others are only read. Per calendar you can also let the AI change entries there (off by default). **More accounts** (up to five): *Connect another account* on the same page; each account needs its own consent, and while the console project is unverified the same warning.
 - *Optional, the AI:* *Settings, Connections (administrator):* the hub address (its root, or the AI address the hub shows, `https://<hub>/api/ai/v1`; both work) and the key the hub made for this app (JulOS, Settings, AI, Apps). Without it the app plans as usual; the AI parts stay hidden.
 - *Settings, People:* add the second person (an invitation or a one-time code, as the base does it).
 
@@ -52,7 +52,7 @@ The app is one Compose stack (the app, PostgreSQL, a one-time `init` step; one v
 ## 5. After that
 
 - **Backup:** everything is in the one volume `data` (database, key file, database password). Back that volume up; without the key file the stored Google tokens cannot be read.
-- **Disconnecting:** *Settings, Google, Disconnect* revokes the token at Google; the calendar the app made can be kept or deleted from there.
+- **Disconnecting:** *Settings, Google, Disconnect* disconnects ONE account and revokes its token; the calendars the app made in it can be kept or deleted from there. Other accounts stay.
 - **Updates:** raise the image pin in the stack repository, sync, deploy (the same as JulOS).
 
 ## What is not checked yet
