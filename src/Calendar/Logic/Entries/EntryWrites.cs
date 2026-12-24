@@ -40,7 +40,9 @@ public static partial class EntryWrites
         var before = await LockedAsync(tx, by.UserId, id, ct);
         if (before is null) return null;
         if (before.Readonly) return calendarId is { } other && other != before.CalendarId ? null : await UpdateTheirsAsync(tx, by, before, e, notify, ct, undoes);
-        if (before.GFixed is not null || before.Guests > 0 && (by.Who == Author.Ai || notify is null && EventBody.Tells(Differences(before, e)))) return null;
+        // guests are asked before a move to any other calendar, as before a change they would hear of
+        var leaves = calendarId is { } to && before.CalendarId is { } now && to != now;
+        if (before.GFixed is not null || before.Guests > 0 && (by.Who == Author.Ai || notify is null && (leaves || EventBody.Tells(Differences(before, e))))) return null;
         // a series that moves to other days takes the dates taken out along, so they stay taken out
         var shift = before.Recur is not null && e.Recur is not null ? LocalDay(e.Start, before.Zone) - LocalDay(before.StartsAt, before.Zone) : 0;
         var n = await tx.ExecAsync("""
@@ -56,9 +58,33 @@ public static partial class EntryWrites
         if (moved) await RehomeAsync(tx, by.UserId, before, calendarId!.Value, ct);
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
         if (row.CalendarId is not null && !moved) await EnqueueAsync(tx, id, by.UserId, "update", ct);
-        if (row.CalendarId is not null) await TellAsync(tx, by, id, moved ? null : notify, moved || EventBody.Tells(Differences(before, e)), ct);
+        if (row.CalendarId is not null) await TellAsync(tx, by, id, notify, moved || EventBody.Tells(Differences(before, e)), ct);
         await EntryJournal.WriteAsync(tx, by, EntryJournal.Change, id, before, row, ct, undoes);
         return row;
+    }
+
+    /// <summary>
+    /// A deleted entry that was on its way to a calendar of another account: its event in the account it left is removed now, not after the new one has it (it never needs to), and a given-up write does not bring the entry back. The delete for the
+    /// calendar it is in stays queued: that one looks there, also when the entry came back to it, and finds nothing when nothing was ever made.
+    /// </summary>
+    private static async ValueTask LeftNowAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
+    {
+        const string Elsewhere = """
+            exists (select 1 from google_calendar f join entry n on n.user_id = f.user_id and n.id = o.entry_id left join google_calendar t on t.id = n.calendar_id and t.user_id = n.user_id
+                    where f.user_id = o.user_id and f.id = (x->>'C')::uuid and f.account_id is distinct from t.account_id)
+              or not exists (select 1 from google_calendar f where f.user_id = o.user_id and f.id = (x->>'C')::uuid)
+            """;
+        var moved = await tx.ExecAsync($"""
+            insert into google_removal (user_id, calendar_id, event_id, notify)
+            select o.user_id, (x->>'C')::uuid, x->>'E', o.google->>'notify' from outbox o, jsonb_array_elements(o.removals) x
+            where o.user_id = $1 and o.entry_id = $2 and o.removals is not null and ({Elsewhere})
+            on conflict (user_id, calendar_id, event_id) do update set notify = excluded.notify
+            """, ct, userId, id);
+        if (moved == 0) return;
+        await tx.ExecAsync($"""
+            update outbox o set removals = (select jsonb_agg(x) from jsonb_array_elements(o.removals) x where not ({Elsewhere})), google = o.google - 'home'
+            where o.user_id = $1 and o.entry_id = $2 and o.removals is not null
+            """, ct, userId, id);
     }
 
     /// <summary>The local date of a moment as a day number, in the zone of an entry.</summary>
@@ -79,6 +105,7 @@ public static partial class EntryWrites
         // always asked to be removed, also when the insert was never confirmed: an answer that was lost would leave the event behind
         removals.Add(new Removal(before.CalendarId!.Value, before.GoogleEventId ?? id));
         removals.RemoveAll(r => r.C == target && r.E == id);          // back where it was: the insert under this id finds the event and writes it again
+        await tx.ExecAsync("delete from google_removal where user_id = $1 and calendar_id = $2 and event_id = $3", ct, userId, target, id);          // nor is it removed there any more
         await tx.ExecAsync("update entry set calendar_id = $3, google_event_id = null, google_etag = null, google_updated = null where user_id = $1 and id = $2", ct, userId, before.Id, target);
         await tx.ExecAsync("""
             insert into outbox (entry_id, user_id, op, removals, google) values ($1, $2, 'insert', $3::jsonb, $4::jsonb)
@@ -109,7 +136,7 @@ public static partial class EntryWrites
         var n = await tx.ExecAsync("update entry set deleted_at = $3, updated_at = $3, state = case when origin in ('routine', 'task') then 'cancelled' else state end where user_id = $1 and id = $2 and not readonly and deleted_at is null", ct, by.UserId, id, now);
         if (n == 0) return false;
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;
-        if (row.CalendarId is not null) { await EnqueueAsync(tx, id, by.UserId, "delete", ct); await TellAsync(tx, by, id, notify, tells: true, ct); }
+        if (row.CalendarId is not null) { await EnqueueAsync(tx, id, by.UserId, "delete", ct); await TellAsync(tx, by, id, notify, tells: true, ct); await LeftNowAsync(tx, by.UserId, id, ct); }
         if (journal) await EntryJournal.WriteAsync(tx, by, EntryJournal.Delete, id, before, row, ct, undoes);          // an import taken back is one line of its own
         return true;
     }
@@ -249,6 +276,7 @@ public static partial class EntryWrites
                 else await EnqueueAsync(tx, id, by.UserId, "update", ct);
                 await TellAsync(tx, by, id, notify, deleted || existing.DeletedAt is not null || (string?)values["title"] != existing.Title || (string?)values["location"] != existing.Location
                     || At(values["start"]!) != existing.StartsAt || At(values["end"]!) != existing.EndsAt || (string?)values["recur"] != existing.Recur || !exdates.SequenceEqual(existing.Exdates ?? []), ct);
+                if (deleted) await LeftNowAsync(tx, by.UserId, id, ct);
             }
         }
         var row = (await FirstAsync(tx, by.UserId, id, ct))!;

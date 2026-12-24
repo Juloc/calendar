@@ -1,6 +1,7 @@
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Calendar.Google;
 using Calendar.Services;
 
 namespace Calendar.Pages;
@@ -29,29 +30,75 @@ public sealed class GoogleFinishPage(FinishGoogle finish) : Page
 }
 
 /// <summary>
-/// Asks before the person disconnects Google (the confirm page: what goes, what stays). The main button keeps the own calendar at Google (a reconnect to the same account finds it again); a second, dangerous button
-/// also deletes that calendar at Google (<c>delete=1</c>).
+/// Asks before the person disconnects one Google account (the confirm page names it: what goes here, what stays at Google, and that only this app signs off). The main button keeps the app's calendars in it at Google (a reconnect of the same account
+/// finds them again); a second, dangerous button also deletes them at Google (<c>delete=1</c>).
 /// </summary>
 [Page("/settings/google/disconnect", "plans.write")]
-public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect, ReadWaitingWrites readWaiting) : Page
+[Budget(Calls = 2, Trips = 6)]          // the accounts (connections of the Google store) and what waits
+public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect, ReadGoogleAccounts readAccounts, ReadWaitingWrites readWaiting) : Page
 {
     private int _waiting;
+    private AccountRow _account = default!;
 
-    public override async ValueTask Load(PageContext c) => _waiting = (await c.Run(readWaiting, new None())) is { Ok: true } read ? read.Value.Count : 0;
+    public override async ValueTask Load(PageContext c)
+    {
+        var accounts = await c.Run(readAccounts, new None());
+        if (!accounts.Ok) { c.Fail(accounts.Error!); return; }
+        var all = accounts.Value.Accounts;
+        var found = Guid.TryParse(c.Query("account"), out var id) ? all.FirstOrDefault(a => a.Id == id) : all.Count == 1 ? all[0] : null;
+        if (found is null) { c.Fail(Error.NotFound()); return; }          // no account of this person with that number
+        _account = found;
+        _waiting = (await c.Run(readWaiting, found.Id)) is { Ok: true } read ? read.Value.Count : 0;
+    }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
-        var result = await c.Run(disconnect, new DisconnectGoogleInput(form.Get("delete") == "1"));
+        if (!Guid.TryParse(c.Query("account"), out var id)) return PageResult.Fail(Error.NotFound());
+        var result = await c.Run(disconnect, new DisconnectGoogleInput(form.Get("delete") == "1") { AccountId = id });
         return result.Ok ? PageResult.Redirect("/settings/google", "google.disconnected") : PageResult.Fail(result.Error!);
     }
 
     public override void Define(PageBody page)
     {
-        List<IComponent> body = [new Muted("google.disconnect_text"), new Muted("google.delete_own_hint")];
+        var here = "/settings/google/disconnect?account=" + _account.Id.ToString("D");
+        List<IComponent> body = [new El(Tag.P, new Say("google.disconnect_account", ("account", _account.Label))), new Muted("google.disconnect_text")];
         // what has not arrived at Google yet is said before the person decides
         if (_waiting > 0) body.Add(new Notice("warn", new Say("google.disconnect_waiting", ("n", _waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)))));
-        body.Add(new PostButton("/settings/google/disconnect", "google.disconnect_delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, Fields = [("delete", "1")] });
-        page.Title("google.disconnect_title").AddDialog(new ConfirmDialog("google.disconnect_title", [.. body], "google.disconnect", "/settings/google/disconnect", "/settings/google", danger: true, icon: Ic.Logout));
+        body.Add(new PostButton(here, "google.disconnect_delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, Fields = [("delete", "1")] });
+        page.Title("google.disconnect_title").AddDialog(new ConfirmDialog("google.disconnect_title", [.. body], "google.disconnect", here, "/settings/google", danger: true, icon: Ic.Logout));
+    }
+}
+
+/// <summary>"Hier lesen" on an account's card: a calendar two accounts see is read through this one from now on.</summary>
+[Page("/settings/google/use", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class GoogleUseAccountPage(UseAccountForCalendar use) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        if (!Guid.TryParse(c.Query("calendar"), out var id)) return PageResult.From(Error.NotFound());
+        var result = await c.Run(use, id);
+        return result.Ok ? PageResult.Redirect("/settings/google", "cal.saved") : PageResult.From(result.Error!);
+    }
+}
+
+/// <summary>"Dort anlegen": the own calendar is made in this account, after the account it was in was disconnected while others stayed.</summary>
+[Page("/settings/google/own-here", "plans.write", PostOnly = true, MaxBody = 4096)]
+public sealed class GoogleOwnHerePage(MakeOwnCalendarHere make) : Page
+{
+    public override ValueTask Load(PageContext c) => ValueTask.CompletedTask;
+
+    public override void Define(PageBody page) { }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        if (!Guid.TryParse(c.Query("account"), out var id)) return PageResult.From(Error.NotFound());
+        var result = await c.Run(make, id);
+        if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect("/settings/google", "google.hint.wait") : PageResult.From(result.Error);
+        return PageResult.Redirect("/settings/google", "google.own_made");
     }
 }
 
@@ -115,7 +162,7 @@ public sealed class GoogleAiCalendarPage(MakeAiCalendar make) : Page
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
-        var result = await c.Run(make, new None());
+        var result = await c.Run(make, new MakeAiCalendarInput(Guid.TryParse(form.Get("account"), out var account) ? account : null));
         if (!result.Ok) return result.Error!.Kind == ErrorKind.TooMany ? PageResult.Redirect(AiCalendarPage.Address, "google.hint.wait") : PageResult.From(result.Error);
         return PageResult.Redirect(AiCalendarPage.Address, "cal.ai_made");
     }

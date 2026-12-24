@@ -40,9 +40,10 @@ internal static class SeriesReads
     public static async Task<(JsonElement? Event, Error? Error)> RawAsync(GoogleStore store, GoogleAccess access, GoogleClient client, EntryRow row, string eventId, CancellationToken ct)
     {
         if (row.CalendarId is not { } id || await store.FindCalendarAsync(row.UserId, id, ct) is not { IsOwn: false } calendar) return (null, WriteGate.ReadOnly);
+        if (calendar.AccountId is not { } of) return (null, Unreachable);
         try
         {
-            var found = await access.RunAsync(row.UserId, t => client.GetRawAsync(t, calendar.GoogleId, eventId, ct), ct);
+            var found = await access.RunAsync(new(row.UserId, of), t => client.GetRawAsync(t, calendar.GoogleId, eventId, ct), ct);          // the calendar row's own account
             return found is { } e && !(e.TryGetProperty("status", out var s) && s.GetString() == "cancelled") ? (e, null) : (null, Gone);
         }
         catch (GoogleException) { return (null, Unreachable); }

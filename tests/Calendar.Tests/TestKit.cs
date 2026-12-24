@@ -234,12 +234,16 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
     /// The whole way like a browser: the connect form, the consent at the stand-in (it approves at once and goes back), the callback of the base WITHOUT the session cookie (a cross-site navigation, only the flow cookie), and the finish under the person's own
     /// session (the service the button of the page runs). <paramref name="email"/> is the account the consent signs in. Returns "ok" or the error code.
     /// </summary>
-    public async Task<string> ConnectAsync(string? email = null)
+    public async Task<string> ConnectAsync(string? email = null, bool freePlan = true)
     {
         var (state, code, cookie) = await BeginConnectAsync(email);
         var back = await CallbackAsync(state, code, cookie);
         if (!back.Contains("result=ready")) return System.Text.RegularExpressions.Regex.Match(back, "result=([a-z]+)").Groups[1].Value;
-        return await FinishAsync();
+        var first = await app.Db.ScalarAsync<long>("select count(*) from google_account where user_id = $1", CancellationToken.None, Id) == 0;
+        var finished = await FinishAsync();
+        // nothing is freed for the AI by itself. Most tests are about what the AI does with a "Plan" the person freed: here the person frees it, once, after the first connect (the tests of exactly that pass <c>freePlan: false</c>)
+        if (finished == "ok" && first && freePlan) await app.Db.ExecAsync("update google_calendar set ai_visibility = 'all' where user_id = $1 and is_own and not is_ai and not is_extra", CancellationToken.None, Id);
+        return finished;
     }
 
     /// <summary>The connect form and the consent: what the provider sent back (the state and a code) and the flow cookie of this browser.</summary>
@@ -274,7 +278,15 @@ internal sealed class Person(TestApp app, string name, Guid id, string cookie)
         return r.Ok ? "ok" : r.Error!.Code;
     }
 
-    public Task<Result<None>> DisconnectAsync(bool deleteOwnCalendar = false) => Run(app.Svc<Calendar.Services.DisconnectGoogle>(), new Calendar.Services.DisconnectGoogleInput(deleteOwnCalendar));
+    /// <summary>Disconnects the account with this address; none: the only one there is.</summary>
+    public Task<Result<None>> DisconnectAsync(bool deleteOwnCalendar = false, string? account = null) => Run(app.Svc<Calendar.Services.DisconnectGoogle>(), new Calendar.Services.DisconnectGoogleInput(deleteOwnCalendar, account));
+
+    /// <summary>The person's account with this address (none: the default one).</summary>
+    public async Task<AccountKey> AccountAsync(string? email = null)
+    {
+        var accounts = await app.Services.GetRequiredService<GoogleStore>().AccountsAsync(Id);
+        return accounts.Single(a => email is null ? a.IsDefault : a.Label == email).Key;
+    }
 }
 
 internal static class TestPeople

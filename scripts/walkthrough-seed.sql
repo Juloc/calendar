@@ -89,7 +89,7 @@ from p, d;
 -- A Google connection with a calendar that Google has refused since yesterday (the notice on the calendar and the badge in the settings). The account and the calendar are made up; no token is stored, so nothing is asked anywhere.
 insert into outside_accounts (user_id, provider, account_label, scopes, state) select id, 'google', 'anna@example.com', 'https://www.googleapis.com/auth/calendar.events.owned', 'connected' from users limit 1;
 -- the calendar list counts as just read and the calendar is not due, so no token is asked for (without one the connection would count as lost)
-insert into google_state (user_id, calendars_synced_at) select id, now() from users limit 1;
+insert into google_account (user_id, label, account_id, calendars_synced_at) select user_id, lower(account_label), id, now() from outside_accounts;
 insert into google_calendar (id, user_id, google_id, summary, access_role, chosen, sync_state, synced_at, next_sync_at)
 select gen_random_uuid(), id, 'family@example.com', 'Familie', 'reader', true, 'error', now() - interval '1 day', now() + interval '1 day' from users limit 1;
 
@@ -188,3 +188,9 @@ insert into import_run (id, user_id, calendar_id, calendar_name, file_hash, done
 select gen_random_uuid(), user_id, id, summary, repeat('a', 64), true from google_calendar where google_id = 'sport@example.com';
 insert into import_change (run_id, user_id, entry_id, after)
 select r.id, r.user_id, gen_random_uuid(), '{}' from import_run r, generate_series(1, 240);
+
+-- Two Google accounts: the club's calendars come from a second one (made up as well, no token). Every calendar names its account.
+insert into outside_accounts (user_id, provider, account_label, scopes, state, is_default) select user_id, 'google', 'verein@example.com', scopes, 'connected', false from outside_accounts where account_label = 'anna@example.com';
+insert into google_account (user_id, label, account_id, calendars_synced_at) select user_id, lower(account_label), id, now() from outside_accounts where account_label = 'verein@example.com';
+update google_calendar g set account_id = a.id from outside_accounts a
+where a.user_id = g.user_id and a.account_label = case when g.google_id in ('club@example.com', 'plan-old@example.com') then 'verein@example.com' else 'anna@example.com' end;

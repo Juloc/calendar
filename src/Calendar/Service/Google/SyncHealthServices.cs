@@ -6,12 +6,21 @@ namespace Calendar.Services;
 /// <summary>A calendar that is not up to date. <see cref="Code"/> is "error" (Google refuses it) or "stale" (no good read for a day); <see cref="Since"/> is the last good read, null when there was none.</summary>
 public sealed record SyncProblemCalendar(Guid Id, string Name, string Code, DateTimeOffset? Since);
 
+/// <summary>An account that must be connected again, by its address (of the person's own page only), and since when nothing of it was read.</summary>
+public sealed record LostAccount(Guid Id, string Label, DateTimeOffset? Since);
+
 /// <summary>
-/// What is wrong with the person's sync, in fixed codes: never a word of Google's and never a Google id. With the connection lost nothing else is listed (it is the cause of the rest).
+/// What is wrong with the person's sync, in fixed codes: never a word of Google's and never a Google id. <c>Lost</c>: the accounts that must be connected again; of the other accounts the calendars and the writes are listed as ever. With the only
+/// account lost nothing else is listed (it is the cause of the rest).
 /// </summary>
-public sealed record SyncHealth(bool ConnectionLost, DateTimeOffset? LostSince, IReadOnlyList<SyncProblemCalendar> Calendars, DateTimeOffset? WritesSince)
+public sealed record SyncHealth(IReadOnlyList<LostAccount> Lost, int Accounts, IReadOnlyList<SyncProblemCalendar> Calendars, DateTimeOffset? WritesSince)
 {
-    public static readonly SyncHealth Fine = new(false, null, [], null);
+    public static readonly SyncHealth Fine = new([], 0, [], null);
+
+    public bool ConnectionLost => Lost.Count > 0;
+
+    /// <summary>When the first of the lost accounts was last read.</summary>
+    public DateTimeOffset? LostSince => Lost.Count == 0 ? null : Lost[0].Since;
 
     public bool Any => ConnectionLost || Calendars.Count > 0 || WritesSince is not null;
 }
@@ -28,17 +37,19 @@ public sealed class ReadSyncHealth(TimeProvider clock) : Service<None, SyncHealt
     public static readonly TimeSpan WriteGrace = TimeSpan.FromMinutes(15);
 
     private static readonly string Sql = $"""
-        with conn as (select state from outside_accounts where user_id = $1 and provider = 'google')
-        select 'lost', null::uuid, null::text, false, null::text, (select max(synced_at) from google_calendar where user_id = $1 and chosen and hidden_at is null), null::text
-          from conn where state = 'needs_reconnect'
+        with acc as (select id, account_label, state from outside_accounts where user_id = $1 and provider = 'google')
+        select 'total', null::uuid, null::text, false, null::text, null::timestamptz, (select count(*) from acc)::text
+        union all
+        select 'lost', a.id, a.account_label, false, null, (select max(synced_at) from google_calendar g where g.user_id = $1 and g.account_id = a.id and g.chosen and g.hidden_at is null), null
+          from acc a where a.state = 'needs_reconnect'
         union all
         select 'calendar', c.id, c.summary, c.is_ai, c.ai_visibility, c.synced_at, c.sync_state
-          from conn, google_calendar c
-          where conn.state = 'connected' and c.user_id = $1 and c.chosen and c.hidden_at is null and (c.sync_state = 'error' or c.synced_at < $3)
+          from acc, google_calendar c
+          where acc.state = 'connected' and c.account_id = acc.id and c.user_id = $1 and c.chosen and c.hidden_at is null and (c.sync_state = 'error' or c.synced_at < $3)
         union all
         select 'writes', null, null, false, null, min(o.created_at), null
-          from conn, outbox o
-          where conn.state = 'connected' and o.user_id = $1 and o.attempts >= {Entries.EntryStore.FailingAttempts} and o.created_at < $2
+          from outbox o join entry e on e.id = o.entry_id and e.user_id = o.user_id join google_calendar g on g.id = e.calendar_id and g.user_id = e.user_id join acc on acc.id = g.account_id and acc.state = 'connected'
+          where o.user_id = $1 and o.attempts >= {Entries.EntryStore.FailingAttempts} and o.created_at < $2
           having count(*) > 0
         """;
 
@@ -52,19 +63,22 @@ public sealed class ReadSyncHealth(TimeProvider clock) : Service<None, SyncHealt
                   At: r.IsDBNull(5) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(5), State: r.IsDBNull(6) ? "" : r.GetString(6)),
             c.Ct, c.UserId, now - WriteGrace, now - Stale);
         var aiEyes = c.Caller.SeesAsAi();
-        var lost = false;
-        DateTimeOffset? lostSince = null, writes = null;
+        var lost = new List<LostAccount>();
+        var accounts = 0;
+        DateTimeOffset? writes = null;
         var calendars = new List<SyncProblemCalendar>();
         foreach (var row in rows)
         {
-            if (row.Kind == "lost") (lost, lostSince) = (true, row.At);
+            if (row.Kind == "total") accounts = int.Parse(row.State, System.Globalization.CultureInfo.InvariantCulture);
+            else if (row.Kind == "lost") lost.Add(new(row.Id, aiEyes ? "" : row.Name, row.At));
             else if (row.Kind == "writes") writes = row.At;
             // a calendar never read has no last good read: its age is the age of its row (the id is a UUID v7, which begins with the time it was made)
             else if (now - (row.At ?? MadeAt(row.Id)) > (row.State == "error" ? ErrorGrace : Stale))
                 calendars.Add(new(row.Id, aiEyes && !row.Own && row.Ai != "all" ? "" : row.Name, row.State == "error" ? "error" : "stale", row.At));
         }
         calendars.Sort(static (a, b) => Nullable.Compare(a.Since, b.Since));
-        return lost || calendars.Count > 0 || writes is not null ? new SyncHealth(lost, lostSince, calendars, writes) : SyncHealth.Fine;
+        lost.Sort(static (a, b) => Nullable.Compare(a.Since, b.Since));
+        return lost.Count > 0 || calendars.Count > 0 || writes is not null ? new SyncHealth(lost, accounts, calendars, writes) : SyncHealth.Fine with { Accounts = accounts };
     }
 
     private static DateTimeOffset MadeAt(Guid id) => DateTimeOffset.FromUnixTimeMilliseconds(Convert.ToInt64(id.ToString("N")[..12], 16));

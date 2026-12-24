@@ -31,6 +31,10 @@ select $1, jsonb_agg(jsonb_build_object('routineId', id, 'day', '2026-12-07', 'r
 insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility)
 select gen_random_uuid(), $1, 'cal-' || g || '@example.com', 'Calendar ' || g || ' & more', (array['owner', 'writer', 'reader', 'freeBusyReader'])[1 + g % 4], g = 1, g % 3 <> 0, (array['none', 'busy', 'all'])[1 + g % 3], g % 2 = 0, (array['busy', 'all'])[1 + g % 2]
 from generate_series(1, 200) g;
+-- five connected Google accounts (made-up long addresses, one of them to be connected again), the calendars spread over them
+insert into outside_accounts (user_id, provider, account_label, scopes, state, is_default)
+select $1, 'google', 'a-rather-long-made-up-account-name-' || g || '@example.com', '', case when g = 5 then 'needs_reconnect' else 'connected' end, g = 1 from generate_series(1, 5) g;
+update google_calendar c set account_id = (select a.id from outside_accounts a where a.user_id = c.user_id order by a.account_label offset (abs(hashtext(c.google_id)) % 5) limit 1) where c.user_id = $1;
 -- the most links a person may have (20; the address is left out, the page shows only a host) and the most birthdays (500)
 insert into fixed_source (id, user_id, kind, title, fetched_at, fetch_error)
 select gen_random_uuid(), $1, 'ics', 'Link ' || g || ' & more', now() - g * interval '1 hour', case when g % 5 = 0 then 'unreachable' end

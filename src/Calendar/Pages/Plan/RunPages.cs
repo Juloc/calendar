@@ -140,7 +140,6 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
                 [new Notice("warn", new T("entry.guests_ask")), new Form("/changes", [.. asked.Select(a => (IComponent)new HiddenField(a.Name, a.Value))]) { Id = EntryForm.Id }], [],
                 [new LinkButton("/changes", "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, .. EntryForm.GuestButtons(ButtonKind.Primary)]) { Over = true });
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
-        page.Add(new Muted("change.intro"));
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
             new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
 
@@ -268,6 +267,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         var fields = line.Changed.Where(f => f is not ("start" or "end" or "title")).Select(f => Say("change.field." + f.ToLowerInvariant())).ToList();
         if (fields.Count > 0) parts.Add(Say("change.also", ("what", string.Join(", ", fields))));
         if (line.Reason is { } reason) parts.Add(_texts.Has("change.reason." + reason) ? Say("change.reason." + reason) : reason);
+        if (line.Account is { } account) parts.Add(account);          // only with several accounts
 
         var end2 = RowEnd(item, line);
         var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };

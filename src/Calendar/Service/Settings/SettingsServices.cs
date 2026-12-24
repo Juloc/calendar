@@ -65,8 +65,14 @@ public sealed record CalendarDto(Guid Id, string Summary, string Role, bool IsOw
     /// <summary>Entries of this Google calendar can be added and changed in the app.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Editable { get; init; }
 
+    /// <summary>The address of the Google account the calendar is read through; of a caller that sees with the AI's eyes only for a calendar it may see.</summary>
+    public string? Account { get; init; }
+
+    /// <summary>That account's number; for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? AccountId { get; init; }
+
     /// <summary>With <paramref name="aiEyes"/> the name of a calendar the person did not open to the AI ("everything") is empty; only the AI's own keeps its name always.</summary>
-    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsAi && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra, AiMayEdit = c.AiEdit && (c.IsExtra || c.Editable), Owned = c.Owned && !c.IsOwn, AppEdit = c.AppEdit, MayWrite = c.MayWrite, Editable = c.Editable };
+    public static CalendarDto From(CalendarRow c, bool aiEyes) => new(c.Id, aiEyes && !c.IsAi && c.AiVisibility != "all" ? "" : c.Summary, c.AccessRole, c.IsOwn, c.Chosen, c.AiVisibility, c.SharedWithFamily, c.FamilyVisibility, c.SyncedAt, c.SyncState, c.IsAi) { Account = aiEyes && !c.IsAi && c.AiVisibility != "all" ? null : c.Account, AccountId = c.AccountId, Colour = c.Colour, ColourChoice = c.ColorChoice, Shown = c.Shown, IsExtra = c.IsExtra, AiMayEdit = c.AiEdit && (c.IsExtra || c.Editable), Owned = c.Owned && !c.IsOwn, AppEdit = c.AppEdit, MayWrite = c.MayWrite, Editable = c.Editable };
 }
 
 /// <summary>The choices for one calendar; what is left out stays as it is. Visibility is "all", "busy" or "none".</summary>
@@ -176,7 +182,7 @@ public sealed class SetCalendarShown : Service<CalendarShownInput, None>
 }
 
 /// <summary>A calendar to make: its name and colour (none: as Google colours it).</summary>
-public sealed record NewCalendarInput(string Name, int? Colour = null);
+public sealed record NewCalendarInput(string Name, int? Colour = null, Guid? AccountId = null);
 
 /// <summary>A new name for a calendar the person made.</summary>
 public sealed record RenameCalendarInput(Guid Id, string Name);
@@ -209,7 +215,7 @@ public sealed class MakeCalendar(GoogleService google, PlanSettingsStore plan, T
     {
         if (throttle.Check(c.UserId, "google-calendar-new", TimeSpan.FromSeconds(2)) is > 0 and var wait) return Error.TooMany(wait);
         var (_, name) = CalendarNames.Check(c.In.Name, c.In.Colour);
-        var made = await google.MakeCalendarAsync(c.UserId, name, c.In.Colour, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
+        var made = await google.MakeCalendarAsync(c.UserId, c.In.AccountId, name, c.In.Colour, (await plan.GetAsync(c.UserId, c.Ct)).Zone, c.Ct);
         if (!made.Ok) return made.Error!;
         c.Wrote();
         return new CalendarDto(made.Value, name, "owner", true, true, "all", false, "busy", null, "idle") { IsExtra = true, ColourChoice = c.In.Colour, Colour = c.In.Colour };

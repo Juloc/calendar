@@ -12,9 +12,9 @@ public sealed class CalendarPersonCard(GoogleStore google) : IPersonCard
 {
     public async ValueTask<IComponent?> LoadAsync(PageContext c, Guid personId)
     {
-        var connection = await google.GetConnectionAsync(personId);
+        var accounts = await google.AccountsAsync(personId);
         var shared = (await google.ListCalendarsAsync(personId)).Count(k => k.Chosen && k.SharedWithFamily && k.FamilyVisibility != "none");
-        var state = connection is null ? "person.google_no" : connection.Status == "needs_reconnect" ? "person.google_lost" : "person.google_yes";
+        var state = accounts.Count == 0 ? "person.google_no" : accounts.Any(a => !a.Connected) ? "person.google_lost" : "person.google_yes";
         return new Card("person.calendar", new RowList(
             new ListRow(null, new T("person.google"), null, new T(state)),
             new ListRow(null, new T("person.shared"), null, new Text(shared.ToString(CultureInfo.InvariantCulture)))));

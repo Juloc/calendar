@@ -26,6 +26,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         if (entry.Readonly)
             return calendar is { IsOwn: false } && write is not null ? await TheirsAsync(row, entry, calendar, write, ct) : (WriteResult.Refused, "not_own_calendar");
         if (calendar is not { IsOwn: true }) return (WriteResult.Refused, "not_own_calendar");
+        if (calendar.AccountId is null) return (WriteResult.Retry, "no_token");
         if (write?.Old is { } old)
         {
             // this and all following: the series that ends is at Google before the new one is made
@@ -35,7 +36,57 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                 && (before.Recur is null || !before.Recur.Contains("UNTIL=", StringComparison.Ordinal)))
                 return (WriteResult.Conflict, "changed");
         }
-        return await AppAsync(row, entry, calendar, write, ct);
+        // the events the entry left: those in the same account are removed before it is written (as ever); those in ANOTHER account only after it stands in its new calendar, by that account's own round, so the entry is never gone at both ends
+        List<Removal> removals = row.Removals is null ? [] : JsonSerializer.Deserialize<List<Removal>>(row.Removals)!;
+        List<Removal> here = [], elsewhere = [];
+        foreach (var gone in removals)
+        {
+            var left = await store.FindCalendarAsync(row.UserId, gone.C, ct);
+            if (left is { IsOwn: true } && left.AccountId == calendar.AccountId) here.Add(gone);
+            // a calendar of an account that is disconnected: its event waits for the reconnect. One that was deleted took its events with it
+            else if (left is { IsOwn: true } || left is null && await store.IsKeptCalendarAsync(row.UserId, gone.C, ct)) elsewhere.Add(gone);
+        }
+        var done = await AppAsync(row, entry, calendar, write, removals, here, elsewhere.Count > 0, ct);
+        if (done.Result == WriteResult.Done && elsewhere.Count > 0) await entries.DeferRemovalsAsync(row, elsewhere, entry.Guests > 0 ? write?.Notify : null, ct);
+        return done;
+    }
+
+    /// <summary>
+    /// Takes an event out of a calendar of the app that its entry left for a calendar of ANOTHER account (it stands there already). The calendar is the person's row and the account that row's. Null when the event is gone (also: it was gone before),
+    /// else what failed.
+    /// </summary>
+    public async Task<GoogleFailure?> RemoveAsync(AccountKey account, DueRemoval gone, CancellationToken ct)
+    {
+        try { await access.RunAsync(account, t => client.DeleteEvent(t, gone.Google, gone.Event, ct, gone.Notify ?? GoogleClient.Silent), ct); }
+        catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* not there (any more) */ }
+        catch (GoogleException e) { return e.Failure; }
+        return null;
+    }
+
+    /// <summary>
+    /// Keeps the event an entry left current while the calendar it moved to cannot take it: it never stands at an old time. Nothing happens when the event is gone, holds the values already, or somebody changed it at Google in that moment.
+    /// Guests are told only as the person chose, and the AI writes only where it may. Null when done, else what failed (tried again).
+    /// </summary>
+    public async Task<GoogleFailure?> FollowAsync(AccountKey account, DueFollow due, CancellationToken ct)
+    {
+        var entry = await entries.FindAsync(account.UserId, due.EntryId, ct);
+        var calendar = await store.FindCalendarAsync(account.UserId, due.Calendar, ct);
+        if (entry is null || calendar is not { IsOwn: true } || calendar.AccountId != account.Id || due.By == GoogleWrite.Ai && calendar is { IsExtra: true, AiEdit: false }) return null;
+        try
+        {
+            if (await RawAsync(account, calendar.GoogleId, due.Event, ct) is not { } there || Cancelled(there)) return null;
+            var zone = Zone(entry.Zone);
+            var body = Body(entry, zone, patch: true);
+            var held = (JsonObject)body.DeepClone();
+            held.Remove("extendedProperties");
+            if (EventBody.Holds(there, held)) return null;
+            var heard = WriteRules.Facts(there).Guests > 0 && Told(there, body);
+            if (heard && (due.Notify is null || due.By == GoogleWrite.Ai)) return null;
+            await access.RunAsync(account, t => client.PatchEvent(t, calendar.GoogleId, due.Event, body, Etag(there), heard ? due.Notify! : GoogleClient.Silent, zone, ct), ct);
+        }
+        catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone or GoogleFailure.PreconditionFailed) { /* gone or changed at Google meanwhile: what happened there stands */ }
+        catch (GoogleException e) { return e.Failure; }
+        return null;
     }
 
     /// <summary>What this row tried so far (<see cref="Sent"/>), and the note of the next try, made before the call.</summary>
@@ -65,8 +116,9 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
 
     // ---------- the calendars the app made ----------
 
-    private async Task<(WriteResult Result, string? Code)> AppAsync(OutboxRow row, EntryRow entry, CalendarRow own, GoogleWrite? write, CancellationToken ct)
+    private async Task<(WriteResult Result, string? Code)> AppAsync(OutboxRow row, EntryRow entry, CalendarRow own, GoogleWrite? write, List<Removal> removals, List<Removal> here, bool leavesAccount, CancellationToken ct)
     {
+        var account = new AccountKey(row.UserId, own.AccountId!.Value);          // the calendar row's own account, never one of a request
         // the token is the base's (GoogleAccess): fresh, refreshed when due, and a 401 is told to the base, which may end the connection (needs_reconnect)
         var zone = Zone(entry.Zone);
         var ai = write?.By == GoogleWrite.Ai;
@@ -74,12 +126,11 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         var deleting = row.Op == "delete" || entry.DeletedAt is not null;
         // the AI writes into a calendar the person made only while their switch says so (THE own one and the AI's own are open to it)
         if (ai && own.IsExtra && !own.AiEdit) return (WriteResult.Refused, "not_allowed");
-        List<Removal> removals = row.Removals is null ? [] : JsonSerializer.Deserialize<List<Removal>>(row.Removals)!;
         // nor out of one, by moving an entry away: the move is refused as a whole
         foreach (var from in ai ? removals : [])
             if (await store.FindCalendarAsync(row.UserId, from.C, ct) is { IsExtra: true, AiEdit: false }) return (WriteResult.Refused, "not_allowed");
         // rule E: an entry with guests is deleted only after the person said whether they are told, and never written by the AI
-        if (entry.Guests > 0 && (ai || write?.Notify is null && deleting)) return (WriteResult.Refused, "has_guests");
+        if (entry.Guests > 0 && (ai || write?.Notify is null && (deleting || leavesAccount))) return (WriteResult.Refused, "has_guests");
         if (!await entries.BeginAsync(row, ct)) return (WriteResult.Retry, Waits);
         var attempt = new Attempt(entries, row, own.Id);
         var inserting = false;
@@ -87,18 +138,52 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         try
         {
             // the entry moved here from another calendar: its event is taken out of that one first (again and again is harmless)
-            foreach (var gone in removals)
+            foreach (var gone in here)
             {
                 if (await store.FindCalendarAsync(row.UserId, gone.C, ct) is not { IsOwn: true } left) continue;
+                var source = await RawAsync(account, left.GoogleId, gone.E, ct);
+                var alive = source is { } s && !Cancelled(s);
+                // an event with guests is never deleted and made anew, which would drop them without a word
+                if (alive && !deleting && WriteRules.Facts(source!.Value).Guests > 0)
+                {
+                    // the entry came back to the calendar this very event is in (it was made at Google, under an id of its own): it stays, and takes the entry's values
+                    if (left.Id == own.Id)
+                    {
+                        await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, null, ct);
+                        entry = entry with { GoogleEventId = gone.E, GoogleEtag = null };
+                        continue;
+                    }
+                    // the person says whether the guests hear of the move; a move that was given up goes back without telling anybody
+                    if (!returning && (ai || write?.Notify is null)) return (WriteResult.Refused, "ask_guests");
+                    if (await RawAsync(account, own.GoogleId, gone.E, ct) is not { } held || Cancelled(held))
+                    {
+                        // events.move keeps the event and its guests
+                        await attempt.SeenAsync(gone.E, EventState.Absent, EventState.Of(source), ct);
+                        var moved = await access.RunAsync(account, t => client.MoveEvent(t, left.GoogleId, gone.E, own.GoogleId, returning ? GoogleClient.Silent : send, zone, ct), ct);
+                        await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, moved.Etag, ct);
+                        entry = entry with { GoogleEventId = gone.E, GoogleEtag = moved.Etag };
+                        continue;
+                    }
+                    // that calendar holds an event under this id already: the one with the guests stays where it is
+                    if (!returning) return (WriteResult.Refused, "refused");
+                }
+                // moved before and the answer was lost: it is here already, as it was moved (never an event that was here all along, or one changed at Google since)
+                if (!alive && !deleting && attempt.Any && await RawAsync(account, own.GoogleId, gone.E, ct) is { } arrived && !Cancelled(arrived) && attempt.Left(gone.E, EventState.Of(arrived)))
+                {
+                    await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, Etag(arrived), ct);
+                    entry = entry with { GoogleEventId = gone.E, GoogleEtag = Etag(arrived) };
+                    continue;
+                }
                 await attempt.LeftBehindAsync(left.Id, gone.E, ct);
-                try { await access.RunAsync(row.UserId, t => client.DeleteEvent(t, left.GoogleId, gone.E, ct), ct); }
-                catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* not there (any more) */ }
+                if (!alive) continue;          // not there (any more)
+                try { await access.RunAsync(account, t => client.DeleteEvent(t, left.GoogleId, gone.E, ct, WriteRules.Facts(source!.Value).Guests > 0 ? send : GoogleClient.Silent), ct); }
+                catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* gone meanwhile */ }
             }
             // a move that was given up and has not been made good yet: first the event stands where it was, then whatever else waits for the entry is written
             if (returning && !deleting)
             {
                 inserting = true;          // a 404 of a new event below is the calendar
-                var back = await ReturnAsync(row, entry, own, zone, ct);
+                var back = await ReturnAsync(account, row, entry, own, zone, ct);
                 inserting = false;
                 if (write!.Kind == GoogleWrite.Return)
                 {
@@ -112,9 +197,9 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             if (deleting)
             {
                 if (entry.GoogleEventId is null && row.Sent is null) return (WriteResult.Done, null);          // never begun: Google never heard of it
-                if (await RawAsync(row.UserId, own.GoogleId, id, ct) is not { } current || Cancelled(current)) return (WriteResult.Done, null);
+                if (await RawAsync(account, own.GoogleId, id, ct) is not { } current || Cancelled(current)) return (WriteResult.Done, null);
                 await attempt.SeenAsync(id, EventState.Of(current), EventState.Cancelled, ct);
-                await access.RunAsync(row.UserId, t => client.DeleteEvent(t, own.GoogleId, id, ct, WriteRules.Facts(current).Guests > 0 ? send : GoogleClient.Silent), ct);
+                await access.RunAsync(account, t => client.DeleteEvent(t, own.GoogleId, id, ct, WriteRules.Facts(current).Guests > 0 ? send : GoogleClient.Silent), ct);
                 return (WriteResult.Done, null);
             }
 
@@ -127,7 +212,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                 await attempt.BlindAsync(id, EventState.After(null, fresh), ct);
                 try
                 {
-                    var made = await access.RunAsync(row.UserId, t => client.InsertEvent(t, own.GoogleId, id, fresh, zone, ct), ct);
+                    var made = await access.RunAsync(account, t => client.InsertEvent(t, own.GoogleId, id, fresh, zone, ct), ct);
                     await entries.SetSentAsync(entry.Id, made.Id, made.Etag, made.Updated, ct, own.Id);
                     return true;
                 }
@@ -141,12 +226,12 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                 inserting = false;          // a 404 below is the event or the calendar, to be told apart
             }
             var body = Body(entry, zone, patch: true);
-            var there = await RawAsync(row.UserId, own.GoogleId, id, ct);
+            var there = await RawAsync(account, own.GoogleId, id, ct);
             if (there is not { } found)
             {
                 if (known is not null)
                     // an event that had a version is gone for good, or the calendar with it
-                    return await access.RunAsync(row.UserId, t => client.CalendarExistsAsync(t, own.GoogleId, ct), ct) ? (WriteResult.Conflict, "NotFound") : (WriteResult.OwnGone, "NotFound");
+                    return await access.RunAsync(account, t => client.CalendarExistsAsync(t, own.GoogleId, ct), ct) ? (WriteResult.Conflict, "NotFound") : (WriteResult.OwnGone, "NotFound");
                 inserting = true;
                 return await InsertAsync() ? (WriteResult.Done, null) : (WriteResult.Conflict, "changed");
             }
@@ -172,13 +257,13 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             }
             await attempt.SeenAsync(id, EventState.Of(found), EventState.After(found, body), ct);
             var mail = !Cancelled(found) && WriteRules.Facts(found).Guests > 0 && Told(found, body) ? send : GoogleClient.Silent;          // only guests are told, and only what they hear of
-            var ev = await access.RunAsync(row.UserId, t => client.UpdateEvent(t, own.GoogleId, id, body, Etag(found), zone, ct, mail), ct);
+            var ev = await access.RunAsync(account, t => client.UpdateEvent(t, own.GoogleId, id, body, Etag(found), zone, ct, mail), ct);
             await entries.SetSentAsync(entry.Id, ev.Id, ev.Etag, ev.Updated, ct, own.Id);
             return (WriteResult.Done, null);
         }
         catch (GoogleException e)
         {
-            var failed = await ResultOfAsync(e, row, own.GoogleId, inserting, ct);
+            var failed = await ResultOfAsync(e, account, row, own.GoogleId, inserting, ct);
             // making a given-up move good only restores what was: it is never given up itself, it is tried again
             return returning && failed.Item1 is WriteResult.Refused or WriteResult.Conflict ? (WriteResult.Retry, failed.Item2) : failed;
         }
@@ -188,26 +273,26 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     /// A move that was given up: the event stands in its old calendar again, as it was there. It is still there when the move never got that far; taken out already, it is confirmed again (its content is kept), and when Google does not
     /// do that any more, an event with the same content is made. Nothing of the change that was given up is written.
     /// </summary>
-    private async Task<GoogleEvent> ReturnAsync(OutboxRow row, EntryRow entry, CalendarRow own, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<GoogleEvent> ReturnAsync(AccountKey account, OutboxRow row, EntryRow entry, CalendarRow own, TimeZoneInfo zone, CancellationToken ct)
     {
         var id = entry.GoogleEventId ?? GoogleClient.EventId(entry.Id);
-        var there = await RawAsync(row.UserId, own.GoogleId, id, ct);
+        var there = await RawAsync(account, own.GoogleId, id, ct);
         if (there is { } found)
         {
             if (!Cancelled(found)) return EventJson.Parse(found, zone);
             try
             {
-                return await access.RunAsync(row.UserId, t => client.PatchEvent(t, own.GoogleId, id, new JsonObject { ["status"] = "confirmed" }, Etag(found), GoogleClient.Silent, zone, ct), ct);
+                return await access.RunAsync(account, t => client.PatchEvent(t, own.GoogleId, id, new JsonObject { ["status"] = "confirmed" }, Etag(found), GoogleClient.Silent, zone, ct), ct);
             }
             catch (GoogleException e) when (e.Failure is GoogleFailure.Forbidden or GoogleFailure.NotFound or GoogleFailure.Gone or GoogleFailure.Other) { /* made new below */ }
             id += "r";
             await entries.AttachAsync(row.UserId, entry.Id, id, ct);
         }
         var body = there is { } old ? SeriesRules.Whole(old) : Body(entry, zone);
-        try { return await access.RunAsync(row.UserId, t => client.InsertEvent(t, own.GoogleId, id, body, zone, ct), ct); }
+        try { return await access.RunAsync(account, t => client.InsertEvent(t, own.GoogleId, id, body, zone, ct), ct); }
         catch (GoogleException e) when (e.Failure == GoogleFailure.Duplicate)
         {
-            return await RawAsync(row.UserId, own.GoogleId, id, ct) is { } made ? EventJson.Parse(made, zone) : throw new GoogleException(GoogleFailure.Other, "duplicate");          // made before
+            return await RawAsync(account, own.GoogleId, id, ct) is { } made ? EventJson.Parse(made, zone) : throw new GoogleException(GoogleFailure.Other, "duplicate");          // made before
         }
     }
 
@@ -220,7 +305,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     }
 
     /// <summary>What a failed call means for the row. A 404 of an insert, or of an update with the own calendar gone from the list, is <see cref="WriteResult.OwnGone"/>; a 404 of one event is a conflict (the read decides).</summary>
-    private async Task<(WriteResult, string?)> ResultOfAsync(GoogleException e, OutboxRow row, string calendarId, bool inserting, CancellationToken ct)
+    private async Task<(WriteResult, string?)> ResultOfAsync(GoogleException e, AccountKey account, OutboxRow row, string calendarId, bool inserting, CancellationToken ct)
     {
         switch (e.Failure)
         {
@@ -228,7 +313,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             case GoogleFailure.NotFound or GoogleFailure.Gone when row.Op == "delete": return (WriteResult.Done, null);
             case GoogleFailure.NotFound when inserting: return (WriteResult.OwnGone, "NotFound");            // an insert has no event that could be missing: the calendar is
             case GoogleFailure.NotFound:
-                try { if (!await access.RunAsync(row.UserId, t => client.CalendarExistsAsync(t, calendarId, ct), ct)) return (WriteResult.OwnGone, "NotFound"); }
+                try { if (!await access.RunAsync(account, t => client.CalendarExistsAsync(t, calendarId, ct), ct)) return (WriteResult.OwnGone, "NotFound"); }
                 catch (GoogleException other) { return (WriteResult.Retry, other.Failure.ToString()); }
                 return (WriteResult.Conflict, "NotFound");
             case GoogleFailure.PreconditionFailed or GoogleFailure.Gone: return (WriteResult.Conflict, e.Failure.ToString());
@@ -249,7 +334,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     private static Stop Refuse(string code) => new(WriteResult.Refused, code);
 
     /// <summary>Where one write goes: the person, the calendar, what was asked, who is told and what was tried.</summary>
-    private sealed record Target(Guid User, string Calendar, Guid CalendarId, GoogleWrite Write, TimeZoneInfo Zone, Attempt Attempt, CancellationToken Ct)
+    private sealed record Target(Guid User, AccountKey Account, string Calendar, Guid CalendarId, GoogleWrite Write, TimeZoneInfo Zone, Attempt Attempt, CancellationToken Ct)
     {
         public string Send => Write.Notify ?? GoogleClient.Silent;
     }
@@ -259,8 +344,9 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         // rules A to C again, of the rows as they are now: theirs, the right granted, their switch, and for the AI its own switch on top of "everything"
         if (calendar is not { Owned: true, AppEdit: true, MayWrite: true, Chosen: true } || entry.GFixed is not null || write.By == GoogleWrite.Ai && calendar is not { AiEdit: true, AiVisibility: "all" })
             return (WriteResult.Refused, "not_allowed");
+        if (calendar.AccountId is not { } of) return (WriteResult.Retry, "no_token");
         if (!await entries.BeginAsync(row, ct)) return (WriteResult.Retry, Waits);
-        var at = new Target(row.UserId, calendar.GoogleId, calendar.Id, write, Zone(entry.Zone), new Attempt(entries, row, calendar.Id), ct);
+        var at = new Target(row.UserId, new(row.UserId, of), calendar.GoogleId, calendar.Id, write, Zone(entry.Zone), new Attempt(entries, row, calendar.Id), ct);
         try
         {
             switch (write.Kind)
@@ -294,17 +380,17 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     private static bool Cancelled(JsonElement e) => e.TryGetProperty("status", out var s) && s.GetString() == "cancelled";
     private static string? Etag(JsonElement e) => e.TryGetProperty("etag", out var t) ? t.GetString() : null;
 
-    private Task<JsonElement?> RawAsync(Guid user, string calendar, string eventId, CancellationToken ct) =>
-        access.RunAsync(user, t => client.GetRawAsync(t, calendar, eventId, ct), ct);
+    private Task<JsonElement?> RawAsync(AccountKey account, string calendar, string eventId, CancellationToken ct) =>
+        access.RunAsync(account, t => client.GetRawAsync(t, calendar, eventId, ct), ct);
 
-    private Task<JsonElement?> GetAsync(Target at, string eventId) => RawAsync(at.User, at.Calendar, eventId, at.Ct);
+    private Task<JsonElement?> GetAsync(Target at, string eventId) => RawAsync(at.Account, at.Calendar, eventId, at.Ct);
 
     /// <summary>The event as it is, when it is there and not deleted; else the write stops as a conflict.</summary>
     private async Task<JsonElement> AliveAsync(Target at, string eventId) =>
         await GetAsync(at, eventId) is { } e && !Cancelled(e) ? e : throw Changed();
 
     private Task<GoogleEvent> PatchRawAsync(Target at, string eventId, JsonObject body, string? etag, string send) =>
-        access.RunAsync(at.User, t => client.PatchEvent(t, at.Calendar, eventId, body, etag, send, at.Zone, at.Ct), at.Ct);
+        access.RunAsync(at.Account, t => client.PatchEvent(t, at.Calendar, eventId, body, etag, send, at.Zone, at.Ct), at.Ct);
 
     /// <summary>
     /// Who is told of a write of this event: nobody, unless the event has guests, the write is one they hear of and the person chose for this act to tell them. So a choice never reaches an event without guests (the new half of a split,
@@ -344,7 +430,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
             if (!(Etag(current) == entry.GoogleEtag || at.Attempt.Left(id, EventState.Of(current)))) throw Changed();
             Allowed(at, current, tells: true);
             await at.Attempt.SeenAsync(id, EventState.Of(current), EventState.Cancelled, at.Ct);
-            try { await access.RunAsync(at.User, t => client.DeleteEvent(t, at.Calendar, id, at.Ct, Mail(at, current), Etag(current)), at.Ct); }
+            try { await access.RunAsync(at.Account, t => client.DeleteEvent(t, at.Calendar, id, at.Ct, Mail(at, current), Etag(current)), at.Ct); }
             catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* gone meanwhile */ }
             return;
         }
@@ -407,7 +493,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
         var body = EventBody.New(entry, id, at.Zone);
         await at.Attempt.BlindAsync(id, EventState.After(null, Without((JsonObject)body.DeepClone(), "id")), at.Ct);
         GoogleEvent made;
-        try { made = await access.RunAsync(at.User, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, GoogleClient.Silent), at.Ct); }
+        try { made = await access.RunAsync(at.Account, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, GoogleClient.Silent), at.Ct); }
         catch (GoogleException e) when (e.Failure == GoogleFailure.Duplicate) { return false; }
         await SentAsync(at, entry, made);
         if (at.Write.Kind == GoogleWrite.Insert) await WrittenAsync(at, made.Etag, null);
@@ -453,7 +539,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
     /// <summary>An insert under an id of the app: sent twice it makes one event. <c>Made</c>: by this call.</summary>
     private async Task<(GoogleEvent Event, bool Made)> InsertOnceAsync(Target at, string id, JsonObject body)
     {
-        try { return (await access.RunAsync(at.User, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, GoogleClient.Silent), at.Ct), true); }
+        try { return (await access.RunAsync(at.Account, t => client.InsertEvent(t, at.Calendar, id, body, at.Zone, at.Ct, GoogleClient.Silent), at.Ct), true); }
         catch (GoogleException e) when (e.Failure == GoogleFailure.Duplicate)
         {
             var there = await GetAsync(at, id) ?? throw Changed();
@@ -493,7 +579,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                 if (await GetAsync(at, master) is not { } current || Cancelled(current)) return;          // gone already
                 if (Etag(current) != w.Etag) throw Changed();
                 Allowed(at, current, tells: true);
-                try { await access.RunAsync(at.User, t => client.DeleteEvent(t, at.Calendar, master, at.Ct, Mail(at, current), Etag(current)), at.Ct); }
+                try { await access.RunAsync(at.Account, t => client.DeleteEvent(t, at.Calendar, master, at.Ct, Mail(at, current), Etag(current)), at.Ct); }
                 catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* gone meanwhile */ }
                 return;
             }
@@ -556,7 +642,7 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                 }
                 if (next is { } added)
                 {
-                    try { await access.RunAsync(at.User, t => client.DeleteEvent(t, at.Calendar, w.NewId!, at.Ct, Mail(at, added), Etag(added)), at.Ct); }
+                    try { await access.RunAsync(at.Account, t => client.DeleteEvent(t, at.Calendar, w.NewId!, at.Ct, Mail(at, added), Etag(added)), at.Ct); }
                     catch (GoogleException e) when (e.Failure is GoogleFailure.NotFound or GoogleFailure.Gone) { /* gone meanwhile */ }
                 }
                 return;

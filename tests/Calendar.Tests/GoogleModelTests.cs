@@ -21,6 +21,8 @@ public class GoogleModelTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
     private const string Anna = "anna@example.com", Work = "work-anna@example.com";
+    /// <summary>Anna's second account in the runs with the app's calendars: the calendar with the switch ("sport") lives in it, "Plan" and the AI's calendar in her first one.</summary>
+    private const string Job = "anna-job@example.com";
     private const int Steps = 15, Seeds = 150, Workers = 4;
 
     /// <summary>
@@ -34,6 +36,10 @@ public class GoogleModelTests
             (true, 1659), (true, 1803), (true, 1940), (true, 2131), (true, 2500), (true, 2574) }) seeds.Add(app, seed, false, false);
         foreach (var seed in new[] { 10532, 10661, 10763, 11527, 20493, 21730 }) seeds.Add(false, seed, true, false);
         foreach (var seed in new[] { 1023, 30574, 30763, 31757 }) seeds.Add(true, seed, true, true);
+        // two accounts with shared calendars: a delete after a move back dropped the write while the event still stood at home
+        foreach (var seed in new[] { 50001, 50360, 50394, 51074, 51274, 51428, 51495, 51774, 51987 }) seeds.Add(true, seed, true, true);
+        seeds.Add(true, 1047, true, true);          // an event made at Google, with guests, moved away and back: events.move into its own calendar, for ever
+        seeds.Add(true, 57189, true, true);          // a moved event keeps its id: what the person chose for its guests counts for it (the model's own record)
         return seeds;
     }
 
@@ -76,6 +82,10 @@ public class GoogleModelTests
         private Guid _planId, _aiCalendar;
         private string _aiGoogle = "";
         private readonly List<(Guid Id, string Google)> _more = [];          // calendars made in this sequence
+        private readonly HashSet<string> _inJob = new(StringComparer.Ordinal);    // the ids at Google of the calendars in the second account
+
+        /// <summary>The account a calendar is in at Google.</summary>
+        private string At(string google) => _inJob.Contains(google) ? Job : Anna;
 
         // what one sequence did
         private Random _random = null!;
@@ -110,12 +120,20 @@ public class GoogleModelTests
             run._plan = run.Google.OwnCalendarId(Anna)!;
             if (app)
             {
-                run._calendar = Ok(await run._anna.Run(run._host.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)"))).Id;
+                run.Google.AddAccount(Job, "AnnaJob");
+                Assert.Equal("ok", await run._anna.ConnectAsync(Job));
+                var job = (await run._anna.AccountAsync(Job)).Id;
+                run._calendar = Ok(await run._anna.Run(run._host.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)", AccountId: job))).Id;
                 run._google = await run._db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, run._calendar) ?? "";
-                Ok(await run._anna.Run(run._host.Svc<MakeAiCalendar>(), new None()));
+                run._inJob.Add(run._google);
+                Ok(await run._anna.Run(run._host.Svc<MakeAiCalendar>(), new MakeAiCalendarInput()));
                 run._aiCalendar = await run._db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_ai", Ct, run._anna.Id);
                 run._aiGoogle = await run._db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, run._aiCalendar) ?? "";
                 run._planId = await run._db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and google_id = $2", Ct, run._anna.Id, run._plan);
+                // each account sees one calendar of the other: "Plan" the second, the calendar with the switch the first
+                run.Google.Share(Anna, run._plan, Job);
+                run.Google.Share(Job, run._google, Anna);
+                Ok(await run._anna.Run(run._host.Svc<RefreshGoogleCalendars>(), new None()));
             }
             else
             {
@@ -129,6 +147,18 @@ public class GoogleModelTests
 
         private GoogleStandIn Google => _host.Google;
         private static T Ok<T>(Result<T> r) => PlanWorld.Ok(r);
+        /// <summary>Both accounts of Anna are connected (a sequence may end with one broken or disconnected).</summary>
+        private async Task ConnectBothAsync()
+        {
+            Google.ClearFaults();          // the account is told by its calendar list: a fault would refuse the connect itself
+            foreach (var email in new[] { Anna, Job })
+                if (await _db.Data.ScalarAsync<long>("select count(*) from outside_accounts where user_id = $1 and account_label = $2 and state = 'connected'", Ct, _anna.Id, email) == 0)
+                {
+                    Assert.Equal("ok", await _anna.ConnectAsync(email));
+                    _log.Add($"  {(email == Job ? "job" : "anna")} connected again");
+                }
+        }
+
         private IEnumerable<(Guid Id, string Google)> Calendars => _app ? [(_planId, _plan), (_calendar, _google), (_aiCalendar, _aiGoogle), .. _more] : [(_calendar, _google)];
 
         private async Task ResetAsync(int seed)
@@ -138,13 +168,15 @@ public class GoogleModelTests
             _latestAi.Clear(); _aiWrote.Clear(); _aiDeleted.Clear(); _aiWaits.Clear(); _aiWaitsGone.Clear(); _noticed.Clear(); _noticedTitles.Clear(); _aiPending.Clear();
             (_names, _broken, _writesAtOff) = (0, null, 0);
             Google.ClearFaults();
+            if (_app) await ConnectBothAsync();
             foreach (var (id, google) in _more)
             {
-                Google.RemoveCalendarFromList(Anna, google);
+                Google.RemoveCalendarFromList(At(google), google);
                 await _db.Data.ExecAsync("delete from google_calendar where id = $1", Ct, id);
             }
             _more.Clear();
-            foreach (var calendar in Calendars.Select(c => c.Google).Append(_plan).Distinct()) Google.Empty(Anna, calendar);
+            await _db.Data.ExecAsync("delete from google_removal where user_id = $1", Ct, _anna.Id);
+            foreach (var calendar in Calendars.Select(c => c.Google).Append(_plan).Distinct()) Google.Empty(At(calendar), calendar);
             foreach (var table in new[] { "entry", "entry_change", "sync_notice" }) await _db.Data.ExecAsync($"delete from {table} where user_id = $1", Ct, _anna.Id);
             await _db.Data.ExecAsync("update google_calendar set sync_token = null, sync_state = 'needs_full' where user_id = $1", Ct, _anna.Id);
             _aiOn = true;
@@ -208,13 +240,13 @@ public class GoogleModelTests
         }
 
         private List<(Guid Calendar, string Id, JsonObject Body)> AtGoogle() =>
-            [.. Calendars.SelectMany(c => (Google.SummaryOf(Anna, c.Google) is null
+            [.. Calendars.SelectMany(c => (Google.SummaryOf(At(c.Google), c.Google) is null
                     ? throw new InvalidOperationException($"a calendar is gone at Google: {(c.Id == _planId ? "plan" : c.Id == _calendar ? "sport" : c.Id == _aiCalendar ? "the AI's" : "another")} {c.Google}")
-                    : Google.Listed(Anna, c.Google)).Select(e => (c.Id, e)))
+                    : Google.Listed(At(c.Google), c.Google)).Select(e => (c.Id, e)))
                 .Where(x => DateTimeOffset.Parse((x.e["start"]!["dateTime"] ?? x.e["start"]!["date"])!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal) is var s && s > DateTimeOffset.UtcNow.AddDays(-6) && s < DateTimeOffset.UtcNow.AddDays(35))
                 .Select(x => (x.Id, x.e["id"]!.GetValue<string>(), x.e))];
 
-        private Task<long> WaitingAsync() => _db.Data.ScalarAsync<long>("select count(*) from outbox where user_id = $1", Ct, _anna.Id);
+        private Task<long> WaitingAsync() => _db.Data.ScalarAsync<long>("select (select count(*) from outbox where user_id = $1) + (select count(*) from google_removal where user_id = $1)", Ct, _anna.Id);
 
         private Task<List<(Guid Entry, string Kind, string Title)>> NoticesAsync() =>
             _db.Data.QueryAsync("select entry_id, kind, coalesce(lost->>'title', '') from sync_notice where user_id = $1", r => (r.GetGuid(0), r.GetString(1), r.GetString(2)), Ct, _anna.Id);
@@ -223,7 +255,8 @@ public class GoogleModelTests
         {
             await _db.Data.ExecAsync("update google_calendar set next_sync_at = now() where user_id = $1", Ct, _anna.Id);
             await _db.Data.ExecAsync("update outbox set next_try_at = now() where user_id = $1", Ct, _anna.Id);
-            await _host.Worker.SyncPersonAsync(_anna.Id, ct, wait: true);
+            await _db.Data.ExecAsync("update google_removal set next_try_at = now() where user_id = $1", Ct, _anna.Id);
+            await _host.Worker.SyncPersonAsync(_anna.Id, ct, wait: true, inOrder: true);
         }
 
         // ---------- the steps ----------
@@ -371,6 +404,13 @@ public class GoogleModelTests
             _told.Add(e.Id.ToString("N"));
             if (e.GoogleSeries is { } series) _told.Add(series);
             if (await _db.Data.ScalarAsync<string>("select google_event_id from entry where id = $1", Ct, e.Id) is { } id) _told.Add(id);
+            await NoteLeftAsync(e.Id);
+        }
+
+        /// <summary>An event on its way to another calendar keeps its id (events.move): the choice for the entry is one for it too.</summary>
+        private async Task NoteLeftAsync(Guid entry)
+        {
+            foreach (var moving in await _db.Data.QueryAsync("select x->>'E' from outbox o, jsonb_array_elements(o.removals) x where o.entry_id = $1", r => r.GetString(0), Ct, entry)) _told.Add(moving);
         }
 
         private async Task DeleteAsync()
@@ -414,6 +454,7 @@ public class GoogleModelTests
             if (notify != "all") return;
             _told.Add(id.ToString("N"));
             foreach (var x in await _db.Data.QueryAsync("select coalesce(google_event_id, ''), coalesce(g_series, '') from entry where id = $1", r => (r.GetString(0), r.GetString(1)), Ct, id)) { _told.Add(x.Item1); _told.Add(x.Item2); }
+            await NoteLeftAsync(id);
         }
 
         /// <summary>After a taking back: what the app shows now is what the person made of it.</summary>
@@ -497,13 +538,13 @@ public class GoogleModelTests
         private async Task AtGoogleAsync()
         {
             var calendar = _app && _random.Next(2) == 0 ? _plan : _google;
-            var ids = _app ? Google.StoredIds(Anna, calendar) : [.. Google.Listed(Anna, calendar).Select(x => x["id"]!.GetValue<string>())];
+            var ids = _app ? Google.StoredIds(At(calendar), calendar) : [.. Google.Listed(Anna, calendar).Select(x => x["id"]!.GetValue<string>())];
             var roll = _random.Next(10);
             if (ids.Count == 0 || roll == 0)
             {
                 var at = Day(_random.Next(1, 8), _random.Next(6, 18));
                 _log.Add("  Google: add");
-                Google.AddEvent(Anna, calendar, Name("there"), at, at.AddHours(1));
+                Google.AddEvent(At(calendar), calendar, Name("there"), at, at.AddHours(1));
                 return;
             }
             var id = Pick(ids);
@@ -512,21 +553,21 @@ public class GoogleModelTests
             {
                 case 1 or 2:
                     _log.Add($"  Google: delete {id}");
-                    Google.DeleteEventAtGoogle(Anna, calendar, id);
+                    Google.DeleteEventAtGoogle(At(calendar), calendar, id);
                     break;
                 case 3 or 4:
                     _log.Add($"  Google: guests on {id}");
-                    Google.SetField(Anna, calendar, id, "attendees", guests);
+                    Google.SetField(At(calendar), calendar, id, "attendees", guests);
                     break;
                 case 5 or 6:
                     var place = Name("place");
                     _log.Add($"  Google: place of {id} {place}");
-                    Google.SetField(Anna, calendar, id, "location", place);
+                    Google.SetField(At(calendar), calendar, id, "location", place);
                     break;
                 default:
                     var title = Name("phone");
                     _log.Add($"  Google: title of {id} {title}");
-                    Google.EditEvent(Anna, calendar, id, title);
+                    Google.EditEvent(At(calendar), calendar, id, title);
                     break;
             }
             // what the person made of entries that Google's app now changed is Google's to decide
@@ -572,11 +613,22 @@ public class GoogleModelTests
         private async Task ExtraAsync()
         {
             var roll = _extra!.Next(100);
-            if (_app && roll < 45) await MoveCalendarAsync();
-            else if (_app && roll < 55) await NewCalendarAsync();
-            else if (_app && roll < 62) await DropCalendarAsync();
+            if (_app && roll < 40) await MoveCalendarAsync();
+            else if (_app && roll < 49) await NewCalendarAsync();
+            else if (_app && roll < 55) await DropCalendarAsync();
+            else if (_app && roll < 66) await BreakOrHealAsync();
             else if (roll < 88) await RightsAsync();
             else await ReconnectAsync();
+        }
+
+        /// <summary>One of the two accounts stops working (Google takes its access back), or is connected again.</summary>
+        private async Task BreakOrHealAsync()
+        {
+            var email = _extra!.Next(2) == 0 ? Anna : Job;
+            var broken = await _db.Data.ScalarAsync<long>("select count(*) from outside_accounts where user_id = $1 and account_label = $2 and state <> 'connected'", Ct, _anna.Id, email) > 0;
+            if (broken || _extra.Next(3) == 0) { await ConnectBothAsync(); return; }
+            _log.Add($"  the account of {(email == Job ? "job" : "anna")} is broken");
+            await _db.Data.ExecAsync("update outside_accounts set state = 'needs_reconnect' where user_id = $1 and account_label = $2", Ct, _anna.Id, email);
         }
 
         /// <summary>One entry (a series whole) into another of the app's calendars, by the person or the AI.</summary>
@@ -601,10 +653,14 @@ public class GoogleModelTests
         private async Task NewCalendarAsync()
         {
             if (_more.Count >= 2) return;
-            var made = await _anna.Run(_host.Svc<MakeCalendar>(), new NewCalendarInput(Name("calendar")));
+            var email = _extra!.Next(2) == 0 ? Anna : Job;
+            var account = (await _db.Data.QueryAsync("select id from outside_accounts where user_id = $1 and account_label = $2", r => r.GetGuid(0), Ct, _anna.Id, email)).FirstOrDefault();
+            if (account == default) return;
+            var made = await _anna.Run(_host.Svc<MakeCalendar>(), new NewCalendarInput(Name("calendar"), AccountId: account));
             _log.Add($"  a new calendar -> {(made.Ok ? "ok" : made.Error!.Code)}");
             if (!made.Ok) return;
             _more.Add((made.Value.Id, await _db.Data.ScalarAsync<string>("select google_id from google_calendar where id = $1", Ct, made.Value.Id) ?? ""));
+            if (email == Job) _inJob.Add(_more[^1].Google);
             if (_extra!.Next(2) == 0) Ok(await _anna.Run(_host.Svc<UpdateCalendar>(), new CalendarChoiceInput(made.Value.Id, null, "all", null, null, null, true)));
         }
 
@@ -615,7 +671,7 @@ public class GoogleModelTests
             var inside = (await MineAsync()).Where(e => e.CalendarId == calendar.Id).Select(e => e.Id).Distinct().ToList();
             var done = await _anna.Run(_host.Svc<DeleteCalendar>(), calendar.Id);
             _log.Add($"  a calendar deleted -> {(done.Ok ? "ok" : done.Error!.Code)}");
-            if (!done.Ok && Google.SummaryOf(Anna, calendar.Google) is null)
+            if (!done.Ok && Google.SummaryOf(At(calendar.Google), calendar.Google) is null)
             {
                 // the answer was lost: the calendar is gone at Google, and the person presses delete again
                 Google.ClearFaults();
@@ -646,12 +702,25 @@ public class GoogleModelTests
 
         private async Task ReconnectAsync()
         {
-            _log.Add("  disconnect, keep");
+            // with two accounts one of them is disconnected, the other goes on
+            var email = _app && _extra!.Next(2) == 0 ? Job : Anna;
+            _log.Add($"  disconnect {(email == Job ? "job" : "anna")}, keep");
             foreach (var n in await NoticesAsync()) { _noticed.Add(n.Entry); _noticedTitles.Add(n.Title); }
             // the AI's right is gone with the connection: what waits of the AI's in that calendar must not be sent after it
             await TakenBackAsync();
-            var gone = await _anna.DisconnectAsync();
+            var gone = await _anna.DisconnectAsync(account: email);
             if (!gone.Ok) return;
+            // sometimes the person ticks what the other account sees of a calendar that just left, and it is read there, read only, until the account is back
+            if (_app && _extra!.Next(2) == 0)
+            {
+                var views = await _db.Data.QueryAsync("select id from google_calendar where user_id = $1 and google_id = any($2) and not twin and not is_own", r => r.GetGuid(0), Ct, _anna.Id, new[] { _plan, _google });
+                foreach (var view in views) Ok(await _anna.Run(_host.Svc<UpdateCalendar>(), new CalendarChoiceInput(view, true, null, null, null)));
+                if (views.Count > 0)
+                {
+                    _log.Add("  the other account's view is read");
+                    await RoundAsync();
+                }
+            }
             // sometimes the person changes something while Google is not connected
             var here = (await EntriesAsync()).Where(e => e.CalendarId is null && e.SeriesId is null).ToList();
             if (here.Count > 0 && _extra!.Next(2) == 0)
@@ -662,7 +731,7 @@ public class GoogleModelTests
                 _wanted.Remove(e.Id);
             }
             Google.ClearFaults();
-            Assert.Equal("ok", await _anna.ConnectAsync());
+            Assert.Equal("ok", await _anna.ConnectAsync(email));
             _log.Add("  connected again");
             if (!_app)
             {
@@ -705,7 +774,7 @@ public class GoogleModelTests
             foreach (var id in _aiDeleted.Where(id => _latestAi.GetValueOrDefault(id)))
             {
                 var events = await _db.Data.QueryAsync("select coalesce(google_event_id, replace(id::text, '-', '')) from entry where id = $1 and calendar_id = $2", r => r.GetString(0), Ct, id, _calendar);
-                foreach (var gid in events.Where(gid => Google.StoredIds(Anna, _google).Contains(gid))) _aiWaitsGone[gid] = id;
+                foreach (var gid in events.Where(gid => Google.StoredIds(At(_google), _google).Contains(gid))) _aiWaitsGone[gid] = id;
             }
             foreach (var e in (await MineAsync()).Where(e => e.CalendarId == _calendar && e.Pending && _latestAi.GetValueOrDefault(e.Id))) _aiPending.Add(e.Id);
             // what already waited keeps being watched: the count starts where the right went
@@ -739,6 +808,7 @@ public class GoogleModelTests
         {
             Google.ClearFaults();
             _log.Add("  settle");
+            if (_app) await ConnectBothAsync();
             for (var i = 0; i < 8; i++)
             {
                 await RoundAsync();

@@ -28,7 +28,7 @@ public sealed class ExportCalendar(TimeProvider clock) : Service<ExportInput, Ex
         string? name = null;
         if (c.In.CalendarId is { } id)
         {
-            var found = await c.Sql.QueryAsync("select summary from google_calendar where user_id = $1 and id = $2 and hidden_at is null", r => r.GetString(0), c.Ct, c.UserId, id);
+            var found = await c.Sql.QueryAsync("select summary from google_calendar where user_id = $1 and id = $2 and hidden_at is null and not twin", r => r.GetString(0), c.Ct, c.UserId, id);
             if (found.Count == 0) return Error.NotFound();
             name = found[0];
         }

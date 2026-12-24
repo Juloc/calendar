@@ -69,7 +69,7 @@ public class ChangeFaultTests
     public async Task A_disconnect_that_keeps_the_calendar_and_a_reconnect_leave_every_entry_once_here_and_at_Google()
     {
         await using var w = await StartAsync();
-        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new None()));
+        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new MakeAiCalendarInput()));
         var own = await w.GoogleId(false);
         var ai = await w.GoogleId(true);
         Ok(await w.Anna.Run(w.Svc<AddEntry>(), Input("Hand (example)", 9)));
@@ -102,7 +102,7 @@ public class ChangeFaultTests
     public async Task Making_the_calendar_again_through_the_tool_door_never_makes_the_AIs()
     {
         await using var w = await StartAsync();
-        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new None()));
+        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new MakeAiCalendarInput()));
         var own = await w.GoogleId(false);
         var ai = await w.GoogleId(true);
         Ok(await w.Anna.RunVia(Via.Platform, w.Svc<AddPlanEntry>(), Input("Waits (example)", 9)));
@@ -119,7 +119,7 @@ public class ChangeFaultTests
     public async Task A_move_of_a_series_leaves_the_dates_taken_out_alone_and_its_undo_keeps_them()
     {
         await using var w = await StartAsync();
-        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new None()));
+        Ok(await w.Anna.Run(w.Svc<MakeAiCalendar>(), new MakeAiCalendarInput()));
         var made = Ok(await w.Anna.RunVia(Via.Platform, w.Svc<AddPlanEntry>(), Input("Series (example)", 9) with { Recur = "FREQ=DAILY" }));
         var day = DateOnly.FromDateTime(Tomorrow(9).UtcDateTime).AddDays(2);
         Ok(await w.Anna.Run(w.Svc<DeleteOccurrence>(), new OccurrenceRef(made.Id, day.ToString("yyyy-MM-dd"))));

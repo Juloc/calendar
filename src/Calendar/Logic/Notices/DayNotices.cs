@@ -32,12 +32,14 @@ public sealed class DayNotices(NoticeStore store, EntryStore entries, PlanStore 
     {
         await store.PurgeOldAsync(ct);
         await store.ForgetBackConnectionsAsync(ct);
-        foreach (var user in await store.LostConnectionsAsync(ct))
+        foreach (var (user, account, label, accounts) in await store.LostConnectionsAsync(ct))
             await GuardAsync(async () =>
             {
                 var set = texts.For(await languages.LanguageAsync(user, ct));
-                if (await store.MarkAsync(user, "google", "lost", ct))
-                    await notifier.SendAsync(user, new NotificationDraft("google", DateWords.Plain(set, "notify.google.title"), DateWords.Plain(set, "notify.google.body"), "/settings/google", "warn"), ct);
+                // with several accounts the one is named: the others go on
+                var body = accounts > 1 ? DateWords.Say(set, "notify.google.body_account", ("account", label)) : DateWords.Plain(set, "notify.google.body");
+                if (await store.MarkAsync(user, "google", account.ToString(), ct))
+                    await notifier.SendAsync(user, new NotificationDraft("google", DateWords.Plain(set, "notify.google.title"), Cut(body, NotificationRules.MaxBody), "/settings/google", "warn"), ct);
             }, ct);
         foreach (var user in await store.ActiveUsersAsync(ct))
             await GuardAsync(() => DayAsync(user, now, ct), ct);

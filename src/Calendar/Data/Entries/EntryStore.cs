@@ -60,7 +60,17 @@ public sealed record EntryExtras(string? Location, string? Notes, string? Color,
 /// <summary>The series at Google an event is one date of (with the start it had there), why it is not the person's to change, and how many guests it has.</summary>
 public readonly record struct GoogleFacts(string? Series, DateTimeOffset? Original, string? Fixed, int Guests);
 
-public sealed record NoticeRow(Guid Id, Guid EntryId, string Kind, JsonElement Lost, DateTimeOffset CreatedAt);
+public sealed record NoticeRow(Guid Id, Guid EntryId, string Kind, JsonElement Lost, DateTimeOffset CreatedAt)
+{
+    /// <summary>The address of the Google account the entry's calendar is in; only of a person with several accounts.</summary>
+    public string? Account { get; init; }
+}
+
+/// <summary>An event of the app's calendar <c>Calendar</c> (Google's id <c>Google</c>) that still has to be removed: its entry moved to a calendar of another account.</summary>
+public sealed record DueRemoval(Guid Calendar, string Google, string Event, string? Notify, int Attempts);
+
+/// <summary>An event an entry left in <c>Calendar</c> that is to hold the entry's values as they were at <c>Version</c>, with what the person chose for the guests and who wrote.</summary>
+public sealed record DueFollow(Guid EntryId, Guid Calendar, string Event, string? Notify, string By, DateTimeOffset Version);
 
 /// <summary>
 /// The entries of a person and the queue of writes to Google. Every statement names the owner (DATA-03); the one query that reaches another person's rows
@@ -69,7 +79,7 @@ public sealed record NoticeRow(Guid Id, Guid EntryId, string Kind, JsonElement L
 public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 {
     // an entry of a calendar the app did not make is written only when that calendar is the person's own, the right was given, their switch is on and Google's event is theirs to change (rules A to C)
-    private const string EditableFrom = "exists (select 1 from google_calendar c join outside_accounts a on a.user_id = c.user_id and a.provider = 'google' where c.id = e.calendar_id and c.user_id = e.user_id"
+    private const string EditableFrom = "exists (select 1 from google_calendar c join outside_accounts a on a.id = c.account_id and a.user_id = c.user_id and a.provider = 'google' where c.id = e.calendar_id and c.user_id = e.user_id"
         + " and c.owned and not c.is_own and c.app_edit and c.chosen and c.hidden_at is null and '" + Calendar.Google.GoogleScopes.EventsOwned + "' = any (string_to_array(a.scopes, ' '))";
     internal const string EditableSql = "(e.readonly and e.g_fixed is null and " + EditableFrom + "))";
     /// <summary>The same for the AI: the person's switch for the AI on top of what it may see of the calendar, and never an entry with guests.</summary>
@@ -242,7 +252,10 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     /// <summary>The events of a calendar that are about to be removed from it, because their entries moved away: a read of that calendar leaves them alone.</summary>
     public async Task<HashSet<string>> LeavingAsync(Guid userId, Guid calendarId, CancellationToken ct = default) =>
-        [.. await db.QueryAsync("select x->>'E' from outbox o, jsonb_array_elements(o.removals) x where o.user_id = $1 and x->>'C' = $2", r => r.GetString(0), ct, userId, calendarId.ToString("D"))];
+        [.. await db.QueryAsync("""
+            select x->>'E' from outbox o, jsonb_array_elements(o.removals) x where o.user_id = $1 and x->>'C' = $2
+            union select event_id from google_removal where user_id = $1 and calendar_id = $3
+            """, r => r.GetString(0), ct, userId, calendarId.ToString("D"), calendarId)];
 
     /// <summary>
     /// Drops a row that was never begun ($1 owner, $2 entry): nothing of it can be at Google. A split that waited for it now waits for what it waited for itself.
@@ -277,10 +290,75 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     // what waits of an entry that is kept over a disconnect is not tried, dropped or counted as stuck until the entry is back in its calendar
     private const string NotKept = "not exists (select 1 from entry k where k.id = o.entry_id and k.kept_calendar is not null)";
 
-    // a split's new half is sent after the series it was cut from
-    public Task<List<OutboxRow>> DueOutboxAsync(Guid userId, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("select entry_id, user_id, op, attempts, version, removals::text, google::text, sent::text from outbox o where user_id = $1 and next_try_at <= $2 and " + NotKept + " order by bulk, (google->>'old') is not null, created_at limit $3",
-            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.TextOrNull(5), r.TextOrNull(6), r.TextOrNull(7)), ct, userId, clock.GetUtcNow(), limit);
+    // a split's new half is sent after the series it was cut from. The account is the one of the calendar the entry is in; a write without a calendar (it is only given up) goes with the person's default account
+    public Task<List<OutboxRow>> DueOutboxAsync(Calendar.Google.AccountKey account, int limit, CancellationToken ct = default) =>
+        db.QueryAsync("""
+            select o.entry_id, o.user_id, o.op, o.attempts, o.version, o.removals::text, o.google::text, o.sent::text from outbox o
+            join entry e on e.id = o.entry_id and e.user_id = o.user_id left join google_calendar g on g.id = e.calendar_id and g.user_id = e.user_id
+            where o.user_id = $1 and o.next_try_at <= $2 and (g.account_id = $4 or g.id is null and exists (select 1 from outside_accounts a where a.id = $4 and a.is_default))
+              and
+            """ + " " + NotKept + " order by o.bulk, (o.google->>'old') is not null, o.created_at limit $3",
+            r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.TextOrNull(5), r.TextOrNull(6), r.TextOrNull(7)), ct, account.UserId, clock.GetUtcNow(), limit, account.Id);
+
+    // ---------- events that wait to be removed in another account than the entry's ----------
+
+    /// <summary>
+    /// The entry of this row is in its new calendar at Google: the events it left in calendars of OTHER accounts are removed by those accounts' rounds from now on, so a broken account never loses the entry and never holds it up.
+    /// Only while the row is in the version that was sent (a change made meanwhile keeps its removals).
+    /// </summary>
+    public Task DeferRemovalsAsync(OutboxRow sent, IReadOnlyList<Removal> removals, string? notify, CancellationToken ct = default) =>
+        db.InTransactionAsync(async (conn, tx) =>
+        {
+            await using (var cmd = conn.Cmd(tx, "select 1 from outbox where user_id = $1 and entry_id = $2 and version = $3 for update", sent.UserId, sent.EntryId, sent.Version))
+                if (await cmd.ExecuteScalarAsync(ct) is null) return;
+            foreach (var gone in removals)
+                await conn.ExecAsync(tx, "insert into google_removal (user_id, calendar_id, event_id, notify) values ($1, $2, $3, $4) on conflict do nothing", ct, sent.UserId, gone.C, gone.E, notify);
+        }, ct);
+
+    /// <summary>The removals that wait for this account.</summary>
+    public Task<List<DueRemoval>> DueRemovalsAsync(Calendar.Google.AccountKey account, int limit, CancellationToken ct = default) =>
+        db.QueryAsync("""
+            select r.calendar_id, g.google_id, r.event_id, r.notify, r.attempts from google_removal r join google_calendar g on g.id = r.calendar_id and g.user_id = r.user_id
+            where r.user_id = $1 and g.account_id = $2 and r.next_try_at <= $3 order by r.created_at limit $4
+            """, r => new DueRemoval(r.GetGuid(0), r.GetString(1), r.GetString(2), r.TextOrNull(3), r.GetInt32(4)), ct, account.UserId, account.Id, clock.GetUtcNow(), limit);
+
+    /// <summary>
+    /// The events entries left in calendars of this account while the new calendar cannot take them (its account is broken or gone, or the write keeps failing) and that are not current yet: the person's change must not leave them at the old time.
+    /// </summary>
+    public Task<List<DueFollow>> DueFollowsAsync(Calendar.Google.AccountKey account, int limit, CancellationToken ct = default) =>
+        db.QueryAsync("""
+            select o.entry_id, f.id, x->>'E', o.google->>'notify', coalesce(o.google->>'by', 'person'), e.updated_at
+            from outbox o cross join lateral jsonb_array_elements(o.removals) x
+            join entry e on e.id = o.entry_id and e.user_id = o.user_id
+            join google_calendar f on f.id = (x->>'C')::uuid and f.user_id = o.user_id
+            left join google_calendar t on t.id = e.calendar_id and t.user_id = o.user_id
+            left join outside_accounts b on b.id = t.account_id and b.user_id = o.user_id
+            where o.user_id = $1 and o.removals is not null and f.account_id = $2 and t.account_id is distinct from f.account_id and e.deleted_at is null
+              and coalesce(o.google->>'kind', '') <> 'return' and (b.state is distinct from 'connected' or o.attempts > 0) and o.followed is distinct from e.updated_at
+            order by o.created_at limit $3
+            """, r => new DueFollow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.TextOrNull(3), r.GetString(4), r.Time(5)), ct, account.UserId, account.Id, limit);
+
+    public Task FollowedAsync(Guid userId, Guid entryId, DateTimeOffset version, CancellationToken ct = default) =>
+        db.ExecAsync("update outbox set followed = $3 where user_id = $1 and entry_id = $2", ct, userId, entryId, version);
+
+    /// <summary>
+    /// An event was moved to the entry's calendar at Google (events.move, guests and all): the entry is that event, the removal it was is done, and a later failure does not take the move back.
+    /// </summary>
+    public Task MovedAsync(Guid userId, Guid entryId, Removal from, Guid into, string? etag, CancellationToken ct = default) =>
+        db.InTransactionAsync(async (conn, tx) =>
+        {
+            if (await conn.ExecAsync(tx, "update entry set google_event_id = $3, google_etag = $4 where user_id = $1 and id = $2 and calendar_id = $5", ct, userId, entryId, from.E, etag, into) == 0) return;          // moved again meanwhile
+            await conn.ExecAsync(tx, """
+                update outbox o set removals = (select jsonb_agg(x) from jsonb_array_elements(o.removals) x where not (x->>'C' = $3 and x->>'E' = $4)), google = o.google - 'home'
+                where o.user_id = $1 and o.entry_id = $2 and o.removals is not null
+                """, ct, userId, entryId, from.C.ToString("D"), from.E);
+        }, ct);
+
+    public Task RemovedAsync(Guid userId, Guid calendarId, string eventId, CancellationToken ct = default) =>
+        db.ExecAsync("delete from google_removal where user_id = $1 and calendar_id = $2 and event_id = $3", ct, userId, calendarId, eventId);
+
+    public Task FailRemovalAsync(Guid userId, Guid calendarId, string eventId, TimeSpan wait, CancellationToken ct = default) =>
+        db.ExecAsync("update google_removal set attempts = attempts + 1, next_try_at = $4 where user_id = $1 and calendar_id = $2 and event_id = $3", ct, userId, calendarId, eventId, clock.GetUtcNow() + wait);
 
     /// <summary>
     /// Marks the row as begun, committed before the first call to Google: from now on it is never dropped unsent. False when the row is not in this version any more (changed or taken back meanwhile): then nothing is sent now.
@@ -379,18 +457,26 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// </summary>
     internal static async Task DroppedAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid userId, string which, object[] args, CancellationToken ct)
     {
+        await using var sql = SqlTx.Over(conn, tx);
+        await DroppedAsync(sql, userId, which, args, ct);
+    }
+
+    internal static async Task DroppedAsync(SqlTx tx, Guid userId, string which, object[] args, CancellationToken ct)
+    {
         object?[] all = [userId, .. args];
-        await conn.ExecAsync(tx, $"""
+        await tx.ExecAsync($"""
             insert into sync_notice (id, user_id, entry_id, kind, lost)
             select gen_random_uuid(), o.user_id, o.entry_id, case when o.sent is not null and o.google->>'kind' in ('split', 'unsplit') then 'half' else 'dropped' end, {LostSql}
             from {LostFrom} where o.user_id = $1 and {which}
             """, ct, all);
-        var changes = new List<long>();
-        await using (var cmd = conn.Cmd(tx, $"select (o.google->>'change')::bigint from outbox o join entry e on e.id = o.entry_id and e.user_id = o.user_id where o.user_id = $1 and o.google->>'change' is not null and {which}", all))
-        await using (var r = await cmd.ExecuteReaderAsync(ct))
-            while (await r.ReadAsync(ct)) changes.Add(r.GetInt64(0));
-        foreach (var change in changes) await NeverArrivedAsync(conn, tx, userId, change, ct);
-        await conn.ExecAsync(tx, $"delete from outbox o using entry e where e.id = o.entry_id and e.user_id = o.user_id and o.user_id = $1 and {which}", ct, all);
+        var changes = await tx.QueryAsync($"select (o.google->>'change')::bigint from outbox o join entry e on e.id = o.entry_id and e.user_id = o.user_id where o.user_id = $1 and o.google->>'change' is not null and {which}",
+            r => r.GetInt64(0), ct, all);
+        foreach (var change in changes)
+        {
+            await tx.ExecAsync(NeverArrivedUndoneSql, ct, userId, change);
+            await tx.ExecAsync(NeverArrivedDropSql, ct, userId, change);
+        }
+        await tx.ExecAsync($"delete from outbox o using entry e where e.id = o.entry_id and e.user_id = o.user_id and o.user_id = $1 and {which}", ct, all);
     }
 
     /// <summary>
@@ -409,6 +495,8 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         var leftovers = removals is null ? [] : JsonSerializer.Deserialize<List<Removal>>(removals)!;
         if (target is { } into) leftovers.Add(new Removal(into, Calendar.Google.Sent.From(sent) is { Id: { } tried, Cal: var of } && of == into ? tried : Calendar.Google.GoogleClient.EventId(entryId)));
         leftovers = [.. leftovers.Where(x => x != home).Distinct()];
+        // the event at home is wanted again, whatever was still to remove of it
+        await conn.ExecAsync(tx, "delete from google_removal where user_id = $1 and calendar_id = $2 and event_id = $3", ct, userId, home.C, home.E);
         await conn.ExecAsync(tx, "update entry set calendar_id = $3, google_event_id = $4, google_etag = '-', deleted_at = null, state = case when state = 'cancelled' and origin in ('routine', 'task') then 'planned' else state end where user_id = $1 and id = $2", ct,
             userId, entryId, home.C, home.E);
         await conn.ExecAsync(tx, "update outbox set op = 'update', google = $3::jsonb, removals = $4::jsonb, sent = $5::jsonb, created_at = now(), attempts = 0, next_try_at = now(), last_error = null, version = nextval('outbox_version') where user_id = $1 and entry_id = $2", ct,
@@ -419,10 +507,13 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     }
 
     // a taking back that never arrived is not in the journal: the change it was to take back stands
+    private const string NeverArrivedUndoneSql = "update entry_change set google = google - 'undoing' where user_id = $1 and google->>'undoing' = $2::text";
+    private const string NeverArrivedDropSql = "delete from entry_change where user_id = $1 and id = $2 and google->>'kind' = 'undo' and jsonb_exists(google, 'pending')";
+
     private static async Task NeverArrivedAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid userId, long change, CancellationToken ct)
     {
-        await conn.ExecAsync(tx, "update entry_change set google = google - 'undoing' where user_id = $1 and google->>'undoing' = $2::text", ct, userId, change);
-        await conn.ExecAsync(tx, "delete from entry_change where user_id = $1 and id = $2 and google->>'kind' = 'undo' and jsonb_exists(google, 'pending')", ct, userId, change);
+        await conn.ExecAsync(tx, NeverArrivedUndoneSql, ct, userId, change);
+        await conn.ExecAsync(tx, NeverArrivedDropSql, ct, userId, change);
     }
 
     /// <summary>A step that takes a change back arrived at Google: only now the journal says it was taken back.</summary>
@@ -569,6 +660,13 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             await using (var cmd = conn.Cmd(tx, "select entry_id from outbox where user_id = $1 and google->>'old' = $2::text", userId, entryId))
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) waited.Add(r.GetGuid(0));
+            // a move whose new event Google already holds (it was read there): the events in the calendars it left are still removed, whatever becomes of this row
+            await conn.ExecAsync(tx, """
+                insert into google_removal (user_id, calendar_id, event_id, notify)
+                select o.user_id, (x->>'C')::uuid, x->>'E', o.google->>'notify' from outbox o join entry e on e.id = o.entry_id and e.user_id = o.user_id, jsonb_array_elements(o.removals) x
+                where o.user_id = $1 and o.entry_id = $2 and o.removals is not null and (x->>'C')::uuid is distinct from e.calendar_id and coalesce(o.google->>'kind', '') <> all ($3)
+                on conflict do nothing
+                """, ct, userId, entryId, Calendar.Google.GoogleWrite.Protected);
             await conn.ExecAsync(tx, "delete from outbox where user_id = $1 and entry_id = $2 and coalesce(google->>'kind', '') <> all ($3)", ct, userId, entryId, Calendar.Google.GoogleWrite.Protected);
             foreach (var next in waited) await DropAsync(conn, tx, userId, next, null, "google_won", ct);
         }, ct);
@@ -589,9 +687,14 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         db.ExecAsync("insert into sync_notice (id, user_id, entry_id, kind, lost) values ($1, $2, $3, $4, $5::jsonb)", ct, Ids.New(), userId, entryId, kind, JsonSerializer.Serialize(lost, JsonSerializerOptions.Web));
 
     /// <summary>The notices a person has not seen yet ($1 owner), newest last; read on the request's connection by the service that shows them.</summary>
-    internal const string UnseenNoticesSql = "select id, entry_id, kind, lost::text, created_at from sync_notice where user_id = $1 and seen_at is null order by created_at limit 50";
+    internal const string UnseenNoticesSql = """
+        select n.id, n.entry_id, n.kind, n.lost::text, n.created_at,
+          (select a.account_label from entry e join google_calendar g on g.id = e.calendar_id and g.user_id = e.user_id join outside_accounts a on a.id = g.account_id and a.user_id = g.user_id
+           where e.id = n.entry_id and e.user_id = n.user_id and (select count(*) from outside_accounts x where x.user_id = n.user_id and x.provider = 'google') > 1)
+        from sync_notice n where n.user_id = $1 and n.seen_at is null order by n.created_at limit 50
+        """;
 
-    internal static NoticeRow ReadNotice(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.Time(4));
+    internal static NoticeRow ReadNotice(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), JsonDocument.Parse(r.GetString(3)).RootElement.Clone(), r.Time(4)) { Account = r.TextOrNull(5) };
 
     public Task<List<NoticeRow>> UnseenNoticesAsync(Guid userId, CancellationToken ct = default) => db.QueryAsync(UnseenNoticesSql, ReadNotice, ct, userId);
 
@@ -617,11 +720,11 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// <see cref="EnqueueUnsentAsync"/>.
     /// </summary>
     public Task AdoptLocalPlanAsync(Guid userId, Guid ownCalendarId, CancellationToken ct = default) =>
-        db.ExecAsync("update entry set calendar_id = $2 where user_id = $1 and origin in ('routine', 'task') and calendar_id is null and deleted_at is null and state in ('planned', 'done')", ct, userId, ownCalendarId);
+        db.ExecAsync("update entry set calendar_id = $2 where user_id = $1 and origin in ('routine', 'task') and calendar_id is null and kept_calendar is null and deleted_at is null and state in ('planned', 'done')", ct, userId, ownCalendarId);
 
     /// <summary>The same for the AI's calendar and the entries the AI made (origin 'ai'), which were kept at a disconnect.</summary>
     public Task AdoptAiEntriesAsync(Guid userId, Guid aiCalendarId, CancellationToken ct = default) =>
-        db.ExecAsync("update entry set calendar_id = $2 where user_id = $1 and origin = 'ai' and calendar_id is null and deleted_at is null", ct, userId, aiCalendarId);
+        db.ExecAsync("update entry set calendar_id = $2 where user_id = $1 and origin = 'ai' and calendar_id is null and kept_calendar is null and deleted_at is null", ct, userId, aiCalendarId);
 
     /// <summary>
     /// The calendar kept at a disconnect (<paramref name="which"/>: "own", "ai" or "extra") is the one connected again: its entries go back into it under their event ids, so the first read finds them and nothing comes twice. What waited
@@ -638,6 +741,11 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
                 """, userId, which, googleCalendar))
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) back.Add((r.GetGuid(0), r.TextOrNull(1), r.TextOrNull(2)));
+            // the kept entries win over copies read while the calendar stood for an ordinary one (the same events, read only): they go in the same transaction, else one event would stand twice in one calendar
+            const string Copies = "e.readonly and e.calendar_id = $2 and e.google_event_id in (select k.google_event_id from entry k where k.user_id = $1 and k.kept_calendar = $3 and k.calendar_id is null and k.google_event_id is not null and ($4::text is null or k.kept_google_calendar = $4))";
+            object[] of = [calendarId, which, (object?)googleCalendar ?? DBNull.Value];
+            await DroppedAsync(conn, tx, userId, Copies, of, ct);
+            await conn.ExecAsync(tx, $"delete from entry e where e.user_id = $1 and {Copies}", ct, userId, calendarId, which, googleCalendar);
             await conn.ExecAsync(tx, "update entry set calendar_id = $3, kept_calendar = null, kept_google_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2 and calendar_id is null and ($4::text is null or kept_google_calendar = $4)", ct, userId, which, calendarId, googleCalendar);
             foreach (var (id, send, latest) in back)
             {
@@ -662,11 +770,12 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// The kept calendar is not there any more, or another account is connected: its event ids mean nothing, and what waited for it cannot be sent (each is told). The entries stay here (the blocks and the AI's own are attached to the
     /// new calendar by the adopt methods).
     /// </summary>
-    public Task ForgetKeptAsync(Guid userId, string which, CancellationToken ct = default) =>
+    public Task ForgetKeptAsync(Guid userId, string which, CancellationToken ct = default, string? googleCalendar = null) =>
         db.InTransactionAsync(async (conn, tx) =>
         {
-            await DroppedAsync(conn, tx, userId, "e.kept_calendar = $2", [which], ct);
-            await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null, kept_calendar = null, kept_google_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2", ct, userId, which);
+            await DroppedAsync(conn, tx, userId, "e.kept_calendar = $2 and ($3::text is null or e.kept_google_calendar = $3)", [which, (object?)googleCalendar ?? DBNull.Value], ct);
+            await conn.ExecAsync(tx, "update entry set google_event_id = null, google_etag = null, google_updated = null, kept_calendar = null, kept_google_calendar = null, kept_at = null where user_id = $1 and kept_calendar = $2 and ($3::text is null or kept_google_calendar = $3)",
+                ct, userId, which, googleCalendar);
         }, ct);
 
     /// <summary>Entries of the own calendar that Google does not have (no event id after the first full read) are queued for sending, once.</summary>

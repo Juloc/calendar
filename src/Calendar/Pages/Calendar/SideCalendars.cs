@@ -6,7 +6,7 @@ using Calendar.Views;
 
 namespace Calendar.Pages;
 
-// The calendar list of the calendar page (the side menu of a wide screen; the view sheet of a phone): one group for each Google account, one for what is the app's, every row with a tick that draws it or not.
+// The calendar list of the calendar page (the side menu of a wide screen; the view sheet of a phone): one foldable group for each Google account, one for what is the app's, every row with a tick that draws it or not.
 
 /// <summary>Builds the groups of base's <see cref="CalendarList"/> from what <see cref="ReadViewSetup"/> read. A box has exactly the colour of its blocks: both ask <see cref="CalendarColours"/>.</summary>
 internal static class SideCalendars
@@ -33,9 +33,18 @@ internal static class SideCalendars
         CalendarColour Kind(string origin, string kind = "event") => CalendarColour.Category(CalendarColours.OfSource(origin, kind, true, null));
 
         var groups = new List<CalendarGroup>(2);
-        // one group for each account; today a person has one
-        var google = sources.Calendars.Where(c => !c.Made).Select(Of).ToList();
-        if (sources.Account is not null || google.Count > 0) groups.Add(new CalendarGroup(sources.Account ?? "Google", google) { SettingsHref = "/settings/google", Mark = lost });
+        // one group for each account (its name is the address); with one, or none, a single group as it always was
+        if (sources.Accounts.Count > 1)
+            foreach (var account in sources.Accounts)
+                groups.Add(new CalendarGroup(account.Label, sources.Calendars.Where(c => !c.Made && c.AccountId == account.Id).Select(Of).ToList())
+                {
+                    SettingsHref = "/settings/google", Mark = sync.Lost.Any(l => l.Id == account.Id) ? DateWords.Plain(set, "cal.list.unread") : null,
+                });
+        else
+        {
+            var google = sources.Calendars.Where(c => !c.Made).Select(Of).ToList();
+            if (sources.Accounts.Count > 0 || google.Count > 0) groups.Add(new CalendarGroup(sources.Accounts.Count > 0 ? sources.Accounts[0].Label : "Google", google) { SettingsHref = "/settings/google", Mark = lost });
+        }
 
         var own = new List<CalendarRow>(sources.Calendars.Where(c => c.Made).Select(Of));
         foreach (var feed in sources.Feeds)
