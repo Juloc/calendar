@@ -727,6 +727,7 @@ notif.unread = unread
 notif.read_all = Mark all read
 notif.close = Close notifications
 notif.clear = Clear all
+notif.older = Older
 notif.mark_read = Mark as read
 notif.dismiss = Dismiss
 notif.toast_open = Open

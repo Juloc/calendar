@@ -648,11 +648,18 @@ public sealed class FormSlider(string name, string labelKey, FormState state, in
 /// <summary>A choice of a few options side by side (<c>segmented()</c> of 0.x), as radio buttons: the arrow keys and a form work without script.</summary>
 public sealed class FormSegmented(string name, string labelKey, FormState state, Choice[] choices, string start = "") : IComponent
 {
+    /// <summary>
+    /// Nothing need be chosen (decision 1044): with an empty start no part is marked, and a second press on the chosen part takes the choice back (<c>b-maybe</c>). The post then carries an empty value, the same as no value: it means "nothing
+    /// chosen". Without script a plain radio button "none" stands under the parts. Null (the default): one is always chosen; else the text key of that "none".
+    /// </summary>
+    public string? NoneKey { get; init; }
+
     public void Write(ref Html h)
     {
         var chosen = state.ValueIn(h.FormId, name, start);
         h.Open(Tag.Div); h.Class("field"u8);
         h.Open(Tag.Span); h.Class("field-label"u8); h.T(labelKey); h.Close(Tag.Span);
+        if (NoneKey is not null) { h.Use("c/MaybeChoice.css"); h.Use("c/MaybeChoice.js"); h.Open(Tag.BMaybe); }
         h.Open(Tag.Div); h.Class("mini"u8); h.Set(Attr.Role, "radiogroup"); h.AttrT(Attr.AriaLabel, labelKey);
         h.Open(Tag.Span); h.Class("thumb"u8); h.Set(Attr.AriaHidden, "true"); h.Close(Tag.Span);
         foreach (var c in choices)
@@ -666,6 +673,14 @@ public sealed class FormSegmented(string name, string labelKey, FormState state,
             h.Close(Tag.Label);
         }
         h.Close(Tag.Div);
+        if (NoneKey is not null)
+        {
+            h.Open(Tag.Label); h.Class("maybe-none"u8);
+            h.Open(Tag.Input); h.Set(Attr.Type, "radio"); h.Set(Attr.NameOf, name); h.Set(Attr.Value, ""); if (!Array.Exists(choices, c => c.Value == chosen)) h.Flag(Attr.Checked);
+            h.Open(Tag.Span); h.T(NoneKey); h.Close(Tag.Span);
+            h.Close(Tag.Label);
+            h.Close(Tag.BMaybe);
+        }
         h.Close(Tag.Div);
     }
 }
@@ -795,7 +810,7 @@ public sealed class Button(string labelKey, ButtonKind kind) : IComponent
     public void Write(ref Html h) => WriteSlot(ref h, IconOnly, null);
 
     /// <summary>The button as the top bar and the selection bar write it (<see cref="PageActions"/>): <paramref name="extra"/> is a class; with <paramref name="slot"/> the label stays in a span the stylesheet shows on a computer and hides on a phone (the label is still the button's name for a screen reader).</summary>
-    internal void WriteSlot(ref Html h, bool iconOnly, string? extra, bool slot = false, bool menu = false, ButtonKind? as_ = null)
+    internal void WriteSlot(ref Html h, bool iconOnly, string? extra, bool slot = false, bool menu = false, ButtonKind? as_ = null, bool tip = false)
     {
         h.Open(Tag.Button);
         if (menu) { ButtonLook.MenuClasses(ref h, kind); if (extra is not null) h.Class(extra); } else { ButtonLook.Classes(ref h, as_ ?? kind, iconOnly, Wide); if (!Wide) ButtonLook.SizeClass(ref h, Size); if (extra is not null) h.Class(extra); }
@@ -811,6 +826,7 @@ public sealed class Button(string labelKey, ButtonKind kind) : IComponent
         if (Disabled) h.Flag(Attr.Disabled);
         if (menu) { ButtonLook.MenuInside(ref h, labelKey, IconName, Words); h.Close(Tag.Button); return; }
         ButtonLook.Content(ref h, labelKey, IconName, iconOnly);
+        if (tip && !iconOnly) h.AttrT(Attr.Title, labelKey);
         ButtonLook.Inside(ref h, labelKey, IconName, iconOnly, Words, slot, ButtonLook.Large(iconOnly, Size, extra));
         h.Close(Tag.Button);
     }

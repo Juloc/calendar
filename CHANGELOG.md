@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Base 2.0.1-dev.101.
 - The app is called "Kalender" in German.
 - On a phone a week shows an all-day entry of one day on one line.
 - The icon keys in the foot of a window are round and easy to hit; on a phone no keyboard jumps up when a window opens.
