@@ -10,7 +10,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 - A block that lies on another appointment shows a small sign ("Liegt auf …"), and its window says the same.
 - Day, days and week: an entry over several days is one bar in the all-day row; a full row says "+n" and leads to the day.
 - An entry with a colour of its own shows its calendar's colour as a stripe.
-- Month: an entry of one day has its time, all-day ones and those over several days are bars across the days.
+- Month: an appointment has its time (also one past midnight, on its first day); all-day ones and those from 24 hours on are bars across the days.
 - Nothing appears or disappears above the calendar any more: what did not arrive at Google, and a lost connection, stand on top of "Changes" (and at the account in the calendar list).
 - A repeating task of To-Do is not laid before its due day (done today, the next one waits); an overdue one at once, single tasks as before.
 - A copy opens with the original's date, the new-entry window asks before typed text is dropped, the question for a dragged series is asked once, "Keep editing" is shorter.

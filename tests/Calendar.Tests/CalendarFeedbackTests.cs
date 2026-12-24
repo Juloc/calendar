@@ -27,7 +27,7 @@ public partial class CalendarFeedbackTests
     private static async Task<Guid> CalendarAsync(World w, Person p, string name, int colour, bool shared = false, string visibility = "all")
     {
         var id = Guid.CreateVersion7();
-        await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, color_choice) values ($1, $2, $3, $4, 'owner', true, true, 'none', $5, $6, $7)",
+        await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, is_extra, chosen, ai_visibility, shared_with_family, family_visibility, color_choice) values ($1, $2, $3, $4, 'owner', true, true, true, 'none', $5, $6, $7)",
             Ct, id, p.Id, id + "@example.com", name, shared, visibility, colour);
         return id;
     }
@@ -98,9 +98,9 @@ public partial class CalendarFeedbackTests
         {
             var html = View(await Page(w.Anna, "/?view=" + view + "&date=2027-03-10"));
             Assert.Equal((view, 1), (view, Count(html, "class=\"tg-alert\"")));
-            Assert.Contains("Lies on “Dentist (example)”", html);
+            Assert.Contains("Liegt auf „Dentist (example)“", html);
         }
-        Assert.Contains("Lies on “Dentist (example)”", await Page(w.Anna, "/entries/" + block.ToString("D")));
+        Assert.Contains("Liegt auf „Dentist (example)“", await Page(w.Anna, "/entries/" + block.ToString("D")));
     }
 
     /// <summary>The colours of the dots of a day in the year view ("4,8"), empty without any.</summary>
@@ -152,7 +152,10 @@ public partial class CalendarFeedbackTests
         Assert.Matches("class=\"mg-chip[^\"]*mg-bar[^\"]*\">Whole \\(example\\)<", month);
         // one title in each week the bar runs through
         Assert.Equal(2, Count(month, "mg-bar[^\"]*\">Trip \\(example\\)<"));
-        Assert.Matches("mg-bar[^\"]*\">Night \\(example\\)<", month);
-        Assert.DoesNotContain("mg-time\">22:00", month);
+        // under 24 hours past midnight: its time, on its first day only; from 24 hours on a bar
+        Assert.Equal(1, Count(month, "Night \\(example\\)"));
+        Assert.Contains("mg-time\">22:00", month);
+        await EntryAsync(w, w.Anna, "Long (example)", "2027-03-22T10:00", "2027-03-23T10:00");
+        Assert.Matches("mg-bar[^\"]*\">Long \\(example\\)<", View(await Page(w.Anna, "/?view=month&date=2027-03-01")));
     }
 }

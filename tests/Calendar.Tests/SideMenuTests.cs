@@ -267,8 +267,8 @@ public partial class SideMenuTests
         await using var w = await StartAsync();
         var html = await Page(w.Anna, "/?view=week&date=" + Day);
         Assert.Contains("action=\"/calendars/only\"", html);
-        Assert.Contains("Show only this one", html);
-        Assert.Contains("Change colour", html);
+        Assert.Contains("Nur diesen zeigen", html);
+        Assert.Contains("Farbe ändern", html);
         Assert.Contains("href=\"/settings/calendars/" + w.School.ToString("D") + "\"", html);
     }
 }

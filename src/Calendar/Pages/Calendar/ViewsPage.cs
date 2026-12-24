@@ -300,17 +300,23 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
                 chips.Add(due.Time is { } t
                     ? new MonthChip("☐ " + due.Title, false, 9) { Time = t.ToString("HH:mm", CultureInfo.InvariantCulture) }
                     : new MonthChip("☐ " + due.Title, false, 9));
-            foreach (var item in d.Items) chips.Add(Chip(item.Entry, d.Day));
+            foreach (var item in d.Items)
+                if (Chip(item.Entry, d.Day) is { } chip) chips.Add(chip);
+            if (chips.Count == 0) continue;
             days[d.Day] = new MonthDay(chips.Count, chips, Url(CalView.Day, d.Day));
         }
         return new MonthGrid("month.label", Period.Of(PeriodKind.Month, _date), _today, days) { MaxChips = MaxMonthChips, Neighbours = true, Add = d => Url(CalView.Day, d) };
     }
 
-    /// <summary>One entry of one day of the month: with its time, or, all day or over several days, the piece of a bar that the grid draws over the days of the same key.</summary>
-    private MonthChip Chip(EntryDto e, DateOnly day)
+    /// <summary>
+    /// One entry of one day of the month: all day or from 24 hours on, the piece of a bar that the grid draws over the days of the same key; anything shorter has its time and stands on its first day only, also when it passes midnight
+    /// (null on the next day).
+    /// </summary>
+    private MonthChip? Chip(EntryDto e, DateOnly day)
     {
         var (first, last) = Rail.DayRange(e, _zone);
-        var bar = e.AllDay || last > first;
+        var bar = e.AllDay || e.End - e.Start >= TimeSpan.FromHours(24);
+        if (!bar && day != first) return null;
         // a bar is as quiet as a whole: past when its last day is
         var chip = new MonthChip(Rail.Plain(_texts, e), (bar ? last : day) < _today, Rail.Cat(e)) { Edge = Rail.Edge(e) };
         return bar ? chip with { Span = Rail.SpanKey(e, first) } : chip with { Time = EntryForm.Clock(e.Start, _zone) };
