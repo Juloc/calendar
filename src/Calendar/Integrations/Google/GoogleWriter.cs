@@ -154,8 +154,8 @@ public sealed class GoogleWriter(GoogleStore store, GoogleAccess access, GoogleC
                     entry = entry with { GoogleEventId = gone.E, GoogleEtag = moved.Etag };
                     continue;
                 }
-                // moved before and the answer was lost: it is here already, with its guests
-                if (!alive && !deleting && await RawAsync(account, own.GoogleId, gone.E, ct) is { } arrived && !Cancelled(arrived) && WriteRules.Facts(arrived).Guests > 0)
+                // moved before and the answer was lost: it is here already, as it was moved (never an event that was here all along, or one changed at Google since)
+                if (!alive && !deleting && attempt.Any && await RawAsync(account, own.GoogleId, gone.E, ct) is { } arrived && !Cancelled(arrived) && attempt.Left(gone.E, EventState.Of(arrived)))
                 {
                     await entries.MovedAsync(row.UserId, entry.Id, gone, own.Id, Etag(arrived), ct);
                     entry = entry with { GoogleEventId = gone.E, GoogleEtag = Etag(arrived) };
