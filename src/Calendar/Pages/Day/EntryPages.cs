@@ -403,13 +403,11 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         var before = new List<IComponent>();
         if (Rail.IsBlock(e))
         {
-            before.Add(new Muted("block.hint"));
             if (e.State != "planned") before.Add(new El(Tag.P, new Badge("block.state." + e.State, e.State == "done" ? "ok" : "warn")));
             if (_canWrite) before.Add(new El(Tag.Div, StateButtons(e, close)).Class("cluster"));
         }
         if (!Editable) before.AddRange(Why(e));
         if (e.Guests > 0) before.Add(new Muted(new Say("entry.guests", ("n", e.Guests.ToString(CultureInfo.InvariantCulture)))));
-        if (e.Pinned && Editable && Rail.IsBlock(e)) before.Add(new Muted("entry.pinned"));
         if (e.Pending) before.Add(_failing ? new Notice("warn", new T("entry.send_failed")) : new Muted("entry.waiting"));
 
         if (!Editable)
@@ -424,9 +422,6 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         {
             if (_facts is null) before.Add(new Muted("entry.series_unread"));
             else if (!_facts.Exact) before.Add(new Muted("entry.series_inexact"));
-            else if (!e.Foreign && _facts.Guests > 0) before.Add(new Muted("entry.series_guests"));
-            else if (_facts.NoFollowing is { } no) before.Add(new Muted("entry.series_no_following_" + no));
-            if (_facts is { Changed: true, Exact: true }) before.Add(new Muted("entry.series_lost"));
         }
         var was = Opened();
         var sheet = _sheet ?? was;
