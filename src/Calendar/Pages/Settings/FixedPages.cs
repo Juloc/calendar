@@ -85,12 +85,12 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         {
             var id = s.Id.ToString("D");
             var failed = s.Error is { Length: > 0 };
-            // two keys in base's RowEnd: beside the name, also on a phone
+            // no tile before a link that reads well: then its name and both keys stand on one line at 375 px
             IComponent[] end = _canWrite
-                ? [new RowEnd(new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
-                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true })]
+                ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
+                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
                 : [];
-            rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
+            rows.Add(new ListRow(failed ? new Lead(Ic.Alert, "d") : null, new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
         }
         return new Card("fixed.title", rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
     }
