@@ -143,7 +143,9 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     public override void Define(PageBody page)
     {
-        page.Title("nav.calendar").HeadUnseen();
+        // the unseen heading names what the person chose in the overview (its visible heading beside the list is not read out)
+        if (_view == CalView.Agenda && _chosenByPerson && _chosen is { } picked) page.TitleOf(Rail.Title(_texts, picked)).HeadUnseen();
+        else page.Title("nav.calendar").HeadUnseen();
         AddActions(page);
         page.Add(Bar());
         // nothing ever stands between the bar and the calendar: the layout must not jump (the owner, 24 Dec). What is wrong is told by the mark in the calendar list, the bell and the page "Changes"
@@ -349,7 +351,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     {
         var chosen = _chosenByPerson ? _chosen : null;
         var pane = new Schedule.Pane(e => CalendarViews.Url(CalView.Agenda, _date, _familyAsked, _days, e.Id, e.OccurrenceDate), _chosen?.Id, _chosen?.OccurrenceDate);
-        return new SplitView(new SplitPane(new SwapPart(ListPart, AgendaList(pane, chosen))), new SplitPane(new SwapPart(ChosenPart, Chosen()))) { Narrow = new SwapPart(ViewPart, AgendaList(null, null)) };
+        return new SplitView(new SplitPane(new SwapPart(ListPart, AgendaList(pane, chosen))), new SplitPane(new SwapPart(ChosenPart, Chosen())) { Title = _chosen is { } e ? Rail.Title(_texts, e) : null }) { Narrow = new SwapPart(ViewPart, AgendaList(null, null)) };
     }
 
     /// <summary>The list and its pager; with <paramref name="pane"/> the form beside the chosen entry.</summary>
@@ -366,7 +368,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         return new Stack(list, new Pager(more) { Part = days.Count > 0 ? address : null });
     }
 
-    /// <summary>The chosen entry: its title, the rows of its window as they are read, "Edit" (the window) and "Delete".</summary>
+    /// <summary>The chosen entry under its heading: the rows of its window as they are read, "Edit" (the window) and "Delete".</summary>
     private IComponent Chosen()
     {
         if (_chosen is not { } e) return new Card(null, new Muted("schedule.empty"));
@@ -375,7 +377,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         var sheet = EntryForm.SheetOf(_texts, e, day, _zone, e.Foreign ? null : e.Recur, "");
         var back = CalendarViews.Url(CalView.Agenda, _date, _familyAsked, _days, e.Id, e.OccurrenceDate);
         var attached = _chosenFiles.Count > 0 ? EntryFileParts.FoldedRow(_chosenFiles, EntryFileParts.Page(e.Id, EntryForm.OnQuery(e), back)) : null;
-        var parts = new List<IComponent> { new BlockTitle(new Text(Rail.Title(_texts, e))) };
+        var parts = new List<IComponent>(3);
         if (_clashes.TryGetValue((e.Id, e.OccurrenceDate), out var under)) parts.Add(new Muted(new Say("block.on_top", ("other", Rail.Plain(_texts, under)))));
         parts.Add(EntryRead.Rows(_texts, e, sheet, day, _zone, calendar, EntryRead.IsSeries(e), attached));
         if (_canAdd)

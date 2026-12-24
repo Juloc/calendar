@@ -509,7 +509,7 @@ internal static class EntryRead
         var here = "/entries/" + e.Id.ToString("D") + "/delete";
         return IsSeries(e) || e.Guests > 0
             ? new LinkButton(FromView.Add(here + EntryForm.OnQuery(e), from), "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Dialog = true }
-            : new PostButton(here, "common.delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
+            : new PostButton(here, "common.delete") { Kind = ButtonKind.Danger, Mini = false, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
     }
 }
 
