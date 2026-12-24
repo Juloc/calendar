@@ -11,16 +11,18 @@ namespace Calendar.Pages;
 [Page("/search", "entries.read")]
 public sealed class SearchPage(CalendarSearchSource source) : Page
 {
-    public const int PerGroup = 20, MaxQuery = 100;
+    public const int PerGroup = 20, MaxQuery = 100, MaxPage = 100;
 
     private string _query = "";
+    private int _page = 1;
     private CalendarHits _hits = CalendarHits.None;
 
     public override async ValueTask Load(PageContext c)
     {
         _query = (c.Query("q") ?? "").Trim();
         if (_query.Length > MaxQuery) _query = _query[..MaxQuery];
-        if (_query.Length > 0 && c.Caller is { } caller) _hits = await source.FindAsync(caller, _query, PerGroup, default);
+        _page = int.TryParse(c.Query("page"), out var page) ? Math.Clamp(page, 1, MaxPage) : 1;
+        if (_query.Length > 0 && c.Caller is { } caller) _hits = await source.FindAsync(caller, _query, PerGroup, default, (_page - 1) * PerGroup);
     }
 
     public override void Define(PageBody page)
@@ -47,7 +49,12 @@ public sealed class SearchPage(CalendarSearchSource source) : Page
             [
                 new Column<Hit>("search.col.title", static (ref Html h, Hit row) => { new TintDot(row.Cat).Write(ref h); h.Gap(); h.Text(row.Found.Title); }) { Link = static (ref Html h, Hit row) => h.Set(Attr.Href, row.Found.Href) },
                 new Column<Hit>("search.col.when", static (ref Html h, Hit row) => h.Text(row.Found.Sub ?? "")),
-            ], "search.nothing") { Explorer = true, LabelKey = "search.entries" };
+            ], "search.nothing")
+        {
+            Explorer = true, LabelKey = "search.entries",
+            // endless: base's pager asks the next page and adds its rows to this table
+            Foot = _hits.More && _page < MaxPage ? new Pager("/search?q=" + Uri.EscapeDataString(_query) + "&page=" + (_page + 1)) : null,
+        };
         return new El(Tag.Div, new BlockTitle(new T("search.entries")), table).Class("stack");
     }
 

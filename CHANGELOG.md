@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The search shows what is nearest first, also behind many later entries, and loads on by itself instead of stopping at 20.
 - The Changes page loads on by itself; no "Next" key, and a day that goes on is not named again.
 - "Google and calendars" leads to giving out and reading in calendars as .ics files again (the card "As a file").
 - Tasks come from To-Do: the planner lays its open tasks as blocks, a tick on a block or on the chip of the day counts in To-Do and can be taken back, and To-Do is told the planned time.

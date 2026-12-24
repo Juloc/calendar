@@ -19,6 +19,9 @@ public sealed record CalendarHits(IReadOnlyList<SearchHit> Routines, IReadOnlyLi
 
     /// <summary>The colour of each of <see cref="Entries"/> (0 to 9), in their order; the search page shows it (base's search panel has no colour).</summary>
     public IReadOnlyList<int> EntryCats { get; init; } = [];
+
+    /// <summary>There are more entries after <see cref="Entries"/>: the search page loads them as the person scrolls.</summary>
+    public bool More { get; init; }
 }
 
 /// <summary>
@@ -34,7 +37,7 @@ public static class CalendarSearchHits
     public static bool Matches(string title, string[] words) => words.Length > 0 && words.All(w => title.Contains(w, StringComparison.OrdinalIgnoreCase));
 
     public static CalendarHits Make(TextSet set, TimeZoneInfo zone, DateOnly today, string[] words, int limit,
-        IReadOnlyList<EntryDto> entries, IReadOnlyList<RoutineRow> routines, IReadOnlyList<BirthdayRow> birthdays)
+        IReadOnlyList<EntryDto> entries, IReadOnlyList<RoutineRow> routines, IReadOnlyList<BirthdayRow> birthdays, int skip = 0)
     {
         var found = new List<SearchHit>();
         foreach (var r in routines.Where(r => Matches(r.Title, words)).Take(limit))
@@ -47,8 +50,8 @@ public static class CalendarSearchHits
         // what comes next stands first, then what is over, the latest first
         var midnight = Days.Start(today, zone);
         var ordered = entries.Where(e => e.Kind != "birthday").Select(e => (Entry: e, Start: Upcoming(e, today, zone)))
-            .OrderBy(x => x.Start < midnight).ThenBy(x => x.Start < midnight ? -x.Start.UtcTicks : x.Start.UtcTicks).Take(limit);
-        foreach (var (e, start) in ordered)
+            .OrderBy(x => x.Start < midnight).ThenBy(x => x.Start < midnight ? -x.Start.UtcTicks : x.Start.UtcTicks).ThenBy(x => x.Entry.Id).ToList();
+        foreach (var (e, start) in ordered.Skip(skip).Take(limit))
         {
             cats.Add(Rail.Cat(e));
             var local = TimeZoneInfo.ConvertTime(start, zone);
@@ -56,7 +59,7 @@ public static class CalendarSearchHits
             var sub = When(set, day, today) + (e.AllDay ? "" : " · " + local.ToString("HH:mm", CultureInfo.InvariantCulture)) + (string.IsNullOrWhiteSpace(e.Location) ? "" : " · " + e.Location.Trim());
             rest.Add(new SearchHit(string.IsNullOrWhiteSpace(e.Title) ? "-" : e.Title!, Day(day)) { Icon = Ic.Calendar, Sub = sub });
         }
-        return new CalendarHits(found, born, rest) { EntryCats = cats };
+        return new CalendarHits(found, born, rest) { EntryCats = cats, More = ordered.Count > skip + limit };
     }
 
     private static string Day(DateOnly day) => "/?view=day&date=" + Days.Iso(day);
@@ -97,7 +100,8 @@ public sealed class CalendarSearchSource(IServiceScopeFactory scopes, TextCatalo
         return [.. hits.Routines.Concat(hits.Birthdays).Concat(hits.Entries)];
     }
 
-    public async Task<CalendarHits> FindAsync(Caller caller, string text, int limit, CancellationToken ct)
+    /// <param name="skip">How many entries the pages before showed.</param>
+    public async Task<CalendarHits> FindAsync(Caller caller, string text, int limit, CancellationToken ct, int skip = 0)
     {
         var words = CalendarSearchHits.Words(text);
         if (words.Length == 0) return CalendarHits.None;
@@ -108,11 +112,12 @@ public sealed class CalendarSearchSource(IServiceScopeFactory scopes, TextCatalo
 
         var settings = await request.Run(Service<ReadPlanSettings>(), new None(), ct);
         var zone = Days.Zone(settings.Ok ? settings.Value.Zone : PlanSettingsStore.Defaults.Zone);
-        // more than the limit: the birthdays' entries are dropped from the hits
-        var entries = await request.Run(Service<SearchEntries>(), new EntrySearch(string.Join(' ', words), SearchEntries.MaxLimit, WithoutBlocks: true) { WithoutHidden = true }, ct);
+        var today = Days.Today(clock, zone);
+        // one more than shown says whether the list goes on
+        var entries = await request.Run(Service<SearchEntries>(), new EntrySearch(string.Join(' ', words), WithoutBlocks: true) { WithoutHidden = true, NearFrom = Days.Start(today, zone), Take = skip + limit + 1 }, ct);
         var routines = await request.Run(Service<ReadRoutines>(), new None(), ct);
         var birthdays = await request.Run(Service<ReadFixedBirthdays>(), new None(), ct);
-        return CalendarSearchHits.Make(texts.For(caller.Language, null), zone, Days.Today(clock, zone), words, limit,
-            entries.Ok ? entries.Value.Items : [], routines.Ok ? [.. routines.Value.Select(r => r.Routine)] : [], birthdays.Ok ? birthdays.Value : []);
+        return CalendarSearchHits.Make(texts.For(caller.Language, null), zone, today, words, limit,
+            entries.Ok ? entries.Value.Items : [], routines.Ok ? [.. routines.Value.Select(r => r.Routine)] : [], birthdays.Ok ? birthdays.Value : [], skip);
     }
 }
