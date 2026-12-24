@@ -61,6 +61,7 @@ continue-reading
 copy-text
 country-list
 date--month-and-time-fields--and-a-choice-of-three
+day--from-and-to
 day-balance
 day-lead
 day-list
@@ -141,6 +142,7 @@ item-bar-over-the-pages-of-one-thing
 item-page
 job-panel
 job-with-steps
+keyboard-shortcuts
 language-flags
 learning-card
 line-editor
@@ -206,6 +208,7 @@ pill
 popover-anchored-to-a-button
 post-and-swap
 post-button
+print-button
 problem-notice
 problem-of-a-form
 profile

@@ -349,7 +349,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
 
         var set = SetFor(ctx, caller);
         using var content = new PooledBuffer(2 * 1024);
-        var uses = new PageUses();
+        var uses = new PageUses { KeysOff = caller?.KeysOff ?? false };
         var b = new Html(content, set, caller?.FormToken, new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url), uses, FormatFor(ctx, caller)) { Forms = shell?.Look.Forms ?? PartForms.Default };
         page.Part.Define().Write(ref b);
         var t3 = Stopwatch.GetTimestamp();
@@ -594,13 +594,14 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         var floating = await FloatingAsync(ctx, scope, caller, body);
         using var content = new PooledBuffer(16 * 1024);
         using var head = new PooledBuffer(2048);
-        var uses = new PageUses { FilePick = ctx.RequestServices.GetService<IFilePickView>() };
+        var uses = new PageUses { FilePick = ctx.RequestServices.GetService<IFilePickView>(), KeysOff = caller?.KeysOff ?? false };
         foreach (var file in ownFiles) uses.Add(file);
         uses.Workspace = info.Workspace;
         var icons = new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url);
         var b = new Html(content, set, caller?.FormToken, icons, uses, FormatFor(ctx, caller), page.PostedForm) { Forms = shell?.Look.Forms ?? PartForms.Default };
         b.Open(Tag.Body);
         var here = RequestChecks.LocalOrNull(ctx.Request.Path.ToUriComponent() + ctx.Request.QueryString.ToUriComponent()) ?? "/";
+        uses.Here = here;
         if (body.IsBare)
         {
             // a widget: the tile's content and nothing around it (SHELL-04); the stylesheet makes the page transparent. Opened at its own address a part is still a page (PAGE-01): a heading nobody sees
@@ -649,6 +650,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             if (ctx.Request.Query.ContainsKey(DeskPlaces.NoDesk)) b.Use("kit.js");     // kit.js takes ?nodesk=1 out of the address (decision 509); a plain page loads it only then (JulOS)
             Hint.Of(hint).Write(ref b);
             banner?.Write(ref b);      // "N of M done" for an administrator (decision 792)
+            PrintHead(ref b, body, shell);
             var acts = inDesk || shell.DocksActions ? null : PageActions.Of(bars);      // with ActionsDock the wide screen's actions stand in the bottom dock (ShellFrame.End), not in the page's head
             // the way back is ONE, top left (UI-13): the page's own, or under the settings the list (decisions 488 and 859); a wide screen has the menu's "Back" and hides this one under the settings
             var listBack = ShellFrame.SettingsBack(shell, path);
@@ -856,6 +858,18 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
 
     internal const string DialogHeader = "X-Base-Dialog", ProbeHeader = "X-Base-Probe";
     internal const string AutoSaveHeader = "X-Base-Autosave", SavedHeader = "X-Base-Saved";
+
+    /// <summary>The line on top of a printed page (decision 951): the page's name, the app and today's date. Hidden on screen (elements.css); print.css shows it.</summary>
+    private static void PrintHead(ref Html b, PageBody body, ShellInfo shell)
+    {
+        b.Open(Tag.P); b.Class("print-head"u8);
+        if (body.TitleKey is not null || body.TitleText is not null) { b.Open(Tag.B); if (body.TitleKey is not null) b.T(body.TitleKey); else b.Text(body.TitleText!); b.Close(Tag.B); }
+        b.Open(Tag.Span); b.Text(shell.AppName); b.Close(Tag.Span);
+        // the date alone as text: a <time> with the second would make two answers of the same page differ
+        Span<char> date = stackalloc char[Format.BufferSize];
+        b.Open(Tag.Span); b.Text(date[..Format.Date(date, b.Context.Now, b.Context.Zone, b.Texts.Format)]); b.Close(Tag.Span);
+        b.Close(Tag.P);
+    }
 
     /// <summary>A 302 to another server (<see cref="PageContext.Away"/>, a get): the silent sign-in through the hub (decision 758).</summary>
     private static void Found(HttpContext ctx, RequestScope scope, string to, long t0, long t1)

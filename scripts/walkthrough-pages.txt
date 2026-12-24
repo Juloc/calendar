@@ -42,6 +42,11 @@
 /entries/{{select id from entry where google_event_id = 'walk-board_0'}}/delete
 /entries/{{select id from entry where title = 'Yoga' limit 1}}
 /entries/{{select id from entry where title = 'Yoga' limit 1}}/delete
+# the entry window: the small window at a tapped time, the whole window with guests in a series and its delete, an entry that is only read
+/entries/quick?day={{select to_char(now() + interval '1 day', 'YYYY-MM-DD')}}&at=14:00
+/entries/{{select id from entry where title = 'Chorprobe mit Gästen' limit 1}}
+/entries/{{select id from entry where title = 'Chorprobe mit Gästen' limit 1}}/delete
+/entries/{{select id from entry where title = 'Hidden school lesson' limit 1}}
 # the calendar list, the small month turned to another month, a week of another year
 /?view=week&m=2027-02
 /?view=3day&family=1

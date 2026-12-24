@@ -88,6 +88,11 @@ internal static class PageDocument
         {
             h.Open(Tag.Link); h.Set(Attr.Rel, "stylesheet"); h.Set(Attr.Href, "/accent/" + accent + ".css");
         }
+        // the look of the printed page (decision 951): for paper only, last, so it wins; the browser does not wait for it to show the page
+        if (assets.Has("print.css"))
+        {
+            h.Open(Tag.Link); h.Set(Attr.Rel, "stylesheet"); h.Set(Attr.Href, assets.Url("print.css")); h.Set(Attr.Media, "print");
+        }
         // the modules last: a module is deferred by the browser anyway, and a page that used no scripted part links none (CODE-06, PAGE-01)
         if (deskOrigin is not null && assets.Has("dock.js")) { h.Open(Tag.Script); h.Set(Attr.Type, "module"); h.Set(Attr.Src, assets.Url("dock.js")); h.Close(Tag.Script); }      // first, so the page's own modules find baseDock
         // a live region keeps a copy of the markup the server wrote, so its module runs before any other changes it (module scripts run in the order they are linked)

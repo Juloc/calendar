@@ -706,7 +706,7 @@ internal static class ShellFrame
         if (NavGroups.Any(info.Places))
             foreach (var p in info.Places)
                 if (p.Under is null && !p.MenuOnly && !p.IsArea && !p.Foot && Visible(scope, p) && NavGroups.IsHead(info.Places, p) && (!p.SideList || ReferenceEquals(SideHead(info, scope, path), p)) && GroupPlaces(info, scope, p) is { Count: > 0 } g) (groups ??= []).Add((p, g));
-        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, groups, titleKey, titleText, back, fixedKeys: 2, headSlot, searchInPage, fitTitle);
+        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, groups, titleKey, titleText, back, fixedKeys: 2, headSlot, searchInPage, fitTitle, slot);
         if (!searchInPage) SearchLink(ref h, fit.Search);
         FilterLinks(ref h, toolbar, fit.Filters);
         acts?.WriteButtons(ref h, PageMoreHead, "top-acts", round: true, fit: fit.Fit);
@@ -742,10 +742,10 @@ internal static class ShellFrame
     /// <paramref name="Leaves"/>: whether anything but the search can leave the bar (else the search stays and there is no "⋮" for it); <paramref name="Rest"/>: the class of a "⋮" that stands only for what left.</summary>
     private readonly record struct BarPlan(BarFit Fit, string[] Filters, string Search, string Rest, bool Menu, bool Leaves);
 
-    private static BarPlan Plan(TextSet texts, ShellInfo info, PageActions? acts, Toolbar? toolbar, MenuItem[]? headMenu, List<(Place Head, List<Place> Places)>? groups, string? titleKey, string? titleText, string? back, int fixedKeys, bool headSlot, bool searchInPage, bool fitTitle)
+    private static BarPlan Plan(TextSet texts, ShellInfo info, PageActions? acts, Toolbar? toolbar, MenuItem[]? headMenu, List<(Place Head, List<Place> Places)>? groups, string? titleKey, string? titleText, string? back, int fixedKeys, bool headSlot, bool searchInPage, bool fitTitle, IComponent? slot)
     {
         var name = titleKey is not null ? WebUtility.HtmlDecode(Encoding.UTF8.GetString(texts.Get(titleKey))) : titleText ?? (back is null ? "    " + info.AppName : "");      // no page name: the app stands there, its tile as wide as four letters
-        var fit = new BarFit(fixedKeys, name, back is not null) { NoSearch = searchInPage, Small = fitTitle };
+        var fit = new BarFit(fixedKeys, name, back is not null, CalendarBar.RoomOf(slot)) { NoSearch = searchInPage, Small = fitTitle };
         var filterCount = toolbar?.Filters.Length ?? 0;
         var movable = acts?.Movable(filterCount) ?? filterCount;
         var menu = headMenu is not null || info.AiPath is not null || groups is not null || acts is { HasMenuOnly: true };
@@ -866,7 +866,7 @@ internal static class ShellFrame
         if (titleKey is not null || titleText is not null) BarTitle(ref h, titleKey, titleText, titleOnPhoneOnly, fitTitle);     // a page with no head (WithoutHead) gives no title: none is written, so it is not shown twice
         h.Open(Tag.Div); h.Class("top-slot"u8); if (!settings) slot?.Write(ref h); h.Close(Tag.Div);
         var gears = (info.Places.Any(p => p.Foot && !p.MenuOnly && !p.IsArea && Visible(scope, p)) ? 1 : 0) + (HasAdmin(info, scope) ? 1 : 0);
-        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, null, titleKey, titleText, back, fixedKeys: 2 + gears, headSlot, searchInPage, fitTitle);
+        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, null, titleKey, titleText, back, fixedKeys: 2 + gears, headSlot, searchInPage, fitTitle, slot);
         if (!searchInPage) SearchLink(ref h, fit.Search);
         FilterLinks(ref h, toolbar, fit.Filters);
         acts?.WriteButtons(ref h, PageMoreHead, "top-acts", fit: fit.Fit);

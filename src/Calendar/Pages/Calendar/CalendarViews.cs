@@ -34,10 +34,17 @@ public static class CalendarViews
         CalView.Day => (date, date.AddDays(1)),
         CalView.ThreeDay => (date, date.AddDays(span)),
         CalView.Week => (Pages.Days.Monday(date), Pages.Days.Monday(date).AddDays(weekend ? 7 : 5)),
-        CalView.Month => (new DateOnly(date.Year, date.Month, 1), new DateOnly(date.Year, date.Month, 1).AddMonths(1)),
+        CalView.Month => Weeks(date),
         CalView.Year => (new DateOnly(date.Year, 1, 1), new DateOnly(date.Year + 1, 1, 1)),
         _ => (date, date.AddDays(days)),
     };
+
+    // the month's grid shows whole weeks, with the days of the neighbouring months
+    private static (DateOnly From, DateOnly To) Weeks(DateOnly date)
+    {
+        var (from, to) = MonthGrid.Weeks(Period.Of(PeriodKind.Month, date));
+        return (from, to.AddDays(1));
+    }
 
     /// <summary>The date one step before (<paramref name="direction"/> -1) or after (+1): a day, the days of the days view, a week, a month, a year, two weeks. Stays inside the years the pages take (2001 to 2099).</summary>
     public static DateOnly Move(CalView view, DateOnly date, int direction, int span = 3)
@@ -82,7 +89,10 @@ public static class CalendarViews
         var key = phone ? "_short" : "";
         if (a.Month == b.Month)
             return DateWords.Say(set, "cal.span" + key, ("a", N(a.Day)), ("b", N(b.Day)), ("month", Month(set, b, phone)), ("y", N(b.Year)));
-        string One(DateOnly d) => DateWords.Say(set, "cal.date" + key, ("d", N(d.Day)), ("month", Month(set, d, phone)), ("y", N(d.Year)));
+        // two months do not fit a phone's one line in words: "31.12.–2.1."
+        if (phone) return Digits(a) + "–" + Digits(b);
+        string Digits(DateOnly d) => DateWords.Say(set, "cal.date_digits", ("d", N(d.Day)), ("m", N(d.Month)));
+        string One(DateOnly d) => DateWords.Say(set, "cal.date", ("d", N(d.Day)), ("month", Month(set, d, false)), ("y", N(d.Year)));
         return One(a) + " – " + One(b);
     }
 

@@ -772,6 +772,20 @@ public partial class GoogleWriteTests
     ];
 
     [Fact]
+    public async Task A_save_Google_has_moved_past_is_refused_and_keeps_what_was_typed()
+    {
+        await using var w = await StartAsync();
+        var there = Add(w, Event("Single (example)", 3));
+        await w.Read(Work, "all");
+        var entry = await w.Entry("Single (example)");
+        w.Google.EditEvent(Anna, Work, there, "Changed there (example)");          // not read yet
+        var (status, html) = await Send(w, "/entries/" + entry.Id, Sheet(entry, "Typed here (example)", "", ("place", "Room (example)")));          // the sheet posts "weekly": the single event would become a series
+        Assert.NotEqual(HttpStatusCode.SeeOther, status);
+        Assert.Contains("value=\"Typed here (example)\"", html);
+        Assert.Contains("value=\"Room (example)\"", html);
+    }
+
+    [Fact]
     public async Task The_pages_offer_the_three_choices_ask_about_guests_and_take_back()
     {
         await using var w = await StartAsync();
@@ -784,10 +798,9 @@ public partial class GoogleWriteTests
         var plain = (await Dates(w, "Plain (example)"))[1];
         var board = (await Dates(w, "Board (example)"))[1];
 
+        // the sheet asks nothing when it is opened
         var sheet = await Page(w, "/entries/" + plain.Id);
-        foreach (var scope in new[] { "this", "following", "all" }) Assert.Contains($"value=\"{scope}\"", sheet);
-        var guests = await Page(w, "/entries/" + board.Id);
-        Assert.DoesNotContain("value=\"following\"", guests);
+        Assert.DoesNotContain("name=\"scope\"", sheet);
         var shown = await Page(w, "/entries/" + (await w.Entry("Invited (example)")).Id);
         Assert.DoesNotContain("name=\"title\"", shown);
         Assert.Contains("name=\"calendar\"", await Page(w, "/entries/new"));
@@ -803,9 +816,17 @@ public partial class GoogleWriteTests
         Assert.Equal(HttpStatusCode.SeeOther, status);
         Assert.Equal("none", w.Writes(Work)[^1].SendUpdates);
 
-        // a repeat changed with "only this date" is named at its field
+        // a changed date of a series is asked about, with all three choices and the typed values kept
+        (status, html) = await Send(w, "/entries/" + plain.Id, Sheet(plain, "Plain once (example)", ""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        foreach (var scope in new[] { "this", "following", "all" }) Assert.Contains($"value=\"{scope}\"", html);
+        Assert.Contains("value=\"Plain once (example)\"", html);
+        Assert.DoesNotContain("name=\"notify\"", html);
+        // a changed repeat is the series': "only this date" is not offered, even when it was posted
         (status, html) = await Send(w, "/entries/" + plain.Id, Sheet(plain, "Plain (example)", "this", ("repeat", "daily")));
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.DoesNotContain("value=\"this\"", html);
+        Assert.Contains("value=\"following\"", html);
         // only this date, then this and all following
         (status, _) = await Send(w, "/entries/" + plain.Id, Sheet(plain, "Plain once (example)", "this"));
         Assert.Equal(HttpStatusCode.SeeOther, status);

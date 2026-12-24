@@ -28,6 +28,7 @@ public class DuplicateTests
         Assert.Contains("Hall (example)", sheet);
         Assert.Contains("name=\"remind1\"", sheet);
         Assert.Matches("<input[^>]*name=\"date\"[^>]*autofocus", sheet);
+        Assert.Matches("name=\"days\"[^>]*checked", sheet);          // the original goes on into the next day
         Assert.Contains("entries/new?copy=" + made.Id.ToString("D"), await anna.GetPageAsync("/entries/" + made.Id.ToString("D")));
         Assert.Equal(1, await Count(db, anna));          // opening it saves nothing
 
@@ -38,7 +39,7 @@ public class DuplicateTests
         var day = DateTime.UtcNow.Date.AddDays(10).ToString("yyyy-MM-dd");
         var action = "/entries/new?day=" + day;
         var (status, html) = await SettingsPageTests.PostAsync(anna, copy + "&day=" + day, action, ("title", "Original (example)"), ("date", day), ("start", "12:00"), ("end", "13:00"), ("busy", "1"), ("kind", "event"),
-            ("repeat", "weekly"), ("every", "2"), ("unit", "week"), ("place", "Hall (example)"), ("remind0", "10"), ("remind1", "60"), ("color", "grape"), ("notes", "note (example)"));
+            ("repeat", "weekly"), ("every", "2"), ("unit", "week"), ("place", "Hall (example)"), ("remind0", "10"), ("remind1", "60"), ("color", "grape"), ("notes", "note (example)"), ("days", "1"), ("span", "1"));
         Assert.True(status is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, "save answered " + status);
         Assert.Equal(2, await Count(db, anna));
         Assert.Equal("{10,60}|Hall (example)|1", await db.Data.ScalarAsync<string>(
