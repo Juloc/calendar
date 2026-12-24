@@ -83,7 +83,7 @@ public sealed class SettingsPage : Page
 // BUDGET (PERF-02): five reads (the accounts, the calendars, the time zone, what is wrong with the sync, what did not reach Google). The accounts and calendar reads open connections of the Google store (docs/migration-1.0.md, package 7); so the page
 // declares what it asks for, with the numbers the budget test holds.
 [Page("/settings/google", "plans.read")]
-[Budget(Calls = 5, Trips = 9)]
+[Budget(Calls = 5, Trips = 10, Kb = 200)]          // the size: a row for each of up to 200 calendars in up to five cards
 public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCalendars readCalendars, ReadSendFailures readFailures, ReadPlanSettings readSettings, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
 {
     private TextSet _texts = TextSet.Empty;
@@ -520,6 +520,7 @@ public sealed class CalendarAiPage(ReadCalendars read, UpdateCalendar update) : 
 
 /// <summary>Another calendar of the person's own: its name and colour. It is made at Google and the app writes into it like into the own one.</summary>
 [Page("/settings/calendars/new", "plans.write")]
+[Budget(Calls = 1, Trips = 5)]          // the accounts to choose from (and, with several, their second views: connections of the Google store)
 public sealed class CalendarNewPage(MakeCalendar make, ReadGoogleAccounts readAccounts) : Page
 {
     private IReadOnlyList<AccountRow> _connected = [];

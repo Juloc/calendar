@@ -142,6 +142,7 @@ public class GoogleModelTests
         /// <summary>Both accounts of Anna are connected (a sequence may end with one broken or disconnected).</summary>
         private async Task ConnectBothAsync()
         {
+            Google.ClearFaults();          // the account is told by its calendar list: a fault would refuse the connect itself
             foreach (var email in new[] { Anna, Job })
                 if (await _db.Data.ScalarAsync<long>("select count(*) from outside_accounts where user_id = $1 and account_label = $2 and state = 'connected'", Ct, _anna.Id, email) == 0)
                 {

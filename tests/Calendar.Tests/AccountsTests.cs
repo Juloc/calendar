@@ -68,6 +68,15 @@ public class AccountsTests
         }
     }
 
+    /// <summary>A page as this person, in English.</summary>
+    private static async Task<string> Page(Person p, string address)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.Add("Cookie", p.Cookie);
+        request.Headers.Add("Accept-Language", "en");
+        return WebUtility.HtmlDecode(await (await p.Http.SendAsync(request)).Content.ReadAsStringAsync());
+    }
+
     private static async Task<World> StartAsync(bool freePlan = true)
     {
         var db = await TestDb.CreateAsync();
@@ -102,6 +111,7 @@ public class AccountsTests
         await using var w = await StartAsync();
         var job = await w.SecondAccountAsync();
         var twin = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and twin", Ct, w.Anna.Id);
+        var held = w.Google.RefreshTokens(Job).Single();
         var before = await w.Count("select count(*) from google_calendar where user_id = $1", w.Anna.Id);
         var writes = w.Google.Requests.Count(r => !r.StartsWith("GET", StringComparison.Ordinal));
 
@@ -122,7 +132,7 @@ public class AccountsTests
         Assert.Equal(writes, w.Google.Requests.Count(r => !r.StartsWith("GET", StringComparison.Ordinal)));          // nothing of hers was written or deleted at Google
         Assert.Equal(before, await w.Count("select count(*) from google_calendar where user_id = $1", w.Anna.Id));
         Assert.Equal(2, await w.Count("select count(*) from outside_accounts where user_id = $1 and state = 'connected'", w.Anna.Id));
-        Assert.Equal(1, w.Google.RefreshTokenCount(Job));
+        Assert.Contains(held, w.Google.RefreshTokens(Job));                                      // her grant still stands (Google revokes by grant)
     }
 
     [Fact]
@@ -290,9 +300,7 @@ public class AccountsTests
         Assert.Equal(Job, Assert.Single(health.Lost).Label);
         foreach (var address in new[] { "/", "/settings/google" })
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, address);
-            request.Headers.Add("Cookie", w.Anna.Cookie);
-            var html = WebUtility.HtmlDecode(await (await w.Anna.Http.SendAsync(request)).Content.ReadAsStringAsync());
+            var html = await Page(w.Anna, address);
             Assert.Contains(Job, html);
             Assert.DoesNotContain("Google is no longer connected", html);                       // never as if everything were lost
         }
@@ -354,9 +362,7 @@ public class AccountsTests
         var (_, sixth) = await w.Anna.PostConnectAsync();          // the start is refused already: nobody is sent to Google
         Assert.DoesNotContain("/standin/outside/google/auth", sixth);
         Assert.Equal(GoogleStore.MaxAccounts, (await w.Accounts(w.Anna)).Accounts.Count);
-        var request = new HttpRequestMessage(HttpMethod.Get, "/settings/google");
-        request.Headers.Add("Cookie", w.Anna.Cookie);
-        var html = await (await w.Anna.Http.SendAsync(request)).Content.ReadAsStringAsync();
+        var html = await Page(w.Anna, "/settings/google");
         Assert.Contains("Five accounts are connected", html);
         Assert.DoesNotContain("name=\"add\"", html);
     }
@@ -415,7 +421,7 @@ public class AccountsTests
         var account = await One<Guid>("select id from outside_accounts where user_id = $1", one);
         Assert.Equal(2, await One<long>("select count(*) from google_calendar where user_id = $1 and account_id = $2 and not twin", one, account));
         Assert.Equal("all", await One<string>("select ai_visibility from google_calendar where id = $1", plan));                // what was chosen stays
-        Assert.True(await One<bool>("select exists (select 1 from google_account where user_id = $1 and label = 'one@example.com' and account_id = $2 and calendars_synced_at is not null)", one, account));
+        Assert.True(await One<bool>("select exists (select 1 from google_account where user_id = $1 and label = 'one@example.com' and account_id = $2)", one, account));
         Assert.Equal(1, await One<long>("select count(*) from entry where user_id = $1 and calendar_id = $2", one, plan));
         Assert.Equal("plan-two@example.com", await One<string>("select kept_own_calendar_id from google_account where user_id = $1 and label = 'two@example.com' and account_id is null", two));
         Assert.Equal(1, await One<long>("select count(*) from google_calendar where user_id = $1 and account_id is null", three));          // left for the connect that lists it

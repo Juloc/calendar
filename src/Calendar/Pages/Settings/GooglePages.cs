@@ -34,6 +34,7 @@ public sealed class GoogleFinishPage(FinishGoogle finish) : Page
 /// finds them again); a second, dangerous button also deletes them at Google (<c>delete=1</c>).
 /// </summary>
 [Page("/settings/google/disconnect", "plans.write")]
+[Budget(Calls = 2, Trips = 6)]          // the accounts (connections of the Google store) and what waits
 public sealed class GoogleDisconnectPage(DisconnectGoogle disconnect, ReadGoogleAccounts readAccounts, ReadWaitingWrites readWaiting) : Page
 {
     private int _waiting;
