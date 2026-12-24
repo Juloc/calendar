@@ -1,6 +1,6 @@
 namespace Base.Ui;
 
-/// <summary>The kind of a note: <c>Plain</c> is a line without a kind (a small dot, no word); the others have a coloured tile and their word.</summary>
+/// <summary>The kind of a note: <c>Plain</c> is a line without a kind (only its words, no mark and no word); the others have a coloured tile and their word.</summary>
 public enum UpdateNoteKind { Plain, New, Better, Fixed, Security }
 
 /// <summary>One note of a version: a short head and, if there is one, a sentence under it (both the app's words, encoded).</summary>
@@ -22,7 +22,7 @@ public sealed class UpdateNotes(string title, IReadOnlyList<UpdateNoteLine> line
     /// <summary>The picture at the head of the popover (a path of this server); null draws the symbol of <see cref="Symbol"/> in a tile.</summary>
     public string? ImageHref { get => _image; init => _image = value is null || Base.Service.RequestChecks.IsOwnImagePath(value) ? value : throw new ArgumentException("The picture is a path of this server (KIT-04).", nameof(ImageHref)); }
 
-    public string Symbol { get; init; } = "upload";
+    public string Symbol { get; init; } = Ic.Refresh;
 
     /// <summary>Whether there is anything to show (a row writes no key without).</summary>
     internal bool Any => lines.Count > 0;

@@ -30,6 +30,9 @@ input::file-selector-button { margin-inline-end: var(--s3); min-height: 36px; }
 :where(input[type="color"]:not([class])) { width: 44px; height: 44px; padding: 4px; border: 0; border-radius: var(--r-m); background: var(--set-in-fill); box-shadow: var(--set-in); }
 :where(input[type="date"], input[type="time"], input[type="datetime-local"], input[type="month"], input[type="week"], input[type="number"], input[type="search"]):not([class]) { font-variant-numeric: tabular-nums; }
 :where(input[type="search"]:not([class])) { border-radius: var(--r-btn); }
+/* no browser arrows in a number field */
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 :where(input)::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.7; }
 
 /* check box and radio: SET-IN, and when chosen a key in the colour of the accent */
@@ -79,5 +82,3 @@ input::file-selector-button { margin-inline-end: var(--s3); min-height: 36px; }
 /* dialog: RAISED, big, with the scrim behind (blur and a slight dim) */
 :where(dialog:not([class])) { max-width: min(560px, calc(100vw - 24px)); padding: var(--s4) var(--s5); border: 0; border-radius: var(--r-xl); background: var(--surface); color: var(--text); box-shadow: var(--plate-float); }
 :where(dialog::backdrop) { background: var(--scrim); backdrop-filter: blur(2.5px); -webkit-backdrop-filter: blur(2.5px); }
-/* the line on top of a printed page (PageHost, decision 951): paper only, print.css shows it (not the hidden attribute: its !important would beat print.css from its layer) */
-.print-head { display: none; }

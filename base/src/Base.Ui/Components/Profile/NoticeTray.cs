@@ -8,9 +8,9 @@ namespace Base.Ui;
 /// known = one fill, unknown = Material's linear motion), then what ended and was not seen (red before green), then the notifications by day; nothing at all is the existing empty state. A card is at least 64 px high and its title is two lines at most.
 /// Titles, labels and bodies are text of other people: they are written encoded only. <c>b-notify</c> swaps the tray (<c>data-np</c>, <see cref="NotifyHost.TrayAt"/>) when the live channel says something changed.
 /// </summary>
-public sealed class NoticeTray(IReadOnlyList<ActivityView> running, IReadOnlyList<ActivityResult> results, IReadOnlyList<NoticeEntry> entries) : IComponent
+public sealed class NoticeTray(IReadOnlyList<ActivityView> running, IReadOnlyList<ActivityResult> results, IReadOnlyList<NoticeEntry> entries) : IComponent, IMarksFrame
 {
-    private static readonly string[] Width = PartWords.Steps("meter-w");
+    PageMarks IMarksFrame.Marks => PageMarks.Tray;
 
     /// <summary>The part the live swap asks for instead of the notifications' tray (the page of all actions, which shows jobs only); null: the notifications page.</summary>
     public string? Source { get; init; }
@@ -86,14 +86,15 @@ public sealed class NoticeTray(IReadOnlyList<ActivityView> running, IReadOnlyLis
     }
 
     /// <summary>The bar of a job is the Meter's bar (one definition, Meter.css): known = a fill of that percent (a width class, no style, SEC-02), unknown = the two moving segments (ActivityRing.css).</summary>
-    internal static void Bar(ref Html h, int? percent, bool groove = false)
+    internal static void Bar(ref Html h, int? percent)
     {
         h.Use("c/Meter.css"); if (percent is null) h.Use("c/ActivityRing.css");
-        h.Open(Tag.Span); h.Class("meter"u8); if (groove) h.Class("groove"u8);
+        var formB = percent is not null && PartForms.Of(PartForm.App, h.Forms.Meter) == PartForm.B;
+        h.Open(Tag.Span); h.Class("meter"u8); if (formB) h.Class("f-b"u8);
         if (percent is { } p)
         {
             h.Set(Attr.Role, "progressbar"); h.Set(PartWords.AriaValueMin, "0"); h.Set(PartWords.AriaValueMax, "100"); h.Set(PartWords.AriaValueNow, p.ToString(CultureInfo.InvariantCulture));
-            h.Open(Tag.I); h.Class("mfill"u8); h.Class(Width[Math.Clamp(Math.Max(p, p > 0 ? 2 : 0), 0, 100)]); h.Close(Tag.I);
+            Meter.Fill(ref h, Math.Clamp(Math.Max(p, p > 0 ? 2 : 0), 0, 100), formB);
         }
         else
         {

@@ -7,8 +7,6 @@ import { dialogUrl } from './DialogUrl.js';
 import { styled, onPage } from './dom.js';
 import './LeaveGuard.js';        // an edit in the dialog asks before it is closed unsaved
 import './FoldRow.js';           // a row of an entry sheet in a dialog keeps its head in step: a card brings no scripts of its own
-import './DatePicker.js';        // a date in a dialog looks as on a page
-import './WhenRow.js';           // and the end of day, from and to follows the start there too
 
 const ASK = { 'X-Base': '1', 'X-Base-Dialog': '1' };
 let host = null;
@@ -166,14 +164,16 @@ document.addEventListener('click', (e) => {
   open(a, a.href);
 });
 
-// a form marked data-dialog (the choosing of rows: its answer is a question) shows its answer as a dialog
+// a form marked data-dialog (the choosing of rows: its answer is a question) shows its answer as a dialog; so does one button of a form marked data-dialog (its own address), while the form's other buttons post as ever
 document.addEventListener('submit', (e) => {
   const form = e.target;
-  if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-dialog') || e.defaultPrevented) return;
+  const one = e.submitter?.hasAttribute('data-dialog') ? e.submitter : null;
+  if (!(form instanceof HTMLFormElement) || !(one || form.hasAttribute('data-dialog')) || e.defaultPrevented) return;
   e.preventDefault();
   opener = e.submitter || null;
   // the form hears what came of it (a dragged block goes back unless its post was taken)
-  open(opener, form.action, { method: 'POST', body: new URLSearchParams(new FormData(form, e.submitter)) })
+  // files are not sent with a question (a form's data as an address holds their names alone)
+  open(opener, one?.hasAttribute('formaction') ? one.formAction : form.action, { method: 'POST', body: new URLSearchParams(new FormData(form, e.submitter)) })
     .then((got) => form.dispatchEvent(new CustomEvent('base:answered', { detail: got })));
 });
 

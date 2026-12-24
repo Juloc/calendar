@@ -133,7 +133,7 @@ Long texts: `docs/history/RULES-2.0.1-dev.46.md` (older: `RULES-2.0.1-dev.6.md`)
 
 ## LIST: lists
 
-- **LIST-01 (GUIDE)** More rows load by a next link after the last row (`?after=`, `Pager`), never by page number; search and filter stay.
+- **LIST-01 (GUIDE)** A long list goes on by itself as it is scrolled (`Pager`, script; without it a link with a cursor or page number), with "Page x of y" and a jump where the total is known; search and filter stay.
 - **LIST-02 (GUIDE)** An empty list says what belongs here and offers the first step (`EmptyState`).
 
 ## DIALOG: dialogs

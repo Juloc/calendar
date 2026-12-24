@@ -102,8 +102,19 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- the views ----------
 
-    /// <summary>What a read of entries joins from the calendar <c>g</c>: whether the app made it, its colour and whether it is shown (<see cref="ReadMine"/>).</summary>
-    internal const string CalCols = "coalesce(g.is_own, false), g.color_choice, g.google_color_hex, coalesce(g.shown, true)";
+    /// <summary>
+    /// Whether the views draw the entry <c>e</c> (with its calendar <c>g</c>): the switch of where it comes from. A routine or task block follows its own switch (not the calendar it is written into), a fixed date that of its feed,
+    /// app or birthdays, anything else its calendar's. Drawn or not only: what is hidden is still busy.
+    /// </summary>
+    internal const string ShownSql = """
+        case when e.origin = 'routine' then coalesce((select v.routines from view_settings v where v.user_id = e.user_id), true)
+             when e.origin = 'task' then coalesce((select v.tasks from view_settings v where v.user_id = e.user_id), true)
+             when e.fixed_source_id is not null then coalesce((select f.shown from fixed_source f where f.id = e.fixed_source_id and f.user_id = e.user_id), true)
+             else coalesce(g.shown, true) end
+        """;
+
+    /// <summary>What a read of entries joins from the calendar <c>g</c>: whether the app made it, its colour and whether the entry is drawn (<see cref="ReadMine"/>).</summary>
+    internal const string CalCols = "coalesce(g.is_own, false), g.color_choice, g.google_color_hex, " + ShownSql;
 
     /// <summary>The person's own entries of a range ($1 owner, $2 from, $3 to, $4 limit); the statement of <see cref="ListMineAsync"/> and of the service that reads it on the request's connection.</summary>
     internal static readonly string MineSql = $"""
@@ -153,7 +164,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
         return new EntryDto(e.Id, e.Title, e.StartsAt, e.EndsAt, e.AllDay, e.Busy, e.Origin, e.Kind, e.Closed, r.GetBoolean(Width), true, e.Pending, e.Pinned, e.State, e.CalendarId,
             null, null, e.Location, e.Notes, e.Color, e.Recur, e.Reminders, e.Zone, e.Exdates)
         {
-            CalendarCat = Calendar.Views.CalendarColours.Of(r.IsDBNull(Width + 1) ? null : r.GetInt16(Width + 1), r.TextOrNull(Width + 2)),
+            CalendarCat = e.CalendarId is null ? null : Calendar.Views.CalendarColours.OfCalendar(Calendar.Views.CalendarColours.Of(r.IsDBNull(Width + 1) ? null : r.GetInt16(Width + 1), r.TextOrNull(Width + 2)), r.GetBoolean(Width)),
             Hidden = !r.GetBoolean(Width + 3),
             Guests = e.Guests, Foreign = e.Readonly, GoogleSeries = e.GSeries, Fixed = e.GFixed,
         };
@@ -268,7 +279,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
 
     // a split's new half is sent after the series it was cut from
     public Task<List<OutboxRow>> DueOutboxAsync(Guid userId, int limit, CancellationToken ct = default) =>
-        db.QueryAsync("select entry_id, user_id, op, attempts, version, removals::text, google::text, sent::text from outbox o where user_id = $1 and next_try_at <= $2 and " + NotKept + " order by (google->>'old') is not null, created_at limit $3",
+        db.QueryAsync("select entry_id, user_id, op, attempts, version, removals::text, google::text, sent::text from outbox o where user_id = $1 and next_try_at <= $2 and " + NotKept + " order by bulk, (google->>'old') is not null, created_at limit $3",
             r => new OutboxRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.TextOrNull(5), r.TextOrNull(6), r.TextOrNull(7)), ct, userId, clock.GetUtcNow(), limit);
 
     /// <summary>
@@ -478,7 +489,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     public Task<int> OutboxCountAsync(Guid userId, CancellationToken ct = default) => db.ScalarAsync<long>("select count(*) from outbox where user_id = $1", ct, userId).ContinueWith(t => (int)t.Result);
 
     public Task<bool> HasOldOutboxAsync(CancellationToken ct = default) =>
-        db.ScalarAsync<bool>("select exists (select 1 from outbox o where created_at < now() - interval '1 hour' and " + NotKept + ")", ct);
+        db.ScalarAsync<bool>("select exists (select 1 from outbox o where created_at < now() - interval '1 hour' and (not bulk or attempts > 0) and " + NotKept + ")", ct);
 
     // ---------- applying what came from Google (no outbox) ----------
 

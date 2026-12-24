@@ -98,6 +98,8 @@ public static class PageHost
     public static IEndpointRouteBuilder MapPages(this IEndpointRouteBuilder endpoints, Func<Type, bool>? include, params Assembly[] assemblies)
     {
         include ??= static _ => true;
+        var given = endpoints;
+        endpoints = endpoints.MapGroup("").WithMetadata(BaseEndpoint.Mark);      // what is mapped here is one of base's endpoints
         var sp = endpoints.ServiceProvider;
         sp.VerifyServices();
         var assets = sp.GetRequiredService<Assets>();
@@ -131,7 +133,7 @@ public static class PageHost
             var runner = new PageRunner((sp, _) => new PartPage((Part)make(sp, null)), OwnFiles(assets, type), info, type.GetCustomAttribute<BudgetAttribute>() ?? new BudgetAttribute { IsDefault = true }, assets, texts, app, log, shell, errors, isPart: true, isWidget: type.IsAssignableTo(typeof(Widget)));
             endpoints.MapGet(info.Route, runner.GetAsync).ExcludeFromDescription();
         }
-        return endpoints;
+        return given;
     }
 
     /// <summary>
@@ -347,8 +349,8 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
 
         var set = SetFor(ctx, caller);
         using var content = new PooledBuffer(2 * 1024);
-        var uses = new PageUses { KeysOff = caller?.KeysOff ?? false };
-        var b = new Html(content, set, caller?.FormToken, new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url), uses, FormatFor(ctx, caller));
+        var uses = new PageUses();
+        var b = new Html(content, set, caller?.FormToken, new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url), uses, FormatFor(ctx, caller)) { Forms = shell?.Look.Forms ?? PartForms.Default };
         page.Part.Define().Write(ref b);
         var t3 = Stopwatch.GetTimestamp();
 
@@ -592,14 +594,13 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         var floating = await FloatingAsync(ctx, scope, caller, body);
         using var content = new PooledBuffer(16 * 1024);
         using var head = new PooledBuffer(2048);
-        var uses = new PageUses { FilePick = ctx.RequestServices.GetService<IFilePickView>(), KeysOff = caller?.KeysOff ?? false };
+        var uses = new PageUses { FilePick = ctx.RequestServices.GetService<IFilePickView>() };
         foreach (var file in ownFiles) uses.Add(file);
         uses.Workspace = info.Workspace;
         var icons = new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url);
-        var b = new Html(content, set, caller?.FormToken, icons, uses, FormatFor(ctx, caller), page.PostedForm);
+        var b = new Html(content, set, caller?.FormToken, icons, uses, FormatFor(ctx, caller), page.PostedForm) { Forms = shell?.Look.Forms ?? PartForms.Default };
         b.Open(Tag.Body);
         var here = RequestChecks.LocalOrNull(ctx.Request.Path.ToUriComponent() + ctx.Request.QueryString.ToUriComponent()) ?? "/";
-        uses.Here = here;
         if (body.IsBare)
         {
             // a widget: the tile's content and nothing around it (SHELL-04); the stylesheet makes the page transparent. Opened at its own address a part is still a page (PAGE-01): a heading nobody sees
@@ -643,12 +644,11 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             ctx.Request.Cookies.TryGetValue(fromName, out var fromCookie);
             if (!inDesk && ShellFrame.PlaceToRemember(shell, scope, path, body.NamedPlace) is { } remember && remember != fromCookie && ctx.Request.Method == "GET")
                 ctx.Response.Cookies.Append(fromName, remember, Cookies.FromOptions(ctx.Request));
-            ShellFrame.Begin(ref b, shell, scope, caller, path, body.BackHref, body.NoBarTitle ? null : body.TitleKey, body.NoBarTitle ? null : body.TitleText, body.Badges, body.TopSlot, headItems, inDesk: inDesk, place: body.NamedPlace, bars: bars, toolbar: toolbar, from: fromCookie, headSlot: body.HeadSlotWanted, hubFramed: !inDesk && HubFramed(ctx), titleOnPhoneOnly: body.BarTitleOnPhoneOnly, searchInPage: body.SearchStays, fitTitle: body.FitTitle, sideSlot: body.SidePart);
+            ShellFrame.Begin(ref b, shell, scope, caller, path, body.BackHref, body.NoBarTitle ? null : body.TitleKey, body.NoBarTitle ? null : body.TitleText, body.Badges, body.TopSlot, headItems, inDesk: inDesk, place: body.NamedPlace, bars: bars, toolbar: toolbar, from: fromCookie, headSlot: body.HeadSlotWanted, hubFramed: !inDesk && HubFramed(ctx), titleOnPhoneOnly: body.BarTitleOnPhoneOnly, searchInPage: body.SearchStays, fitTitle: body.FitTitle, sideSlot: body.SidePart, marks: MarksOf(body));
             if (body.Large || body.SearchStays || body.FitTitle) b.Use("c/PageOptions.css");
             if (ctx.Request.Query.ContainsKey(DeskPlaces.NoDesk)) b.Use("kit.js");     // kit.js takes ?nodesk=1 out of the address (decision 509); a plain page loads it only then (JulOS)
             Hint.Of(hint).Write(ref b);
             banner?.Write(ref b);      // "N of M done" for an administrator (decision 792)
-            PrintHead(ref b, body, shell);
             var acts = inDesk || shell.DocksActions ? null : PageActions.Of(bars);      // with ActionsDock the wide screen's actions stand in the bottom dock (ShellFrame.End), not in the page's head
             // the way back is ONE, top left (UI-13): the page's own, or under the settings the list (decisions 488 and 859); a wide screen has the menu's "Back" and hides this one under the settings
             var listBack = ShellFrame.SettingsBack(shell, path);
@@ -663,7 +663,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
                 else c.Write(ref b);
             }
             b.Close(Tag.Div);
-            ShellFrame.End(ref b, shell, scope, caller, path, here, body.Badges, bars, inDesk: inDesk, place: body.NamedPlace, frameBar: body.OwnBar ?? shell.FrameBar?.Invoke());
+            ShellFrame.End(ref b, shell, scope, caller, path, here, body.Badges, bars, inDesk: inDesk, place: body.NamedPlace, frameBar: body.OwnBar ?? shell.FrameBar?.Invoke(), headMenu: headItems);
             floating?.Write(ref b);      // over the page, after it (decision 930)
         }
         else
@@ -708,6 +708,15 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         await writer.FlushAsync(ctx.RequestAborted);
     }
 
+    /// <summary>See <see cref="PageMarks"/>: asked of the parts that stand directly in the page (a table asks its head).</summary>
+    private static PageMarks MarksOf(PageBody body)
+    {
+        var marks = body is { NoHead: false, KeepsTitle: true } ? PageMarks.KeepsTitle : PageMarks.None;
+        foreach (var c in body.Children)
+            if (c is IMarksFrame part) marks |= part.Marks;
+        return marks;
+    }
+
     /// <summary>
     /// The app's floating window for this answer (<see cref="IFloatWindow"/>, decision 930), or null: only a whole page of a signed-in person in the shell (not a part, a widget, the desk, a dialog's fetch), and not the window's own page.
     /// The kept state is read from its cookie; a mark "just opened" is used once.
@@ -739,6 +748,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
     {
         desktop.Symbols = ctx.RequestServices.GetService<IAppSymbols>();
         ctx.Items[Base.Service.SecurityHeaders.FrameSrcKey] = desktop.Origins;
+        if (desktop.MicrophoneOrigins is { Count: > 0 } microphone) ctx.Items[Base.Service.SecurityHeaders.MicrophoneForKey] = microphone;
         // a popup that an app's cross-site frame opens would lose its opener as soon as it reaches another origin: the desk lets its popups keep it (decision 759)
         ctx.Items[Base.Service.SecurityHeaders.OpenerKey] = "same-origin-allow-popups";
         var frames = ctx.RequestServices.GetService<DeskFrames>();
@@ -846,18 +856,6 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
 
     internal const string DialogHeader = "X-Base-Dialog", ProbeHeader = "X-Base-Probe";
     internal const string AutoSaveHeader = "X-Base-Autosave", SavedHeader = "X-Base-Saved";
-
-    /// <summary>The line on top of a printed page (decision 951): the page's name, the app and today's date. Hidden on screen (elements.css); print.css shows it.</summary>
-    private static void PrintHead(ref Html b, PageBody body, ShellInfo shell)
-    {
-        b.Open(Tag.P); b.Class("print-head"u8);
-        if (body.TitleKey is not null || body.TitleText is not null) { b.Open(Tag.B); if (body.TitleKey is not null) b.T(body.TitleKey); else b.Text(body.TitleText!); b.Close(Tag.B); }
-        b.Open(Tag.Span); b.Text(shell.AppName); b.Close(Tag.Span);
-        // the date alone as text: a <time> with the second would make two answers of the same page differ
-        Span<char> date = stackalloc char[Format.BufferSize];
-        b.Open(Tag.Span); b.Text(date[..Format.Date(date, b.Context.Now, b.Context.Zone, b.Texts.Format)]); b.Close(Tag.Span);
-        b.Close(Tag.P);
-    }
 
     /// <summary>A 302 to another server (<see cref="PageContext.Away"/>, a get): the silent sign-in through the hub (decision 758).</summary>
     private static void Found(HttpContext ctx, RequestScope scope, string to, long t0, long t1)

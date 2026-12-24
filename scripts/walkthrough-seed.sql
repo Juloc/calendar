@@ -173,3 +173,18 @@ select gen_random_uuid(), g.user_id, g.id, 'walk-choir', 'hand', 'Chorprobe mit 
        ((d.today + make_interval(days => 1, hours => 20)) at time zone 'Europe/Berlin'), ((d.today + make_interval(days => 1, hours => 21)) at time zone 'Europe/Berlin'), 'Europe/Berlin', 'FREQ=WEEKLY', 2
 from google_calendar g, d where g.google_id = 'sport@example.com';
 update entry set location = 'Schule, Beispielstraße 2', notes = 'Raum 12', reminders = '{30}' where title = 'Hidden school lesson';
+-- The calendar list of the side menu: the account's group gets a calendar more, one hidden and one no longer read; the app's group a feed and the birthdays.
+insert into google_calendar (id, user_id, google_id, summary, access_role, chosen, google_color_hex, shown, sync_state, synced_at, next_sync_at)
+select gen_random_uuid(), u.id, c.gid, c.name, 'reader', true, c.hex, c.shown, c.state, c.synced, now() + interval '1 day'
+from (select id from users limit 1) u,
+  (values ('holidays@example.com', 'Feiertage', '#9a6cf0', false, 'idle', now()),
+          ('plan-old@example.com', 'Spielplan', '#f6bf26', true, 'error', now() - interval '3 days')) c(gid, name, hex, shown, state, synced);
+
+insert into fixed_source (id, user_id, kind, title, fetched_at, next_fetch_at)
+select gen_random_uuid(), id, k.kind, k.title, now(), now() + interval '1 day' from (select id from users limit 1) u, (values ('ics', 'Müllabfuhr'), ('birthdays', '')) k(kind, title)
+where not exists (select 1 from fixed_source s where s.user_id = u.id and s.kind = k.kind);
+-- A calendar file read in (its one line on the Changes page); the entries themselves are not needed for the line.
+insert into import_run (id, user_id, calendar_id, calendar_name, file_hash, done)
+select gen_random_uuid(), user_id, id, summary, repeat('a', 64), true from google_calendar where google_id = 'sport@example.com';
+insert into import_change (run_id, user_id, entry_id, after)
+select r.id, r.user_id, gen_random_uuid(), '{}' from import_run r, generate_series(1, 240);

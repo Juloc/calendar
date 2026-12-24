@@ -79,17 +79,14 @@ internal static class PageDocument
         // a part that names a file the build does not have is a mistake of the code: it stops here, not in the browser as a 404
         foreach (var file in uses.Files) if (!assets.Has(file)) throw new InvalidOperationException($"A part of the page uses the file '{file}', which is not in the build.");
         // the order of the cascade: the base's files, the files of the parts the page used, the app's stylesheet, then the files of the page itself (a later one may refine an earlier one)
-        foreach (var file in uses.Files) if (IsStyle(file) && !IsPageFile(file)) Style(ref h, assets, file);
+        foreach (var file in uses.Files) if (IsStyle(file) && !IsPageFile(file) && !KitCss.AfterApp.Contains(file)) Style(ref h, assets, file);
         if (assets.Has("app.css")) Style(ref h, assets, "app.css");
+        // the views that override the app's frame around them (KitCss.AfterApp, decision 972)
+        foreach (var file in uses.Files) if (KitCss.AfterApp.Contains(file)) Style(ref h, assets, file);
         foreach (var file in uses.Files) if (IsStyle(file) && IsPageFile(file)) Style(ref h, assets, file);
         if (AccentFile(caller?.Accent) is { } accent)
         {
             h.Open(Tag.Link); h.Set(Attr.Rel, "stylesheet"); h.Set(Attr.Href, "/accent/" + accent + ".css");
-        }
-        // the look of the printed page (decision 951): for paper only, last, so it wins; the browser does not wait for it to show the page
-        if (assets.Has("print.css"))
-        {
-            h.Open(Tag.Link); h.Set(Attr.Rel, "stylesheet"); h.Set(Attr.Href, assets.Url("print.css")); h.Set(Attr.Media, "print");
         }
         // the modules last: a module is deferred by the browser anyway, and a page that used no scripted part links none (CODE-06, PAGE-01)
         if (deskOrigin is not null && assets.Has("dock.js")) { h.Open(Tag.Script); h.Set(Attr.Type, "module"); h.Set(Attr.Src, assets.Url("dock.js")); h.Close(Tag.Script); }      // first, so the page's own modules find baseDock

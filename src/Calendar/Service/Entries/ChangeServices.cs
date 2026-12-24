@@ -51,6 +51,20 @@ public sealed record ChangeItem(DateTimeOffset At, string By, string? Client, Gu
     /// <summary>Of a run: how many changes it made and how many of them still stand (the list above may be cut).</summary>
     public int Total { get; init; }
     public int Standing { get; init; }
+
+    /// <summary>Set for the one line of a calendar file read in (then <c>Lines</c> is empty); for the pages only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public ImportLine? Import { get; init; }
+}
+
+/// <summary>One reading of a calendar file: how many entries it made and updated, into which calendar, and when taken back how many stayed.</summary>
+public sealed record ImportLine(Guid Id, int Created, int Updated, string Calendar, bool Undone, int Kept)
+{
+    /// <summary>Not all entries of the file were gone through (the app stopped, or it runs right now): how many of how many.</summary>
+    public bool Done { get; init; }
+    public int Processed { get; init; }
+    public int Total { get; init; }
+    /// <summary>A take back was started and has not reached the end.</summary>
+    public bool UndoStarted { get; init; }
 }
 
 /// <summary>A page of changes, newest first, the cursor of the next one (null at the end) and how many entries the bin holds.</summary>
@@ -78,7 +92,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
         (DateTimeOffset, string, string)? after = null;
         if (!string.IsNullOrEmpty(r.Cursor))
         {
-            if (Base.Core.Cursor.TryDecode(r.Cursor, 3, out var p) && long.TryParse(p[0], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) && ticks is > 0 and < 3155378975999999999 && p[1] is "c" or "r" or "b" && p[2].Length <= 40)
+            if (Base.Core.Cursor.TryDecode(r.Cursor, 3, out var p) && long.TryParse(p[0], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) && ticks is > 0 and < 3155378975999999999 && p[1] is "c" or "r" or "b" or "i" && p[2].Length <= 40)
                 after = (new DateTimeOffset(ticks, TimeSpan.Zero), p[1], p[2]);
             else v.Fail("cursor", Validator.NotValid);
         }
@@ -144,6 +158,9 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
               union all
               select p.created_at, 'r', p.id::text from plan_run p
                 where p.user_id = $1 and ($2 = 'all' or ($2 = 'ai' and p.by = 'ai') or ($2 = 'planner' and p.by <> 'ai')) and ($8::uuid is null or p.id = $8)
+              union all
+              select i.at, 'i', i.id::text from import_run i
+                where i.user_id = $1 and not $3 and $8::uuid is null and $2 in ('all', 'person')
             ) x
             where $4::timestamptz is null or (at, k, key) < ($4, $5, $6)
             order by at desc, k desc, key desc limit $7
@@ -170,7 +187,16 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
             """, r => (Run: r.GetGuid(0), Line: ReadPlanLine(r), Total: (int)r.GetInt64(9), Standing: (int)r.GetInt64(10)), c.UserId, runIds, ai, c.In.Run is null ? c.In.RunLines : 200);
         var runRows = runIds.Length == 0 ? null : details.Add("select id, by, created_at, undone_at is not null from plan_run where user_id = $1 and id = any($2)",
             r => (Id: r.GetGuid(0), By: r.GetString(1), At: r.Time(2), Undone: r.GetBoolean(3)), c.UserId, runIds);
+        var importIds = page.Where(h => h.Kind == "i").Select(h => Guid.Parse(h.Key)).ToArray();
+        var importRows = importIds.Length == 0 ? null : details.Add("""
+            select r.id, r.at, r.calendar_name, r.undone_at is not null, r.kept, r.done, r.processed, r.total, r.undo_started is not null, count(c.id) filter (where c.before is null or (c.before->>'deleted')::boolean), count(c.id) filter (where not (c.before->>'deleted')::boolean)
+            from import_run r left join import_change c on c.run_id = r.id and c.user_id = r.user_id where r.user_id = $1 and r.id = any($2) group by r.id
+            """, r => (Id: r.GetGuid(0), Item: new ChangeItem(r.Time(1), "person", null, null, r.GetBoolean(3), false, [])
+        {
+            Import = new ImportLine(r.GetGuid(0), (int)r.GetInt64(9), (int)r.GetInt64(10), r.GetString(2), r.GetBoolean(3), r.GetInt32(4)) { Done = r.GetBoolean(5), Processed = r.GetInt32(6), Total = r.GetInt32(7), UndoStarted = r.GetBoolean(8) },
+        }), c.UserId, importIds);
         if (page.Count > 0) await details.RunAsync(c.Ct);
+        var imports = importRows?.Items.ToDictionary(x => x.Id, x => x.Item) ?? [];
 
         var changes = rows?.Items.ToDictionary(x => x.Id, x => x.Item) ?? [];
         var lines = lineRows?.Items.ToLookup(x => x.Run);
@@ -181,7 +207,7 @@ public sealed class ReadChanges(TimeProvider clock) : Service<ChangesInput, Chan
 
         var items = new List<ChangeItem>(page.Count);
         foreach (var h in page)
-            if (h.Kind == "c" ? changes.TryGetValue(long.Parse(h.Key, CultureInfo.InvariantCulture), out var item) : runs.TryGetValue(Guid.Parse(h.Key), out item)) items.Add(item);
+            if (h.Kind == "c" ? changes.TryGetValue(long.Parse(h.Key, CultureInfo.InvariantCulture), out var item) : h.Kind == "i" ? imports.TryGetValue(Guid.Parse(h.Key), out item) : runs.TryGetValue(Guid.Parse(h.Key), out item)) items.Add(item);
         return new ChangesView(items, next, inBin);
     }
 

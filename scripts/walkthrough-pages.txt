@@ -47,3 +47,9 @@
 /entries/{{select id from entry where title = 'Chorprobe mit Gästen' limit 1}}
 /entries/{{select id from entry where title = 'Chorprobe mit Gästen' limit 1}}/delete
 /entries/{{select id from entry where title = 'Hidden school lesson' limit 1}}
+# the calendar list, the small month turned to another month, a week of another year
+/?view=week&m=2027-02
+/?view=3day&family=1
+# calendars as files: the two pages (the preview and the result of an import need a posted file) and the line of an import on the Changes page
+/settings/calendar-export
+/settings/calendar-import

@@ -306,7 +306,7 @@ public static class Ic
         = "repeat", Rewind = "rewind", Rotate = "rotate", Save = "save", Scale = "scale", Scan = "scan", Server = "server", Settings = "settings", Shuffle = "shuffle", SkipBack = "skip-back",
         SkipNext = "skip-next", Snowflake = "snowflake", Steps = "steps", Stop = "stop", Table = "table", Target = "target", Thermometer = "thermometer", Timer = "timer", TrendDown = "trend-down",
         TrendUp = "trend-up", Trophy = "trophy", Tv = "tv", Undo = "undo", Update = "update", UserPlus = "user-plus", Users = "users", VolumeOff = "volume-off", WifiOff = "wifi-off", Window =
-        "window", Bug = "bug", Heart = "heart", HeartLine = "heart-line", StarLine = "star-line", BookmarkLine = "bookmark-line",
+        "window", Expand = "expand", Collapse = "collapse", Bug = "bug", Heart = "heart", HeartLine = "heart-line", StarLine = "star-line", BookmarkLine = "bookmark-line",
         Wifi = "wifi", PinOff = "pin-off", Restore = "restore", Square = "square";
 }
 
@@ -333,7 +333,7 @@ public sealed class Icon(string name, string? cls = null) : IComponent
     public static void Write(ref Html h, string name, string? cls, bool filled)
     {
         h.Open(Tag.Svg); h.Class("icon"u8); if (filled) h.Class("filled"u8); if (cls is not null) h.Class(cls);
-        h.Set(Attr.AriaHidden, "true"); h.Set(Attr.Focusable, "false");
+        h.Set(Attr.AriaHidden, "true");
         h.Open(Tag.Use); h.IconHref(h.Icons.As(filled), name); h.Close(Tag.Use);
         h.Close(Tag.Svg);
     }
@@ -342,7 +342,7 @@ public sealed class Icon(string name, string? cls = null) : IComponent
     public static void Write(ref Html h, string name, string? cls = null)
     {
         h.Open(Tag.Svg); h.Class("icon"u8); if (h.Icons.Filled) h.Class("filled"u8); if (cls is not null) h.Class(cls);
-        h.Set(Attr.AriaHidden, "true"); h.Set(Attr.Focusable, "false");
+        h.Set(Attr.AriaHidden, "true");
         h.Open(Tag.Use); h.IconHref(h.Icons, name); h.Close(Tag.Use);
         h.Close(Tag.Svg);
     }
@@ -351,7 +351,7 @@ public sealed class Icon(string name, string? cls = null) : IComponent
     public static void WriteSmall(ref Html h, string name, string? cls = null)
     {
         h.Open(Tag.Svg); h.Class("icon"u8); if (h.Icons.Filled) h.Class("filled"u8); if (cls is not null) h.Class(cls);
-        h.Set(Attr.AriaHidden, "true"); h.Set(Attr.Focusable, "false");
+        h.Set(Attr.AriaHidden, "true");
         h.Open(Tag.Use); h.IconHref(h.Icons, name, small: true); h.Close(Tag.Use);
         h.Close(Tag.Svg);
     }

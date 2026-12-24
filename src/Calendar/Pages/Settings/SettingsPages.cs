@@ -17,7 +17,7 @@ namespace Calendar.Pages;
 internal static class CalendarWords
 {
     /// <summary>The colour a calendar has on the pages: its own, else what the views use without one (the app's calendars blue, a read one purple).</summary>
-    public static int Dot(CalendarDto c) => c.Colour ?? (c.IsOwn ? 0 : 6);
+    public static int Dot(CalendarDto c) => Calendar.Views.CalendarColours.OfCalendar(c.Colour, c.IsOwn);
 
     /// <summary>The choices of a colour: as in Google, then the ten category colours.</summary>
     public static readonly Choice[] Colours = [new("", "cal.colour.google"), .. Enumerable.Range(0, Calendar.Views.CalendarColours.Count).Select(i => new Choice(i.ToString(CultureInfo.InvariantCulture), "cal.colour." + i))];
@@ -84,12 +84,13 @@ public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalend
     private SendFailures _failures = new(0, false);
     private SyncHealth _sync = SyncHealth.Fine;
     private PlanSettings _plan = PlanSettingsStore.Defaults;
-    private bool _canWrite, _canOutside;
+    private bool _canWrite, _canOutside, _canImport;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
+        _canImport = c.Allows("entries.write");
         _canOutside = c.Allows(BasePermissions.Settings);      // the base's page for the keys of outside accounts asks for this one
         // the base's callback sends the person back here with one of four words (a fixed set, never a word of Google's)
         _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" ? c.Query("result") : null;
@@ -111,6 +112,7 @@ public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalend
         page.Title("set.google").Layout("narrow stack");
         page.Add(Google());
         page.Add(Calendars());
+        page.Add(Files());
     }
 
     /// <summary>
@@ -159,6 +161,17 @@ public sealed class GoogleSettingsPage(ReadOutsideAccount readGoogle, ReadCalend
 
     private TimeZoneInfo Zone => Days.Zone(_plan.Zone);
     private DateOnly Today => Days.Today(clock, Zone);
+
+    /// <summary>The calendars as files (ARCHITECTURE.md 3.12): out for everybody who may read, in only for who may write.</summary>
+    private IComponent Files()
+    {
+        var rows = new List<IComponent>(2)
+        {
+            new ListRow(new Lead(Ic.Download), new T("files.export_title"), new T("files.export_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendar-export" },
+        };
+        if (_canImport) rows.Add(new ListRow(new Lead(Ic.Plus), new T("files.import_title"), new T("files.import_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendar-import" });
+        return new Card("files.card", new RowList(rows));
+    }
 
     private IComponent Calendars()
     {

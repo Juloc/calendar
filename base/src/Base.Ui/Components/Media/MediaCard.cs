@@ -153,7 +153,7 @@ public sealed class MediaCard(string title, string href) : IComponent
         {
             h.Open(Tag.Div); h.Class("media-foot"u8);
             if (Overlay is not null) { h.Open(Tag.Span); h.Class("media-said"u8); Icon.Write(ref h, OverlayIcon); h.Open(Tag.Span); h.Text(Overlay); h.Close(Tag.Span); h.Close(Tag.Span); }
-            if (Progress is { } p) new Meter(p, 100) { Bare = true, LabelKey = "media.progress" }.Write(ref h);
+            if (Progress is { } p) new Meter(p, 100) { Bare = true, Form = PartForm.A, LabelKey = "media.progress" }.Write(ref h);
             h.Close(Tag.Div);
         }
         if (CoverHref is not null) { h.Open(Tag.A); h.Class("media-cover"u8); h.Set(Attr.Href, CoverHref); h.AttrT(Attr.AriaLabel, CoverKey, ("title", title)); h.Close(Tag.A); }
@@ -216,7 +216,7 @@ public sealed class MediaCard(string title, string href) : IComponent
     /// <summary>The ring round an availability tag: a track and an arc of <paramref name="arc"/> percent (0: the track only), written as markup of our own (numbers only), as the activity ring is. Shared with <see cref="MediaItem"/>.</summary>
     internal static void WriteRing(ref Html h, int arc)
     {
-        var text = "<svg class=\"media-ring\" viewBox=\"0 0 36 36\" aria-hidden=\"true\" focusable=\"false\"><circle class=\"media-ring-track\" cx=\"18\" cy=\"18\" r=\"15\"/>"
+        var text = "<svg class=\"media-ring\" viewBox=\"0 0 36 36\" aria-hidden=\"true\"><circle class=\"media-ring-track\" cx=\"18\" cy=\"18\" r=\"15\"/>"
             + (arc > 0 ? "<circle class=\"media-ring-arc\" cx=\"18\" cy=\"18\" r=\"15\" pathLength=\"100\" stroke-dasharray=\"" + arc.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 100\" transform=\"rotate(-90 18 18)\"/>" : "") + "</svg>";
         h.Raw(System.Text.Encoding.ASCII.GetBytes(text));
     }

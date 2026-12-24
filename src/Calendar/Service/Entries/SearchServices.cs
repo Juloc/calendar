@@ -56,7 +56,7 @@ public sealed class SearchEntries : Service<EntrySearch, EntrySearchView>
           and ($3::timestamptz is null or (e.starts_at, e.id) < ($3::timestamptz, $4::uuid))
           and (not $6 or {EntryStore.AiOpen})
           and (not $7 or e.origin not in ('routine', 'task'))
-          and (not $8 or g.id is null or g.shown)
+          and (not $8 or {EntryStore.ShownSql})
         order by e.starts_at desc, e.id desc limit $5
         """;
 

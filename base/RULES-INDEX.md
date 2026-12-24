@@ -134,7 +134,7 @@ How to use: find the number here, then read only that rule: `grep -n 'AUTH-03 ' 
 
 ## LIST: lists
 
-- LIST-01 (GUIDE) More rows load by a next link after the last row (?after=, Pager), never by page number; search and filter...
+- LIST-01 (GUIDE) A long list goes on by itself as it is scrolled (Pager, script; without it a link with a cursor or page...
 - LIST-02 (GUIDE) An empty list says what belongs here and offers the first step (EmptyState).
 
 ## DIALOG: dialogs

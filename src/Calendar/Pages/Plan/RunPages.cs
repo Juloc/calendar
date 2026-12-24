@@ -55,7 +55,7 @@ public static class ChangeColumns
 /// </summary>
 [Page("/changes", "plans.read", MaxBody = 4096)]
 [Budget(Calls = 2, Trips = 5)]          // the plan settings (the zone), then what changed: its rows first, then what they hold (a fixed number of trips, not one per row)
-public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
+public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner runner, IClientReader clients, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
 {
     // a page stays small: this many items, and of a run this many changes before "show all"
     private const int PageItems = 15, RunLines = 5;
@@ -64,6 +64,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
     private ChangesView _view = new([], null, 0);
     private bool _canWrite, _canPlan, _deleted;
+    private (HashSet<Guid> Importing, HashSet<Guid> Undoing) _busy = ([], []);
     private string _who = "all", _here = "/changes";
     private (string Name, string Value)[]? _ask;          // what was asked to be taken back, when the guests' question is open
 
@@ -72,6 +73,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("entries.write");
         _canPlan = c.Allows("plans.write");
+        _busy = runner.Busy(c.Caller!.UserId);
         _here = c.Here;
         _who = c.Query("who") is { } w && ChangesInput.Whos.Contains(w) ? w : "all";
         _deleted = c.QueryFlag("deleted") == true;
@@ -89,6 +91,17 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         Error? error;
         var notify = EntryForm.Notify(form);
         (string, string)[] asked;
+        if (form.Get("do") == "undoimport")
+        {
+            if (!Guid.TryParse(form.Get("import"), out var run)) return PageResult.Redirect(next);
+            if (!_canWrite && !c.Allows("entries.write")) return PageResult.Fail(Error.Forbidden());
+            var set = texts.For(c.Caller!.Language, c.Request.Headers.AcceptLanguage);
+            if (await runner.StartUndoAsync(c.Caller, clients.Read(c.Request.HttpContext), run, DateWords.Plain(set, "files.job_undo")) is not { } work) return PageResult.Redirect(next, "files.busy_import_undo");
+            // it runs to its end whether this page waits or not; a short one is answered with what it did
+            await Task.WhenAny(work.Task, Task.Delay(TimeSpan.FromSeconds(3), c.Ct));
+            if (work.Running) return PageResult.Redirect(next);
+            return PageResult.Redirect(next, work.Why is not null ? "err.failed" : work.Kept > 0 ? "files.undone_partly" : "change.hint.undone");
+        }
         if (form.Get("do") == "restore")
         {
             if (!Guid.TryParse(form.Get("entry"), out var entry)) return PageResult.Redirect(next);
@@ -183,6 +196,12 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
         foreach (var item in _view.Items)
         {
             var day = Day(item.At);
+            if (item.Import is { } read)
+            {
+                cards.Add(new ChangeCard(day, [ImportRow(item, read)], true));          // a card of its own, so that no single change reads as part of it
+                open = null;
+                continue;
+            }
             if (item.RunId is { } run)
             {
                 var rows = new List<IComponent> { RunHead(item, run) };
@@ -197,6 +216,27 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, UndoDelete br
             open.Rows.AddRange(item.Lines.Select(l => Line(item, l)));
         }
         return cards;
+    }
+
+    /// <summary>A calendar file read in: one row for the whole of it, taken back as one.</summary>
+    private ListRow ImportRow(ChangeItem item, ImportLine read)
+    {
+        var parts = new List<string> { EntryForm.Clock(item.At, _zone), By(item) };
+        if (read.Created > 0 && read.Updated > 0) parts.Add(Say("change.import_updated", ("n", RunWords.N(read.Updated))));
+        if (read.Kept > 0) parts.Add(Say("change.import_kept", ("n", RunWords.N(read.Kept))));
+        var importing = _busy.Importing.Contains(read.Id);
+        var undoing = _busy.Undoing.Contains(read.Id);
+        var counted = (("done", RunWords.N(read.Processed)), ("total", RunWords.N(read.Total)));
+        // said first: what the line's numbers are not the whole of
+        if (!read.Undone && undoing) parts.Insert(0, Say("change.import_undoing"));
+        else if (!read.Undone && read.UndoStarted) parts.Insert(0, Say("change.import_undone_partly"));
+        else if (!read.Undone && importing) parts.Insert(0, Say("change.import_running", counted.Item1, counted.Item2));
+        else if (!read.Undone && !read.Done) parts.Insert(0, Say("change.import_incomplete", counted.Item1, counted.Item2));
+        var head = read.Created > 0 ? Say("change.import", ("n", RunWords.N(read.Created)), ("calendar", read.Calendar)) : Say("change.import_only_updated", ("n", RunWords.N(read.Updated)), ("calendar", read.Calendar));
+        IComponent[] end = read.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
+            : undoing ? [new Badge("change.undoing", BadgeKind.Wait)]
+            : _canWrite ? [new PostButton("/changes", read.UndoStarted ? "change.undo_import_on" : "change.undo_import") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("do", "undoimport"), ("import", read.Id.ToString("D")), ("next", _here)] }] : [];
+        return new ListRow(new Lead(Ic.Download), new Text(head), new Text(string.Join(" · ", parts)), end) { Href = importing ? "/settings/calendar-import" : null };
     }
 
     private string By(ChangeItem item) => item.By switch
