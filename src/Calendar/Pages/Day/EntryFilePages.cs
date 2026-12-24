@@ -116,11 +116,12 @@ public sealed class EntryFilesPage(ReadEntryFiles read, WriteEntryFiles write, D
     public override void Define(PageBody page)
     {
         page.Title("entry.files").Back(_back).Layout("narrow stack");
-        if (_files.Count > 0) page.Add(new Card(null, EntryFileParts.List(_id, _files, _query, _from)));
-        page.Add(new Card(null, new Form(EntryFileParts.Page(_id, _query, _from),
+        var add = new Form(EntryFileParts.Page(_id, _query, _from),
             FilePick.Field(Field, "entry.files_add"),
             new FormActions(new Button("common.save", ButtonKind.Primary) { IconName = Ic.Check }))
-        { Multipart = true }));
+        { Multipart = true };
+        // one card: the menu of the last file opens over the form, a second card would cover it
+        page.Add(new Card(null, _files.Count > 0 ? [EntryFileParts.List(_id, _files, _query, _from), add] : [add]));
     }
 }
 
