@@ -606,7 +606,7 @@ public class TodoBlockTests
         foreach (var change in new[]
         {
             new MoveEntryInput(block.Id, "Another name (example)", start, end), new MoveEntryInput(block.Id, block.Title!, start, end, Notes: "note"), new MoveEntryInput(block.Id, block.Title!, start, end, Location: "here"),
-            new MoveEntryInput(block.Id, block.Title!, start, end, Color: "red"), new MoveEntryInput(block.Id, block.Title!, start, end, Recur: "FREQ=DAILY"), new MoveEntryInput(block.Id, block.Title!, start, end, Reminders: [10]),
+            new MoveEntryInput(block.Id, block.Title!, start, end, Color: "tomato"), new MoveEntryInput(block.Id, block.Title!, start, end, Recur: "FREQ=DAILY"), new MoveEntryInput(block.Id, block.Title!, start, end, Reminders: [10]),
         })
         {
             Assert.Equal("todo.block_fixed", (await w.Plan.Anna.Run(w.Plan.Svc<MoveEntry>(), change)).Error!.Code);
