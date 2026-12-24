@@ -87,7 +87,7 @@ public class AiFreedTests
         Refused(await w.Ai(a, w.Svc<DeleteRoutine>(), routine.Id), plan, "\"Plan\"");
         Refused(await w.Ai(a, w.Svc<PlanNow>(), new None()), plan, "\"Plan\"");
         Refused(await w.Ai(a, w.Svc<UndoRun>(), run.RunId!.Value), plan, "\"Plan\"");
-        Refused(await w.Ai(a, w.Svc<UpdatePlanSettings>(), new PlanSettingsInput(null, null, null, null, null, null, null, null, 3)), plan, "\"Plan\"");
+        Refused(await w.Ai(a, w.Svc<UpdatePlanSettings>(), new PlanSettingsInput("Europe/Berlin", "08:00", "22:00", null, null, null, null, null, 3)), plan, "\"Plan\"");
         Refused(await w.Ai(a, w.Svc<AddFixedBirthday>(), new BirthdayInput("AI (example)", 6, 6, null)), plan, "\"Plan\"");
         Refused(await w.Ai(a, w.Svc<UpdateFixedBirthday>(), new UpdateBirthdayInput(birthday.Id, "AI (example)", 6, 6, null)), plan, "\"Plan\"");
         Refused(await w.Ai(a, w.Svc<DeleteFixedBirthday>(), birthday.Id), plan, "\"Plan\"");
@@ -108,7 +108,7 @@ public class AiFreedTests
         var routine = Ok(await w.Ai(w.Anna, w.Svc<AddRoutine>(), PlanWorld.Walk()));
         Ok(await w.Ai(w.Anna, w.Svc<UpdateRoutine>(), new UpdateRoutineInput(routine.Id, PlanWorld.Walk("Longer (example)", 45))));
         Ok(await w.Ai(w.Anna, w.Svc<PlanNow>(), new None()));
-        Ok(await w.Ai(w.Anna, w.Svc<UpdatePlanSettings>(), new PlanSettingsInput(null, null, null, null, null, null, null, null, 3)));
+        Ok(await w.Ai(w.Anna, w.Svc<UpdatePlanSettings>(), new PlanSettingsInput("Europe/Berlin", "08:00", "22:00", null, null, null, null, null, 3)));
         Ok(await w.Ai(w.Anna, w.Svc<AddFixedBirthday>(), new BirthdayInput("Paula (example)", 6, 6, null)));
         Ok(await w.Ai(w.Anna, w.Svc<DeleteEntry>(), made.Id));          // the door asks first: it is dangerous
 
@@ -130,6 +130,7 @@ public class AiFreedTests
         w.App.Google.AddAccount(Job, "AnnaJob");
         Assert.Equal("ok", await a.ConnectAsync(Job, freePlan: false));
         var account = (await a.AccountAsync(Job)).Id;
+        await Task.Delay(TimeSpan.FromSeconds(2.1), Ct);          // making a calendar is throttled
         var second = Ok(await a.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Job (example)", AccountId: account))).Id;
         var theirs = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and account_id = $2 and google_id = $3", Ct, a.Id, account, Job);
         Ok(await a.Run(w.Svc<UpdateCalendar>(), new CalendarChoiceInput(theirs, true, null, null, null)));
@@ -148,6 +149,7 @@ public class AiFreedTests
             Ok(await w.Ai(a, w.Svc<UndoAddEntry>(), made.Id));
         }
         // a name the AI may not see is not said
+        await Task.Delay(TimeSpan.FromSeconds(2.1), Ct);
         var hidden = Ok(await a.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Secret (example)"))).Id;
         var error = (await w.Ai(a, w.Svc<AddEntry>(), New("AI (example)", 9, hidden))).Error!;
         Assert.Equal("calendar.not_free", error.Code);
@@ -164,7 +166,8 @@ public class AiFreedTests
             Assert.Equal("calendar.ai_choice", (await w.Anna.RunVia(via, w.Svc<UpdateCalendar>(), new CalendarChoiceInput(plan, null, "all", null, null))).Error!.Code);
             Assert.Equal("calendar.ai_choice", (await w.Anna.RunVia(via, w.Svc<UpdateCalendar>(), new CalendarChoiceInput(plan, null, null, null, null, null, true))).Error!.Code);
         }
-        Ok(await w.Ai(w.Anna, w.Svc<ChooseCalendar>(), new CalendarChooseInput(Ok(await w.Anna.Run(w.Svc<MakeCalendar>(), new NewCalendarInput("Sport (example)"))).Id, true)));
+        var read = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and not is_own order by google_id limit 1", Ct, w.Anna.Id);
+        Ok(await w.Ai(w.Anna, w.Svc<ChooseCalendar>(), new CalendarChooseInput(read, true)));
         Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from google_calendar where user_id = $1 and (ai_edit or (not is_ai and ai_visibility <> 'none'))", Ct, w.Anna.Id));
         Assert.False(ToolMarks.IsTool(typeof(UpdateCalendar)));
     }
