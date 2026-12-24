@@ -30,6 +30,9 @@ const formatter = (options) => {
   try { return new Intl.DateTimeFormat(tag, { ...options, timeZone: 'UTC' }); } catch { return new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' }); }
 };
 const dayFormat = () => formatter(NUMERIC.includes(language().slice(0, 2).toLowerCase()) ? { day: '2-digit', month: '2-digit', year: 'numeric' } : { day: 'numeric', month: 'short', year: 'numeric' });
+// data-day (WhenRow): "Di, 22. Dez" / "Tue, 22 Dec", the year only when it is not this one; the dots German puts after the short weekday and month are left out
+const shortDay = (date) => formatter({ weekday: 'short', day: 'numeric', month: 'short', ...(date.getUTCFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
+  .formatToParts(date).map((p) => (p.type === 'weekday' || p.type === 'month' ? p.value.replace(/\.$/, '') : p.value)).join('').replace(/\.,/, ',');
 
 class BDate extends HTMLElement {
   #input = null;       // the field's input; in a range the "from" input
@@ -55,7 +58,7 @@ class BDate extends HTMLElement {
     this.#button = h('button', {
       class: 'input bd-button', type: 'button', id, 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
       'aria-describedby': input.getAttribute('aria-describedby'), 'aria-invalid': input.getAttribute('aria-invalid'), disabled: input.disabled,
-    }, this.#valueEl, icon(this, 'calendar'));
+    }, this.#valueEl, icon(this, this.hasAttribute('data-day') ? 'down' : 'calendar'));
     input.removeAttribute('id');
     input.type = 'hidden';
     this.append(this.#button);
@@ -92,7 +95,7 @@ class BDate extends HTMLElement {
       return;
     }
     const date = parse(this.#input.value);
-    this.#fill(date ? dayFormat().format(date) : word(this, 'empty'));
+    this.#fill(date ? (this.hasAttribute('data-day') ? shortDay(date) : dayFormat().format(date)) : word(this, 'empty'));
     this.#valueEl.classList.toggle('none', !date);
   }
 
