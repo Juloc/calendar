@@ -21,4 +21,16 @@ public sealed class PrintButton(string labelKey = "print.label") : IComponent
         h.Close(Tag.Button);
         h.Close(Tag.BPrint);
     }
+
+    /// <summary>The same as a line of a menu (a page's "⋮").</summary>
+    internal void WriteAsMenuItem(ref Html h)
+    {
+        h.Use("c/PrintButton.js");
+        h.Open(Tag.BPrint); h.Flag(Attr.Hidden);
+        h.Open(Tag.Button); h.Class("menu-item"u8); h.Set(Attr.Type, "button"); h.Set(Attr.Role, "menuitem"); if (Id is not null) h.Set(Attr.Id, Id);
+        Icon.WriteSmall(ref h, IconName);
+        h.T(labelKey);
+        h.Close(Tag.Button);
+        h.Close(Tag.BPrint);
+    }
 }

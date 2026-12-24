@@ -84,3 +84,4 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 :where(dialog::backdrop) { background: var(--scrim); backdrop-filter: blur(2.5px); -webkit-backdrop-filter: blur(2.5px); }
 /* the line on top of a printed page (PageHost, decision 951): paper only, print.css shows it (not the hidden attribute: its !important would beat print.css from its layer) */
 .print-head { display: none; }
+b-print:not([hidden]) { display: contents; }     /* the script's element is no box of its own */
