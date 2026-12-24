@@ -128,7 +128,7 @@ public class EntryFileTests
         var other = await Add(w, w.Anna, "Second (example)");
         var (refused, said) = await Post(w.Anna, other, [File("small.txt"), ("big.bin", new byte[(1 << 20) + 1])]);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, refused);
-        Assert.Contains("zu groß", said);
+        Assert.Contains("größer als erlaubt", said);
         Assert.Empty(await Files(w, w.Anna, other));
         Assert.Equal(10, await Count(w, "select count(*) from files where deleted_at is null"));
     }
@@ -154,7 +154,7 @@ public class EntryFileTests
         await Bin.PurgeAsync(w.Db.Data, "entry", DateTimeOffset.UtcNow, Ct);
         Assert.Equal(0, await Count(w, "select count(*) from entry_file"));
         Assert.Equal(1, await Count(w, "select count(*) from files where id = $1 and deleted_at is not null", file));
-        await w.Db.Data.ExecAsync("update files set deleted_at = now() - interval '2 days'", Ct);
+        // the 30 days are over: the next round removes row and bytes
         await new FilePurgeWorker(w.Db.Data, disk, [], TimeProvider.System, NullLogger<FilePurgeWorker>.Instance).RunOnceAsync(Ct);
         Assert.Equal(0, await Count(w, "select count(*) from files"));
         Assert.False(System.IO.File.Exists(disk.PathOf(file)));

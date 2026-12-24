@@ -14,11 +14,12 @@ create unique index entry_file_once on entry_file (entry_id, file_id, coalesce(s
 create index entry_file_file on entry_file (file_id);
 create index entry_file_series on entry_file (user_id, series) where series is not null;
 
--- A file no entry shows any more goes into base's bin (deleted_at): its purge removes the bytes a day later. Every way a row goes passes here: removed by the person, the entry purged after its 30 days, a disconnect, a calendar no longer listed.
+-- A file no entry shows any more goes into base's bin (deleted_at). Every way a row goes passes here. Taken off by the person, it stays there base's 30 days; gone with its entry (purged after its 30 days, a disconnect, a calendar no longer
+-- listed) it has had them: it is dated back, and base's next hourly round removes row and bytes.
 create function entry_file_gone() returns trigger language plpgsql as $$
 begin
   if not exists (select 1 from entry_file where file_id = old.file_id) then
-    update files set deleted_at = coalesce(deleted_at, now()) where id = old.file_id and user_id = old.user_id;
+    update files set deleted_at = coalesce(deleted_at, case when exists (select 1 from entry where id = old.entry_id) then now() else now() - interval '30 days' end) where id = old.file_id and user_id = old.user_id;
   end if;
   return null;
 end $$;

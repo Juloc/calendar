@@ -563,7 +563,7 @@ A person attaches up to 10 files to an entry of their own (also a read-only one 
 
 **Attachments stay in this app: nothing of them goes to Google, to the AI's tools, to .ics files or to the family's view.**
 
-A deleted entry keeps them while it is in the bin; when the row goes (the purge after 30 days, a disconnect, a calendar no longer listed) a trigger puts a file no entry shows into base's bin, whose purge removes the bytes a day later. A date of a Google series shows the files of the other dates of it (`series`); the row that holds them hands them on when it goes. A changed single date of a series of the app's own calendars, and the new series of "this and all following", get the files the series had then (the same stored file). "Duplicate" copies none.
+A deleted entry keeps them while it is in the bin. A trigger puts a file no entry shows into base's bin: taken off by the person it stays there base's 30 days; gone with its entry row (the purge after 30 days, a disconnect, a calendar no longer listed) it is dated back, so base's next hourly round removes row and bytes. A date of a Google series shows the files of the other dates of it (`series`); the row that holds them hands them on when it goes. A changed single date of a series of the app's own calendars, and the new series of "this and all following", get the files the series had then (the same stored file). "Duplicate" copies none.
 
 ## 4. How a plan is laid (the planner)
 
