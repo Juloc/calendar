@@ -58,6 +58,9 @@ public readonly record struct AllDayItem(string Title, int Cat = 0, string? Href
     /// <summary>The task is done: the tick is filled and posts the wish to open it again.</summary>
     public bool Done { get; init; }
 
+    /// <summary>A timed entry that lies wholly before the first hour the grid shows (a night shift): a pale plate in the row above the hours, its title says the time, so the grid can open at the person's day.</summary>
+    public bool Early { get; init; }
+
     /// <summary>The key of an entry over several days: the page gives the item with the same key on each of its days, and a <see cref="WeekGrid"/> draws one bar over them, in one lane.</summary>
     public string? Span { get; init; }
 
@@ -203,7 +206,8 @@ public static class TimeGrid
     internal static void Block(ref Html h, in TimeBlock block, int column, int from, int to, int lane, int lanes, int move = -1)
     {
         var row = Row(block.Start, from, to);
-        h.Open(block.Href is null ? Tag.Div : Tag.A); h.Class("tg-block"u8); h.Class(PartWords.Category(block.Cat)); h.Class(ColumnClass(column)); h.Class(RowClass(row)); h.Class(SpanClass(Span(block.Minutes, row, from, to)));
+        var seen = block.Minutes - Math.Max(0, from * 60 - block.Start);      // a block that began before the grid ends where it ends
+        h.Open(block.Href is null ? Tag.Div : Tag.A); h.Class("tg-block"u8); h.Class(PartWords.Category(block.Cat)); h.Class(ColumnClass(column)); h.Class(RowClass(row)); h.Class(SpanClass(Span(seen, row, from, to)));
         StateClass(ref h, block.State); EdgeClass(ref h, block.Edge); if (block.Alert is not null) h.Class("alerted"u8);
         if (lanes > 1) h.Class(LaneClass(lane, lanes));
         if (block.Href is not null) h.Set(Attr.Href, block.Href);
@@ -340,7 +344,7 @@ public static class TimeGrid
             h.Close(Tag.Div);
             return;
         }
-        h.Open(item.Href is null ? Tag.Div : Tag.A); h.Class("ad-chip"u8); h.Class(PartWords.Category(item.Cat)); Lane(ref h, item, width, over); TimeGrid.EdgeClass(ref h, item.Edge);
+        h.Open(item.Href is null ? Tag.Div : Tag.A); h.Class("ad-chip"u8); if (item.Early) h.Class("ad-early"u8); h.Class(PartWords.Category(item.Cat)); Lane(ref h, item, width, over); TimeGrid.EdgeClass(ref h, item.Edge);
         if (item.Href is not null) h.Set(Attr.Href, item.Href);
         if (item is { Href: not null, Dialog: true }) TimeGrid.OpensDialog(ref h);
         h.Open(Tag.Span); h.Class("ad-t"u8); h.Text(item.Title); h.Close(Tag.Span);

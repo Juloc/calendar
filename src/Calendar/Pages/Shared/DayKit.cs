@@ -155,16 +155,31 @@ internal static class Rail
         };
     }
 
-    /// <summary>The window of the rail in whole hours: the person's day, widened to hold every block.</summary>
+    /// <summary>How far before the person's day the rail still begins for an early entry; what is earlier belongs to the night (<see cref="Night"/>).</summary>
+    private const int EarlyHours = 2;
+
+    /// <summary>
+    /// The window of the rail in whole hours: it opens at the person's day (as at Google), a little earlier when an entry starts up to two hours before it, and is widened at its end to hold every block. A night shift does not
+    /// open it at midnight: its part before the window is said above the hours.
+    /// </summary>
     public static (int From, int To) Window(string dayStart, string dayEnd, IEnumerable<Placed> placed)
     {
         var from = TimeOnly.TryParse(dayStart, CultureInfo.InvariantCulture, out var s) ? s.Hour : 7;
         var to = TimeOnly.TryParse(dayEnd, CultureInfo.InvariantCulture, out var e) ? e.Hour + (e.Minute > 0 ? 1 : 0) : 21;
+        var day = from;
         foreach (var p in placed)
         {
-            from = Math.Min(from, p.Start / 60);
+            if (p.Start / 60 is var hour && hour < from && hour >= day - EarlyHours && p.Start > 0) from = hour;
             to = Math.Max(to, (p.Start + p.Minutes + 59) / 60);
         }
         return (Math.Clamp(from, 0, 23), Math.Clamp(to, from + 1, 24));
     }
+
+    /// <summary>Whether a block lies wholly before the window of the rail, so no hour of it is drawn.</summary>
+    public static bool Night(Placed p, int from) => p.Start + p.Minutes <= from * 60;
+
+    /// <summary>The words of such a block above the hours: "Night drive until 06:00" when it began the day before, else "03:00 Taxi".</summary>
+    public static string NightText(TextSet set, Placed p) => p.Start == 0
+        ? DateWords.Say(set, "entry.night_until", ("title", Plain(set, p.Entry)), ("time", TimeGrid.Clock(p.Minutes)))
+        : DateWords.Say(set, "entry.night_at", ("title", Plain(set, p.Entry)), ("time", TimeGrid.Clock(p.Start)));
 }

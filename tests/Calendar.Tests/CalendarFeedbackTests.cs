@@ -89,6 +89,25 @@ public partial class CalendarFeedbackTests
     }
 
     [Fact]
+    public async Task A_night_shift_does_not_open_the_day_at_midnight()
+    {
+        await using var w = await StartAsync();
+        await EntryAsync(w, w.Anna, "Shift (example)", "2027-03-09T22:00", "2027-03-10T06:00");
+        await EntryAsync(w, w.Anna, "Taxi (example)", "2027-03-10T03:00", "2027-03-10T03:30");
+        await EntryAsync(w, w.Anna, "Early (example)", "2027-03-10T05:30", "2027-03-10T06:30");
+
+        foreach (var view in new[] { "day", "week" })
+        {
+            var html = View(await Page(w.Anna, "/?view=" + view + "&date=2027-03-10"));
+            Assert.Contains("data-from=\"300\"", html);                                   // 05:00, for the early entry; not 00:00
+            Assert.DoesNotContain(">04:00<", html);
+            Assert.Matches("ad-early[^>]*>\\s*<span class=\"ad-t\">Shift \\(example\\) (bis|until) 06:00<", html);
+            Assert.Contains("<span class=\"ad-t\">03:00 Taxi (example)<", html);
+            Assert.Equal(view == "week" ? 2 : 1, Count(html, "class=\"tg-block"));          // the shift's evening on the 9th and the early entry
+        }
+    }
+
+    [Fact]
     public async Task A_block_on_another_entry_says_so_in_the_views_and_in_its_window()
     {
         await using var w = await StartAsync();
