@@ -634,6 +634,7 @@ The trigger is 3.5. The run's `Range` is from the earliest changed day to `Now +
 ### 4.6 How "skipped" is counted
 
 - A block is `skipped` when the person taps Skip, **or** when the morning run finds it `planned` and entirely in the past, **or** when the person deletes it in Google (3.3). Done: tap Done, or untouched by anything is **not** done.
+- A block the app skips is marked `lapsed` (4.9).
 - Each skip writes a `skip_log` row (per routine or task and day; at most one per reason per day) and, for tasks, increments `task.skip_count`.
 - Skipped is not silent: the Routines page shows per routine "this week: 4 planned, 3 done, 1 skipped; last 4 weeks: 12 of 20 done", and a routine with 3 skips in 7 days gets a note "Often skipped: shorten it, move the window, or pause it?" (the planner does not change a routine by itself).
 - Skip counts raise a task's sort order (rule 6) so it does not sink forever; a task skipped 5 times is suggested for dropping.
@@ -650,6 +651,8 @@ A table of cases (given fixed dates and routines → expected blocks): buffer ar
 ### 4.9 Routines: mark, week and the person's acts
 
 **Mark** (`040_routine_marks.sql`): `routine.colour` (0 to 9) and `routine.icon` (a name of `RoutineMarks.Icons`), both may be empty. `RoutineMarks.Effective` (pure) gives the rest when read: colours in the order of creation from a fixed order without 8 (red), one twice only when nine are taken; the symbol after a word of the title, else `check-circle`. No tool takes or says either; a change keeps them unless the person's page sets `SetMark`.
+
+**Week** (`ReadRoutineWeek`, `[NoTool]`, a Monday): per routine seven local days from the blocks of the routine (entries of origin `routine`; cancelled or deleted never count), in the person's zone. A block is *done*; *planned* (open and not over); *missed* (open and over, or skipped by the app: `entry.lapsed`, `041_block_lapsed.sql`, set when the planner skips what nobody decided, cleared when a person sets a state); or *skipped* (left out by somebody). A day: all done → done; anything planned → planned; else anything missed → missed; else skipped (also partly done, partly left out); no block → none. Time and entry are of the block a tick acts on; with several blocks `done` of `of` stand instead of the time. **Tick** (`TickRoutineDay`): the first open block of the day is done (a missed one counts as open), else the first left out, else (all done) the last is open again, set the way `SetBlockState` sets it (`BlockStates`); a day without a block is not found. `UndoTickRoutineDay` puts the old state back (a missed one lapsed again) while the block is as the tick left it.
 
 ## 5. Plan runs in practice
 
