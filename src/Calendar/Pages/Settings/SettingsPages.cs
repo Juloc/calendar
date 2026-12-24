@@ -98,13 +98,14 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
     private SendFailures _failures = new(0, false);
     private SyncHealth _sync = SyncHealth.Fine;
     private PlanSettings _plan = PlanSettingsStore.Defaults;
-    private bool _canWrite, _canOutside;
+    private bool _canWrite, _canOutside, _canImport;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
         _canOutside = c.Allows(BasePermissions.Settings);      // the base's page for the keys of outside accounts asks for this one
+        _canImport = c.Allows("entries.write");
         // the base's callback sends the person back here with one of four words (a fixed set, never a word of Google's)
         _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" ? c.Query("result") : null;
         var accounts = await c.Run(readAccounts, new None());
@@ -127,11 +128,21 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
         {
             page.Add(Single(_view.Accounts.Count == 0 ? null : _view.Accounts[0]));
             page.Add(Calendars());
+            page.Add(Files());
             return;
         }
         page.Add(Overview());
         foreach (var account in _view.Accounts) page.Add(AccountCard(account));
         page.Add(More());
+        page.Add(Files());
+    }
+
+    /// <summary>Calendars as .ics files, also with no account connected: giving out, and (with the right to write) reading in.</summary>
+    private IComponent Files()
+    {
+        var rows = new List<IComponent>(2) { new ListRow(new Lead(Ic.Download), new T("files.export_title"), null, [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendar-export" } };
+        if (_canImport) rows.Add(new ListRow(new Lead(Ic.Plus), new T("files.import_title"), null, [new Icon(Ic.Right, "chev")]) { Href = "/settings/calendar-import" });
+        return new Card("files.card", new RowList(rows));
     }
 
     private bool AnyConnected => _view.Accounts.Any(a => a.Connected);

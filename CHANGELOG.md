@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- "Google and calendars" leads to giving out and reading in calendars as .ics files again (the card "As a file").
 - Tasks come from To-Do: the planner lays its open tasks as blocks, a tick on a block or on the chip of the day counts in To-Do and can be taken back, and To-Do is told the planned time.
 - Removed: Calendar's own tasks and areas, the read-in of Google Tasks, and the task paths of the door for other apps (dates stay). Nothing is deleted from the database.
 - Files can be attached to an entry, from this device or from the Files app (up to 10 per entry), opened, saved to Files and removed (with Undo). The window of an entry asks before it is left with unsaved changes. They stay in this app: nothing of them goes to Google, the AI, .ics files or the family.

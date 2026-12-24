@@ -73,6 +73,20 @@ public partial class SettingsPageTests
     }
 
     [Fact]
+    public async Task Both_pages_for_calendar_files_are_linked_from_the_google_page_also_with_no_account()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+
+        var (status, html) = await GetAsync(anna, "/settings/google");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("href=\"/settings/calendar-export\"", html);
+        Assert.Contains("href=\"/settings/calendar-import\"", html);
+    }
+
+    [Fact]
     public async Task The_settings_are_areas_each_only_with_its_right_and_old_addresses_lead_on()
     {
         await using var db = await TestDb.CreateAsync();
