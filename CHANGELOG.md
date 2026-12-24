@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Month: an entry of one day has its time, all-day ones and those over several days are bars across the days.
 - Nothing appears or disappears above the calendar any more: what did not arrive at Google, and a lost connection, stand on top of "Changes" (and at the account in the calendar list).
 - A repeating task of To-Do is not laid before its due day (done today, the next one waits); an overdue one at once, single tasks as before.
 - A copy opens with the original's date, the new-entry window asks before typed text is dropped, the question for a dragged series is asked once, "Keep editing" is shorter.

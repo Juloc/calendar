@@ -1,0 +1,76 @@
+using System.Globalization;
+using System.Net;
+using System.Text.RegularExpressions;
+using Base.Data;
+
+namespace Calendar.Tests;
+
+/// <summary>What the calendar draws after the owner's first look (made-up persons Anna and Ben): month chips and bars, calendar stripes, the all-day row, clashes, the dots of the year and the menu of the calendar list.</summary>
+public partial class CalendarFeedbackTests
+{
+    private static readonly CancellationToken Ct = CancellationToken.None;
+
+    private sealed record World(TestDb Db, TestApp App, Person Anna, Person Ben) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() { App.Dispose(); await Db.DisposeAsync(); }
+    }
+
+    private static async Task<World> StartAsync()
+    {
+        var db = await TestDb.CreateAsync();
+        var app = new TestApp(db);
+        var anna = await TestPeople.PersonAsync(app, "anna", "admin");
+        var ben = await TestPeople.PersonAsync(app, "ben", "member");
+        return new World(db, app, anna, ben);
+    }
+
+    private static async Task<Guid> CalendarAsync(World w, Person p, string name, int colour, bool shared = false, string visibility = "all")
+    {
+        var id = Guid.CreateVersion7();
+        await w.Db.Data.ExecAsync("insert into google_calendar (id, user_id, google_id, summary, access_role, is_own, chosen, ai_visibility, shared_with_family, family_visibility, color_choice) values ($1, $2, $3, $4, 'owner', true, true, 'none', $5, $6, $7)",
+            Ct, id, p.Id, id + "@example.com", name, shared, visibility, colour);
+        return id;
+    }
+
+    /// <summary>An entry of Berlin's wall clock, from <paramref name="from"/> to <paramref name="to"/> ("2027-03-10T09:00").</summary>
+    private static async Task<Guid> EntryAsync(World w, Person p, string title, string from, string to, Guid? calendar = null, bool allDay = false, string origin = "hand", string? colour = null, string state = "planned", bool busy = true)
+    {
+        var id = Guid.CreateVersion7();
+        await w.Db.Data.ExecAsync("""
+            insert into entry (id, user_id, calendar_id, google_event_id, origin, kind, title, starts_at, ends_at, all_day, zone, color, state, busy)
+            values ($1, $2, $3, case when $3::uuid is null then null else $1::text end, $4, 'event', $5, ($6::timestamp at time zone 'Europe/Berlin'), ($7::timestamp at time zone 'Europe/Berlin'), $8, 'Europe/Berlin', $9, $10, $11)
+            """, Ct, id, p.Id, calendar, origin, title, DateTime.Parse(from, CultureInfo.InvariantCulture), DateTime.Parse(to, CultureInfo.InvariantCulture), allDay, colour, state, busy);
+        return id;
+    }
+
+    private static async Task<string> Page(Person p, string url)
+    {
+        var (status, html) = await SettingsPageTests.GetAsync(p, url);
+        Assert.Equal(HttpStatusCode.OK, status);
+        return WebUtility.HtmlDecode(html);
+    }
+
+    /// <summary>The drawn view only: the calendar list and the small month stand outside it.</summary>
+    private static string View(string html) => Regex.Match(html, "data-swap=\"cal-view\".*?data-swap=\"cal-mini\"", RegexOptions.Singleline) is { Success: true } m ? m.Value : html;
+
+    private static int Count(string html, string pattern) => Regex.Matches(html, pattern).Count;
+
+    [Fact]
+    public async Task The_month_draws_one_day_with_its_time_and_all_day_or_longer_as_bars()
+    {
+        await using var w = await StartAsync();
+        await EntryAsync(w, w.Anna, "Timed (example)", "2027-03-10T08:30", "2027-03-10T09:00");
+        await EntryAsync(w, w.Anna, "Whole (example)", "2027-03-11T00:00", "2027-03-12T00:00", allDay: true);
+        // over a week's end (Sunday 14 March) and over the month's end
+        await EntryAsync(w, w.Anna, "Trip (example)", "2027-03-13T00:00", "2027-03-17T00:00", allDay: true);
+        await EntryAsync(w, w.Anna, "Night (example)", "2027-03-31T22:00", "2027-04-01T02:00");
+
+        var month = View(await Page(w.Anna, "/?view=month&date=2027-03-01"));
+        Assert.Matches("mg-timed[^\"]*\"><i class=\"mg-dot\"[^>]*></i><span class=\"mg-time\">08:30</span>", month);
+        Assert.Matches("class=\"mg-chip[^\"]*mg-bar[^\"]*\">Whole \\(example\\)<", month);
+        // one title in each week the bar runs through
+        Assert.Equal(2, Count(month, "mg-bar[^\"]*\">Trip \\(example\\)<"));
+        Assert.Matches("mg-bar[^\"]*\">Night \\(example\\)<", month);
+        Assert.DoesNotContain("mg-time\">22:00", month);
+    }
+}

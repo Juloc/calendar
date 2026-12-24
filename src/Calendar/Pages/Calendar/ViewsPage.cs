@@ -283,11 +283,25 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         foreach (var d in shown)
         {
             var chips = new List<MonthChip>();
-            foreach (var due in d.Todo ?? []) chips.Add(new MonthChip("☐ " + due.Title, false, 9));
-            foreach (var item in d.Items) chips.Add(new MonthChip(Rail.Plain(_texts, item.Entry), d.Day < _today, Rail.Cat(item.Entry)));
+            // a To-Do item with a time is an entry with a time; one without is a bar of its day
+            foreach (var due in d.Todo ?? [])
+                chips.Add(due.Time is { } t
+                    ? new MonthChip("☐ " + due.Title, false, 9) { Time = t.ToString("HH:mm", CultureInfo.InvariantCulture) }
+                    : new MonthChip("☐ " + due.Title, false, 9));
+            foreach (var item in d.Items) chips.Add(Chip(item.Entry, d.Day));
             days[d.Day] = new MonthDay(chips.Count, chips, Url(CalView.Day, d.Day));
         }
         return new MonthGrid("month.label", Period.Of(PeriodKind.Month, _date), _today, days) { MaxChips = MaxMonthChips, Neighbours = true, Add = d => Url(CalView.Day, d) };
+    }
+
+    /// <summary>One entry of one day of the month: with its time, or, all day or over several days, the piece of a bar that the grid draws over the days of the same key.</summary>
+    private MonthChip Chip(EntryDto e, DateOnly day)
+    {
+        var (first, last) = Rail.Days(e, _zone);
+        var bar = e.AllDay || last > first;
+        // a bar is as quiet as a whole: past when its last day is
+        var chip = new MonthChip(Rail.Plain(_texts, e), (bar ? last : day) < _today, Rail.Cat(e));
+        return bar ? chip with { Span = Rail.SpanKey(e, first) } : chip with { Time = EntryForm.Clock(e.Start, _zone) };
     }
 
     private IComponent[] Overview()

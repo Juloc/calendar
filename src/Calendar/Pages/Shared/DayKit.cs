@@ -122,6 +122,13 @@ internal static class Rail
         return list;
     }
 
+    /// <summary>The first and the last local day of an entry (an end at midnight belongs to the day before).</summary>
+    public static (DateOnly First, DateOnly Last) Days(EntryDto e, TimeZoneInfo zone) =>
+        (EntryForm.LocalDay(e.Start, zone), EntryForm.LocalDay(e.End > e.Start ? e.End.AddTicks(-1) : e.Start, zone));
+
+    /// <summary>The key of an entry over several days: the same on each of its days (an occurrence of a repeat has its own first day).</summary>
+    public static string SpanKey(EntryDto e, DateOnly first) => e.Id.ToString("N") + "-" + Pages.Days.Iso(first);
+
     private static int Minute(DateTimeOffset instant, TimeZoneInfo zone)
     {
         var local = TimeZoneInfo.ConvertTime(instant, zone);
