@@ -37,6 +37,7 @@
 /* no fill and no edge (a key in a bar that has its own plate: the selection in the head) */
 .btn.bare { --own: transparent; --btn-ink: var(--text); --btn-edge: none; }
 .btn.bare:hover { --own: color-mix(in oklab, var(--text) 8%, transparent); }
+.selection-bar > .btn:is(.ghost, .quiet):not(.dgo) { --btn-ink: var(--bg); }     /* the bar of chosen rows is the other scheme's colour (--text under --bg): a key with no plate of its own is written in the bar's ink */
 /* on a dark screen (the terminal's keys) */
 .btn.screen { --own: var(--screen-key); --btn-ink: var(--screen-key-ink); --btn-edge: none; }
 .btn.screen[aria-pressed="true"] { --own: var(--accent-soft); --btn-ink: var(--accent-ink); }
@@ -136,16 +137,6 @@
 .btn.sm.busy::after { border-color: var(--on-accent-soft); border-top-color: transparent; width: 16px; height: 16px; }
 .btn.ghost.busy::after { border-color: var(--accent-ink); border-top-color: transparent; }
 
-/* the icon keys of a sheet's foot (delete, copy) are all alike: round, a full touch target, with the surface of the foot's quiet buttons (the foot's own width rule made them slim pills, decision 958) */
-.sheet-foot .btn.icon-only { flex: none; width: var(--touch, 44px); min-width: var(--touch, 44px); height: var(--touch, 44px); min-height: var(--touch, 44px); padding: 0; border-radius: 50%; }
-.sheet-foot .btn.ghost.icon-only { --own: var(--btn-fill); --btn-edge: var(--raised); }
-.sheet-foot form { margin: 0; display: flex; }
-/* two icon keys and two keys with words in one row of a phone: the words stand without their icons, so none runs over its edge */
-@media (max-width: 599px) { .sheet-foot-start:has(> :nth-child(2)) + .sheet-foot-end > .btn > .icon { display: none; } }
-/* deleting is red and stands apart from the other keys of the foot */
-.sheet-foot .btn.dgo.icon-only { --btn-ink: var(--danger); }
-.sheet-foot-start > .dgo:not(:last-child), .sheet-foot-start > form:not(:last-child):has(> .dgo) { margin-inline-end: var(--s2); }
-
 /* ---------- form B of a post button (decision 984): a tinted key, the colour says what happens (accent, ok, bad) ---------- */
 .btn.f-b:is(.tone-accent, .tone-ok, .tone-bad) { --tone: var(--accent); --own: color-mix(in oklab, var(--tone) 18%, var(--surface)); --btn-ink: color-mix(in oklab, var(--tone) 55%, var(--text)); --btn-edge: var(--raised); }
 .btn.f-b.tone-ok { --tone: var(--tile-ok); }
@@ -173,5 +164,7 @@ b-copy.copied > .btn.copy-btn { --own: var(--tile-ok); --btn-ink: var(--on-tile)
   :root:not([data-scheme="light"]) .rs2 .pcrow .btn:hover, :root:not([data-scheme="light"]) .rs2 .pcrow .btn[aria-expanded="true"] { background: var(--accent-soft) !important; }
 }
 
+/* the filter bar's "Filter" key in a narrow bar (FilterBar.css, container fb): a round key as high and as wide as the search beside it */
+@container fb (max-width: 639px) { .fb-form .btn.fb-open { width: var(--input-h); min-width: var(--input-h); height: var(--input-h); padding: 0; border-radius: var(--r-full); } }
 /* ---------- the round arrows and the close of a gallery (decision 984) ---------- */
 .btn.gal-key.icon-only { height: 44px; border-radius: 50%; }

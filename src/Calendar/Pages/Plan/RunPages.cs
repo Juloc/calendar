@@ -54,11 +54,11 @@ public static class ChangeColumns
 /// leaves one kind would leave one column empty). Every button is a post, so it works without script. The person is the caller and the services name the owner in every statement (DATA-03).
 /// </summary>
 [Page("/changes", "plans.read", MaxBody = 4096)]
-[Budget(Calls = 2, Trips = 5)]          // the plan settings (the zone), then what changed: its rows first, then what they hold (a fixed number of trips, not one per row)
-public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner runner, IClientReader clients, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
+[Budget(Calls = 4, Trips = 9)]          // the plan settings (the zone), whether Google is in step, what was lost there, then what changed: its rows first, then what they hold (a fixed number of trips, not one per row)
+public sealed class ChangesPage(ReadChanges read, ReadNotices readNotices, ReadSyncHealth readSync, UndoChange undo, ImportRunner runner, IClientReader clients, UndoDelete bringBack, ReadPlanSettings readSettings, TimeProvider clock, TextCatalog texts) : Page
 {
     // a page stays small: this many items, and of a run this many changes before "show all"
-    private const int PageItems = 15, RunLines = 5;
+    private const int PageItems = 15, RunLines = 5, MaxLost = 5;          // read ones make room for the next
     private const string ListId = "changes-list";
 
     private TextSet _texts = TextSet.Empty;
@@ -69,6 +69,9 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
     private string _who = "all", _here = "/changes";
     private DateOnly? _before;          // the day the piece before ended with: its name is not said again
     private string? _cursor;
+    private DateOnly _today;
+    private SyncHealth _sync = SyncHealth.Fine;
+    private IReadOnlyList<Calendar.Entries.NoticeRow> _lost = [];
     private (string Name, string Value)[]? _ask;          // what was asked to be taken back, when the guests' question is open
 
     public override async ValueTask Load(PageContext c)
@@ -89,7 +92,20 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         var view = await c.Run(read, new ChangesInput(_who, _deleted, c.Query("cursor"), PageItems, c.QueryGuid("run")) { RunLines = RunLines });
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _view = view.Value;
+        // what did not arrive at Google stands on top of the whole list; a help: the list shows without it
+        if (_cursor is not null || _deleted || _who != "all") return;
+        _today = Days.Today(clock, _zone);
+        if ((await c.Run(readSync, new None())) is { Ok: true } sync) _sync = sync.Value;
+        if ((await c.Run(readNotices, new None())) is { Ok: true } notices) _lost = [.. notices.Value.Where(n => _texts.Has("notice." + n.Kind)).Take(MaxLost)];
     }
+
+    /// <summary>The changes that were lost or replaced at Google, one line each, until the person says they have read it.</summary>
+    private Card Lost() => new("change.lost", new RowList([.. _lost.Select(n =>
+    {
+        var title = n.Lost.ValueKind == System.Text.Json.JsonValueKind.Object && n.Lost.TryGetProperty("title", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString()! : "";
+        return (IComponent)new ListRow(new Lead(Ic.Alert, "d"), new Say("notice." + n.Kind, ("title", title)), n.Account is { } account ? new Say("notice.account", ("account", account)) : null,
+            _canWrite ? [new PostButton("/notices/" + n.Id.ToString("D") + "/seen", "notice.ok") { Mini = true, Fields = [("next", "/changes")] }] : []);
+    })]));
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
@@ -146,6 +162,9 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         Chip Who(string who, string key) => new(who == "all" ? "/changes" : "/changes?who=" + who, key, !_deleted && _who == who);
         page.Add(new Chips("change.filter", Who("all", "change.who.all"), Who("ai", "change.who.ai"), Who("planner", "change.who.planner"), Who("person", "change.who.person"),
             new Chip("/changes?deleted=1", "change.who.deleted", _deleted) { Count = _view.InBin > 0 ? _view.InBin : null }));
+
+        if (_sync.Any) page.Add(SyncWords.Notice(_texts, _sync, _today, _zone, "/changes", _canPlan));
+        if (_lost.Count > 0) page.Add(Lost());
 
         // the base keeps every call of the AI's tools (also what only read or was refused) and the changes of routines: its page is one row from here, at the foot of the last column of the last piece
         var ai = _view.Next is null ? new Card(null, new RowList([new ListRow(new Lead(Ic.Activity), new T("change.ai_row"), new T("change.ai_sub"), [new Icon(Ic.Right, "chev")]) { Href = "/settings/ai-activity" }])) : null;

@@ -79,6 +79,8 @@ internal static class Rail
 
     public static int Cat(EntryDto e) => Calendar.Views.CalendarColours.OfEntry(e);
 
+    public static int? Edge(EntryDto e) => Calendar.Views.CalendarColours.Edge(e);
+
     /// <summary>The title of an entry; a busy time of the family has none.</summary>
     public static string Plain(TextSet set, EntryDto e) => string.IsNullOrEmpty(e.Title) ? DateWords.Plain(set, "entry.busy.short") : e.Title;
 
@@ -122,6 +124,13 @@ internal static class Rail
         return list;
     }
 
+    /// <summary>The first and the last local day of an entry (an end at midnight belongs to the day before).</summary>
+    public static (DateOnly First, DateOnly Last) DayRange(EntryDto e, TimeZoneInfo zone) =>
+        (EntryForm.LocalDay(e.Start, zone), EntryForm.LocalDay(e.End > e.Start ? e.End.AddTicks(-1) : e.Start, zone));
+
+    /// <summary>The key of an entry over several days: the same on each of its days (an occurrence of a repeat has its own first day).</summary>
+    public static string SpanKey(EntryDto e, DateOnly first) => e.Id.ToString("N") + "-" + Days.Iso(first);
+
     private static int Minute(DateTimeOffset instant, TimeZoneInfo zone)
     {
         var local = TimeZoneInfo.ConvertTime(instant, zone);
@@ -134,14 +143,16 @@ internal static class Rail
     /// The block of the grid for a placed entry. One the person may open links to its page; what the family shares is busy time (striped). A block of a routine or task carries the spark of the planner and its state (done, skipped);
     /// after the time stands what it is, or the place of a date.
     /// </summary>
-    public static TimeBlock Block(TextSet set, Placed p, string? from = null)
+    public static TimeBlock Block(TextSet set, Placed p, string? from = null, IReadOnlyDictionary<(Guid, DateOnly?), EntryDto>? clashes = null)
     {
         var e = p.Entry;
         var state = !e.Mine ? BlockState.Busy : e.State switch { "done" => BlockState.Done, "skipped" => BlockState.Skipped, _ => BlockState.Normal };
         var sub = !e.Mine ? string.IsNullOrEmpty(e.Title) ? null : DateWords.Plain(set, "entry.busy.short")
             : IsBlock(e) ? DateWords.Plain(set, e.Origin == "task" ? "cal.todo" : "cal.routine")
             : string.IsNullOrEmpty(e.Location) ? null : e.Location;
-        return new TimeBlock(Plain(set, e), p.Start, p.Minutes, Cat(e), e.Mine ? Href(e, from) : null, state, IsBlock(e) ? Ic.Spark : null, sub) { Dialog = true };
+        return new TimeBlock(Plain(set, e), p.Start, p.Minutes, Cat(e), e.Mine ? Href(e, from) : null, state, IsBlock(e) ? Ic.Spark : null, sub) {
+            Dialog = true, Edge = Edge(e), Alert = clashes is not null && clashes.TryGetValue((e.Id, e.OccurrenceDate), out var other) ? new BlockAlert("block.on_top", ("other", Plain(set, other))) : null,
+        };
     }
 
     /// <summary>The window of the rail in whole hours: the person's day, widened to hold every block.</summary>

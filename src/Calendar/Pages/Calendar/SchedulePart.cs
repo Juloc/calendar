@@ -14,9 +14,12 @@ namespace Calendar.Pages;
 /// </summary>
 internal static class Schedule
 {
-    public const string ListId = "sched-list", PartRoute = "/schedule/rows";
+    public const string PartRoute = "/schedule/rows";
 
-    public static List<AgendaDay> Days(TextSet set, IReadOnlyList<EntryDto> entries, IReadOnlyList<TodoDue> todo, DateOnly from, int count, TimeZoneInfo zone, string back, Func<DateOnly, string> dayHref)
+    /// <summary>What the list beside the chosen entry does otherwise: an own entry leads to <see cref="Href"/> (no dialog), its time and place stand apart, and the chosen one is marked.</summary>
+    public sealed record Pane(Func<EntryDto, string> Href, Guid? Chosen, DateOnly? On);
+
+    public static List<AgendaDay> Days(TextSet set, IReadOnlyList<EntryDto> entries, IReadOnlyList<TodoDue> todo, DateOnly from, int count, TimeZoneInfo zone, string back, Func<DateOnly, string> dayHref, Pane? pane = null)
     {
         var days = new List<AgendaDay>();
         foreach (var d in ScheduleDays.Group(entries, from, count, zone, todo))
@@ -28,7 +31,12 @@ internal static class Schedule
             {
                 var block = Rail.Block(set, new Placed(item.Entry, item.Start, item.AllDay ? 0 : (int)(item.Entry.End - item.Entry.Start).TotalMinutes), back);
                 var when = item.AllDay ? DateWords.Plain(set, "day.all_day") : EntryForm.Clock(item.Entry.Start, zone) + "–" + EntryForm.Clock(item.Entry.End, zone);
-                rows.Add(new AgendaEntry(block.Title, block.Sub is null ? when : when + " · " + block.Sub, block.Cat, block.Href, block.Mark, block.State) { Dialog = block.Dialog });
+                rows.Add(pane is null
+                    ? new AgendaEntry(block.Title, block.Sub is null ? when : when + " · " + block.Sub, block.Cat, block.Href, block.Mark, block.State) { Dialog = block.Dialog, Edge = block.Edge }
+                    : new AgendaEntry(block.Title, when, block.Cat, item.Entry.Mine ? pane.Href(item.Entry) : null, block.Mark, block.State)
+                    {
+                        Edge = block.Edge, Place = block.Sub, Selected = item.Entry.Mine && pane.Chosen == item.Entry.Id && pane.On == item.Entry.OccurrenceDate,
+                    });
             }
             days.Add(new AgendaDay(d.Day, rows, dayHref(d.Day)));
         }
@@ -37,7 +45,11 @@ internal static class Schedule
 
     public static string Address(DateOnly from, bool family) => PartRoute + "?date=" + Pages.Days.Iso(from) + (family ? "&family=1" : "");
 
-    /// <summary>The first day after the month of <paramref name="day"/>. The list ends its stretches there: base's <c>Agenda</c> draws a card with its month's name for each one, so a month is named once and is one card.</summary>
+    /// <summary>The same for the list beside the chosen entry: it carries the day of the page and what is chosen, so the next rows lead and mark like the first.</summary>
+    public static string PaneAddress(DateOnly from, bool family, DateOnly shown, Guid? chosen, DateOnly? on) =>
+        Address(from, family) + "&pane=" + Pages.Days.Iso(shown) + (chosen is { } id ? "&sel=" + id.ToString("D") + (on is { } d ? "&on=" + Pages.Days.Iso(d) : "") : "");
+
+    /// <summary>The first day after the month of <paramref name="day"/>: the list ends its stretches there, so a month is named once.</summary>
     public static DateOnly NextMonth(DateOnly day) => new DateOnly(day.Year, day.Month, 1).AddMonths(1);
 
     /// <summary>The entries the views draw: the person's own that are not hidden and the family's, without done and skipped blocks when the person chose so.</summary>
@@ -69,12 +81,18 @@ public sealed class SchedulePart(ReadViewSetup readSetup, ReadEntries readEntrie
         var to = Schedule.NextMonth(from);
         var view = await c.Run(readEntries, new EntryRange(Days.Start(from, zone).ToString("o"), Days.Start(to, zone).ToString("o"), family ? "family" : null) { Todo = new TodoSpan(from, to) });
         if (!view.Ok) { c.Fail(view.Error!); return; }
+        // pane: the list beside the chosen entry
+        var shown = Days.Parse(c.Query("pane"));
+        var (chosen, on) = (c.QueryGuid("sel"), Days.Parse(c.Query("on")));
+        var pane = shown is { } page ? new Schedule.Pane(e => CalendarViews.Url(CalView.Agenda, page, asked, chosen: e.Id, on: e.OccurrenceDate), chosen, on) : null;
         var days = Schedule.Days(set, Schedule.Drawn(view.Value, setup.Value.View), view.Value.Todo, from, to.DayNumber - from.DayNumber, zone, CalendarViews.Url(CalView.Agenda, from, asked),
-            d => CalendarViews.Url(CalView.Day, d, asked));
+            d => CalendarViews.Url(CalView.Day, d, asked), pane);
         var next = to.Year <= 2099 ? CalendarViews.Url(CalView.Agenda, to, asked) : null;
         var parts = new List<IComponent>(2);
-        if (days.Count > 0) parts.Add(new Agenda("schedule.label", today, days));
-        parts.Add(new Pager(next) { Part = days.Count > 0 ? Schedule.Address(to, asked) : null, Into = Schedule.ListId });
+        // the rows go into the card that stands (no second card, no month named twice)
+        if (days.Count > 0) parts.Add(new Agenda("schedule.label", today, days) { After = from.AddDays(-1), Narrow = pane is not null });
+        parts.Add(new Pager(next) { Part = days.Count == 0 ? null : shown is { } at ? Schedule.PaneAddress(to, asked, at, chosen, on) : Schedule.Address(to, asked),
+            Keep = shown is not null, Back = shown is { } day ? "agenda:" + Days.Iso(day) + (asked ? ":family" : "") : null });
         _rows = new El(Tag.Ul, [.. parts]);
     }
 

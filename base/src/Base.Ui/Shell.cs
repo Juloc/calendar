@@ -46,7 +46,8 @@ public sealed record Place(string Path, string TextKey, string Icon, string Perm
     /// </summary>
     public bool PhoneBar { get; init; }
 
-    /// <summary>The key of a small heading above this place in the side list (and above the following places until another group starts), for example "Mine"; none for a plain list. The phone's pill ignores it.</summary>
+    /// <summary>The key of a small heading above this place in the side list (and above the following places until another group starts), for example "Mine"; none for a plain list. The phone's pill ignores it.
+    /// An area of the administration may name one too: then the administration's side menu and its list on a phone have these headings.</summary>
     public string? NavGroup { get; init; }
 
     /// <summary>
@@ -67,6 +68,12 @@ public sealed record Place(string Path, string TextKey, string Icon, string Perm
 
     /// <summary>The name in the phone's bar when the one of the side list is too long for it (<c>"All inboxes"</c> there, <c>"Inbox"</c> here); null: the same name.</summary>
     public string? BarKey { get; init; }
+
+    /// <summary>
+    /// A quiet round key at the right of the heading this place starts (<see cref="NavGroup"/>) in the side list, for example "add or change an account" beside "Accounts" (decision 991): a path of this app and the key of its name.
+    /// It is a link like the entries, so the page behind it checks who may open it. Null (the default): the heading stands alone. A phone has no side list: give its page the same way.
+    /// </summary>
+    public (string Path, string TextKey, string Icon)? GroupKey { get; init; }
 
     /// <summary>
     /// The person's own entries stand here (decision 946, <see cref="IPersonMenu"/>): on a wide screen the side menu shows the person's groups in place of this entry; a phone's bar shows this place, and its page lists the groups
@@ -133,6 +140,9 @@ public sealed class ShellInfo
     /// <summary>The page gets smaller when the keyboard of a phone opens (<c>BaseAppOptions.KeyboardResizes</c>).</summary>
     public bool KeyboardResizes { get; init; }
 
+    /// <summary>The page behaves like an installed app on a phone (<c>BaseAppOptions.AppTouch</c>).</summary>
+    public bool AppTouch { get; init; }
+
     /// <summary>The app serves designed icons (<c>BaseAppOptions.AppIcon</c>): its pages also link <c>/favicon.svg</c>, <c>/favicon-32.png</c> and <c>/favicon.ico</c>.</summary>
     public bool DesignedIcons { get; init; }
 
@@ -163,6 +173,12 @@ public sealed class ShellInfo
     }
 
     public string AppName { get; }
+
+    /// <summary>The app's name per language (<c>BaseAppOptions.LocalName</c>, decision 994); null (default): <see cref="AppName"/> in every language.</summary>
+    public Func<string, string>? LocalName { get; init; }
+
+    /// <summary>The name in the language of the page.</summary>
+    public string NameFor(string language) => LocalName?.Invoke(language) ?? AppName;
     public Glyph Mark { get; }
 
     /// <summary>The app serves its own <c>/icon.svg</c> from its wwwroot (its logo, the one the installed app shows): the brand tile of the side list and of the phone's top bar shows that image instead of the glyph. false: the glyph, as always.</summary>
@@ -337,18 +353,19 @@ internal static class ShellFrame
     /// <summary>
     /// The list of areas of one side, for the phone (it has no side menu) and for a wide screen without script: the settings areas (<paramref name="admin"/> false) or the administration areas the person may open, each with icon, name, its line and an arrow.
     /// On the list of the top level a wide screen goes to the first area (decision 859, as 830 did): the server writes it as <c>data-first</c> and <c>SettingsLayout.js</c> decides by the width. A <paramref name="parent"/> lists the sub areas of that area.
+    /// Until it is there the list is not drawn (SettingsLayout.css), so nothing flashes. A page of the guided setup (<paramref name="stay"/>) keeps the list, with the step above it, at every width.
     /// </summary>
-    internal static void AreaList(ref Html h, ShellInfo info, RequestScope scope, string? parent = null, Place? here = null, bool admin = false, bool inDesk = false)
+    internal static void AreaList(ref Html h, ShellInfo info, RequestScope scope, string? parent = null, Place? here = null, bool admin = false, bool inDesk = false, bool stay = false)
     {
         h.Open(Tag.Nav); h.Class("area-list"u8); h.AttrT(Attr.AriaLabel, admin ? "shell.admin_nav" : "shell.settings_nav");
-        if (parent is null && info.Frame == AppFrame.Menu && FirstArea(info, scope, admin) is { } first) { h.Set(Attr.Data("first"), first); h.Use("c/SettingsLayout.js"); }
+        if (parent is null && !stay && info.Frame == AppFrame.Menu && FirstArea(info, scope, admin) is { } first) { h.Set(Attr.Data("first"), first); h.Use("c/SettingsLayout.js"); }
         string? group = null;
         var open = false;
         foreach (var p in info.Places)
         {
             if (!p.IsArea || p.Parent != parent || !Visible(scope, p) || (parent is null && p.IsAdminArea != admin)) continue;
-            // the group's big title over its areas (decision 877: a set-in tray with raised entries); the administration and a list of sub areas are one group without a title
-            var title = parent is null && !admin ? p.SettingsGroup : null;
+            // the group's big title over its areas (decision 877: a set-in tray with raised entries); the administration has titles only when its places name a NavGroup, a list of sub areas has none
+            var title = parent is null ? AreaHeading(p, admin) : null;
             if (!open || title != group)
             {
                 if (open) h.Close(Tag.Section);
@@ -371,6 +388,9 @@ internal static class ShellFrame
         }
         h.Close(Tag.Nav);
     }
+
+    /// <summary>The heading an area stands under: its settings group, or in the administration the <see cref="Place.NavGroup"/> it names (none: no heading, as before).</summary>
+    private static string? AreaHeading(Place p, bool admin) => admin ? p.NavGroup : p.SettingsGroup;
 
     /// <summary>One area in the list: icon, name (with its tag), the line under it and an arrow.</summary>
     private static void AreaLine(ref Html h, Place p, bool current, bool tag)
@@ -399,7 +419,7 @@ internal static class ShellFrame
         if (info.OwnLogo || info.DesignedIcons) { h.Open(Tag.Img); h.Set(Attr.Src, "/icon.svg"); h.Set(Attr.Alt, ""); }      // the app brings its own /icon.svg (its wwwroot or its designed set): the tile shows that image, from this origin (img-src 'self')
         else info.Mark.Write(ref h);
         h.Close(Tag.Span);
-        h.Open(Tag.B); h.Text(info.AppName); h.Close(Tag.B);
+        h.Open(Tag.B); h.Text(info.NameFor(h.Texts.Language)); h.Close(Tag.B);
         h.Close(Tag.A);
     }
 
@@ -489,7 +509,7 @@ internal static class ShellFrame
         foreach (var p in info.Places)
         {
             if (!p.IsArea || p.Parent is not null || p.IsAdminArea != admin || !Visible(scope, p)) continue;
-            if (!admin && p.SettingsGroup != group) { group = p.SettingsGroup; h.Open(Tag.Div); h.Class("nav-label"u8); h.T(group!); h.Close(Tag.Div); }
+            if (AreaHeading(p, admin) is var title && title != group) { group = title; if (title is not null) { h.Open(Tag.Div); h.Class("nav-label"u8); h.T(title); h.Close(Tag.Div); } }
             AreaItem(ref h, p, ReferenceEquals(p, here), BadgeOf(badges, p, info, caller));
         }
     }
@@ -608,6 +628,7 @@ internal static class ShellFrame
         if ((marks & PageMarks.SplitTitle) != 0) h.Class("with-split-title"u8);
         if ((marks & PageMarks.KeepsTitle) != 0) h.Class("keeps-title"u8);
         if ((marks & PageMarks.Tray) != 0) h.Class("with-tray"u8);
+        if ((marks & PageMarks.HeadTabs) != 0) h.Class("head-tabs"u8);
     }
 
     /// <summary>Everything before the content of the page: the skip link, the side menu, the head, and the opening of <c>main</c>.</summary>
@@ -657,7 +678,12 @@ internal static class ShellFrame
                     if (!Visible(scope, p) || p.MenuOnly || p.IsArea || p.Foot || p.Under is not null) continue;      // a place under a head is written with its group (decision 876)
                     var subs = NavGroups.IsHead(info.Places, p) ? GroupPlaces(info, scope, p) : null;
                     if (subs is { Count: 0 }) continue;       // a head with no place the person may open is not shown
-                    if (p.NavGroup is not null && p.NavGroup != navGroup) { h.Open(Tag.Div); h.Class("nav-label"u8); h.T(p.NavGroup); h.Close(Tag.Div); }
+                    if (p.NavGroup is not null && p.NavGroup != navGroup)
+                    {
+                        h.Open(Tag.Div); h.Class("nav-label"u8); if (p.GroupKey is not null) h.Class("with-key"u8); h.T(p.NavGroup);
+                        if (p.GroupKey is { } key) new LinkButton(key.Path, key.TextKey, ButtonKind.Quiet) { IconOnly = true, IconName = key.Icon, Mini = true }.Write(ref h);
+                        h.Close(Tag.Div);
+                    }
                     navGroup = p.NavGroup;
                     // the person's own groups stand in place of this entry (decision 946); without any the entry itself
                     if (p.PersonMenu && PersonMenus.Of(info, caller) is { Count: > 0 } folds) { new PersonMenuNav(folds, PersonMenus.Current(folds, place) is null ? path : place).Write(ref h); continue; }
@@ -744,7 +770,7 @@ internal static class ShellFrame
 
     private static BarPlan Plan(TextSet texts, ShellInfo info, PageActions? acts, Toolbar? toolbar, MenuItem[]? headMenu, List<(Place Head, List<Place> Places)>? groups, string? titleKey, string? titleText, string? back, int fixedKeys, bool headSlot, bool searchInPage, bool fitTitle, IComponent? slot)
     {
-        var name = titleKey is not null ? WebUtility.HtmlDecode(Encoding.UTF8.GetString(texts.Get(titleKey))) : titleText ?? (back is null ? "    " + info.AppName : "");      // no page name: the app stands there, its tile as wide as four letters
+        var name = titleKey is not null ? WebUtility.HtmlDecode(Encoding.UTF8.GetString(texts.Get(titleKey))) : titleText ?? (back is null ? "    " + info.NameFor(texts.Language) : "");      // no page name: the app stands there, its tile as wide as four letters
         var fit = new BarFit(fixedKeys, name, back is not null, CalendarBar.RoomOf(slot)) { NoSearch = searchInPage, Small = fitTitle };
         var filterCount = toolbar?.Filters.Length ?? 0;
         var movable = acts?.Movable(filterCount) ?? filterCount;
@@ -1113,7 +1139,7 @@ internal static class ShellFrame
 
 /// <summary>What the frame knows of a page's content before it writes it (the parts standing directly in the page; one nested deeper is still found by the stylesheet's <c>:has()</c>).</summary>
 [Flags]
-internal enum PageMarks { None = 0, Panel = 1, Search = 2, SplitTitle = 4, KeepsTitle = 8, Tray = 16 }
+internal enum PageMarks { None = 0, Panel = 1, Search = 2, SplitTitle = 4, KeepsTitle = 8, Tray = 16, HeadTabs = 32 }
 
 /// <summary>A part that says which <see cref="PageMarks"/> it brings.</summary>
 internal interface IMarksFrame { PageMarks Marks { get; } }

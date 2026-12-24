@@ -60,6 +60,31 @@ public sealed class DayNoticeTests
     }
 
     [Fact]
+    public async Task A_lost_edit_rings_the_bell_once_and_leads_to_changes()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var day = new DateOnly(2027, 1, 12);
+        Task Lost(Guid user, string title, string kind) =>
+            w.Db.Data.ExecAsync("insert into sync_notice (id, user_id, entry_id, kind, lost) values ($1, $2, $3, $4, jsonb_build_object('title', $5::text))", Ct, Guid.CreateVersion7(), user, Guid.CreateVersion7(), kind, title);
+        Task<List<Told>> Bell(Guid user) => w.Db.Data.QueryAsync("select kind, title, body, link from notifications where user_id = $1 and kind = 'lost' order by id",
+            r => new Told(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)), Ct, user);
+
+        await Lost(w.Anna.Id, "Dentist Alex", "not_sent");
+        await Run(w, At(day, 3));
+        await Run(w, At(day, 3, 1));
+        var told = Assert.Single(await Bell(w.Anna.Id));
+        Assert.Contains("Dentist Alex", told.Body);
+        Assert.Equal("/changes", told.Link);
+        Assert.Empty(await Bell(w.Ben.Id));
+        // a further one is told too; a seen one is not
+        await Lost(w.Anna.Id, "Walk Paul", "refused");
+        await Lost(w.Anna.Id, "Old Sam", "refused");
+        await w.Db.Data.ExecAsync("update sync_notice set seen_at = now() where lost ->> 'title' = 'Old Sam'", Ct);
+        await Run(w, At(day, 3, 2));
+        Assert.Equal(2, (await Bell(w.Anna.Id)).Count);
+    }
+
+    [Fact]
     public async Task The_morning_starts_when_the_persons_day_starts()
     {
         Assert.Equal((TimeSpan.FromHours(7), TimeSpan.FromHours(12)), DayNotices.Morning(new TimeOnly(7, 0)));

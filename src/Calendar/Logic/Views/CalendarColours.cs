@@ -27,6 +27,11 @@ public static class CalendarColours
     };
 
     /// <summary>
+    /// The stripe of an entry that has a colour of its own: the colour of its calendar (as the box of the calendar list shows it), when the two differ; else null.
+    /// </summary>
+    public static int? Edge(Calendar.Entries.EntryDto e) => OfSource(e.Origin, e.Kind, e.Readonly, e.CalendarCat) is var calendar && calendar != OfEntry(e) ? calendar : null;
+
+    /// <summary>
     /// The colour of a source of entries. Routines, tasks, fixed dates (also birthdays and feeds) and what the family shares have their own; anything else is its calendar's (<paramref name="calendar"/>, from <see cref="OfCalendar"/>).
     /// </summary>
     public static int OfSource(string origin, string kind, bool readOnly, int? calendar) => origin switch

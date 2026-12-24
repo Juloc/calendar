@@ -26,8 +26,8 @@ public sealed record EntriesView(IReadOnlyList<EntryDto> Mine, IReadOnlyList<Ent
     /// <summary>The person's own items of To-Do with a due day (open, or ticked here) in the range asked for (<see cref="EntryRange.Todo"/>); read only, never part of what the AI reads.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Calendar.TodoLine.TodoDue> Todo { get; init; } = [];
 
-    /// <summary>The days of <see cref="EntryRange.Dots"/> with something that is drawn.</summary>
-    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlySet<DateOnly> Dots { get; init; } = new HashSet<DateOnly>();
+    /// <summary>The days of <see cref="EntryRange.Dots"/> with something that is drawn, each with the colours of its entries.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyDictionary<DateOnly, IReadOnlyList<int>> Dots { get; init; } = new Dictionary<DateOnly, IReadOnlyList<int>>();
 }
 
 /// <summary>
@@ -60,7 +60,7 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         await batch.RunAsync(c.Ct);
         var others = family is null ? [] : EntryStore.FamilyOccurrences(family.Items, from, to, EntryRules.MaxRows);
         IReadOnlyList<Calendar.TodoLine.TodoDue> todo = due is null || origin!.Items.Count == 0 ? [] : [.. due.Items.Select(d => new Calendar.TodoLine.TodoDue(d.Id, d.Title, d.Day, d.Time, Calendar.TodoLine.TodoRules.Href(origin.Items[0], d.Id), d.Occurrence, d.Done))];
-        return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows) { Todo = todo, Dots = dotsMine is null ? new HashSet<DateOnly>() : ReadYearDays.Days(EntryStore.Occurrences(dotsFamily is null ? dotsMine.Items : [.. dotsMine.Items, .. dotsFamily.Items], dots!.Start, dots.End, ReadYearDays.MaxRows), dots.First, dots.To.AddDays(-1), dots.Zone) };
+        return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows) { Todo = todo, Dots = dotsMine is null ? new Dictionary<DateOnly, IReadOnlyList<int>>() : ReadYearDays.Colours(EntryStore.Occurrences(dotsFamily is null ? dotsMine.Items : [.. dotsMine.Items, .. dotsFamily.Items], dots!.Start, dots.End, ReadYearDays.MaxRows), dots.First, dots.To.AddDays(-1), dots.Zone) };
     }
 }
 

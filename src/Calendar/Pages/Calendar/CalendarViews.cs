@@ -23,10 +23,12 @@ public static class CalendarViews
     /// <summary>The number of days of the overview: whole steps, inside the limits.</summary>
     public static int Days(string? text) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? Math.Clamp(n / Step * Step, Step, MaxDays) : Step;
 
-    public static string Url(CalView view, DateOnly date, bool family = false, int days = Step) =>
+    /// <remarks><paramref name="chosen"/> is the entry the overview shows beside its list (<c>sel</c>, and <c>on</c> for a date of a series).</remarks>
+    public static string Url(CalView view, DateOnly date, bool family = false, int days = Step, Guid? chosen = null, DateOnly? on = null) =>
         "/?view=" + Name(view) + "&date=" + Pages.Days.Iso(date)
         + (view == CalView.Agenda && days > Step ? "&n=" + days.ToString(CultureInfo.InvariantCulture) : "")
-        + (family ? "&family=1" : "");
+        + (family ? "&family=1" : "")
+        + (view == CalView.Agenda && chosen is { } id ? "&sel=" + id.ToString("D") + (on is { } d ? "&on=" + Pages.Days.Iso(d) : "") : "");
 
     /// <summary>The first day and the day after the last day that the view reads. <paramref name="span"/> is the number of days of the days view; without the weekend the week ends after Friday.</summary>
     public static (DateOnly From, DateOnly To) Range(CalView view, DateOnly date, int days = Step, int span = 3, bool weekend = true) => view switch

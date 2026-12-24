@@ -1,11 +1,23 @@
 namespace Base.Ui;
 
+/// <summary>Where the pane that holds the list stands, and so which way the person drags the line between (<see cref="SplitView.Divider"/>).</summary>
+public enum SplitDivider
+{
+    /// <summary>List at the left, entry at the right: the line is dragged sideways. The list keeps 320 px, the entry 480 px.</summary>
+    Side,
+    /// <summary>List above, entry below (from 1280 px wide and 700 px high): the line is dragged up and down. Each keeps 200 px.</summary>
+    Below,
+}
+
 /// <summary>One side of a <see cref="SplitView"/>: its heading (a text key, or a text of the data such as the title of an entry), a bar that stays above and the body that scrolls.</summary>
 public sealed class SplitPane(IComponent body)
 {
     public string? TitleKey { get; init; }
     public string? Title { get; init; }
     public IComponent? Bar { get; init; }
+
+    /// <summary>The name of the heading as a swapped part (<see cref="SwapPart"/>), when a form on the page changes what is chosen without a load. Null: the heading stays until the next load.</summary>
+    public string? TitlePart { get; init; }
 
     internal IComponent Body => body;
 }
@@ -17,18 +29,42 @@ public sealed class SplitPane(IComponent body)
 /// </summary>
 public sealed class SplitView(SplitPane? list, SplitPane entry) : IComponent, IMarksFrame
 {
-    PageMarks IMarksFrame.Marks => list is not null && (entry.TitleKey is not null || entry.Title is not null) ? PageMarks.SplitTitle : PageMarks.None;
+    /// <summary>What stands instead of both panes below 1280 px, for a page whose small form is neither the list nor the entry alone (the calendar's overview). Null (the default): the entry alone, as before.</summary>
+    public IComponent? Narrow { get; init; }
+
+    /// <summary>
+    /// A line between the two panes that the person drags (a focusable <c>role="separator"</c>: drag, arrow keys 16 px, with Shift 64 px, Home and End to the limits, double click or Enter for the default). The size is remembered in this browser,
+    /// one per arrangement, and is there before the first paint; limits hold when the window shrinks and the remembered size stays. Null (the default): the fixed columns as before. Without script the default sizes stand and no line is shown.
+    /// </summary>
+    public SplitDivider? Divider { get; init; }
+
+    private bool Below => Divider == SplitDivider.Below && list is not null;
+
+    // with the entry below, a low window shows the entry alone while the frame's mark would still hide the head's title: the stylesheet's :has() does it there
+    PageMarks IMarksFrame.Marks => list is not null && !Below && (entry.TitleKey is not null || entry.Title is not null) ? PageMarks.SplitTitle : PageMarks.None;
 
     public void Write(ref Html h)
     {
         h.Use("c/SplitView.css");
-        h.Open(Tag.Div); h.Class("split-view"u8); if (list is not null) h.Class("two"u8);
+        var narrow = list is null ? null : Narrow;
+        var divider = list is null ? null : Divider;
+        if (divider is not null) { h.Use("c/SplitDivider.first.js"); h.Use("c/SplitDivider.js"); }
+        h.Open(Tag.Div); h.Class("split-view"u8); if (list is not null) h.Class(Below ? "below"u8 : "two"u8); if (divider is not null) h.Class("resizable"u8); if (narrow is not null) h.Class("has-narrow"u8);
+        if (narrow is not null) { h.Open(Tag.Div); h.Class("split-narrow"u8); narrow.Write(ref h); h.Close(Tag.Div); }
         if (list is not null)
         {
             h.Open(Tag.Section); h.Class("split-pane"u8); h.Class("split-side"u8);
             if (list.TitleKey is not null) h.AttrT(Attr.AriaLabel, list.TitleKey); else if (list.Title is not null) h.Set(Attr.AriaLabel, list.Title);
             Pane(ref h, list, Tag.H2);
             h.Close(Tag.Section);
+        }
+        if (divider is { } way)
+        {
+            h.Open(Tag.BSplitDivider); h.Class("split-divider"u8); h.Set(Attr.Role, "separator"); h.Set(Attr.Tabindex, "0");
+            h.Set(Attr.Of("aria-orientation"), way == SplitDivider.Side ? "vertical" : "horizontal");
+            h.AttrT(Attr.AriaLabel, way == SplitDivider.Side ? "split.resize_side" : "split.resize_below");
+            h.Set(Attr.Data("arrange"), way == SplitDivider.Side ? "side" : "below");
+            h.Close(Tag.BSplitDivider);
         }
         h.Open(Tag.Div); h.Class("split-pane"u8); h.Class("split-entry"u8);
         Pane(ref h, entry, Tag.Div);
@@ -40,7 +76,7 @@ public sealed class SplitView(SplitPane? list, SplitPane entry) : IComponent, IM
     {
         if (pane.TitleKey is not null || pane.Title is not null)
         {
-            h.Open(heading); h.Class("split-title"u8); if (heading == Tag.Div) h.Set(Attr.AriaHidden, "true");
+            h.Open(heading); h.Class("split-title"u8); if (heading == Tag.Div) h.Set(Attr.AriaHidden, "true"); if (pane.TitlePart is not null) h.Set(Swap.PartAttr, pane.TitlePart);
             if (pane.TitleKey is { } key) h.T(key); else h.Text(pane.Title!);
             h.Close(heading);
         }

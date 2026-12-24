@@ -154,25 +154,37 @@ public class SyncHealthTests
         w.Sql("update google_calendar set sync_state = 'error', synced_at = $3, next_sync_at = now() + interval '30 minutes' where user_id = $1 and summary = $2", p.Id, Family, DateTimeOffset.UtcNow - ago);
 
     [Fact]
-    public async Task The_calendar_page_says_it_once_and_the_settings_mark_the_row_only_for_the_owner()
+    public async Task The_changes_page_says_it_once_the_settings_mark_the_row_and_nothing_stands_above_the_calendar()
     {
         await using var w = await StartAsync();
-        Assert.DoesNotContain("Try again", await Page(w, w.Anna, "/?view=day"));
+        Assert.DoesNotContain("Try again", await Page(w, w.Anna, "/changes"));
         await Refused(w, w.Anna, TimeSpan.FromHours(30));
-        var day = await Page(w, w.Anna, "/?view=week&date=2026-03-02");
+        var day = await Page(w, w.Anna, "/changes");
         Assert.Contains("“Family dates” has not been read since", day);
-        Assert.Contains("name=\"next\" value=\"/?view=week&date=2026-03-02\"", day);
+        Assert.Contains("name=\"next\" value=\"/changes\"", day);
         Assert.DoesNotContain("family-dates@example.com", day);                       // never an id of Google's
         Assert.Contains("Not read since", await Page(w, w.Anna, "/settings/google"));
-        Assert.DoesNotContain("has not been read", await Page(w, w.Ben, "/?view=day"));
+        Assert.DoesNotContain("has not been read", await Page(w, w.Ben, "/changes"));
         Assert.DoesNotContain("Not read since", await Page(w, w.Ben, "/settings/google"));
 
         await w.Sql("update outside_accounts set state = 'needs_reconnect' where user_id = $1", w.Anna.Id);
-        var lost = await Page(w, w.Anna, "/?view=month");
+        var lost = await Page(w, w.Anna, "/changes");
         Assert.Contains("Google is no longer connected.", lost);
         Assert.Contains("Connect again", lost);
         Assert.DoesNotContain("Try again", lost);
         Assert.Contains("Google is no longer connected.", await Page(w, w.Anna, "/settings/google"));
+
+        // whatever is wrong, lost or empty: nothing comes between the bar and the calendar, so the layout never jumps
+        var entry = await w.Anna.Run(w.App.Svc<AddEntry>(), new AddEntryInput("Lost (example)", "2026-03-04T10:00:00Z", "2026-03-04T11:00:00Z"));
+        await w.App.Services.GetRequiredService<Calendar.Entries.EntryStore>().AddNoticeAsync(w.Anna.Id, entry.Value.Id, "google_won", new { title = "Mine (example)" }, TestContext.Current.CancellationToken);
+        Assert.Contains("Mine (example)", await Page(w, w.Anna, "/changes"));
+        foreach (var view in new[] { "day", "3day", "week", "month", "year", "agenda" })
+        {
+            var html = await Page(w, w.Anna, "/?view=" + view + "&date=2026-03-04&family=1");
+            Assert.DoesNotContain("class=\"notice", html);
+            Assert.DoesNotContain("Mine (example)", html);
+            Assert.DoesNotContain("no longer connected", html);
+        }
     }
 
     [Fact]

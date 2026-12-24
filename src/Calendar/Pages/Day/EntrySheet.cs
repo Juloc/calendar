@@ -292,6 +292,17 @@ internal static class EntryForm
     }
 
     /// <summary>"HH:mm" of an instant in the person's zone, for a time field.</summary>
+    /// <summary>An entry as its window opens it. <paramref name="day"/> is the shown local day, <paramref name="rule"/> the repeat rule, <paramref name="calendar"/> the choice of the calendar field.</summary>
+    public static Sheet SheetOf(TextSet set, EntryDto e, DateOnly day, TimeZoneInfo zone, string? rule, string calendar)
+    {
+        var (repeat, every, unit, until) = Describe(set, rule, day);
+        // the entry's own first and last day: a single entry over several days opened from its second day keeps its start; an occurrence of a series is the shown day
+        var firstDay = e.SeriesId is not null ? day : LocalDay(e.Start, zone);
+        var length = LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, zone).DayNumber - LocalDay(e.Start, zone).DayNumber;
+        return new Sheet(e.Title ?? "", Days.Iso(firstDay), Days.Iso(firstDay.AddDays(length)), Clock(e.Start, zone), Clock(e.End, zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
+            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "", calendar, ManyDays: length > 0);
+    }
+
     public static string Clock(DateTimeOffset instant, TimeZoneInfo zone) => TimeZoneInfo.ConvertTime(instant, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
 
     public static DateOnly LocalDay(DateTimeOffset instant, TimeZoneInfo zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, zone).DateTime);

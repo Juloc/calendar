@@ -4,6 +4,15 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Overview on a wide screen: a narrow list, beside it the chosen appointment (or the next one) with "Edit" and "Delete"; the line between them can be dragged.
+- A change that was lost or replaced at Google also appears under the bell, once, and opens "Changes".
+- Calendar list: right click or long press offers "Show only this one" (with Undo), "Change colour" and "Settings".
+- Year and small month: up to three dots per day in the colours of its appointments.
+- A block that lies on another appointment shows a small sign ("Liegt auf …"), and its window says the same.
+- Day, days and week: an entry over several days is one bar in the all-day row; a full row says "+n" and leads to the day.
+- An entry with a colour of its own shows its calendar's colour as a stripe.
+- Month: an appointment has its time (also one past midnight, on its first day); all-day ones and those from 24 hours on are bars across the days.
+- Nothing appears or disappears above the calendar any more: what did not arrive at Google, and a lost connection, stand on top of "Changes" (and at the account in the calendar list).
 - A repeating task of To-Do is not laid before its due day (done today, the next one waits); an overdue one at once, single tasks as before.
 - A copy opens with the original's date, the new-entry window asks before typed text is dropped, the question for a dragged series is asked once, "Keep editing" is shorter.
 - On a phone the search is a line of the page's menu, no longer in the view sheet.

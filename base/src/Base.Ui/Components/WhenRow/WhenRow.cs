@@ -82,7 +82,9 @@ public sealed class WhenRow(FormState state) : IComponent
         h.Open(Tag.Label); h.Class("sr-only"u8); h.Set(Attr.For, id); h.T(labelKey); h.Close(Tag.Label);
         DateRange.OpenPicker(ref h, "datepicker.empty", false);
         h.Flag(DataDay);
-        h.Open(Tag.Input); h.Class("input"u8); h.Set(Attr.Id, id); h.Set(Attr.NameOf, name); h.Set(Attr.Type, "date"); h.Set(Attr.Value, state.ValueIn(h.FormId, name, start));
+        var value = state.ValueIn(h.FormId, name, start);
+        DateRange.WriteButton(ref h, value, "", false, "datepicker.empty", null, id, null, error, shortDay: true);
+        h.Open(Tag.Input); h.Class("input"u8); h.Set(Attr.Id, id); h.Set(Attr.NameOf, name); h.Set(Attr.Type, "date"); h.Set(Attr.Value, value);
         h.Set(DataWhen, part);
         if (focus || error is not null && state.ClaimFocus()) h.Flag(Attr.Autofocus);
         FieldFrame.Described(ref h, id, null, error);

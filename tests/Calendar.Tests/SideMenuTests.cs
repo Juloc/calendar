@@ -133,7 +133,7 @@ public partial class SideMenuTests
         await using var w = await StartAsync();
         var only = await EntryAsync(w.Db, w.Anna, "Lonely-entry", w.Sport, "2027-03-23T09:00");
         const string dot = "2027-03-23";
-        bool Marked(string html) => Regex.IsMatch(html, "class=\"mm-d[^\"]*marked[^\"]*\"[^>]*date=" + dot);
+        bool Marked(string html) => Regex.IsMatch(html, "class=\"mm-d[^\"]*\"[^>]*date=" + dot + "[^>]*>\\d+<span class=\"day-dots\"");
         Assert.True(Marked(await Page(w.Anna, "/?view=day&date=" + Day)));
         await Tick(w.Anna, "cal-" + w.Sport.ToString("N"), false);
         Assert.False(Marked(await Page(w.Anna, "/?view=day&date=" + Day)));
@@ -213,13 +213,62 @@ public partial class SideMenuTests
         await EntryAsync(w.Db, w.Anna, "Later-entry", w.Plan, "2027-04-05T09:00");
         var html = await Page(w.Anna, "/?view=agenda&date=" + Day);
         Assert.Contains("data-part=\"/schedule/rows?date=2027-04-01", html);
-        Assert.Contains("id=\"sched-list\"", html);
         Assert.Contains("href=\"/?view=agenda&date=" + Day + "&n=28\"", html);
         var next = await Page(w.Anna, "/schedule/rows?date=2027-04-01");
         Assert.Contains("Later-entry", next);
         Assert.Contains("data-part=\"/schedule/rows?date=2027-05-01", next);
+        // rows only: they go into the card that stands
+        Assert.DoesNotContain("class=\"card sched", next);
         // nothing on a stretch: it stops by itself, the link stays; another person sees nothing of Anna's
         Assert.DoesNotContain("data-part", await Page(w.Anna, "/schedule/rows?date=2027-06-01"));
         Assert.DoesNotContain("Later-entry", await Page(w.Ben, "/schedule/rows?date=2027-04-01"));
+    }
+
+    [Fact]
+    public async Task Only_this_one_draws_one_source_and_undo_brings_back_what_was_drawn()
+    {
+        await using var w = await StartAsync();
+        await Tick(w.Anna, "tasks", false);
+        const string from = "/?view=day&date=" + Day;
+        var school = "cal-" + w.School.ToString("N");
+        async Task<string> Ticks() => await w.Db.Data.ScalarAsync<string>("""
+            select concat_ws(' ', (select string_agg(shown::text, ',' order by id) from google_calendar where user_id = $1),
+              (select string_agg(shown::text, ',' order by id) from fixed_source where user_id = $1),
+              (select concat_ws(',', routines::text, tasks::text, family::text) from view_settings where user_id = $1))
+            """, Ct, w.Anna.Id) ?? "";
+        var before = await Ticks();
+
+        var (status, _) = await SettingsPageTests.PostAsync(w.Anna, from, "/calendars/only", ("source", school), ("next", from));
+        Assert.True((int)status is 302 or 303, status.ToString());
+        var only = View(await Page(w.Anna, "/?view=week&date=" + Day));
+        foreach (var (source, title) in Sources(w))
+            if (source == school) Assert.Contains(title, only);
+            else Assert.DoesNotContain(title, only);
+        // Ben cannot show only one of Anna's
+        var mine = await Ticks();
+        await SettingsPageTests.PostAsync(w.Ben, from, "/calendars/only", ("source", school), ("next", from));
+        Assert.Equal(mine, await Ticks());
+
+        var sources = await w.Anna.Run(w.App.Svc<ShowOnly>(), new ShowOnlyInput("routines"));
+        Assert.True(sources.Ok);
+        Assert.True((await w.Anna.Run(w.App.Svc<ShowAgain>(), sources.Value)).Ok);
+        Assert.Equal(mine, await Ticks());
+        // the mask of the first post is what was drawn at the start
+        var first = await w.Anna.Run(w.App.Svc<ShowOnly>(), new ShowOnlyInput(school));
+        await w.Anna.Run(w.App.Svc<ShowAgain>(), first.Value);
+        Assert.Equal(mine, await Ticks());
+        Assert.NotEqual(before, mine);
+        Assert.False((await w.Anna.Run(w.App.Svc<ShowAgain>(), new ShownBefore("2.3"))).Ok);
+    }
+
+    [Fact]
+    public async Task The_menu_of_a_row_offers_only_this_one_the_colour_and_the_settings()
+    {
+        await using var w = await StartAsync();
+        var html = await Page(w.Anna, "/?view=week&date=" + Day);
+        Assert.Contains("action=\"/calendars/only\"", html);
+        Assert.Contains("Nur diesen zeigen", html);
+        Assert.Contains("Farbe ändern", html);
+        Assert.Contains("href=\"/settings/calendars/" + w.School.ToString("D") + "\"", html);
     }
 }
