@@ -16,7 +16,9 @@ public class RoutineUndoTests
     private static Task<List<string>> Snapshot(PlanWorld w) => w.Db.Data.QueryAsync("""
         select concat_ws('|', id, starts_at, ends_at, state, pinned, deleted_at is null, title, routine_id) from entry where origin = 'routine' order by id
         """, r => r.GetString(0), Ct);
-    private static Task<string?> Stored(PlanWorld w, Guid id) => w.Db.Data.ScalarAsync<string?>("select (to_jsonb(r) - 'removed_run' - 'changed_from')::text from routine r where id = $1", Ct, id);
+    private static Task<string?> Stored(PlanWorld w, Guid id) => w.Db.Data.ScalarAsync<string?>("select (to_jsonb(r) - 'removed_run' - 'changed_from' - 'revision')::text from routine r where id = $1", Ct, id);
+
+    private static async Task<RoutineChange> Now(PlanWorld w, Guid id) => new(id, await w.Db.Data.ScalarAsync<int>("select revision from routine where id = $1", Ct, id));
 
     private static async Task<(PlanWorld W, Guid Id)> PlannedAsync()
     {
@@ -33,7 +35,10 @@ public class RoutineUndoTests
         await using var _ = w;
         var (before, row) = (await Snapshot(w), await Stored(w, id));
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<DeleteRoutine>(), id)).Error!.Kind);
+        var revision = Ok(await w.Anna.Run(w.Svc<ReadRoutines>(), new None())).Single().Routine.Revision;
         Ok(await w.Anna.Run(w.Svc<DeleteRoutine>(), id));
+        var gone = await Now(w, id);
+        Assert.Equal(revision + 1, gone.Mark);          // what the page offers the undo with
         Assert.Empty(Ok(await w.Anna.Run(w.Svc<ReadRoutines>(), new None())));
         Assert.NotEqual(before, await Snapshot(w));
         Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<DeleteRoutine>(), id)).Error!.Kind);
@@ -46,11 +51,13 @@ public class RoutineUndoTests
         await w.Db.Data.ExecAsync("update plan_run set undone_at = null where id = $1", Ct, removal);
         await w.Db.Data.ExecAsync("update plan_change set undone = false where run_id = $1", Ct, removal);
 
-        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoDeleteRoutine>(), id)).Error!.Kind);
-        Ok(await w.Anna.Run(w.Svc<UndoDeleteRoutine>(), id));
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoDeleteRoutine>(), gone)).Error!.Kind);
+        Ok(await w.Anna.Run(w.Svc<UndoDeleteRoutine>(), gone));
         Assert.Equal(before, await Snapshot(w));
         Assert.Equal(row, await Stored(w, id));
-        Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<UndoDeleteRoutine>(), id)).Error!.Kind);
+        Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<UndoDeleteRoutine>(), gone)).Error!.Kind);
+        Ok(await w.Anna.Run(w.Svc<DeleteRoutine>(), id));          // deleted again: the old offer is not for this delete
+        Assert.Equal("routine.changed_since", (await w.Anna.Run(w.Svc<UndoDeleteRoutine>(), gone)).Error!.Code);
     }
 
     [Fact]
@@ -59,8 +66,9 @@ public class RoutineUndoTests
         var (w, id) = await PlannedAsync();
         await using var _ = w;
         Ok(await w.Anna.Run(w.Svc<DeleteRoutine>(), id));
+        var gone = await Now(w, id);
         await w.Db.Data.ExecAsync("update routine set deleted_at = now() - interval '31 days'", Ct);
-        Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<UndoDeleteRoutine>(), id)).Error!.Kind);
+        Assert.Equal(ErrorKind.NotFound, (await w.Anna.Run(w.Svc<UndoDeleteRoutine>(), gone)).Error!.Kind);
         Assert.Contains("routine", w.App.Services.GetRequiredService<Base.Web.BinTables>().Names);
         await Bin.PurgeAsync(w.Db.Data, "routine", DateTimeOffset.UtcNow, Ct);
         Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from routine", Ct));
@@ -73,20 +81,24 @@ public class RoutineUndoTests
         await using var _ = w;
         var before = await Snapshot(w);
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<PauseRoutine>(), id)).Error!.Kind);
-        Ok(await w.Anna.Run(w.Svc<PauseRoutine>(), id));
+        var paused = new RoutineChange(id, Ok(await w.Anna.Run(w.Svc<PauseRoutine>(), id)));
+        Assert.Equal(0, Ok(await w.Anna.Run(w.Svc<PauseRoutine>(), id)));          // paused already: nothing to offer
         Assert.False(Ok(await w.Anna.Run(w.Svc<ReadRoutines>(), new None())).Single().Routine.Active);
         Assert.NotEqual(before, await Snapshot(w));
-        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoPauseRoutine>(), id)).Error!.Kind);
-        Ok(await w.Anna.Run(w.Svc<UndoPauseRoutine>(), id));
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoPauseRoutine>(), paused)).Error!.Kind);
+        Ok(await w.Anna.Run(w.Svc<UndoPauseRoutine>(), paused));
         Assert.Equal(before, await Snapshot(w));
-        Assert.Equal("calendar.already_undone", (await w.Anna.Run(w.Svc<UndoPauseRoutine>(), id)).Error!.Code);
+        Assert.Equal("calendar.already_undone", (await w.Anna.Run(w.Svc<UndoPauseRoutine>(), paused)).Error!.Code);
 
         Ok(await w.Anna.Run(w.Svc<PauseRoutine>(), id));
+        Assert.Equal("routine.changed_since", (await w.Anna.Run(w.Svc<UndoPauseRoutine>(), paused)).Error!.Code);          // the offer of the first pause does not resume the second
         Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<ResumeRoutine>(), id)).Error!.Kind);
-        Ok(await w.Anna.Run(w.Svc<ResumeRoutine>(), id));
+        var resumed = new RoutineChange(id, Ok(await w.Anna.Run(w.Svc<ResumeRoutine>(), id)));
         Assert.True((await w.Run(w.Anna)).Created > 0);
-        Ok(await w.Anna.Run(w.Svc<PauseRoutine>(), id));          // the undo of a resume
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoResumeRoutine>(), resumed)).Error!.Kind);
+        Ok(await w.Anna.Run(w.Svc<UndoResumeRoutine>(), resumed));
         Assert.False(Ok(await w.Anna.Run(w.Svc<ReadRoutines>(), new None())).Single().Routine.Active);
+        Assert.Equal("calendar.already_undone", (await w.Anna.Run(w.Svc<UndoResumeRoutine>(), resumed)).Error!.Code);
     }
 
     [Fact]
@@ -96,12 +108,27 @@ public class RoutineUndoTests
         await using var _ = w;
         var row = await Stored(w, id);
         var change = new RoutineRequest("Run (example)", "break", 20, "week", 2, 3, "07:00", "09:00", false, 15, 60, 1, false, "2027-01-01", "2027-02-01", Colour: null, Icon: "star", SetMark: true);
-        Ok(await w.Anna.Run(w.Svc<UpdateRoutine>(), new UpdateRoutineInput(id, change with { Flexible = true, PerPeriod = "day", Times = 1 })));
+        var made = new RoutineChange(id, Ok(await w.Anna.Run(w.Svc<UpdateRoutine>(), new UpdateRoutineInput(id, change with { Flexible = true, PerPeriod = "day", Times = 1 }))).Revision);
         Assert.NotEqual(row, await Stored(w, id));
-        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoUpdateRoutine>(), id)).Error!.Kind);
-        Ok(await w.Anna.Run(w.Svc<UndoUpdateRoutine>(), id));
+        Assert.Equal(ErrorKind.NotFound, (await w.Ben.Run(w.Svc<UndoUpdateRoutine>(), made)).Error!.Kind);
+        Ok(await w.Anna.Run(w.Svc<UndoUpdateRoutine>(), made));
         Assert.Equal(row, await Stored(w, id));
-        Assert.Equal("calendar.already_undone", (await w.Anna.Run(w.Svc<UndoUpdateRoutine>(), id)).Error!.Code);
+        Assert.Equal("calendar.already_undone", (await w.Anna.Run(w.Svc<UndoUpdateRoutine>(), made)).Error!.Code);
+    }
+
+    [Theory]
+    [InlineData("change")]
+    [InlineData("pause")]
+    public async Task The_undo_of_a_change_does_nothing_once_the_routine_was_changed_again(string then)
+    {
+        var (w, id) = await PlannedAsync();
+        await using var _ = w;
+        var first = new RoutineChange(id, Ok(await w.Anna.Run(w.Svc<UpdateRoutine>(), new UpdateRoutineInput(id, PlanWorld.Walk("Run (example)")))).Revision);
+        if (then == "change") Ok(await w.Anna.Run(w.Svc<UpdateRoutine>(), new UpdateRoutineInput(id, PlanWorld.Walk("Swim (example)"))));
+        else Ok(await w.Anna.Run(w.Svc<PauseRoutine>(), id));
+        var row = await Stored(w, id);
+        Assert.Equal("routine.changed_since", (await w.Anna.Run(w.Svc<UndoUpdateRoutine>(), first)).Error!.Code);
+        Assert.Equal(row, await Stored(w, id));          // still paused, or still the second change
     }
 
     [Theory]
