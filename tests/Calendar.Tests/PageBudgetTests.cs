@@ -28,7 +28,7 @@ public partial class PageBudgetTests
             .Where(a => a is not null && !a.Route.Contains('{') && !a.IsPublic)
             .Select(a => a!.Route).Distinct().Order().ToList();
         // every view of the calendar and both views of the routines: one page each, its budget holds for all of them
-        routes.AddRange(["/?view=3day", "/?view=week&family=1", "/?view=month&family=1", "/?view=year&family=1", "/?view=agenda&family=1", "/?view=day&family=1", "/plan?view=tiles"]);
+        routes.AddRange(["/?view=3day", "/?view=week&family=1", "/?view=month&family=1", "/?view=year&family=1", "/?view=agenda&family=1", "/?view=day&family=1", "/plan?w=2026-12-14"]);
         Assert.NotEmpty(routes);
 
         await using var db = await TestDb.CreateAsync();

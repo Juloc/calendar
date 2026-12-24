@@ -4,6 +4,7 @@ using Base.Data;
 using Base.Service;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Calendar.Planner;
 using Calendar.Plans;
 using Calendar.Services;
 
@@ -101,6 +102,38 @@ public class PlanPageTests
         var mark = await w.Db.Data.ScalarAsync<int>("select revision from routine where id = $1", PlanWorld.Ct, id);
         Assert.Equal(HttpStatusCode.SeeOther, await TapAsync(w.Anna, $"/plan/act?do=undo-delete&id={id}&mark={mark}"));
         Assert.Equal(HttpStatusCode.OK, (await GetAsync(w.Anna, page)).Status);
+    }
+
+    [Fact]
+    public async Task The_week_ticks_in_one_tap_takes_the_free_place_and_keeps_old_addresses()
+    {
+        await using var w = await PlanWorld.StartAsync();
+        var id = (await w.AddRoutine(w.Anna, PlanWorld.Walk("Annas walk (example)"))).Id;
+        var paused = (await w.AddRoutine(w.Anna, PlanWorld.Walk("Annas swim (example)") with { Active = false })).Id;
+        await w.Run(w.Anna);
+        var today = PlanWorld.TodayLocal();
+        var html = (await GetAsync(w.Anna, "/plan?view=tiles&filter=paused")).Html;          // an address of the old page
+        Assert.Contains("data-swap=\"dm-r" + id.ToString("N") + "\"", html);
+        Assert.Contains("data-swap=\"rt-grid\"", html);
+        Assert.Contains("12–18 Uhr", html);
+        Assert.Contains("Fortsetzen", html);
+        Assert.DoesNotContain("data-swap=\"dm-r" + paused.ToString("N") + "\"><div class=\"dm-line\"><form", html);
+
+        var day = today.AddDays(1).ToString("yyyy-MM-dd");          // tomorrow's block is planned whatever the hour now
+        var week = DayPlanner.Monday(today.AddDays(1)).ToString("yyyy-MM-dd");
+        var (status, _) = await SettingsPageTests.PostAsync(w.Anna, "/plan?w=" + week, "/plan/act", ("do", "tick"), ("id", id.ToString("D")), ("day", day));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where routine_id = $1 and state = 'done'", PlanWorld.Ct, id));
+        var entry = await w.Db.Data.ScalarAsync<Guid>("select id from entry where routine_id = $1 and state = 'done'", PlanWorld.Ct, id);
+        Assert.Equal(HttpStatusCode.SeeOther, await TapAsync(w.Anna, $"/plan/act?do=undo-tick&id={entry}&state=done&was=planned"));
+        Assert.Equal(0, await w.Db.Data.ScalarAsync<long>("select count(*) from entry where routine_id = $1 and state = 'done'", PlanWorld.Ct, id));
+
+        (status, _) = await SettingsPageTests.PostAsync(w.Anna, "/plan", "/plan/act", ("do", "resume"), ("id", paused.ToString("D")));
+        Assert.Equal(HttpStatusCode.SeeOther, status);
+        Assert.True(await w.Db.Data.ScalarAsync<bool>("select active from routine where id = $1", PlanWorld.Ct, paused));
+        var mark = await w.Db.Data.ScalarAsync<int>("select revision from routine where id = $1", PlanWorld.Ct, paused);
+        Assert.Equal(HttpStatusCode.SeeOther, await TapAsync(w.Anna, $"/plan/act?do=undo-resume&id={paused}&mark={mark}"));
+        Assert.False(await w.Db.Data.ScalarAsync<bool>("select active from routine where id = $1", PlanWorld.Ct, paused));
     }
 
     [Fact]

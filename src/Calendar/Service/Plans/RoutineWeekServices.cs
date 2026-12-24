@@ -15,7 +15,7 @@ namespace Calendar.Services;
 
 // The week of the routines (ARCHITECTURE.md 4.9): what the page reads and the person's one tap. All [NoTool]: the AI's tools and rights stay as they are (it ticks a block with set_block_state).
 
-/// <summary>A Monday (<c>yyyy-MM-dd</c>).</summary>
+/// <summary>A Monday (<c>yyyy-MM-dd</c>); empty: the week of today in the person's time zone.</summary>
 public sealed record RoutineWeekInput(string Monday);
 
 /// <summary>The one suggestion for a routine that does not fit: a free place of the next seven days.</summary>
@@ -94,6 +94,7 @@ public sealed class ReadRoutineWeek(PlanSettingsStore settings, TimeProvider clo
 
     private static (Validator V, DateOnly Monday) Check(RoutineWeekInput input)
     {
+        if (input.Monday.Length == 0) return (new Validator(), default);
         var (v, day) = RoutineWeekSql.Date("day", input.Monday);
         if (v.Ok && day.DayOfWeek != DayOfWeek.Monday) v.Fail("day", Validator.NotValid);
         return (v, day);
@@ -106,6 +107,7 @@ public sealed class ReadRoutineWeek(PlanSettingsStore settings, TimeProvider clo
         var zone = GoogleWriter.Zone(s.Zone);
         var now = clock.GetUtcNow();
         var today = DayPlanner.LocalDate(now, zone);
+        if (monday == default) monday = DayPlanner.Monday(today);
         var batch = c.Sql.Batch();
         var routines = batch.Add(RoutineStore.ListSql, RoutineStore.Read, c.UserId);
         var stored = batch.Add(RoutineStore.MarksSql, RoutineStore.ReadMark, c.UserId);
