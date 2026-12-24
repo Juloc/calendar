@@ -304,6 +304,7 @@ public static class BaseApp
         var optional = app.Services.GetRequiredService<AccountOptions>().SecondFactorOptional;
         var rowsChanged = await app.Services.GetRequiredService<UserStore>().ApplySecondFactorAsync(optional);
         if (rowsChanged > 0) log.LogWarning("SecondFactor is {State}: {Count} person(s) without an authenticator changed (they can sign in with a password alone only while it is Optional).", optional ? "Optional" : "Required", rowsChanged);
+        if (app.Services.GetRequiredService<BaseAppOptions>().AfterMigrations is { } ownStep) await ownStep();
         await app.Services.GetRequiredService<InstallLink>().RunAsync();         // install.json of the data folder, once and deleted at once (decision 370); it never throws
         await app.Services.GetRequiredService<EmergencyOpener>().RunAsync();        // a file "emergency" of the data folder opens the emergency access for 30 minutes and is deleted at once (decision 384); it never throws
 

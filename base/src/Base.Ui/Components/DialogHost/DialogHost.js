@@ -6,9 +6,9 @@
 import { dialogUrl } from './DialogUrl.js';
 import { styled, onPage, inert } from './dom.js';
 import './LeaveGuard.js';        // an edit in the dialog asks before it is closed unsaved
-import './FoldRow.js';           // a row of an entry sheet in a dialog keeps its head in step: a card brings no scripts of its own
-import './DatePicker.js';        // a date in a dialog looks as on a page
+import './DatePicker.js';        // the server writes the button of a date finished: without this script it would be dead in a dialog, a card brings none
 import './WhenRow.js';           // and the end of day, from and to follows the start there too
+import './FoldRow.js';           // a row of an entry sheet in a dialog keeps its head in step: a card brings no scripts of its own
 
 const ASK = { 'X-Base': '1', 'X-Base-Dialog': '1' };
 let host = null;
@@ -73,13 +73,7 @@ const fill = (el, card) => {
   el.replaceChildren(...[...inert(card).childNodes].map((n) => document.adoptNode(n)));
 };
 
-// with a finger a field gets the focus only where the page asks for it (autofocus): it would open the keyboard over a card one only wants to read
-const FIELDS = 'input:not([type=hidden]):not([disabled]), textarea, select';
-const focusIn = (d) => {
-  const first = d.querySelector('[autofocus]') || (matchMedia('(pointer: coarse)').matches && d.querySelector(FIELDS) ? null : d.querySelector(FIELDS) || d.querySelector('.sheet-foot .btn:last-child'));
-  if (!first) d.tabIndex = -1;
-  (first || d).focus?.({ preventScroll: true });
-};
+const focusIn = (d) => (d.querySelector('[autofocus], input:not([type=hidden]):not([disabled]), textarea, select') || d.querySelector('.sheet-foot .btn:last-child') || d).focus?.({ preventScroll: true });
 
 const show = (card) => {
   if (!host) {

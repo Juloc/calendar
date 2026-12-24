@@ -71,6 +71,12 @@ public sealed record BaseAppOptions(string Id, string Name, Assembly Assembly)
     public Func<IReadOnlyList<string>, CancellationToken, Task>? BeforeMigrations { get; init; }
 
     /// <summary>
+    /// A step of the app that runs at every start right after the migrations, before the base looks whether anybody can sign in: an app brings its people in here, so the first setup code is logged only when there is still nobody.
+    /// It runs outside the lock of the migrations and before the emergency access is looked at. An exception stops the start, so a step that always throws closes that way back too. Null (the default): no step.
+    /// </summary>
+    public Func<Task>? AfterMigrations { get; init; }
+
+    /// <summary>
     /// An own schema for everything the base and the app's migrations create: the history table, the accounts, the settings and the app's own scripts. Null (the default) leaves things as they were: the schema of the connection (<c>public</c>).
     /// Only an app whose database already holds tables of its own sets this, so the base's tables stay out of their way. A plain lower-case identifier (not <c>public</c>, not <c>pg_*</c>), checked at the start.
     /// It becomes the Search Path of every connection the base opens, and the base creates it before the migrations when it is missing; a connection string that names another Search Path stops the start.

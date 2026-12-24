@@ -100,6 +100,10 @@ class BDate extends HTMLElement {
     if (this.#to) {
       const s = parse(this.#input.value), e = parse(this.#to.value);
       this.#fill(s || e ? this.#rangeText(s, e) : word(this, 'empty'));
+      if (this.dataset.label) {                                    // a field of a filter bar: the whole text is the title and what a screen reader hears
+        const button = this.#valueEl.parentElement, full = s || e ? this.dataset.label + ': ' + this.#rangeText(s, e) : this.dataset.label;
+        for (const name of ['title', 'aria-label']) button.setAttribute(name, full);
+      }
       this.#valueEl.classList.toggle('none', !s && !e);
       return;
     }
@@ -252,7 +256,9 @@ class BDate extends HTMLElement {
       body.addEventListener('pointerover', follow); body.addEventListener('focusin', follow);
     }
     pop.addEventListener('keydown', (e) => this.#onKey(e));
-    const outside = (e) => { if (!pop.contains(e.target) && !this.#button.contains(e.target)) this.#close(false); };
+    // the ground behind the sheet takes the whole press, so the click does not fall on what lies under it (as in Dropdown.js)
+    const outside = (e) => { if (e.target !== scrim && !pop.contains(e.target) && !this.#button.contains(e.target)) this.#close(false); };
+    scrim?.addEventListener('click', () => this.#close(false));
     const reposition = (e) => { if (!e || !pop.contains(e.target)) this.#place(); };
     document.addEventListener('pointerdown', outside, true);
     addEventListener('resize', reposition); addEventListener('scroll', reposition, true);

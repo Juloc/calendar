@@ -59,12 +59,13 @@ a.ad-chip[class*="cat-"]:hover { background-color: color-mix(in oklab, var(--cat
 a.tg-block:hover { --fill: color-mix(in oklab, var(--cat) 86%, white); }
 a.tg-block:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .bm { flex: none; width: 12px; height: 12px; }
-/* a clash (Alert): a small round sign at the top right; the title fades before it */
+/* a clash (Alert): a quiet sign in the colour of the words at the top right, the title ends before it; a narrow block keeps its title and shows the sign at the bottom, a low one leaves it to its window */
 .tg-block.alerted { position: relative; }
 .tg-block.alerted > b { padding-right: 15px; }
-.tg-alert { position: absolute; z-index: 2; top: 2px; right: 3px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); color: var(--danger); box-shadow: var(--raised-small); font-style: normal; }
-.tg-alert > .icon { width: 10px; height: 10px; }
-.tg-block.tg-s-1 > .tg-alert { top: 1px; width: 12px; height: 12px; }
+.tg-alert { position: absolute; z-index: 2; top: 4px; right: 4px; display: grid; width: 12px; height: 12px; font-style: normal; }
+.tg-alert > .icon { width: 12px; height: 12px; }
+.tg-block.tg-s-1 > .tg-alert { top: 2px; }
+@container (max-width: 79.9px) { .calgrid .tg-block.alerted > b { padding-right: 0; } .calgrid .tg-block > .tg-alert { top: auto; bottom: 3px; } .calgrid .tg-block:is(.tg-s-1, .tg-s-2) > .tg-alert { display: none; } }
 .tg-block.is-done, .tg-block.is-skipped { color: var(--text); --fill: color-mix(in oklab, var(--cat) 38%, var(--surface)); box-shadow: var(--raised-small); }
 a.tg-block.is-done:hover, a.tg-block.is-skipped:hover { --fill: color-mix(in oklab, var(--cat) 48%, var(--surface)); }
 .tg-block.is-skipped > b { text-decoration: line-through; }

@@ -137,16 +137,6 @@
 .btn.sm.busy::after { border-color: var(--on-accent-soft); border-top-color: transparent; width: 16px; height: 16px; }
 .btn.ghost.busy::after { border-color: var(--accent-ink); border-top-color: transparent; }
 
-/* the icon keys of a sheet's foot (delete, copy) are all alike: round, a full touch target, with the surface of the foot's quiet buttons (the foot's own width rule made them slim pills, decision 958) */
-.sheet-foot .btn.icon-only { flex: none; width: var(--touch, 44px); min-width: var(--touch, 44px); height: var(--touch, 44px); min-height: var(--touch, 44px); padding: 0; border-radius: 50%; }
-.sheet-foot .btn.ghost.icon-only { --own: var(--btn-fill); --btn-edge: var(--raised); }
-.sheet-foot form { margin: 0; display: flex; }
-/* two icon keys and two keys with words in one row of a phone: the words stand without their icons, so none runs over its edge */
-@media (max-width: 599px) { .sheet-foot-start:has(> :nth-child(2)) + .sheet-foot-end > .btn > .icon { display: none; } }
-/* deleting is red and stands apart from the other keys of the foot */
-.sheet-foot .btn.dgo.icon-only { --btn-ink: var(--danger); }
-.sheet-foot-start > .dgo:not(:last-child), .sheet-foot-start > form:not(:last-child):has(> .dgo) { margin-inline-end: var(--s2); }
-
 /* ---------- form B of a post button (decision 984): a tinted key, the colour says what happens (accent, ok, bad) ---------- */
 .btn.f-b:is(.tone-accent, .tone-ok, .tone-bad) { --tone: var(--accent); --own: color-mix(in oklab, var(--tone) 18%, var(--surface)); --btn-ink: color-mix(in oklab, var(--tone) 55%, var(--text)); --btn-edge: var(--raised); }
 .btn.f-b.tone-ok { --tone: var(--tile-ok); }
