@@ -90,16 +90,23 @@ public sealed class GoogleSyncWorker(GoogleStore store, EntryStore entries, Goog
 
     /// <summary>
     /// One person's accounts now, side by side: "sync now" (the service makes the calendars due first). One round per account at a time (F2): while another runs (the worker's or a button's, in this or another instance) a call with
-    /// <paramref name="wait"/> false leaves that account to it, one with true waits its turn for up to half a minute.
+    /// <paramref name="wait"/> false leaves that account to it, one with true waits its turn for up to half a minute. <paramref name="inOrder"/>: one account after the other, the default one first (the seeded tests, which must repeat).
     /// </summary>
     /// <returns>false when a round of one of the accounts did not run because another one still held its turn.</returns>
-    public async Task<bool> SyncPersonAsync(Guid userId, CancellationToken ct, bool wait = false)
+    public async Task<bool> SyncPersonAsync(Guid userId, CancellationToken ct, bool wait = false, bool inOrder = false)
     {
         var accounts = (await store.AccountsAsync(userId, ct)).Where(a => a.Connected).OrderByDescending(a => a.IsDefault).Select(a => a.Key).ToList();
         var patience = wait ? TimeSpan.FromSeconds(30) : TimeSpan.Zero;
-        var drained = await Task.WhenAll(accounts.Select(a => DrainAsync(a, patience, ct)));
-        var read = await Task.WhenAll(accounts.Select(a => ReadAsync(a, patience, ct)));
-        return drained.All(x => x) && read.All(x => x);
+        async Task<bool> EachAsync(Func<AccountKey, Task<bool>> work)
+        {
+            if (!inOrder) return (await Task.WhenAll(accounts.Select(work))).All(x => x);
+            var all = true;
+            foreach (var account in accounts) all &= await work(account);
+            return all;
+        }
+        var drained = await EachAsync(a => DrainAsync(a, patience, ct));
+        var read = await EachAsync(a => ReadAsync(a, patience, ct));
+        return drained && read;
     }
 
     /// <summary>The writes of one account: what waits for entries of its calendars.</summary>

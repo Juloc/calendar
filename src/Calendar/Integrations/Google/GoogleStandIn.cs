@@ -96,6 +96,9 @@ public sealed class GoogleStandIn
 
     // ---------- controls for tests ----------
 
+    /// <summary>One more made-up Google account (a person's second or third): its primary calendar, the shared "Family dates" every account sees, and a work calendar of its own.</summary>
+    public void AddAccount(string email, string who) { lock (_gate) Seed(email, who); }
+
     /// <summary>Makes an event "on the phone" in any calendar of the account (this is how a person's edit in Google's app is simulated).</summary>
     public string AddEvent(string email, string calendarId, string title, DateTimeOffset start, DateTimeOffset end, bool busy = true)
     {
@@ -258,8 +261,13 @@ public sealed class GoogleStandIn
     }
 
     /// <summary>Common frame of every calendar call: records it, applies "down" and a scheduled failure, checks the token (one the base's stand-in handed out and did not revoke; its account is the account that signed in at the consent).</summary>
+    /// <summary>Requests of this account are not answered until <see cref="Release"/> is set (tests: a slow account must hold up no other).</summary>
+    public (string Email, ManualResetEventSlim Release)? Slow { get; set; }
+
     private IResult Call(HttpContext c, Func<Account, string, IResult> run)
     {
+        if (Slow is { } slow && c.Request.Headers.Authorization.ToString() is ['B', 'e', 'a', 'r', 'e', 'r', ' ', .. var held] && outside.AccountOf(held) is { } waits && Resolve(waits) == slow.Email)
+            slow.Release.Wait(TimeSpan.FromSeconds(30));
         lock (_gate)
         {
             Requests.Add($"{c.Request.Method} {c.Request.Path.Value!["/standin/google".Length..]}");

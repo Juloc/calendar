@@ -22,7 +22,7 @@ internal static class SyncWords
         at is { } t ? DateWords.Say(set, "sync.lost", ("since", Since(set, t, today, zone))) : DateWords.Plain(set, "sync.lost_never");
 
     /// <summary>"x@example.com ist nicht mehr verbunden. Seit ... Die anderen Konten laufen weiter."</summary>
-    private static string LostAccount(TextSet set, LostAccount lost, DateOnly today, TimeZoneInfo zone) =>
+    private static string LostLine(TextSet set, LostAccount lost, DateOnly today, TimeZoneInfo zone) =>
         lost.Since is { } at ? DateWords.Say(set, "sync.lost_account", ("account", lost.Label), ("since", Since(set, at, today, zone))) : DateWords.Say(set, "sync.lost_account_never", ("account", lost.Label));
 
     /// <summary>The one sentence for all calendars that are not up to date: the one that waits longest by name.</summary>
@@ -61,7 +61,7 @@ internal static class SyncWords
         {
             foreach (var lost in health.Lost)
             {
-                lines.Add(new El(Tag.P, new Text(LostAccount(set, lost, today, zone))));
+                lines.Add(new El(Tag.P, new Text(LostLine(set, lost, today, zone))));
                 if (canWrite) lines.Add(new El(Tag.Div, ConnectForm("google.again_go", lost.Id)).Class("cluster"));
             }
             if (health.Calendars.Count > 0) lines.Add(new El(Tag.P, new Text(Calendars(set, health.Calendars, today, zone))));

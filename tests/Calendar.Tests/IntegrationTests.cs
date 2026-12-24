@@ -568,7 +568,7 @@ public class IntegrationTests
     // ---------- from the security review ----------
 
     [Fact]
-    public async Task One_Google_account_belongs_to_one_person_and_another_account_replaces_the_first()
+    public async Task One_Google_account_belongs_to_one_person_and_another_account_is_added_beside_the_first()
     {
         await using var w = await StartAsync();
         // Ben tries to attach Anna's Google account: refused
@@ -577,13 +577,14 @@ public class IntegrationTests
         Assert.Contains(firstRefresh, w.Google.RefreshTokens("anna@example.com"));                              // her grant still stands (Google revokes by grant)
         Assert.Equal("anna@example.com", await w.Db.Data.ScalarAsync<string>("select account_label from outside_accounts where user_id = $1", Ct, w.Anna.Id));
 
-        // Anna connects another account: the first one is disconnected and forgotten, nothing of it is mixed in
+        // Anna connects another account: the first one stays as it is, and the own calendar stays where it is
         var oldOwn = w.Google.OwnCalendarId("anna@example.com");
         Assert.Equal("ok", await w.Anna.ConnectAsync(email: "cara@example.com"));
-        Assert.DoesNotContain(firstRefresh, w.Google.RefreshTokens("anna@example.com"));                       // the old access was revoked
+        Assert.Contains(firstRefresh, w.Google.RefreshTokens("anna@example.com"));
         Assert.Single(await w.Cals(w.Anna), c => c.IsOwn);
-        Assert.NotEqual(oldOwn, w.Google.OwnCalendarId("cara@example.com"));                                    // a fresh own calendar in the new account, not the old one adopted
-        Assert.Equal("cara@example.com", await w.Db.Data.ScalarAsync<string>("select account_label from outside_accounts where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal(oldOwn, w.Google.OwnCalendarId("anna@example.com"));
+        Assert.Null(w.Google.OwnCalendarId("cara@example.com"));                                                // no second own calendar
+        Assert.Equal(2, await w.Count("select count(*) from outside_accounts where user_id = $1", w.Anna.Id));
     }
 
     [Fact]
