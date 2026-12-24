@@ -11,7 +11,7 @@ namespace Calendar.Google;
 
 /// <summary>
 /// A stand-in for the Google Calendar API, for the tests and for running the app locally without any real account (CLAUDE.md rule 6). The OAuth side (consent, token, refresh, revoke) is the base's stand-in (<c>OutsideStandIn</c>, switched on by
-/// <c>BASE_OUTSIDE_STANDIN</c>); this one answers only the few Calendar calls the app makes: the calendar list, calendars (create, delete), events (list with sync tokens, get, insert with the client's id, update by PUT or PATCH, delete), and the reads of Tasks. A request is allowed by
+/// <c>BASE_OUTSIDE_STANDIN</c>); this one answers only the few Calendar calls the app makes: the calendar list, calendars (create, delete), events (list with sync tokens, get, insert with the client's id, update by PUT or PATCH, delete). A request is allowed by
 /// the access token the base's stand-in handed out (the account it belongs to is the account the consent signed in). It is mapped only while BOTH are on: the environment variable CALENDAR_GOOGLE_STANDIN (never in the production Compose file) in the Development
 /// environment, and the base's stand-in (which refuses a real client: the start stops when one is stored); it answers only to a connection from this machine or a private network. It enforces the rule the app relies on: a calendar that is neither
 /// made by the app nor the account's own refuses every write (403). All names are made up.
@@ -27,7 +27,6 @@ public sealed class GoogleStandIn
     private readonly object _gate = new();
     private readonly Dictionary<string, Account> _accounts = new();
     private readonly List<string> _seedOrder = [];            // the made-up accounts in the order they were made: "account-N" of the base's stand-in is the Nth
-    private readonly Dictionary<string, List<(string List, string Id, string Title, string Notes, string? Due, bool Completed)>> _tasks = new();
     private int _failStatus; private string _failReason = ""; private int _failCount; private bool _down; private bool _forgetSyncTokens; private int _loseAnswers; private int _refuseWrites;
 
     /// <summary>Every request the stand-in saw: "METHOD path" (tests assert that no write went to a calendar the app did not create).</summary>
@@ -78,14 +77,6 @@ public sealed class GoogleStandIn
     {
         var a = new Account { Email = email };
         a.Calendars[email] = new Cal { Id = email, Summary = email, Primary = true, Role = "owner" };
-        _tasks[email] =
-        [
-            ("House", "t1", "Fix the leaking tap (example)", "washer is in the drawer", time.GetUtcNow().UtcDateTime.Date.AddDays(10).ToString("yyyy-MM-dd") + "T00:00:00.000Z", false),
-            ("House", "t2", "Order paint for the hallway (example)", "", null, false),
-            ("Health", "t3", "Book a check-up (example)", "", time.GetUtcNow().UtcDateTime.Date.AddDays(20).ToString("yyyy-MM-dd") + "T00:00:00.000Z", false),
-            ("Random", "t4", "something odd 3 h (example)", "", null, false),
-            ("Random", "t5", "Already finished (example)", "", null, true),
-        ];
         a.Calendars["family-dates@example.com"] = new Cal { Id = "family-dates@example.com", Summary = "Family dates", Role = "reader", Background = "#16a765" };
         a.Calendars["work-" + who.ToLowerInvariant() + "@example.com"] = new Cal { Id = "work-" + who.ToLowerInvariant() + "@example.com", Summary = who + "'s work", Role = "owner", Background = "#d50000", DataOwner = email };
         _accounts[email] = a;
@@ -198,9 +189,6 @@ public sealed class GoogleStandIn
     /// <summary>The colour the calendar list reports for a calendar.</summary>
     public void SetBackground(string email, string calendarId, string hex) { lock (_gate) _accounts[email].Calendars[calendarId].Background = hex; }
     public void RemoveCalendarFromList(string email, string id) { lock (_gate) _accounts[email].Calendars.Remove(id); }
-    /// <summary>How many writes to Google Tasks were attempted (always refused).</summary>
-    public int TaskWrites { get; private set; }
-    public void AddTask(string email, string list, string id, string title, string notes = "", string? due = null, bool completed = false) { lock (_gate) _tasks[email].Add((list, id, title, notes, due, completed)); }
     public string? SummaryOf(string email, string id) { lock (_gate) return _accounts[email].Calendars.GetValueOrDefault(id)?.Summary; }
     public string? OwnCalendarId(string email) { lock (_gate) return _accounts[email].Calendars.Values.FirstOrDefault(c => c.ByApp)?.Id; }
     public bool HasCalendar(string email, string id) { lock (_gate) return _accounts[email].Calendars.ContainsKey(id); }
@@ -237,13 +225,6 @@ public sealed class GoogleStandIn
         // guard: the stand-in answers only to a connection from this machine or a private network (the Docker bridge counts); the Host header is never trusted
         g.AddEndpointFilter(async (ctx, next) => IsLocalConnection(ctx.HttpContext) ? await next(ctx) : Results.NotFound());
         g.MapGet("/", () => Results.Text($"Stand-in for the Google Calendar API (made-up data). The sign-in is the base's stand-in. Client id: {ClientId}  Client secret: {Base.Web.OutsideStandInGuard.Secret}", "text/plain"));
-
-        var tasks = g.MapGroup("/tasks/v1");
-        tasks.MapGet("/users/@me/lists", (HttpContext c) => Call(c, (a, email) => Results.Json(new { items = _tasks[email].Select(t => t.List).Distinct().Select(l => new { id = "list-" + l.ToLowerInvariant(), title = l }) })));
-        tasks.MapGet("/lists/{id}/tasks", (string id, HttpContext c) => Call(c, (a, email) =>
-            Results.Json(new { items = _tasks[email].Where(t => "list-" + t.List.ToLowerInvariant() == id && (c.Request.Query["showCompleted"] == "true" || !t.Completed)).Select(t => new { id = t.Id, title = t.Title, notes = t.Notes, due = t.Due, status = t.Completed ? "completed" : "needsAction" }) })));
-        // Google Tasks is read only for this app: every write is refused (and counted, so a test can see none was tried)
-        tasks.MapMethods("/{**rest}", ["POST", "PUT", "PATCH", "DELETE"], (HttpContext c) => { lock (_gate) TaskWrites++; return Error(403, "insufficientPermissions"); });
 
         var api = g.MapGroup("/calendar/v3");
         api.MapGet("/users/me/calendarList", (HttpContext c) => Call(c, (a, _) => ListCalendars(a)));

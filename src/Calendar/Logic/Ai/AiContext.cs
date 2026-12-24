@@ -20,12 +20,12 @@ public sealed record AiContextResult(string Text, IReadOnlyDictionary<string, La
 /// <summary>
 /// The ONLY way data reaches a prompt (MILESTONE-5.md 4, ARCHITECTURE.md 6.2). Every statement here names the person (DATA-03) and selects only the columns that may go out;
 /// what a calendar's visibility hides is hidden in SQL, so it never reaches this code. Texts are cleaned (<see cref="AiText"/>), lists are capped.
-/// Never given: tokens, account labels, calendar names or ids, Google ids, attendees, descriptions, locations, links, task notes, source references, app names, the names in birthdays,
-/// and any entry, task, routine or setting of the other person.
+/// Never given: tokens, account labels, calendar names or ids, Google ids, attendees, descriptions, locations, links, To-Do items, source references, app names, the names in birthdays,
+/// and any entry, routine or setting of the other person.
 /// </summary>
 public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeProvider clock)
 {
-    public const int MaxEntries = 200, MaxTasks = 100, MaxTitle = 100;
+    public const int MaxEntries = 200, MaxTitle = 100;
     private static readonly string[] Days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
     public async Task<AiContextResult> BuildAsync(Guid userId, AiRange range, AiContextPurpose purpose, CancellationToken ct)
@@ -114,8 +114,6 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
                 .Concat(read.Where(e => !e.AllDay && e.Busy).Select(e => (e.Start, e.End))).Concat(family.Where(e => !e.AllDay).Select(e => (e.Start, e.End)));
             var free = AiFreeTime.Gaps(open, close, busy, 15).Select(g => $"{Clock(g.Start)}-{Clock(g.End)}").ToList();
             data.Append($"# free time on {date:yyyy-MM-dd} inside the day window\n{(free.Count == 0 ? "none" : string.Join(", ", free.Take(8)))}\n");
-            var areas = await db.QueryAsync("select name from area where user_id = $1 order by name limit 50", r => r.GetString(0), ct, userId);
-            data.Append("# areas of the person's tasks (names)\n" + string.Join("; ", areas.Select(a => AiText.Plain(a, 50))) + "\n");
         }
 
         if (purpose == AiContextPurpose.Week)
@@ -127,20 +125,6 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
             data.Append("# routines: title|kind|minutes|times|per|days|window\n");
             foreach (var r in routines)
                 data.Append($"{AiText.Plain(r.Title, MaxTitle)}|{r.Kind}|{r.Minutes}|{r.Times}|{r.Per}|{string.Join(',', Days.Where((_, d) => (r.Mask & (1 << d)) != 0))}|{r.From}-{r.To}\n");
-        }
-
-        if (purpose is AiContextPurpose.Week or AiContextPurpose.Day)
-        {
-            var tasks = await db.QueryAsync("""
-                select t.title, a.name, t.minutes - t.minutes_done, t.due_on, t.skip_count
-                from task t left join area a on a.id = t.area_id and a.user_id = t.user_id
-                where t.user_id = $1 and t.state = 'open'
-                order by t.due_on nulls last, t.priority, t.id limit $2
-                """, r => (Title: r.GetString(0), Area: r.TextOrNull(1), Minutes: r.GetInt32(2), Due: r.IsDBNull(3) ? (DateOnly?)null : r.GetFieldValue<DateOnly>(3), Skips: r.GetInt32(4)), ct, userId, MaxTasks + 1);
-            if (tasks.Count > MaxTasks) { truncated = true; tasks.RemoveAt(tasks.Count - 1); }
-            data.Append("# open tasks: title|area|minutes left|due|skipped\n");
-            foreach (var t in tasks)
-                data.Append($"{AiText.Plain(t.Title, MaxTitle)}|{AiText.Plain(t.Area, 50)}|{Math.Max(0, t.Minutes)}|{(t.Due is { } d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "")}|{t.Skips}\n");
         }
 
         var local = TimeZoneInfo.ConvertTime(now, zone);

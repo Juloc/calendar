@@ -7,7 +7,6 @@ using Calendar.Entries;
 using Calendar.Plans;
 using Calendar.Planner;
 using Calendar.Services;
-using Calendar.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Calendar.Tests;
@@ -136,24 +135,13 @@ public class AiParseTests
     }
 
     [Fact]
-    public async Task Add_task_with_a_known_area_and_dates_and_the_confirm_makes_the_task_an_unknown_area_is_dropped()
+    public async Task Add_task_is_only_shown_tasks_live_in_To_Do()
     {
         await using var w = await StartAsync();
-        var area = Guid.NewGuid();
-        await w.Db.Data.ExecAsync("insert into area (id, user_id, name) values ($1, $2, 'House (example)')", Ct, area, w.Anna.Id);
         var due = World.Today.AddDays(5).ToString("yyyy-MM-dd");
-        var p = await w.ParseOk(w.Anna, Answer(new { intent = "add_task", title = "Call the tax office (example)", minutes = 20, dueOn = due, area = "house (EXAMPLE)", reason = "Due on Friday." }), "task: call the tax office, 20 minutes, Friday (example)");
+        var p = await w.ParseOk(w.Anna, Answer(new { intent = "add_task", title = "Call the tax office (example)", minutes = 20, dueOn = due, reason = "Due on Friday." }), "task: call the tax office, 20 minutes, Friday (example)");
         Assert.Equal("add_task", p.Kind);
-        Assert.Equal("House (example)", p.AreaName);
-        Assert.Equal(area.ToString(), ((TaskRequest)p.Request!).AreaId);
-        Assert.Equal(0, await w.Count("task"));
-        Assert.True((await w.Anna.Run(w.Svc<AddTask>(), (TaskRequest)p.Request!)).Ok);
-        Assert.Equal($"{due}|20|{area}", await w.Db.Data.FirstAsync("select due_on::text || '|' || minutes || '|' || area_id from task where user_id = $1", r => r.GetString(0), Ct, w.Anna.Id));
-
-        var q = await w.ParseOk(w.Anna, Answer(new { intent = "add_task", title = "Water the plants (example)", minutes = 10, area = "No such area", reason = "x" }));
-        Assert.Null(q.AreaName);                                                                                // no area is ever made from an answer
-        Assert.Null(((TaskRequest)q.Request!).AreaId);
-        Assert.Equal(1, await w.Db.Data.ScalarAsync<long>("select count(*) from area where user_id = $1", Ct, w.Anna.Id));
+        Assert.Equal(new TaskProposal("Call the tax office (example)", 20, due, null), p.Request);
     }
 
     [Fact]
@@ -454,14 +442,11 @@ public class AiParseTests
         await using var w = await StartAsync();
         var benOwn = await w.Db.Data.ScalarAsync<Guid>("select id from google_calendar where user_id = $1 and is_own", Ct, w.Ben.Id);
         await Entry(w, w.Ben.Id, benOwn, "BEN-ENTRY-ZED", At(1, 11));
-        await w.Db.Data.ExecAsync("insert into area (id, user_id, name) values ($1, $2, 'BEN-AREA-ZED')", Ct, Guid.NewGuid(), w.Ben.Id);
         await Entry(w, w.Anna.Id, w.Own, "Anna entry (example)", At(1, 9));
-        await w.Db.Data.ExecAsync("insert into area (id, user_id, name) values ($1, $2, 'House (example)')", Ct, Guid.NewGuid(), w.Anna.Id);
         await w.Parse(w.Anna, AddEntry());
         var text = Prompt(w);
         Assert.DoesNotContain("ZED", text);
         Assert.Contains("Anna entry (example)", text);
-        Assert.Contains("House (example)", text);
         Assert.Contains("# free time on", text);
     }
 }

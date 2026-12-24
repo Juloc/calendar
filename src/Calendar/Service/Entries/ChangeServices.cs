@@ -282,7 +282,7 @@ public sealed record UndoChangeInput(long Id, bool? Planner = null)
 /// A tool takes back only the AI's own changes, in the AI's calendar or one the person freed, and only while nobody changed the entry since; the person takes back every one on the Changes page. An entry with guests asks what they are told.
 /// </summary>
 [Tool]
-public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService dates, TimeProvider clock) : Service<UndoChangeInput, None>
+public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService dates, TimeProvider clock, Calendar.TodoLine.TodoTicks ticks) : Service<UndoChangeInput, None>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false };
 
@@ -345,6 +345,8 @@ public sealed class UndoChange(PlanStore plans, Calendar.Fixed.FixedService date
         if (current is { Guests: > 0 } && c.In.Notify is null && Heard(current, before)) return WriteGate.AskGuests;
         var told = current is { Guests: > 0 } ? c.In.Notify ?? "none" : null;
         if (row.Before is null) return await EntryWrites.DeleteAsync(c.Tx, by, row.Entry, clock.GetUtcNow(), c.Ct, c.In.Id, told) ? null : ChangedSince;
+        // a tick taken back (or made again) counts in To-Do too
+        if (current is { DeletedAt: null } && (string?)before!["state"] is { } state && state != current.State && await ticks.BlockAsync(c.UserId, row.Entry, state, c.Ct) is { } todo) return todo;
         return await EntryWrites.PutAsync(c.Tx, by, row.Entry, before!, clock.GetUtcNow(), c.Ct, undoes: c.In.Id, notify: told) is null ? Error.Conflict("entry.not_restorable", "This entry cannot be put back.") : null;
     }
 

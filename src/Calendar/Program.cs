@@ -42,7 +42,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Roles =
     [
         new AppRole("admin", new Localized("Administrator", "Administration")),
-        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write", "keys.read", "keys.write"]),
+        new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "keys.read", "keys.write"]),
     ],
     // attachments of entries (ARCHITECTURE 3.13): base's file store without links, and base's pick with "save in Files"
     Files = new FilesOptions { Share = false },
@@ -85,22 +85,20 @@ builder.Services.AddSingleton<Calendar.TodoLine.TodoClient>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoLink>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoStore>();
 builder.Services.AddSingleton<Calendar.TodoLine.TodoSyncWorker>();
+builder.Services.AddSingleton<Calendar.TodoLine.TodoTicks>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.TodoLine.TodoSyncWorker>());
 builder.Services.AddSingleton<Calendar.Notices.NoticeStore>();
 builder.Services.AddSingleton<Calendar.Notices.DayNotices>();
 builder.Services.AddSingleton<Base.Web.IPersonCard, Calendar.Pages.CalendarPersonCard>();          // base's person page (decision 866)
 builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
-builder.Services.AddSingleton<Calendar.Tasks.TaskStore>();
 builder.Services.AddSingleton<Calendar.Tasks.AppKeys>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<Calendar.Tasks.AppDoor>();                  // who stands behind the key of a request to /api/v1 (set by the check of the door)
-builder.Services.AddSingleton<Calendar.Tasks.TaskImportStore>();
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();
-// the two tasks of the AI, told to the gateway so that its owner can choose a model for each (AI-01)
+// the task of the AI, told to the gateway so that its owner can choose a model for each (AI-01)
 builder.Services.AddAiPurposes(
-    new AiPurpose("calendar.parse", AiPurposeKind.Text, "Schnelleingabe lesen", "Read a quick entry"),
-    new AiPurpose("calendar.sort", AiPurposeKind.Text, "Aufgaben einsortieren", "Sort tasks into areas"));
+    new AiPurpose("calendar.parse", AiPurposeKind.Text, "Schnelleingabe lesen", "Read a quick entry"));
 builder.Services.AddSingleton<GoogleStore>();
 builder.Services.AddSingleton<Calendar.Services.ImportRunner>();          // "Einlesen" and its take back run on their own, not on a request
 builder.Services.AddSingleton<Calendar.Services.ImportDrafts>();          // a calendar file read and waiting for "Einlesen": the parsed entries in memory, never the file
@@ -126,11 +124,14 @@ Calendar.Services.ImportProgressDoor.Map(app);
 await app.Services.GetRequiredService<JobRuns>().MarkInterruptedAsync();
 // A committed change of an entry by the person wakes the Google worker (the queue row is in the database by then, as in 0.x)
 var worker = app.Services.GetRequiredService<GoogleSyncWorker>();
+var todoSync = app.Services.GetRequiredService<Calendar.TodoLine.TodoSyncWorker>();
 app.Services.GetRequiredService<WriteNotifier>().Subscribe(done =>
 {
     if (done.Service == typeof(Calendar.Services.AddEntry) || done.Service == typeof(Calendar.Services.MoveEntry) || done.Service == typeof(Calendar.Services.DeleteEntry)
         || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete) || done.Service == typeof(Calendar.Services.UndoAddEntry) || done.Service == typeof(Calendar.Services.DeleteAsked)
         || done.Service == typeof(Calendar.Services.ImportStep) || done.Service == typeof(Calendar.Services.UndoImport)) worker.Nudge();
+    // a block that was moved or deleted: To-Do is told
+    if (done.Service == typeof(Calendar.Services.MoveEntry) || done.Service == typeof(Calendar.Services.DeleteEntry) || done.Service == typeof(Calendar.Services.UndoChange) || done.Service == typeof(Calendar.Services.UndoDelete)) todoSync.Nudge();
 });
 if (standIn) { app.Services.GetRequiredService<GoogleStandIn>().Map(app); StandInFeeds.Map(app); }
 app.Run();

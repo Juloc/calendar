@@ -12,7 +12,7 @@ public sealed record RunResult(Guid? RunId, int Created, int Moved, int Removed,
 /// Makes a plan for a person: loads what the planner needs, calls the pure planner, and writes the result as one run (ARCHITECTURE.md 4 and 5). Blocks go into the own
 /// calendar only through the queue that the one write path sends (GoogleWriter); without Google they are kept here and put into the calendar when it is connected.
 /// </summary>
-public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar.Tasks.TaskStore taskStore, PlanSettingsStore settingsStore, EntryStore entries, GoogleStore google, GoogleSyncWorker worker, TimeProvider clock)
+public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar.TodoLine.TodoStore todoStore, Calendar.TodoLine.TodoSyncWorker todoSync, PlanSettingsStore settingsStore, EntryStore entries, GoogleStore google, GoogleSyncWorker worker, TimeProvider clock)
 {
     public async Task<RunResult> RunAsync(Guid userId, string by, CancellationToken ct)
     {
@@ -30,8 +30,8 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
         var all = await routines.ListAsync(userId, activeOnly: false, ct);
         var specs = all.Where(r => r.Active).Select(r => new RoutineSpec(r.Id, r.Title, r.Kind, r.Minutes, r.PerPeriod, r.Times, r.DaysOfWeek, TimeOnly.Parse(r.WindowFrom), TimeOnly.Parse(r.WindowTo),
             r.Flexible, r.MinGapMinutes, r.AfterWorkMinutes, r.Priority, r.StartsOn, r.EndsOn)).ToList();
-        var openTasks = await taskStore.OpenAsync(userId, ct);
-        var taskSpecs = openTasks.Select((t, i) => new TaskSpec(t.Id, t.Title, Math.Max(0, t.Minutes - t.MinutesDone), t.MinPartMinutes, t.Splittable, t.DueOn, t.NotBefore, t.Priority, t.SkipCount, i)).Where(t => t.MinutesLeft > 0).ToList();
+        var openTasks = await todoStore.PlannableAsync(userId, ct);          // To-Do's open items (ARCHITECTURE.md, "To-Do blocks")
+        var taskSpecs = openTasks.Select((t, i) => new TaskSpec(t.Id, t.Title, Math.Max(0, t.Minutes - t.DoneMinutes), t.MinPart, t.Splittable, t.DueOn, t.NotBefore, t.Priority, t.Skips, i)).Where(t => t.MinutesLeft > 0).ToList();
         var existing = await plans.ExistingAsync(userId, from.AddDays(-1), to.AddDays(1), ct);
         existing = [.. existing, .. await plans.OrphansAsync(userId, started, ct)];        // blocks of a routine or task that is gone are swept away by this run
         var mine = await plans.BusyAsync(userId, from.AddDays(-1), to.AddDays(1), ct);
@@ -59,20 +59,21 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
             else
             {
                 if (titles.TryGetValue(b.RoutineId, out var r)) created.Add(new(Guid.CreateVersion7(), b.Key, b.RoutineId, r.Title, r.Kind == "break" ? "break" : "routine", b.Start, b.End, b.Reason));
-                else { var task = openTasks.First(t => t.Id == b.RoutineId); created.Add(new(Guid.CreateVersion7(), b.Key, b.RoutineId, task.Title, "task", b.Start, b.End, b.Reason, "task")); }
+                else { var task = openTasks.First(t => t.Id == b.RoutineId); created.Add(new(Guid.CreateVersion7(), b.Key, b.RoutineId, task.Title, "task", b.Start, b.End, b.Reason, "task") { Occurrence = task.Occurrence }); }
             }
         }
-        var removed = movable.Values.Where(e => !kept.Contains(e.Key)).Select(e => new PlanStore.Removed(e, (titles.TryGetValue(e.RoutineId, out var rr) && rr.Active) || openTasks.Any(t => t.Id == e.RoutineId) ? "no_longer_fits" : "routine_gone")).ToList();
+        var removed = movable.Values.Where(e => !kept.Contains(e.Key)).Select(e => new PlanStore.Removed(e, (titles.TryGetValue(e.RoutineId, out var rr) && rr.Active) || openTasks.Any(t => t.Id == e.RoutineId) ? "no_longer_fits" : titles.ContainsKey(e.RoutineId) ? "routine_gone" : "todo_gone")).ToList();
 
         var unplaced = JsonSerializer.SerializeToElement(output.Unplaced.Take(200).Select(u => new { u.RoutineId, day = u.Day.ToString("yyyy-MM-dd"), u.Reason, u.Week }), JsonSerializerOptions.Web);
         var own = await google.OwnCalendarAsync(userId, ct);
         var run = await plans.ApplyAsync(userId, by, s.Zone, own?.Id, created, moved, removed, unplaced, started, ct, renamed);
         if (run is not null && own is not null) worker.Nudge();
+        if (run is not null) todoSync.Nudge();          // To-Do is told the slots
         return new(run, created.Count, moved.Count, removed.Count, output.Unplaced.Count);
     }
 
     /// <summary>
-    /// Routines or tasks are deleted: their blocks that are still ahead and were not placed or decided by the person are removed in one run that can be taken back (one read, one run). What is done,
+    /// Routines are deleted: their blocks that are still ahead and were not placed or decided by the person are removed in one run that can be taken back (one read, one run). What is done,
     /// skipped or placed by hand stays as an entry of its own.
     /// </summary>
     public async Task RemoveOwnersAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct, string by = "person")
@@ -85,9 +86,6 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
         await plans.ApplyAsync(userId, by, "UTC", null, [], [], removed, null, now, ct);
         worker.Nudge();
     }
-
-    /// <summary>One owner: <see cref="RemoveOwnersAsync"/> with one id (kept for the task services).</summary>
-    public Task RemoveRoutineAsync(Guid userId, Guid id, CancellationToken ct, string by = "person") => RemoveOwnersAsync(userId, [id], ct, by);
 
     /// <summary>Takes a run back (see <see cref="PlanStore.UndoAsync"/>); the writes to Google follow through the queue.</summary>
     public async Task<(int Undone, int Kept)?> UndoAsync(Calendar.Entries.Author by, Guid runId, CancellationToken ct)

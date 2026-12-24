@@ -11,7 +11,7 @@ namespace Calendar.Plans;
 /// The hints about the plan (overlaps, buffers, what did not fit) and the plain overview of a day, both from what is stored. No AI, no network. The pure parts are
 /// <see cref="PlanHints"/> and <see cref="DayOverview"/>.
 /// </summary>
-public sealed class OverviewService(EntryStore entries, PlanStore plans, PlanSettingsStore settingsStore, RoutineStore routines, Calendar.Tasks.TaskStore taskStore, OverviewStore store)
+public sealed class OverviewService(EntryStore entries, PlanStore plans, PlanSettingsStore settingsStore, RoutineStore routines, Calendar.TodoLine.TodoStore todoStore, OverviewStore store)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerOptions.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -62,7 +62,7 @@ public sealed class OverviewService(EntryStore entries, PlanStore plans, PlanSet
         if (await plans.StateAsync(userId, ct) is { } state)
         {
             var titles = (await routines.ListAsync(userId, false, ct)).ToDictionary(r => r.Id, r => r.Title);
-            foreach (var task in await taskStore.OpenAsync(userId, ct)) titles[task.Id] = task.Title;
+            foreach (var task in await todoStore.PlannableAsync(userId, ct)) titles[task.Id] = task.Title;
             foreach (var u in state.Unplaced.EnumerateArray().Take(200))
                 if (titles.TryGetValue(u.GetProperty("routineId").GetGuid(), out var title) && DateOnly.TryParseExact(u.GetProperty("day").GetString(), "yyyy-MM-dd", out var day) && day >= from && day <= to)
                     unplaced.Add(new(title, day, u.GetProperty("reason").GetString() ?? ""));

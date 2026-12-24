@@ -194,9 +194,11 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
 /// What is only read is shown and never changed, with the reason. An entry that repeats is opened on one date: the sheet changes this one, this and all following, or all. An entry with guests asks what they are told before anything is sent.
 /// </summary>
 [Page("/entries/{id:guid}", "entries.read")]
-[Budget(Calls = 7, Trips = 18)]          // the plan settings, the entry, its files, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
-public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntryFailing readFailing, ReadPlanSettings readSettings, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, TextCatalog texts) : Page
+[Budget(Calls = 8, Trips = 19)]          // the plan settings, the entry, its files, where a To-Do block opens, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
+public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntryFailing readFailing, ReadPlanSettings readSettings, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, ReadBlockTodo readTodo, TextCatalog texts) : Page
 {
+    private bool _todoBlock;                 // a To-Do block: the task is To-Do's, only its day and times change here
+    private string? _todoHref;               // and where it opens there
     private List<CalendarDto> _calendars = [];
     private CalendarDto? _calendar;
     private SeriesFacts? _facts;
@@ -223,7 +225,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
         if (EntryForm.Occurrence(entry.Value, c.Query("on"), _zone) is not { } occurrence) { c.Fail(Error.NotFound()); return; }
         _entry = occurrence;
         _day = EntryForm.LocalDay(_entry.Start, _zone);
-        if (_entry.Mine && _entry.Origin != "fixed" && await c.Run(readFiles, _entry.Id) is { Ok: true } files) _files = files.Value;
+        if (_entry.Origin == "task" && await c.Run(readTodo, _entry.Id) is { Ok: true } todo) (_todoBlock, _todoHref) = (todo.Value.Block, todo.Value.Href);
+        if (_entry.Mine && _entry.Origin != "fixed" && !_todoBlock && await c.Run(readFiles, _entry.Id) is { Ok: true } files) _files = files.Value;
         if (_entry.Mine && !Rail.IsBlock(_entry) && _entry.CalendarId is { } current && (await c.Run(readCalendars, new None())) is { Ok: true } calendars)
         {
             _calendar = calendars.Value.FirstOrDefault(x => x.Id == current);
@@ -254,6 +257,18 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
             string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "", EntryForm.StartCalendar(_calendars, e.CalendarId), ManyDays: length > 0);
     }
 
+    /// <summary>What a post of a To-Do block says: its day and times, and for the rest what it has unless the post names something else.</summary>
+    private static Sheet OnlyWhen(Sheet posted, Sheet was)
+    {
+        static string Or(string value, string kept) => value.Length > 0 ? value : kept;
+        return was with
+        {
+            Date = posted.Date, EndDate = posted.EndDate, Start = posted.Start, End = posted.End, AllDay = posted.AllDay, ManyDays = posted.ManyDays,
+            Title = Or(posted.Title, was.Title), Place = Or(posted.Place, was.Place), Notes = Or(posted.Notes, was.Notes), Color = Or(posted.Color, was.Color), Remind = Or(posted.Remind, was.Remind),
+            Repeat = Or(posted.Repeat, was.Repeat), Calendar = Or(posted.Calendar, was.Calendar), Busy = was.Busy,
+        };
+    }
+
     private static bool SameRepeat(Sheet s, Sheet was) =>
         s.Repeat == was.Repeat && (s.Repeat is "none" or "keep" || s.Until == was.Until && (s.Repeat != "custom" || s.Every == was.Every && s.Unit == was.Unit));
 
@@ -263,6 +278,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
         if (_entry is null) return PageResult.Fail(Error.NotFound());
         var id = _entry.Id;
         var sheet = Sheet.FromForm(form);
+        // the window of a To-Do block posts day and times; anything else that comes with them is refused by the service
+        if (_todoBlock) sheet = OnlyWhen(sheet, Opened());
         if (form.Get("act") is "remind" or "back")
         {
             _openReminders = form.Get("act") == "remind";
@@ -412,6 +429,11 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
             if (e.State != "planned") before.Add(new El(Tag.P, new Badge("block.state." + e.State, e.State == "done" ? "ok" : "warn")));
             if (_canWrite) before.Add(new El(Tag.Div, StateButtons(e, close)).Class("cluster"));
         }
+        if (_todoBlock && Editable)
+        {
+            TodoWindow(page, close, here, query, before);
+            return;
+        }
         if (!Editable) before.AddRange(Why(e));
         if (e.Guests > 0) before.Add(new Muted(new Say("entry.guests", ("n", e.Guests.ToString(CultureInfo.InvariantCulture)))));
         if (e.Pending) before.Add(_failing ? new Notice("warn", new T("entry.send_failed")) : new Muted("entry.waiting"));
@@ -436,6 +458,18 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
             [.. EntryForm.Fields(Form, _texts, sheet, shape), .. FromView.Hidden(_from)],
             before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]],
             guard: true));          // leaving for the files (or anywhere) with something typed asks first (base's LeaveGuard)
+    }
+
+    /// <summary>The window of a To-Do block: the task's name as its title, Done and Skip, day and times, the way to the task, delete and save. No other field and no file: the task belongs to To-Do.</summary>
+    private void TodoWindow(PageBody page, string close, string here, string query, List<IComponent> before)
+    {
+        var e = _entry;
+        var sheet = _sheet ?? Opened();
+        List<IComponent> content = [.. before, new Form(here + query, [EntryForm.EnterSaves(), EntryForm.When(Form, sheet, timed: true), .. FromView.Hidden(_from)]) { Id = EntryForm.Id }];
+        if (_todoHref is { } todo) content.Add(new El(Tag.Div, new LinkButton(todo, "todo.open", ButtonKind.Neutral) { IconName = Ic.External }).Class("cluster"));
+        if (e.Pending) content.Add(_failing ? new Notice("warn", new T("entry.send_failed")) : new Muted("entry.waiting"));
+        page.TitleOf(Rail.Title(_texts, e)).HeadInBar().AddDialog(new DialogCard("entry.named", close, [new El(Tag.Div, [.. content]).Class("stack")], [DeleteButton(here, query, _from)],
+            [new LinkButton(close, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("common.save", ButtonKind.Primary) { FormId = EntryForm.Id, IconName = Ic.Check }]) { TitleValues = [("title", Rail.Title(_texts, e))] });
     }
 
     /// <summary>Opens the sheet of a new entry with these values; nothing is made here.</summary>

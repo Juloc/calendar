@@ -78,9 +78,6 @@ public class AiTests
         await w.Db.Data.ExecAsync("insert into fixed_source (id, user_id, kind, title) values ($1, $2, 'app', 'SECRET-APP-NAME-ZED')", Ct, src, w.Anna.Id);
         await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, readonly, fixed_source_id, source_ref) values ($1, $2, 'fixed', 'other', 'Bin day (example)', $3, $4, false, 'Europe/Berlin', false, true, $5, 'SOURCE-REF-ZED')", Ct, Guid.NewGuid(), w.Anna.Id, Tomorrow(7), Tomorrow(8), src);
         await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, all_day, zone, busy, readonly) values ($1, $2, 'fixed', 'birthday', 'Birthday-Name-ZED', $3, $4, true, 'Europe/Berlin', false, true)", Ct, Guid.NewGuid(), w.Anna.Id, Tomorrow(0), Tomorrow(0).AddDays(1));
-        var area = Guid.NewGuid();
-        await w.Db.Data.ExecAsync("insert into area (id, user_id, name) values ($1, $2, 'House (example)')", Ct, area, w.Anna.Id);
-        await w.Db.Data.ExecAsync("insert into task (id, user_id, area_id, title, note, minutes, due_on, skip_count, source, source_app, source_ref) values ($1, $2, $3, 'Fix the tap (example)', 'TASK-NOTE-ZED', 30, $4, 2, 'app', 'SECRET-APP-NAME-ZED', 'TASK-REF-ZED')", Ct, Guid.NewGuid(), w.Anna.Id, area, DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)));
         await w.Db.Data.ExecAsync("insert into routine (id, user_id, title, minutes, window_from, window_to) values ($1, $2, 'Evening walk (example)', 30, '17:00', '20:00')", Ct, Guid.NewGuid(), w.Anna.Id);
         await w.Db.Data.ExecAsync("insert into outside_accounts (user_id, provider, account_label, refresh_sealed, access_sealed, state) values ($1, 'google', 'ACCOUNT-LABEL-ZED@example.com', 'REFRESH-TOKEN-ZED', 'ACCESS-TOKEN-ZED', 'connected')", Ct, w.Anna.Id);
 
@@ -102,7 +99,6 @@ public class AiTests
             Assert.Null(AiRefs.Resolve(c.Labels, c.Labels.Single(l => l.Value.Id == hand).Key));                 // a pinned hand entry does not
         }
         var day = await w.Context.BuildAsync(w.Anna.Id, World.Range, AiContextPurpose.Day, Ct);
-        Assert.Contains("Fix the tap (example)|House (example)|30|", day.Text);                                  // tasks: title, area, minutes, due, skips
         Assert.DoesNotContain("Evening walk", day.Text);                                                        // routines only for the week
         Assert.Contains("Evening walk (example)", (await w.Context.BuildAsync(w.Anna.Id, World.Range, AiContextPurpose.Week, Ct)).Text);
         var parse = await w.Context.BuildAsync(w.Anna.Id, World.Range, AiContextPurpose.Parse, Ct);
@@ -119,7 +115,6 @@ public class AiTests
         await Entry(w, w.Ben.Id, bensOwn, "BEN-HAND-ENTRY", Tomorrow(11));
         var none = await Cal(w, w.Ben.Id, "BENS-SHARED-NONE", ai: "all", shared: true, family: "none");
         await Entry(w, w.Ben.Id, none, "BEN-SHARED-AT-NONE", Tomorrow(13), origin: "google");
-        await w.Db.Data.ExecAsync("insert into task (id, user_id, title, note, minutes) values ($1, $2, 'BEN-TASK', 'BEN-NOTE', 30)", Ct, Guid.NewGuid(), w.Ben.Id);
         await w.Db.Data.ExecAsync("insert into routine (id, user_id, title, minutes, window_from, window_to) values ($1, $2, 'BEN-ROUTINE', 30, '17:00', '20:00')", Ct, Guid.NewGuid(), w.Ben.Id);
         await w.Db.Data.ExecAsync("insert into plan_settings (user_id, zone, max_planned_minutes) values ($1, 'Asia/Tokyo', 333)", Ct, w.Ben.Id);
         await Entry(w, w.Anna.Id, null, "ANNA-ENTRY", Tomorrow(15));
@@ -184,11 +179,9 @@ public class AiTests
         Assert.True(c.Text.Split('\n').First(l => l.StartsWith("e1|")).Length < 200);                           // the title was cut at 100
 
         for (var i = 0; i < 230; i++) await w.Db.Data.ExecAsync("insert into entry (id, user_id, origin, kind, title, starts_at, ends_at, zone) values ($1, $2, 'hand', 'event', 'E', $3, $4, 'UTC')", Ct, Guid.NewGuid(), w.Anna.Id, Tomorrow(1).AddMinutes(i), Tomorrow(1).AddMinutes(i + 1));
-        for (var i = 0; i < 120; i++) await w.Db.Data.ExecAsync("insert into task (id, user_id, title, minutes) values ($1, $2, 'T', 30)", Ct, Guid.NewGuid(), w.Anna.Id);
         c = await w.Context.BuildAsync(w.Anna.Id, World.Range, AiContextPurpose.Day, Ct);
         Assert.True(c.Truncated);
         Assert.Equal(AiContext.MaxEntries, c.Text.Split('\n').Count(l => l.StartsWith("e") && l.Contains('|')));
-        Assert.Equal(AiContext.MaxTasks, c.Text.Split('\n').Count(l => l.StartsWith("T|")));
         Assert.True(c.Text.Length < 100_000);
     }
 
@@ -272,19 +265,6 @@ public class AiTests
         var expected = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Pacific/Kiritimati")).DateTime);
         Assert.Equal(expected, await w.Db.Data.ScalarAsync<DateOnly>("select day from ai_calls where user_id = $1", Ct, w.Anna.Id));
         Assert.Equal(1, await w.Ai.UsedTodayAsync(w.Anna.Id, Ct));
-    }
-
-    [Fact]
-    public async Task The_task_sorter_counts_in_the_same_limit()
-    {
-        await using var w = await StartAsync();
-        await ImportKit.ReadAsync(w.Db, w.Anna);                                                                // the rows the read-in of Google Tasks makes (it needs the Google token: package 7)
-        await w.Store.SetAsync(w.Anna.Id, HubAi.CallsKey, "1", Ct);
-        Assert.Equal("ok", (await w.Anna.Run(w.App.Svc<ProposeTaskImport>(), new ProposeInput(true, null))).Value.Ai);
-        Assert.Equal("ai_limit", (await w.Ai.AskAsync(w.Anna.Id, "day", "s", "u", Ct)).Error!.Code);              // the sorter's call used the one call of the day
-        await Task.Delay(5200);
-        Assert.Equal("limit", (await w.Anna.Run(w.App.Svc<ProposeTaskImport>(), new ProposeInput(true, null))).Value.Ai);
-        Assert.Single(w.Gateway.Received);
     }
 
     // ---------- the gateway client ----------

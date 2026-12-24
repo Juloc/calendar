@@ -7,7 +7,7 @@ You need: a public name for the app with HTTPS (for example `https://calendar.ex
 ## 1. Google, once (about 15 minutes, in your own browser)
 
 1. Open the Google Cloud console and create a project (any name, for example "Family plan").
-2. **APIs & Services, Library:** enable **Google Calendar API**. (Only if you want the one-time read-in of Google Tasks: also **Google Tasks API**.)
+2. **APIs & Services, Library:** enable **Google Calendar API**.
 3. **Google Auth Platform:**
    - *Branding:* app name, your support and developer mail.
    - *Audience:* user type **External**, then **Publish app** so the status is **In production** (not *Testing*: in Testing, Google ends the connection after 7 days).
@@ -16,7 +16,6 @@ You need: a public name for the app with HTTPS (for example `https://calendar.ex
      - `https://www.googleapis.com/auth/calendar.events.readonly`
      - `https://www.googleapis.com/auth/calendar.app.created`
      - `https://www.googleapis.com/auth/calendar.events.owned` (to edit your own calendars in the app; added 22 Dec: add it in the console, then **each person connects again**. Reading goes on without that.)
-     - optional, only for the Google Tasks read-in: `https://www.googleapis.com/auth/tasks.readonly`
 4. **Clients, Create client:** type **Web application**. Authorized redirect URI, exactly:
 
    ```

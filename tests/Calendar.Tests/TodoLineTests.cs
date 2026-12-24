@@ -53,7 +53,7 @@ public class TodoLineTests
         JsonSerializer.Serialize(new Dictionary<string, object?> { ["id"] = id, ["occurrence"] = occurrence, ["version"] = version, ["title"] = title, ["dueOn"] = dueOn, ["dueTime"] = dueTime, ["state"] = state, ["note"] = "never kept" });
 
     [Fact]
-    public void The_mapper_keeps_open_items_with_a_day_and_cuts_a_long_title()
+    public void The_mapper_keeps_open_items_and_cuts_a_long_title()
     {
         var id = Guid.NewGuid();
         var b = TodoRules.Map(Answer(Item(id, title: new string('x', 500), dueTime: "15:30")))!;
@@ -69,11 +69,12 @@ public class TodoLineTests
     }
 
     [Fact]
-    public void The_mapper_touches_items_that_are_not_open_but_keeps_none_of_them()
+    public void The_mapper_touches_items_that_are_not_open_but_keeps_none_of_them_and_keeps_those_without_a_day()
     {
         var done = Guid.NewGuid(); var open = Guid.NewGuid(); var noDay = Guid.NewGuid();
         var b = TodoRules.Map(Answer(Item(done, state: "done") + "," + Item(open) + "," + Item(noDay, dueOn: null)))!;
-        Assert.Equal([open], b.Open.Select(i => i.Id));
+        Assert.Equal([open, noDay], b.Open.Select(i => i.Id));          // an item without a day is planned too
+        Assert.Null(b.Open[1].DueOn);
         Assert.Equal(3, b.Touched.Count);
     }
 

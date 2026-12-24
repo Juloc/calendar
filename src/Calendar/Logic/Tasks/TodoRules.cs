@@ -4,20 +4,27 @@ using System.Text.Json;
 
 namespace Calendar.TodoLine;
 
-// The open items of To-Do with a due day, as a small read-only line on their day (docs/DATES-WITH-TODO.md, point 1). To-Do's door is GET /api/v1/plannable (its ARCHITECTURE.md, section 9). Everything the other side says is data: it is cut to
+// The open items of To-Do: the planner lays them as blocks, and the ones with a due day show on their day (docs/DATES-WITH-TODO.md). To-Do's door is GET /api/v1/plannable (its ARCHITECTURE.md, section 9). Everything the other side says is data: it is cut to
 // these limits and a row that does not fit is skipped, never repaired into something it did not say.
 
-/// <summary>One open item with a due day, for one person (by the hub's <c>sub</c>), as it is kept.</summary>
-public sealed record TodoItem(string Sub, Guid Id, string Occurrence, string Title, DateOnly DueOn, TimeOnly? DueTime, int Version);
+/// <summary>One open item, for one person (by the hub's <c>sub</c>), as it is kept. <c>Minutes</c> and <c>MinPart</c> are null when the person gave none.</summary>
+public sealed record TodoItem(string Sub, Guid Id, string Occurrence, string Title, DateOnly? DueOn, TimeOnly? DueTime, int Version)
+{
+    public int? Minutes { get; init; }
+    public int? MinPart { get; init; }
+    public bool Splittable { get; init; }
+    public DateOnly? NotBefore { get; init; }
+    public int Priority { get; init; } = 2;
+}
 
 /// <summary>
 /// What a read of the door says, after the limits. <see cref="Open"/> are the items to keep; <see cref="Touched"/> is every well-formed item the answer names (open or not): what the person had of it before goes first, so a done item, a changed
-/// occurrence or an item without a due day disappears. <see cref="Gone"/> are ids that no longer exist at all. <see cref="Skipped"/> counts the rows that did not fit; <see cref="Cut"/> says the answer was longer than <see cref="TodoRules.MaxItems"/>.
+/// occurrence disappears. <see cref="Gone"/> are ids that no longer exist at all. <see cref="Skipped"/> counts the rows that did not fit; <see cref="Cut"/> says the answer was longer than <see cref="TodoRules.MaxItems"/>.
 /// </summary>
 public sealed record TodoBatch(string Cursor, bool Full, IReadOnlyList<TodoItem> Open, IReadOnlyList<(string Sub, Guid Id)> Touched, IReadOnlyList<Guid> Gone, int Skipped, bool Cut);
 
-/// <summary>One item on one day, for the pages: where it leads is already built on the origin of To-Do (its <c>/items/{id}</c>).</summary>
-public sealed record TodoDue(Guid Id, string Title, DateOnly Day, TimeOnly? Time, string Href);
+/// <summary>One item on one day, for the pages: where it leads is already built on the origin of To-Do (its <c>/items/{id}</c>). <c>Done</c>: ticked off here, it can be taken back.</summary>
+public sealed record TodoDue(Guid Id, string Title, DateOnly Day, TimeOnly? Time, string Href, string Occurrence = "-", bool Done = false);
 
 /// <summary>The days a page asks for: <see cref="From"/> up to, not including, <see cref="To"/>.</summary>
 public sealed record TodoSpan(DateOnly From, DateOnly To);
@@ -68,7 +75,7 @@ public static class TodoRules
         catch (JsonException) { return null; }
     }
 
-    /// <returns>false: the row is not usable at all (nothing is touched). True with <paramref name="isOpen"/> false: the item is named but is not open. True, open, <paramref name="item"/> null: open but it cannot be shown (no due day, no title).</returns>
+    /// <returns>false: the row is not usable at all (nothing is touched). True with <paramref name="isOpen"/> false: the item is named but is not open. True, open, <paramref name="item"/> null: open but it has no title.</returns>
     private static bool Item(string sub, JsonElement e, out TodoItem? item, out Guid id, out bool isOpen)
     {
         item = null; id = default; isOpen = false;
@@ -79,10 +86,16 @@ public static class TodoRules
         if (!isOpen) return true;
         if (Prop(e, "occurrence") is not { ValueKind: JsonValueKind.String } occ || Occurrence(occ.GetString()) is not { } occurrence) return false;
         if (Prop(e, "version") is not { ValueKind: JsonValueKind.Number } v || !v.TryGetInt32(out var version) || version < 0) return false;
-        if (Prop(e, "dueOn") is not { ValueKind: JsonValueKind.String } due || Day(due.GetString()) is not { } dueOn) return true;
         if (Prop(e, "title") is not { ValueKind: JsonValueKind.String } t || Title(t.GetString()) is not { } title) return true;
         TimeOnly? time = Prop(e, "dueTime") is { ValueKind: JsonValueKind.String } tt && TimeOnly.TryParseExact(tt.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var tm) ? tm : null;
-        item = new TodoItem(sub, id, occurrence, title, dueOn, time, version);
+        // a due day that is not as To-Do writes one: the row is not kept (nothing is guessed)
+        if (Prop(e, "dueOn") is { ValueKind: JsonValueKind.String } dd && Day(dd.GetString()) is null) return true;
+        DateOnly? Date(string name) => Prop(e, name) is { ValueKind: JsonValueKind.String } d ? Day(d.GetString()) : null;
+        int? Whole(string name, int max) => Prop(e, name) is { ValueKind: JsonValueKind.Number } n && n.TryGetInt32(out var x) && x >= 1 && x <= max ? x : null;
+        item = new TodoItem(sub, id, occurrence, title, Date("dueOn"), time, version)
+        {
+            Minutes = Whole("minutes", 600), MinPart = Whole("minPartMinutes", 600), Splittable = Prop(e, "splittable") is { ValueKind: JsonValueKind.True }, NotBefore = Date("notBefore"), Priority = Whole("priority", 3) ?? 2,
+        };
         return true;
     }
 

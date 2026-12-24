@@ -3,7 +3,6 @@ using Base.Service;
 using Calendar.Entries;
 using Calendar.Google;
 using Calendar.Plans;
-using Calendar.Tasks;
 using System.Text.Json.Nodes;
 
 namespace Calendar.Services;
@@ -24,7 +23,7 @@ public sealed record EntryRange(string From, string To, string? Scope = null)
 /// <summary>What a day or week shows: the person's own entries, the busy times the family shares with them, and whether a list was cut at its limit.</summary>
 public sealed record EntriesView(IReadOnlyList<EntryDto> Mine, IReadOnlyList<EntryDto> Family, bool Truncated)
 {
-    /// <summary>The person's own open items of To-Do with a due day in the range asked for (<see cref="EntryRange.Todo"/>); read only, never part of what the AI reads.</summary>
+    /// <summary>The person's own items of To-Do with a due day (open, or ticked here) in the range asked for (<see cref="EntryRange.Todo"/>); read only, never part of what the AI reads.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Calendar.TodoLine.TodoDue> Todo { get; init; } = [];
 
     /// <summary>The days of <see cref="EntryRange.Dots"/> with something that is drawn.</summary>
@@ -60,7 +59,7 @@ public sealed class ReadEntries(GoogleStore google) : Service<EntryRange, Entrie
         var dotsFamily = dotsMine is null || family is null ? null : batch.Add(ReadYearDays.FamilySql, ReadYearDays.Row, c.UserId, dots!.Start, dots.End, ReadYearDays.MaxRows);
         await batch.RunAsync(c.Ct);
         var others = family is null ? [] : EntryStore.FamilyOccurrences(family.Items, from, to, EntryRules.MaxRows);
-        IReadOnlyList<Calendar.TodoLine.TodoDue> todo = due is null || origin!.Items.Count == 0 ? [] : [.. due.Items.Select(d => new Calendar.TodoLine.TodoDue(d.Id, d.Title, d.Day, d.Time, Calendar.TodoLine.TodoRules.Href(origin.Items[0], d.Id)))];
+        IReadOnlyList<Calendar.TodoLine.TodoDue> todo = due is null || origin!.Items.Count == 0 ? [] : [.. due.Items.Select(d => new Calendar.TodoLine.TodoDue(d.Id, d.Title, d.Day, d.Time, Calendar.TodoLine.TodoRules.Href(origin.Items[0], d.Id), d.Occurrence, d.Done))];
         return new EntriesView(EntryStore.Occurrences(mine.Items, from, to, EntryRules.MaxRows), others, mine.Items.Count >= EntryRules.MaxRows || others.Count >= EntryRules.MaxRows) { Todo = todo, Dots = dotsMine is null ? new HashSet<DateOnly>() : ReadYearDays.Days(EntryStore.Occurrences(dotsFamily is null ? dotsMine.Items : [.. dotsMine.Items, .. dotsFamily.Items], dots!.Start, dots.End, ReadYearDays.MaxRows), dots.First, dots.To.AddDays(-1), dots.Zone) };
     }
 }
@@ -178,6 +177,10 @@ public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<Mov
         }
         entry = WriteGate.KeepTimes(entry, existing);
         var wantsRepeat = c.In.KeepRepeat ? existing.Recur : entry.Recur;
+        if (await Calendar.TodoLine.TodoTicks.IsBlockAsync(c.Tx, c.UserId, existing.Id, c.Ct)
+            && (entry.AllDay != existing.AllDay || wantsRepeat != existing.Recur || c.In.CalendarId is { } moved && moved != existing.CalendarId
+                || EntryWrites.Differences(existing, entry with { Recur = null }).Any(f => f != Calendar.Google.EventBody.Time)))
+            return Calendar.TodoLine.TodoTicks.BlockFixed;
         var tells = Calendar.Google.EventBody.Tells(EntryWrites.Differences(existing, entry with { Recur = wantsRepeat }))
             || c.In.CalendarId is { } to && existing.CalendarId is { } now && to != now;          // guests are asked before a move to any other calendar
         if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells, c.In.Notify, c.Ct) is { } closed) return closed;
@@ -333,11 +336,11 @@ public sealed record BlockStateInput(Guid Id, string State)
 }
 
 /// <summary>
-/// Marks a block of a routine or task done, skipped or open again. The state and the minutes done of its task move in one step under the person's lock (<see cref="TaskBlocks.SetStateAsync"/>: marking done twice counts once). When time came
+/// Marks a block of a routine or task done, skipped or open again. For a block of a To-Do item the tick counts in To-Do and can be taken back (<see cref="Calendar.TodoLine.TodoTicks"/>): To-Do is asked first, and without it nothing is marked. When time came
 /// free (anything but done) the plan is made again. Only blocks of routines and tasks can be marked; nothing changes at Google (the state is the app's).
 /// </summary>
 [Tool(Main = true)]
-public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
+public sealed class SetBlockState(Calendar.TodoLine.TodoTicks ticks) : Service<BlockStateInput, EntryDto>
 {
     public override ServiceInfo Info => new(Op.Write, "entries.write") { GoesOut = false, ForeignText = true };
 
@@ -352,7 +355,8 @@ public sealed class SetBlockState : Service<BlockStateInput, EntryDto>
     {
         if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseMove) is { } refused) return refused;
         var before = c.Recording ? await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct) : null;
-        if (!await EntryWrites.SetStateAsync(c.Tx, Writers.By(c), c.In.Id, c.In.State, c.Ct)) return Error.NotFound();          // state and done minutes in one step
+        if (await ticks.BlockAsync(c.UserId, c.In.Id, c.In.State, c.Ct) is { } todo) return todo;
+        if (!await EntryWrites.SetStateAsync(c.Tx, Writers.By(c), c.In.Id, c.In.State, c.Ct)) return Error.NotFound();
         if (c.In.State != "done") await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);                          // time came free (or was taken back): the plan is made again
         var row = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
         if (row is null) return Error.NotFound();
