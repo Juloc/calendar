@@ -177,6 +177,10 @@ public sealed class MoveEntry(GoogleStore google, PlanStore plans) : Service<Mov
         }
         entry = WriteGate.KeepTimes(entry, existing);
         var wantsRepeat = c.In.KeepRepeat ? existing.Recur : entry.Recur;
+        if (await Calendar.TodoLine.TodoTicks.IsBlockAsync(c.Tx, c.UserId, existing.Id, c.Ct)
+            && (entry.AllDay != existing.AllDay || wantsRepeat != existing.Recur || c.In.CalendarId is { } moved && moved != existing.CalendarId
+                || EntryWrites.Differences(existing, entry with { Recur = null }).Any(f => f != Calendar.Google.EventBody.Time)))
+            return Calendar.TodoLine.TodoTicks.BlockFixed;
         var tells = Calendar.Google.EventBody.Tells(EntryWrites.Differences(existing, entry with { Recur = wantsRepeat }))
             || c.In.CalendarId is { } to && existing.CalendarId is { } now && to != now;          // guests are asked before a move to any other calendar
         if (await WriteGate.CheckAsync(c.Tx, Writers.By(c), existing, tells, c.In.Notify, c.Ct) is { } closed) return closed;

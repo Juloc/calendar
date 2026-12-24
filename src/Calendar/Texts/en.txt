@@ -548,6 +548,7 @@ todo.open = Open in To-Do
 entry.todo.send = No time? As a task to To-Do
 entry.todo.sent = Sent to To-Do
 err.todo.no_hub = Only people who sign in through the hub can send tasks to To-Do.
+err.todo.block_fixed = This is a task from To-Do: here only day and times change.
 err.todo.changed = This changed in To-Do meanwhile.
 err.todo.not_connected = Calendar is not connected to To-Do.
 err.todo.off = To-Do does not take tasks from Calendar for you. Switch on “Plan my items in the calendar” in To-Do.

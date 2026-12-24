@@ -548,6 +548,7 @@ todo.open = In To-Do öffnen
 entry.todo.send = Keine Uhrzeit? Als Aufgabe an To-Do
 entry.todo.sent = An To-Do gesendet
 err.todo.no_hub = Nur wer sich über den Hub anmeldet, kann Aufgaben an To-Do senden.
+err.todo.block_fixed = Das ist eine Aufgabe aus To-Do: hier änderst du nur Tag und Uhrzeit.
 err.todo.changed = In To-Do hat sich inzwischen etwas geändert.
 err.todo.not_connected = Kalender ist nicht mit To-Do verbunden.
 err.todo.off = To-Do nimmt für dich keine Aufgaben vom Kalender an. Schalte in To-Do „Meine Aufgaben im Kalender planen“ ein.

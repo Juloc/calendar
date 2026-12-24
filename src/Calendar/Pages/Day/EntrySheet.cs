@@ -114,8 +114,8 @@ internal static class EntryForm
     }
 
     /// <summary>The day, from and to in one line, then "all day" and "several days" (base's <see cref="WhenRow"/>).</summary>
-    public static IComponent When(FormState state, Sheet s, bool focusDate = false) =>
-        new WhenRow(state) { Date = s.Date, LastDay = s.EndDate, From = s.Start, To = s.End, AllDay = s.AllDay, SeveralDays = s.ManyDays, Autofocus = focusDate };
+    public static IComponent When(FormState state, Sheet s, bool focusDate = false, bool timed = false) =>
+        new WhenRow(state) { Date = s.Date, LastDay = s.EndDate, From = s.Start, To = s.End, AllDay = s.AllDay, SeveralDays = s.ManyDays, Autofocus = focusDate, WithAllDay = !timed, WithSeveralDays = !timed };
 
     private static IComponent? CalendarRow(FormState state, Sheet s, Shape o)
     {
@@ -304,7 +304,8 @@ internal static class EntryForm
 
     public static DialogCard Dialog(string titleKey, string closeHref, string action, FormState state, string saveKey, IComponent[] fields, IComponent[] before, IComponent[] start, bool guard = false) =>
         new(titleKey, closeHref,
-            [.. before, new Form(action, [EnterSaves(), .. fields]) { Id = Id, Guard = guard }],
+            // what stands above the form (the buttons of a block, a note) keeps a gap to its first field
+            before.Length == 0 ? [new Form(action, [EnterSaves(), .. fields]) { Id = Id, Guard = guard }] : [new El(Tag.Div, [.. before, new Form(action, [EnterSaves(), .. fields]) { Id = Id, Guard = guard }]).Class("stack")],
             start,
             [new LinkButton(closeHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button(saveKey, ButtonKind.Primary) { FormId = Id, IconName = Ic.Check }],
             'l');

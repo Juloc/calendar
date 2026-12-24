@@ -31,8 +31,8 @@ public sealed class TickTodo(TodoTicks ticks) : Service<TodoTickInput, None>
     }
 }
 
-/// <summary>Where the item of a block opens in To-Do; null for a block that is no To-Do item's, for another person's, and without a connection.</summary>
-public sealed record TodoHref(string? Href);
+/// <summary><c>Block</c>: the entry is the block of a To-Do item of the person; <c>Href</c>: where it opens in To-Do (null without a connection).</summary>
+public sealed record TodoHref(bool Block, string? Href);
 
 [NoTool("page state")]
 public sealed class ReadBlockTodo : Service<Guid, TodoHref>
@@ -41,8 +41,8 @@ public sealed class ReadBlockTodo : Service<Guid, TodoHref>
 
     protected override async ValueTask<Result<TodoHref>> Run(Call<Guid> c)
     {
-        var rows = await c.Sql.QueryAsync("select k.origin, e.todo_item_id from entry e join todo_cursor k on k.only_row where e.user_id = $1 and e.id = $2 and e.todo_item_id is not null",
-            r => TodoRules.Href(r.GetString(0), r.GetGuid(1)), c.Ct, c.UserId, c.In);
-        return new TodoHref(rows.FirstOrDefault());
+        var rows = await c.Sql.QueryAsync("select k.origin, e.todo_item_id from entry e left join todo_cursor k on k.only_row where e.user_id = $1 and e.id = $2 and e.todo_item_id is not null",
+            r => r.IsDBNull(0) ? null : TodoRules.Href(r.GetString(0), r.GetGuid(1)), c.Ct, c.UserId, c.In);
+        return new TodoHref(rows.Count > 0, rows.FirstOrDefault());
     }
 }

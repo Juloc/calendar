@@ -573,4 +573,86 @@ public class TodoBlockTests
         await w.Lay();
         Assert.True(Calendar.Planner.DayPlanner.LocalDate(Assert.Single(await w.Blocks()).Start, PlanWorld.Berlin) >= PlanWorld.TodayLocal());
     }
+
+    // ---------- the window of a task block ----------
+
+    [Fact]
+    public async Task The_window_of_a_task_block_has_its_name_as_title_and_only_day_and_times()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Water the roses (example)", dueIn: 4);
+        await w.Lay();
+        await w.Plan.AddRoutine(w.Plan.Anna, PlanWorld.Walk());
+        await w.Plan.Run(w.Plan.Anna);
+        var block = Assert.Single(await w.Blocks());
+        var html = await w.Plan.Anna.GetPageAsync("/entries/" + block.Id.ToString("D"));
+        Assert.Contains("Water the roses (example)", html);
+        Assert.Contains("name=\"date\"", html);
+        Assert.Contains("name=\"start\"", html);
+        foreach (var field in new[] { "title", "place", "notes", "color", "repeat", "calendar", "kind", "allDay" }) Assert.DoesNotContain($"name=\"{field}\"", html);
+        Assert.DoesNotContain("/files", html);
+        var walk = (await w.Plan.Blocks(w.Plan.Anna))[0];
+        Assert.Contains("name=\"title\"", await w.Plan.Anna.GetPageAsync("/entries/" + walk.Id.ToString("D")));          // a routine's block keeps its window
+    }
+
+    [Fact]
+    public async Task A_task_block_takes_new_times_and_nothing_else_from_the_tool_or_the_page()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Oil the hinges (example)", dueIn: 4);
+        await w.Lay();
+        var block = Assert.Single(await w.Blocks());
+        var (start, end) = (PlanWorld.At(2, 14).ToString("o"), PlanWorld.At(2, 14, 30).ToString("o"));
+        foreach (var change in new[]
+        {
+            new MoveEntryInput(block.Id, "Another name (example)", start, end), new MoveEntryInput(block.Id, block.Title!, start, end, Notes: "note"), new MoveEntryInput(block.Id, block.Title!, start, end, Location: "here"),
+            new MoveEntryInput(block.Id, block.Title!, start, end, Color: "red"), new MoveEntryInput(block.Id, block.Title!, start, end, Recur: "FREQ=DAILY"), new MoveEntryInput(block.Id, block.Title!, start, end, Reminders: [10]),
+        })
+        {
+            Assert.Equal("todo.block_fixed", (await w.Plan.Anna.Run(w.Plan.Svc<MoveEntry>(), change)).Error!.Code);
+            Assert.Equal("todo.block_fixed", (await w.Plan.Anna.RunVia(Via.Platform, w.Plan.Svc<MoveEntry>(), change)).Error!.Code);
+        }
+        var anna = w.Plan.Anna;
+        async Task<HttpResponseMessage> Save(params (string Name, string Value)[] more)
+        {
+            var day = PlanWorld.TodayLocal().AddDays(2).ToString("yyyy-MM-dd");
+            var req = new HttpRequestMessage(HttpMethod.Post, "/entries/" + block.Id.ToString("D"))
+            {
+                Content = new FormUrlEncodedContent([new("_token", await anna.FormTokenAsync()), new("date", day), new("start", "14:00"), new("end", "14:30"), .. more.Select(m => new KeyValuePair<string, string>(m.Name, m.Value))]),
+            };
+            req.Headers.Add("Cookie", anna.Cookie);
+            req.Headers.Add("Origin", TestApp.Origin);
+            return await anna.Http.SendAsync(req);
+        }
+        Assert.NotEqual(HttpStatusCode.SeeOther, (await Save(("notes", "note"))).StatusCode);
+        Assert.Equal(block.Start, Assert.Single(await w.Blocks()).Start);
+        Assert.Equal(HttpStatusCode.SeeOther, (await Save()).StatusCode);
+        var moved = Assert.Single(await w.Blocks());
+        Assert.Equal((PlanWorld.At(2, 14), true), (moved.Start, moved.Pinned));
+        Assert.Equal("Oil the hinges (example)", moved.Title);
+    }
+
+    [Fact]
+    public async Task A_task_block_takes_no_file()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Scan the form (example)", dueIn: 4);
+        await w.Lay();
+        var block = Assert.Single(await w.Blocks());
+        var file = new Calendar.Entries.EntryFile(Guid.CreateVersion7(), "form.txt", 1, "text/plain");
+        Assert.Equal("todo.block_fixed", (await w.Plan.Anna.Run(w.Plan.Svc<WriteEntryFiles>(), new EntryFilesChange(block.Id, [], [file]))).Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_deleted_task_block_is_not_laid_on_that_day_again()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Dust the shelves (example)", dueIn: 6);
+        await w.Lay();
+        var block = Assert.Single(await w.Blocks());
+        PlanWorld.Ok(await w.Plan.Anna.Run(w.Plan.Svc<DeleteEntry>(), block.Id));
+        await w.Plan.Run(w.Plan.Anna);
+        var day = Calendar.Planner.DayPlanner.LocalDate(block.Start, PlanWorld.Berlin);
+        Assert.DoesNotContain(await w.Blocks(), b => Calendar.Planner.DayPlanner.LocalDate(b.Start, PlanWorld.Berlin) == day);
+    }
 }

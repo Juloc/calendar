@@ -15,6 +15,12 @@ public sealed class TodoTicks(NpgsqlDataSource db, TodoLink link, TodoClient cli
     public static readonly Error Unreachable = Error.Conflict("todo.unreachable", "To-Do cannot be reached now.");
     public static readonly Error Changed = Error.Conflict("todo.changed", "The item changed in To-Do meanwhile.");
 
+    public static readonly Error BlockFixed = Error.Conflict("todo.block_fixed", "This block is a task of To-Do: here only its day and times change.");
+
+    /// <summary>Whether the person's entry is the block of a To-Do item. Such a block has no words, place, colour, repeat or files of its own: the task belongs to To-Do.</summary>
+    public static async ValueTask<bool> IsBlockAsync(SqlTx tx, Guid userId, Guid entryId, CancellationToken ct) =>
+        (await tx.QueryAsync("select 1 from entry where user_id = $1 and id = $2 and todo_item_id is not null", r => r.GetInt32(0), ct, userId, entryId)).Count > 0;
+
     private const string Item = "item_id, occurrence, title, due_on, due_time, version, minutes, min_part, splittable, not_before, priority";
 
     /// <summary>

@@ -249,7 +249,9 @@ public static class DayPlanner
         {
             // what the person placed or what is under way counts as laid
             var remaining = task.MinutesLeft - (int)input.Existing.Where(e => e.RoutineId == task.Id && e.State == "planned" && !previous.ContainsKey(e.Key)).Sum(e => (e.End - e.Start).TotalMinutes);
-            bool DayOk(DateOnly d, bool strict) => d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
+            bool DayOk(DateOnly d, bool strict) => !Removed(d) && d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
+            // a block the person removed or took back: that day is not laid again
+            bool Removed(DateOnly d) => input.Existing.Any(e => e.RoutineId == task.Id && e.State == "cancelled" && LocalDate(e.Start, zone) == d);
             int Limit(DateOnly d) => task.DueOn is null ? (int)(input.Rules.MaxPlannedMinutes * NoDueShare) : input.Rules.MaxPlannedMinutes;
 
             // keep the blocks made before where they still fit
@@ -270,7 +272,9 @@ public static class DayPlanner
         foreach (var task in ordered)
         {
             var remaining = left[task.Id];
-            bool DayOk(DateOnly d, bool strict) => d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
+            bool DayOk(DateOnly d, bool strict) => !Removed(d) && d >= (task.NotBefore is { } nb && nb > today ? nb : today) && (task.DueOn is not { } due || due < today || d <= (strict ? due.AddDays(-1) : due));      // overdue (due before today): as soon as possible from today
+            // a block the person removed or took back: that day is not laid again
+            bool Removed(DateOnly d) => input.Existing.Any(e => e.RoutineId == task.Id && e.State == "cancelled" && LocalDate(e.Start, zone) == d);
             int Limit(DateOnly d) => task.DueOn is null ? (int)(input.Rules.MaxPlannedMinutes * NoDueShare) : input.Rules.MaxPlannedMinutes;
             string? failure = null;
             while (remaining > 0)

@@ -44,6 +44,7 @@ public sealed class WriteEntryFiles : Service<EntryFilesChange, None>
         if (holder.Count == 0) return Error.NotFound();
         if (c.In.Remove.Count > 0) await c.Tx.ExecAsync(EntryFiles.RemoveSql, c.Ct, c.UserId, c.In.Entry, c.In.Remove.ToArray());
         if (c.In.Add.Count == 0) return new None();
+        if (await Calendar.TodoLine.TodoTicks.IsBlockAsync(c.Tx, c.UserId, c.In.Entry, c.Ct)) return Calendar.TodoLine.TodoTicks.BlockFixed;
         var held = await c.Tx.QueryAsync(EntryFiles.ListSql, EntryFiles.Read, c.Ct, c.UserId, c.In.Entry);
         if (held.Count + c.In.Add.Count > EntryFiles.Max) return Error.Conflict(TooMany, "At most 10 files per entry.");
         foreach (var file in c.In.Add)
