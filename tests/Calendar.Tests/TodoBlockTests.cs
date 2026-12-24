@@ -18,7 +18,11 @@ public class TodoBlockTests
     private static readonly CancellationToken Ct = CancellationToken.None;
     private const string Origin = "https://todo.example.com";
 
-    private sealed record Item(Guid Id, string Sub, string Title, string? Due, int Minutes, bool Splittable);
+    private sealed record Item(Guid Id, string Sub, string Title, string? Due, int? Minutes, bool Splittable)
+    {
+        public string Occurrence { get; init; } = "-";
+        public string? NotBefore { get; init; }
+    }
     private sealed record Report(Guid Id, string Sub, string State, DateTimeOffset? Start, DateTimeOffset? End);
 
     /// <summary>The door: every read is a full one; progress is kept as To-Do keeps it (a done item is not open and has no slot).</summary>
@@ -41,7 +45,7 @@ public class TodoBlockTests
                 var people = Items.Select(i => i.Sub).Distinct().Select(sub => new
                 {
                     sub,
-                    items = Items.Where(i => i.Sub == sub && !Done.Contains(i.Id)).Select(i => new { id = i.Id, occurrence = "-", version = 1, title = i.Title, minutes = i.Minutes, splittable = i.Splittable, dueOn = i.Due, priority = 2, state = "open" }),
+                    items = Items.Where(i => i.Sub == sub && !Done.Contains(i.Id)).Select(i => new { id = i.Id, occurrence = i.Occurrence, version = 1, title = i.Title, minutes = i.Minutes, splittable = i.Splittable, dueOn = i.Due, notBefore = i.NotBefore, priority = 2, state = "open" }),
                 });
                 return (HttpStatusCode.OK, JsonSerializer.Serialize(new { cursor = "c", full = true, people, gone = Array.Empty<Guid>() }));
             }
@@ -95,17 +99,19 @@ public class TodoBlockTests
         public int Told(string state) => Door.Calls.Count(c => c.State == state);
     }
 
+    private static async Task ConnectAsync(PlanWorld w, string[] scopes)
+    {
+        var store = w.App.Services.GetRequiredService<AppConnectionStore>();
+        await w.App.Db.InTransactionAsync(async (conn, tx) =>
+            await store.SaveAsync(SqlTx.Over(conn, tx), Origin, ConnectionKind.App, "To-Do", Origin, "key-example-123", scopes, "todo", null, null, null, null, null, null, Ct), Ct);
+    }
+
     private static async Task<World> StartAsync(bool connect = true)
     {
         var w = await PlanWorld.StartAsync();
         await w.Db.Data.ExecAsync("update users set hub_sub = 'sub-anna' where id = $1", Ct, w.Anna.Id);
         await w.Db.Data.ExecAsync("update users set hub_sub = 'sub-ben' where id = $1", Ct, w.Ben.Id);
-        if (connect)
-        {
-            var store = w.App.Services.GetRequiredService<AppConnectionStore>();
-            await w.App.Db.InTransactionAsync(async (conn, tx) =>
-                await store.SaveAsync(SqlTx.Over(conn, tx), Origin, ConnectionKind.App, "To-Do", Origin, "key-example-123", ["plan"], "todo", null, null, null, null, null, null, Ct), Ct);
-        }
+        if (connect) await ConnectAsync(w, ["plan"]);
         return new World(w, new Door(w.App), w.App.Services.GetRequiredService<TodoSyncWorker>());
     }
 
@@ -295,5 +301,276 @@ public class TodoBlockTests
         await plans.RunAsync(user, "person", Ct);
         Assert.Equal(0, await db.Data.ScalarAsync<long>("select count(*) from entry where user_id = $1 and origin = 'task' and deleted_at is null", Ct, user));          // the former task is laid no more
         Assert.Equal(1, await db.Data.ScalarAsync<long>("select count(*) from task", Ct));
+    }
+
+    // ---------- what goes wrong, and what comes back ----------
+
+    [Fact]
+    public async Task What_is_open_again_in_To_Do_is_planned_again()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Mow the lawn (example)", dueIn: 4);
+        await w.Lay();
+        PlanWorld.Ok(await w.Mark(Assert.Single(await w.Blocks()).Id, "done"));
+        await w.Read();
+        w.Door.Done.Remove(item);                                                             // taken back over there
+        await w.Read();
+        Assert.Equal("planned", Assert.Single(await w.Blocks()).State);
+        Assert.Equal(0, await w.Plan.Db.Data.ScalarAsync<long>("select count(*) from todo_tick", Ct));
+    }
+
+    [Fact]
+    public async Task A_switch_that_is_off_in_To_Do_ticks_nothing()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Sweep (example)", dueIn: 4);
+        await w.Lay();
+        w.Door.Fails = HttpStatusCode.Forbidden;
+        Assert.Equal("todo.off", (await w.Tick(w.Plan.Anna, item, true)).Error!.Code);
+        Assert.Equal("todo.off", (await w.Mark(Assert.Single(await w.Blocks()).Id, "done")).Error!.Code);
+        Assert.Equal("planned", Assert.Single(await w.Blocks()).State);
+    }
+
+    [Fact]
+    public async Task Taking_the_change_back_takes_the_tick_back_in_To_Do()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Wash the car (example)", dueIn: 4);
+        await w.Lay();
+        var block = Assert.Single(await w.Blocks());
+        PlanWorld.Ok(await w.Mark(block.Id, "done"));
+        var change = await w.Plan.Db.Data.ScalarAsync<long>("select max(id) from entry_change where entry_id = $1", Ct, block.Id);
+        PlanWorld.Ok(await w.Plan.Anna.Run(w.Plan.Svc<UndoChange>(), new UndoChangeInput(change)));
+        Assert.DoesNotContain(item, w.Door.Done);
+        Assert.Equal("planned", Assert.Single(await w.Blocks()).State);
+    }
+
+    [Fact]
+    public async Task A_connection_that_is_gone_takes_the_copy_with_it()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Tidy up (example)", dueIn: 4);
+        await w.Read();
+        await ConnectAsync(w.Plan, ["things.read"]);
+        Assert.Equal("none", await w.Read());
+        Assert.Equal(0, await w.Plan.Db.Data.ScalarAsync<long>("select count(*) from todo_item", Ct));
+    }
+
+    [Fact]
+    public async Task The_next_occurrence_of_a_chore_is_laid_and_the_old_block_goes()
+    {
+        await using var w = await StartAsync();
+        var first = PlanWorld.TodayLocal().AddDays(3).ToString("yyyy-MM-dd");
+        var next = PlanWorld.TodayLocal().AddDays(10).ToString("yyyy-MM-dd");
+        w.Add("sub-anna", "Take the bins out (example)", dueIn: 3);
+        w.Door.Items[0] = w.Door.Items[0] with { Occurrence = first };
+        await w.Lay();
+        var old = Assert.Single(await w.Blocks());
+        w.Door.Items[0] = w.Door.Items[0] with { Occurrence = next, Due = next };
+        await w.Read();
+        Assert.Empty(await w.Blocks());
+        await w.Plan.Run(w.Plan.Anna);
+        var fresh = Assert.Single(await w.Blocks());
+        Assert.NotEqual(old.Id, fresh.Id);
+        Assert.Equal(next, await w.Plan.Db.Data.ScalarAsync<string>("select todo_occurrence from entry where id = $1", Ct, fresh.Id));
+    }
+
+    [Fact]
+    public async Task The_AI_ticks_a_task_block_only_where_Plan_is_freed()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Order the oil (example)", dueIn: 4);
+        await w.Lay();
+        var block = Assert.Single(await w.Blocks());
+        await w.Plan.Db.Data.ExecAsync("update google_calendar set ai_edit = false where id = $1", Ct, w.Plan.AnnaCal);
+        Assert.False((await w.Plan.Anna.RunVia(Via.Platform, w.Plan.Svc<SetBlockState>(), new BlockStateInput(block.Id, "done"))).Ok);
+        Assert.Empty(w.Door.Done);
+        await w.Plan.Db.Data.ExecAsync("update google_calendar set ai_edit = true where id = $1", Ct, w.Plan.AnnaCal);
+        Assert.True((await w.Plan.Anna.RunVia(Via.Platform, w.Plan.Svc<SetBlockState>(), new BlockStateInput(block.Id, "done"))).Ok);
+        Assert.Contains(item, w.Door.Done);
+    }
+
+    [Fact]
+    public async Task An_item_without_a_length_takes_half_an_hour()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Ring the bank (example)", dueIn: 4);
+        w.Door.Items[0] = w.Door.Items[0] with { Minutes = null };
+        await w.Lay();
+        var block = Assert.Single(await w.Blocks());
+        Assert.Equal(30, (block.End - block.Start).TotalMinutes);
+    }
+
+    [Fact]
+    public async Task An_item_is_not_laid_before_its_earliest_day()
+    {
+        await using var w = await StartAsync();
+        var from = PlanWorld.TodayLocal().AddDays(3);
+        w.Add("sub-anna", "Plant bulbs (example)", dueIn: 6);
+        w.Door.Items[0] = w.Door.Items[0] with { NotBefore = from.ToString("yyyy-MM-dd") };
+        await w.Lay();
+        Assert.True(Calendar.Planner.DayPlanner.LocalDate(Assert.Single(await w.Blocks()).Start, PlanWorld.Berlin) >= from);
+    }
+
+    [Fact]
+    public async Task A_skipped_block_and_a_deleted_block_take_the_slot_back()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Clean the windows (example)", dueIn: 4);
+        await w.Lay();
+        PlanWorld.Ok(await w.Mark(Assert.Single(await w.Blocks()).Id, "skipped"));
+        await w.Read();
+        Assert.Empty(w.Door.Slots);
+        Assert.Empty(w.Door.Done);
+        await w.Plan.Run(w.Plan.Anna);
+        await w.Read();
+        var again = Assert.Single(await w.Blocks(), b => b.State == "planned");
+        Assert.True(w.Door.Slots.ContainsKey(("sub-anna", item)));
+        PlanWorld.Ok(await w.Plan.Anna.Run(w.Plan.Svc<DeleteEntry>(), again.Id));
+        await w.Read();
+        Assert.Empty(w.Door.Slots);
+    }
+
+    [Fact]
+    public async Task A_read_that_was_cut_takes_no_block_away()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Last in line (example)", dueIn: 4);
+        await w.Lay();
+        for (var i = 0; i < TodoRules.MaxItems; i++) w.Door.Items.Insert(0, new(Guid.CreateVersion7(), "sub-ben", "Filler (example)", null, 30, false));
+        await w.Read();
+        Assert.Single(await w.Blocks());
+    }
+
+    [Fact]
+    public async Task The_sheet_of_a_task_block_leads_to_the_item_in_To_Do()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Read the meter (example)", dueIn: 4);
+        await w.Lay();
+        var block = Assert.Single(await w.Blocks());
+        Assert.Contains($"href=\"{Origin}/items/{item:D}\"", await w.Plan.Anna.GetPageAsync("/entries/" + block.Id.ToString("D")));
+    }
+
+    [Fact]
+    public async Task Taking_a_tick_back_without_To_Do_keeps_it()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Feed the cat (example)", dueIn: 4);
+        await w.Read();
+        Assert.True((await w.Tick(w.Plan.Anna, item, true)).Ok);
+        w.Door.Fails = HttpStatusCode.ServiceUnavailable;
+        Assert.Equal("todo.unreachable", (await w.Tick(w.Plan.Anna, item, false)).Error!.Code);
+        Assert.Equal(1, await w.Plan.Db.Data.ScalarAsync<long>("select count(*) from todo_tick", Ct));
+    }
+
+    [Fact]
+    public async Task The_form_of_the_chip_comes_back_to_the_page_when_To_Do_is_not_there()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Pack the bag (example)", dueIn: 4);
+        await w.Read();
+        w.Door.Fails = HttpStatusCode.ServiceUnavailable;
+        var anna = w.Plan.Anna;
+        var req = new HttpRequestMessage(HttpMethod.Post, "/todo/tick") { Content = new FormUrlEncodedContent([new("_token", await anna.FormTokenAsync()), new("id", item.ToString("D")), new("occurrence", "-"), new("done", "true"), new("next", "/?view=day")]) };
+        req.Headers.Add("Cookie", anna.Cookie);
+        req.Headers.Add("Origin", TestApp.Origin);
+        var res = await anna.Http.SendAsync(req);
+        Assert.Equal(HttpStatusCode.SeeOther, res.StatusCode);
+        Assert.StartsWith("/?view=day", res.Headers.Location!.ToString());
+        Assert.Equal(0, await w.Plan.Db.Data.ScalarAsync<long>("select count(*) from todo_tick", Ct));
+    }
+
+    [Fact]
+    public async Task An_occurrence_that_is_none_is_refused()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Air the room (example)", dueIn: 4);
+        await w.Read();
+        Assert.Equal(ErrorKind.Invalid, (await w.Plan.Anna.Run(w.Plan.Svc<TickTodo>(), new TodoTickInput(item, "../x", true))).Error!.Kind);
+        Assert.Empty(w.Door.Calls);
+    }
+
+    [Fact]
+    public async Task What_was_done_there_already_leaves_nothing_to_take_back()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Buy stamps (example)", dueIn: 4);
+        await w.Read();
+        w.Door.Done.Add(item);
+        Assert.True((await w.Tick(w.Plan.Anna, item, true)).Ok);
+        Assert.Equal(0, await w.Plan.Db.Data.ScalarAsync<long>("select count(*) from todo_tick", Ct));
+    }
+
+    [Fact]
+    public async Task A_person_who_does_not_sign_in_through_the_hub_ticks_nothing()
+    {
+        await using var w = await StartAsync();
+        var item = await w.Plan.TodoItem(w.Plan.Anna, "Left over (example)");
+        await w.Plan.Db.Data.ExecAsync("update users set hub_sub = null where id = $1", Ct, w.Plan.Anna.Id);
+        Assert.Equal("todo.off", (await w.Tick(w.Plan.Anna, item, true)).Error!.Code);
+        Assert.Empty(w.Door.Calls);
+    }
+
+    [Fact]
+    public async Task Another_To_Do_starts_with_a_fresh_copy()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Sort the mail (example)", dueIn: 4);
+        await w.Read();
+        Assert.True((await w.Tick(w.Plan.Anna, item, true)).Ok);
+        await w.Plan.Db.Data.ExecAsync("update todo_cursor set origin = 'https://old.example.com'", Ct);
+        await w.Read();
+        Assert.Equal(0, await w.Plan.Db.Data.ScalarAsync<long>("select count(*) from todo_tick", Ct));
+        Assert.Equal(Origin, await w.Plan.Db.Data.ScalarAsync<string>("select origin from todo_cursor", Ct));
+    }
+
+    [Fact]
+    public async Task An_old_tick_is_forgotten()
+    {
+        await using var w = await StartAsync();
+        var item = w.Add("sub-anna", "Call a friend (example)", dueIn: 4);
+        await w.Read();
+        Assert.True((await w.Tick(w.Plan.Anna, item, true)).Ok);
+        await w.Plan.Db.Data.ExecAsync("update todo_tick set done_at = now() - interval '36 days'", Ct);
+        await w.Read();
+        Assert.Equal(0, await w.Plan.Db.Data.ScalarAsync<long>("select count(*) from todo_tick", Ct));
+    }
+
+    [Theory]
+    [InlineData(403, TodoReport.Off)]
+    [InlineData(401, TodoReport.Refused)]
+    [InlineData(404, TodoReport.Gone)]
+    [InlineData(409, TodoReport.Changed)]
+    [InlineData(400, TodoReport.Invalid)]
+    [InlineData(503, TodoReport.Unreachable)]
+    [InlineData(200, TodoReport.Unreachable)]          // an answer that is not the door's
+    public async Task The_client_reads_the_doors_answers_as_fixed_codes(int status, object expected)
+    {
+        var stub = new StubTodo { Respond = _ => ((HttpStatusCode)status, "words of the other side") };
+        var client = new TodoClient(new TodoHttp(new HttpClient(stub)));
+        var item = Guid.CreateVersion7();
+        var said = await client.ReportAsync(new AppConnection(Origin, Origin, "key-example-123", ["plan"]), item, "2026-12-14", "sub-anna", "done", Ct);
+        Assert.Equal((TodoReport)expected, said.Result);
+        Assert.Equal($"{Origin}/api/v1/items/{item:D}/2026-12-14/progress", stub.Seen[0].Url);
+        Assert.Equal("PUT", stub.Sent[0].Method);
+    }
+
+    [Fact]
+    public void The_copy_keeps_what_the_planner_needs()
+    {
+        var batch = TodoRules.Map($$"""{"cursor":"c","full":true,"people":[{"sub":"s","items":[{"id":"{{Guid.CreateVersion7()}}","occurrence":"-","version":1,"title":"x","state":"open","minutes":90,"minPartMinutes":45,"splittable":true,"notBefore":"2026-12-20","priority":1}]}]}""")!;
+        var one = Assert.Single(batch.Open);
+        Assert.Equal((90, 45, true, new DateOnly(2026, 12, 20), 1), (one.Minutes, one.MinPart, one.Splittable, one.NotBefore, one.Priority));
+        Assert.Null(one.DueOn);
+    }
+
+    [Fact]
+    public async Task An_overdue_item_is_laid_as_soon_as_possible()
+    {
+        await using var w = await StartAsync();
+        w.Add("sub-anna", "Return the books (example)", dueIn: -3);
+        await w.Lay();
+        Assert.True(Calendar.Planner.DayPlanner.LocalDate(Assert.Single(await w.Blocks()).Start, PlanWorld.Berlin) >= PlanWorld.TodayLocal());
     }
 }

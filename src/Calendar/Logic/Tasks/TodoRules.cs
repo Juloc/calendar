@@ -88,6 +88,8 @@ public static class TodoRules
         if (Prop(e, "version") is not { ValueKind: JsonValueKind.Number } v || !v.TryGetInt32(out var version) || version < 0) return false;
         if (Prop(e, "title") is not { ValueKind: JsonValueKind.String } t || Title(t.GetString()) is not { } title) return true;
         TimeOnly? time = Prop(e, "dueTime") is { ValueKind: JsonValueKind.String } tt && TimeOnly.TryParseExact(tt.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var tm) ? tm : null;
+        // a due day that is not as To-Do writes one: the row is not kept (nothing is guessed)
+        if (Prop(e, "dueOn") is { ValueKind: JsonValueKind.String } dd && Day(dd.GetString()) is null) return true;
         DateOnly? Date(string name) => Prop(e, name) is { ValueKind: JsonValueKind.String } d ? Day(d.GetString()) : null;
         int? Whole(string name, int max) => Prop(e, name) is { ValueKind: JsonValueKind.Number } n && n.TryGetInt32(out var x) && x >= 1 && x <= max ? x : null;
         item = new TodoItem(sub, id, occurrence, title, Date("dueOn"), time, version)
