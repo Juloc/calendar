@@ -412,9 +412,9 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
 
         if (!Editable)
         {
-            // the entry's own name is the big title of the card
-            page.Title("entry.details").HeadInBar().AddDialog(new DialogCard("entry.named", close,
-                [.. before, ReadOnlyRows()], [], [new LinkButton(close, "entry.close", ButtonKind.Primary) { IconName = Ic.X }]) { TitleValues = [("title", Rail.Title(_texts, e))] });
+            // the entry's own name is the big title of the card, and of a phone's bar when the page stands alone
+            page.TitleOf(Rail.Title(_texts, e)).HeadInBar().AddDialog(new DialogCard("entry.named", close,
+                [new El(Tag.Div, [.. before, ReadOnlyRows()]).Class("stack")], [], [new LinkButton(close, "entry.close", ButtonKind.Primary) { IconName = Ic.X }]) { TitleValues = [("title", Rail.Title(_texts, e))] });
             return;
         }
         var isBlock = Rail.IsBlock(e);

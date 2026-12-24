@@ -26,7 +26,7 @@ entry.saved = Entry saved
 entry.added = Entry added
 entry.deleted = Entry deleted
 entry.delete_title = Delete this entry?
-entry.read_only = From a calendar that is only read. It is shown here and never changed.
+entry.read_only = Read only
 entry.family = Shared by the family, shown as busy.
 entry.busy.short = Busy
 entry.send_failed = Could not be written to Google
@@ -522,7 +522,6 @@ block.title_done = ✓ {title}
 block.title_skipped = {title} (skipped)
 entry.state = State
 entry.all_day_range = All day on {date}
-entry.details = Entry
 week.grid = Week schedule
 notice.more = and {n} more changes from Google
 # The Plan, Run and Changes pages
