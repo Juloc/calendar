@@ -74,7 +74,7 @@ public sealed class Tag
     public static readonly Tag BKeys = E("b-keys"), BPrint = E("b-print"), BWhen = E("b-when");
 
     // the media parts, the release calendar, the endless view and the picture in full, on a line of their own
-    public static readonly Tag BReleaseDays = E("b-releasedays"), BPicture = E("b-picture"), BEndless = E("b-endless"), BTabs = E("b-tabs"), BStepper = E("b-stepper");
+    public static readonly Tag BReleaseDays = E("b-releasedays"), BPicture = E("b-picture"), BEndless = E("b-endless"), BTabs = E("b-tabs"), BStepper = E("b-stepper"), BScores = E("b-scores");
 
     // decision 389 part 5: the element that opens the Menu of an app, a dock item, a window or the desktop at the pointer (the Menu inside it works without script)
     public static readonly Tag BContext = E("b-context"), BRowGestures = E("b-rowgestures");
