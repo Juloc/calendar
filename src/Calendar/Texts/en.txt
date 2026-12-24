@@ -171,6 +171,7 @@ err.entry.exists = This entry exists again.
 err.entry.not_restorable = This entry cannot be put back.
 err.google.account_in_use = This Google account is already connected for another person.
 err.google.standin_only = The stand-in for Google accepts only its own client.
+fixed.page = Dates
 fixed.title = Fixed dates
 fixed.empty = Add the calendar link of your waste collection, public or school holidays.
 fixed.add = Add a link

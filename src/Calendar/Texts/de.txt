@@ -171,6 +171,7 @@ err.entry.exists = Dieser Termin ist schon wieder da.
 err.entry.not_restorable = Dieser Termin lässt sich nicht wiederherstellen.
 err.google.account_in_use = Dieses Google-Konto ist schon für eine andere Person verbunden.
 err.google.standin_only = Der Google-Ersatz für Tests akzeptiert nur seinen eigenen Client.
+fixed.page = Feste Tage
 fixed.title = Feste Termine
 fixed.empty = Füge den Kalender-Link deiner Müllabfuhr, der Feiertage oder der Schulferien hinzu.
 fixed.add = Link hinzufügen

@@ -16,7 +16,7 @@ internal sealed class SourceLine(SourceView s) : IComponent
 {
     public void Write(ref Html h)
     {
-        h.Text(s.Host); h.Text(" · ");
+        if (s.Host.Length > 0) { h.Text(s.Host); h.Text(" · "); }
         h.T(DateWords.Form("fixed.entries", s.Entries), ("n", s.Entries));
         if (s.FetchedAt is { } at) { h.Text(" · "); new SayAt("fixed.fetched", "when", at).Write(ref h); }
     }
@@ -69,7 +69,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
 
     public override void Define(PageBody page)
     {
-        page.Title("fixed.title").Back("/settings").Layout("columns");
+        page.Title("fixed.page").Back("/settings").Layout("columns");          // short: it stands whole in a phone's bar beside its two keys
         if (_canWrite)
             page.Add(new ActionBar(null, null,
                 new LinkButton(FixedLinkNewPage.Address, "fixed.add", ButtonKind.Primary) { IconName = Ic.Plus, Dialog = true },
@@ -87,11 +87,11 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
             var failed = s.Error is { Length: > 0 };
             IComponent[] end = _canWrite
                 ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
-                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
+                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
                 : [];
             rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
         }
-        return new Card("fixed.title", rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
+        return new Card("fixed.title", rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows)) { Id = "links" };
     }
 
     /// <summary>Low rows with every second one tinted, so a long list stays readable: the name, its day at the end of the row.</summary>
@@ -102,7 +102,7 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         else
             parts.Add(new RowList(_birthdays.Take(MaxBirthdayRows).Select(b => (IComponent)new ListRow(null, new Text(b.Name), null,
                 _canWrite
-                    ? [new Text(FixedWords.Birthday(_texts, b)), new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
+                    ? [new Text(FixedWords.Birthday(_texts, b)), new LinkButton("/settings/fixed/birthdays/" + b.Id.ToString("D") + "/delete", "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
                     : [new Text(FixedWords.Birthday(_texts, b))])))
             { Variant = ListVariant.Dense });
         if (_birthdays.Count > MaxBirthdayRows) parts.Add(new Muted(new Say(DateWords.Form("bd.more", _birthdays.Count - MaxBirthdayRows), ("n", (_birthdays.Count - MaxBirthdayRows).ToString(CultureInfo.InvariantCulture)))));

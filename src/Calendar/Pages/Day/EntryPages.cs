@@ -478,7 +478,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntr
 
     /// <summary>A single entry without guests is deleted at once (a post, the toast has Undo, the bin keeps it 30 days: P4); one that repeats or has guests opens the small question as a dialog.</summary>
     private IComponent DeleteButton(string here, string query, string? from) => IsSeries || _entry.Guests > 0
-        ? new LinkButton(FromView.Add(here + "/delete" + query, from), "common.delete", ButtonKind.QuietDanger) { IconName = Ic.Trash, IconOnly = true, Dialog = true }
+        ? new LinkButton(FromView.Add(here + "/delete" + query, from), "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Dialog = true }
         : new PostButton(here + "/delete", "common.delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
 
     private static IComponent[] StateButtons(EntryDto e, string next) => e.State == "planned"

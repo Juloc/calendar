@@ -13,3 +13,6 @@
 #sched-list > .sched-on > .sched { border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 0; }
 #sched-list > .sched-same > .sched > .sm-title:first-child { display: none; }
 #sched-list > .sched-same > .sched > .sm-title:first-child + .srow { border-top: 1px solid var(--hair-2); }
+
+/* A link's two keys (read again, delete) stay beside its name on a phone. */
+#links .row-end { flex-wrap: nowrap; flex: none; }
