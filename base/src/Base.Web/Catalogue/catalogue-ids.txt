@@ -10,6 +10,7 @@ an-opened-task
 app-grid-with-a-folder
 app-pictures
 app-shelf
+app-shelf-in-one-column
 app-shelf-large
 appearance-card
 apply-steps-with-states
