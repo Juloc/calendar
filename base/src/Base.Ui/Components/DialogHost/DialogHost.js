@@ -73,7 +73,13 @@ const fill = (el, card) => {
   el.replaceChildren(...[...card.childNodes].map((n) => document.adoptNode(n)));
 };
 
-const focusIn = (d) => (d.querySelector('[autofocus], input:not([type=hidden]):not([disabled]), textarea, select') || d.querySelector('.sheet-foot .btn:last-child') || d).focus?.({ preventScroll: true });
+// with a finger a field gets the focus only where the page asks for it (autofocus): it would open the keyboard over a card one only wants to read
+const FIELDS = 'input:not([type=hidden]):not([disabled]), textarea, select';
+const focusIn = (d) => {
+  const first = d.querySelector('[autofocus]') || (matchMedia('(pointer: coarse)').matches && d.querySelector(FIELDS) ? null : d.querySelector(FIELDS) || d.querySelector('.sheet-foot .btn:last-child'));
+  if (!first) d.tabIndex = -1;
+  (first || d).focus?.({ preventScroll: true });
+};
 
 const show = (card) => {
   if (!host) {
