@@ -20,6 +20,7 @@
 
 /* Changes on a phone: a row's state ("taken back") stands under its words, not beside them. */
 @media (max-width: 899px) {
+  #changes-list .row:has(> .badge) { flex-wrap: wrap; }
   #changes-list .row:has(> .badge) > .g { flex: 1 1 calc(100% - 60px); }
   #changes-list .row > .badge { margin-inline-start: 48px; }
 }
