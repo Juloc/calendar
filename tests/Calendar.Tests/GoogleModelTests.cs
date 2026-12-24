@@ -40,6 +40,8 @@ public class GoogleModelTests
         foreach (var seed in new[] { 50001, 50360, 50394, 51074, 51274, 51428, 51495, 51774, 51987 }) seeds.Add(true, seed, true, true);
         seeds.Add(true, 1047, true, true);          // an event made at Google, with guests, moved away and back: events.move into its own calendar, for ever
         seeds.Add(true, 57189, true, true);          // a moved event keeps its id: what the person chose for its guests counts for it (the model's own record)
+        seeds.Add(true, 71763, true, true);          // moved away and back with an insert's answer lost: what was sent there was forgotten, and Google's old event won
+        seeds.Add(true, 70795, true, true);          // "Plan" not freed, the right taken back under the person's write: their values are sent (the model's own record)
         return seeds;
     }
 
@@ -47,6 +49,7 @@ public class GoogleModelTests
     public async Task A_sequence_that_failed_once_holds(bool app, int seed, bool between, bool extra)
     {
         await using var run = await Run.StartAsync(app);
+        run.PlanFreed = seed != 70795;          // it failed after an earlier seed's reconnect had left "Plan" unfreed
         var problem = await run.SequenceAsync(seed, between, extra);
         Assert.True(problem is null, problem);
     }
@@ -96,6 +99,9 @@ public class GoogleModelTests
         private readonly List<string> _log = [];
         private int _names;
         private bool _aiOn;
+        /// <summary>Whether "Plan" is freed for the AI when a sequence starts. Each sequence starts the same, whatever the one before did.</summary>
+        public bool PlanFreed { get; set; } = true;
+        private readonly Dictionary<Guid, HashSet<string>> _confirmed = [];          // words the person saved over, also ones the AI wrote first: theirs
         private readonly HashSet<string> _told = new(StringComparer.Ordinal);          // events whose guests the person chose to tell
         private readonly Dictionary<Guid, List<string>?> _wanted = [];                 // what the person last made of an entry (null: deleted)
         private readonly HashSet<Guid> _outside = [];                                  // entries Google's own app changed: what they end as is Google's to decide
@@ -165,7 +171,7 @@ public class GoogleModelTests
         {
             _random = new Random(seed);
             _log.Clear(); _told.Clear(); _wanted.Clear(); _outside.Clear(); _added.Clear(); _deleted.Clear();
-            _latestAi.Clear(); _aiWrote.Clear(); _aiDeleted.Clear(); _aiWaits.Clear(); _aiWaitsGone.Clear(); _noticed.Clear(); _noticedTitles.Clear(); _aiPending.Clear();
+            _latestAi.Clear(); _aiWrote.Clear(); _aiDeleted.Clear(); _aiWaits.Clear(); _aiWaitsGone.Clear(); _noticed.Clear(); _noticedTitles.Clear(); _aiPending.Clear(); _confirmed.Clear();
             (_names, _broken, _writesAtOff) = (0, null, 0);
             Google.ClearFaults();
             if (_app) await ConnectBothAsync();
@@ -180,6 +186,7 @@ public class GoogleModelTests
             foreach (var table in new[] { "entry", "entry_change", "sync_notice" }) await _db.Data.ExecAsync($"delete from {table} where user_id = $1", Ct, _anna.Id);
             await _db.Data.ExecAsync("update google_calendar set sync_token = null, sync_state = 'needs_full' where user_id = $1", Ct, _anna.Id);
             _aiOn = true;
+            await _db.Data.ExecAsync("update google_calendar set ai_visibility = 'all', ai_edit = $2 where user_id = $1 and is_own and not is_ai and not is_extra", Ct, _anna.Id, PlanFreed);
             Ok(await _anna.Run(_host.Svc<UpdateCalendar>(), new CalendarChoiceInput(_calendar, true, "all", null, null, null, true)));
             await RoundAsync();
         }
@@ -298,6 +305,12 @@ public class GoogleModelTests
                 var touched = before.Keys.Union(after.Keys).Where(id => before.GetValueOrDefault(id) != after.GetValueOrDefault(id)).ToHashSet();
                 if ((target ?? Target(input)) is { } about) touched.Add(about);
                 foreach (var id in touched) Acted(id, ai);
+                if (!ai)
+                    foreach (var e in (await EntriesAsync()).Where(e => touched.Contains(e.Id)))
+                    {
+                        if (!_confirmed.TryGetValue(e.Id, out var words)) _confirmed[e.Id] = words = new(StringComparer.Ordinal);
+                        foreach (var word in new[] { e.Title, e.Location, e.Notes }) if (word is not null) words.Add(word);
+                    }
             }
             var sent = System.Text.Json.JsonSerializer.Serialize(input).Replace(".0000000\\u002B00:00", "", StringComparison.Ordinal).Replace("\"AllDay\":null,", "", StringComparison.Ordinal).Replace(":null", "", StringComparison.Ordinal);
             var told = typeof(TIn).GetProperty("Notify")?.GetValue(input) is string choice ? " tell=" + choice : "";
@@ -796,7 +809,8 @@ public class GoogleModelTests
                 {
                     // nothing of an entry that waited as the AI's is written there; a delete (a move taken back) and confirming an event again restore what was
                     var of = w.Body?["extendedProperties"]?["private"]?["calEntry"]?.GetValue<string>() ?? w.Event;
-                    if (w.Method != "DELETE" && w.Body?.ContainsKey("summary") == true && Guid.TryParse(of, out var entry) && _aiPending.Contains(entry) && _aiWrote.Contains(w.Body["summary"]!.GetValue<string>())) _broken ??= $"the AI's waiting change of {of} was sent with its switch off";
+                    if (w.Method != "DELETE" && w.Body?.ContainsKey("summary") == true && Guid.TryParse(of, out var entry) && _aiPending.Contains(entry) && _aiWrote.Contains(w.Body["summary"]!.GetValue<string>())
+                        && !(_confirmed.TryGetValue(entry, out var saved) && saved.Contains(w.Body["summary"]!.GetValue<string>()))) _broken ??= $"the AI's waiting change of {of} was sent with its switch off";
                     if (w.Method == "DELETE" && w.Event is not null && _aiWaitsGone.ContainsKey(w.Event)) _broken ??= $"the AI's delete of {w.Event} was sent with its switch off";
                     foreach (var name in new[] { "summary", "location", "description" })
                         if (w.Body?[name]?.GetValue<string>() is { } value && _aiWaits.TryGetValue(value, out var entries) && entries.Count > 0) _broken ??= $"the AI wrote \"{value}\" with its switch off";
