@@ -194,8 +194,8 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
 /// What is only read is shown and never changed, with the reason. An entry that repeats is opened on one date: the sheet changes this one, this and all following, or all. An entry with guests asks what they are told before anything is sent.
 /// </summary>
 [Page("/entries/{id:guid}", "entries.read")]
-[Budget(Calls = 6, Trips = 16)]          // the plan settings, the entry, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
-public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, ReadPlanSettings readSettings, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, TextCatalog texts) : Page
+[Budget(Calls = 7, Trips = 18)]          // the plan settings, the entry, its files, the calendars (a connection of the Google store), its series (a read of the series at Google), whether writing keeps failing
+public sealed class EntryPage(ReadEntry read, ReadEntryFiles readFiles, ReadEntryFailing readFailing, ReadPlanSettings readSettings, ReadCalendars readCalendars, ReadSeries readSeries, MoveEntry move, MoveOccurrence moveOne, ChangeSeries changeSeries, TextCatalog texts) : Page
 {
     private List<CalendarDto> _calendars = [];
     private CalendarDto? _calendar;
@@ -208,6 +208,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
     private bool _canWrite, _failing, _openReminders;
     private ChangeQuestion? _question;       // what has to be answered before the save
     private string? _from;
+    private IReadOnlyList<EntryFile>? _files;          // null: this entry has no attachments (a subscription's date)
 
     public override async ValueTask Load(PageContext c)
     {
@@ -222,6 +223,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         if (EntryForm.Occurrence(entry.Value, c.Query("on"), _zone) is not { } occurrence) { c.Fail(Error.NotFound()); return; }
         _entry = occurrence;
         _day = EntryForm.LocalDay(_entry.Start, _zone);
+        if (_entry.Mine && _entry.Origin != "fixed" && await c.Run(readFiles, _entry.Id) is { Ok: true } files) _files = files.Value;
         if (_entry.Mine && !Rail.IsBlock(_entry) && _entry.CalendarId is { } current && (await c.Run(readCalendars, new None())) is { Ok: true } calendars)
         {
             _calendar = calendars.Value.FirstOrDefault(x => x.Id == current);
@@ -385,9 +387,13 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         Row("entry.repeat", EntryWords.Repeat(_texts, sheet) ?? (IsSeries ? DateWords.Plain(_texts, "entry.repeats") : null), Ic.Refresh);
         Row("entry.location", e.Location, Ic.Globe, end: e.Location is { Length: > 0 } place ? [EntryForm.RouteButton(place)] : []);
         Row("entry.notes", e.Notes, Ic.Draft);
+        if (Attached() is { } attached) rows.Add(attached);
         Row("entry.look", EntryWords.Look(_texts, sheet), Ic.Sliders);
         return new FoldRows([.. rows]);
     }
+
+    /// <summary>"Anhang": also on an entry that is only read, the files are the person's own and stay here. Without the right to write there is no way to the page.</summary>
+    private IComponent? Attached() => _files is null || !_canWrite ? null : EntryFileParts.FoldedRow(_files, EntryFileParts.Page(_entry.Id, EntryForm.OnQuery(_entry), _from));
 
     public override void Define(PageBody page)
     {
@@ -425,7 +431,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntryFailing readFailing, Read
         }
         var was = Opened();
         var sheet = _sheet ?? was;
-        var shape = new EntryForm.Shape(!isBlock, was.Repeat == "keep", _calendars) { Held = _calendar, OpenReminders = _openReminders };
+        var shape = new EntryForm.Shape(!isBlock, was.Repeat == "keep", _calendars) { Held = _calendar, OpenReminders = _openReminders, Files = Attached() };
         page.Title("entry.edit").HeadInBar().AddDialog(EntryForm.Dialog("entry.edit", close, here + query, Form, "common.save",
             [.. EntryForm.Fields(Form, _texts, sheet, shape), .. FromView.Hidden(_from)],
             before.Count == 0 ? [] : [new El(Tag.Div, [.. before]).Class("stack")], [DeleteButton(here, query, _from), .. isBlock ? Array.Empty<IComponent>() : [DuplicateButton(e, _from)]]));

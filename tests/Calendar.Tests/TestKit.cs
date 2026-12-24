@@ -73,6 +73,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
     /// <summary>The service of that class, as the app has registered it.</summary>
     public T Svc<T>() where T : class, IService => Services.GetServices<IService>().OfType<T>().Single();
 
+    public string Files { get; } = Path.Combine(Path.GetTempPath(), "calendar-test-" + Guid.NewGuid().ToString("N"));
     public GoogleStandIn Google => Services.GetRequiredService<GoogleStandIn>();
     public FakeGateway Gateway { get; } = new();
     public List<string> Log { get; } = [];                                                                  // every log line of the app (to search it for a text that must not be there)
@@ -83,6 +84,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("BASE_DB", db.ConnectionString);
+        builder.UseSetting("BASE_DATA", Files);                            // where the bytes of attachments go
         builder.UseSetting("BASE_SETUP_CODE", SetupCode);
         builder.UseSetting("BASE_SECRET_KEY", Key);
         builder.UseSetting("BASE_OUTSIDE_STANDIN", Origin);                // the base's stand-in provider for the sign-in, the tokens and the revoke (Development only)
@@ -123,7 +125,7 @@ internal sealed class TestApp(TestDb db) : WebApplicationFactory<Program>
             (_inner ??= new HttpMessageInvoker(app.Server.CreateHandler())).SendAsync(request, ct);
     }
 
-    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) Gateway.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) { Gateway.DisposeAsync().AsTask().GetAwaiter().GetResult(); if (Directory.Exists(Files)) Directory.Delete(Files, recursive: true); } }
 
     /// <summary>Connects the app to the fake hub and switches the AI on for the given people (what an administrator and the people do on the settings pages: the stores of the base, as 1.x has no endpoints for it).</summary>
     public static async Task ConnectHubAsync(TestApp app, Person admin, params Person[] people)

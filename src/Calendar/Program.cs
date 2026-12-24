@@ -44,6 +44,9 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
         new AppRole("admin", new Localized("Administrator", "Administration")),
         new AppRole("member", new Localized("Member", "Mitglied"), ["entries.read", "entries.write", "plans.read", "plans.write", "fixed.read", "fixed.write", "tasks.read", "tasks.write", "keys.read", "keys.write"]),
     ],
+    // attachments of entries (ARCHITECTURE 3.13): base's file store without links, and base's pick with "save in Files"
+    Files = new Base.Web.Files.FilesOptions { Share = false },
+    FilePick = new FilePickOptions(),
     Widgets = Calendar.Pages.CalendarWidgetList.All,
     AiTab = new AiAppTab(Calendar.Pages.AiCalendarPage.Address, "set.ai_tab", "calendar"),      // the AI area (base) with the app's own tab first
     RawDoors = [new RawDoor("GET", Calendar.Services.ImportProgressDoor.Path, DoorProof.Session)],
@@ -54,6 +57,7 @@ builder.AddBase(new BaseAppOptions("calendar", "Calendar", typeof(Program).Assem
     Outside = new OutsideOptions([GoogleProvider.Of(urls)]),
 });
 
+builder.Services.AddSingleton<IFileSaveSource, Calendar.Services.EntryFileSaveSource>();
 builder.Services.AddSingleton<Calendar.Search.CalendarSearchSource>();          // the calendar in base's search (decision 398) and on /search
 builder.Services.AddSingleton<Base.Web.Desk.ISearchSource>(sp => sp.GetRequiredService<Calendar.Search.CalendarSearchSource>());
 builder.Services.AddSingleton(urls);
