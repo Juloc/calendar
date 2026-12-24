@@ -14,7 +14,7 @@ namespace Calendar.Pages;
 /// </summary>
 internal static class Schedule
 {
-    public const string ListId = "sched-list", PartRoute = "/schedule/rows";
+    public const string PartRoute = "/schedule/rows";
 
     public static List<AgendaDay> Days(TextSet set, IReadOnlyList<EntryDto> entries, IReadOnlyList<TodoDue> todo, DateOnly from, int count, TimeZoneInfo zone, string back, Func<DateOnly, string> dayHref)
     {
@@ -37,7 +37,7 @@ internal static class Schedule
 
     public static string Address(DateOnly from, bool family) => PartRoute + "?date=" + Pages.Days.Iso(from) + (family ? "&family=1" : "");
 
-    /// <summary>The first day after the month of <paramref name="day"/>. The list ends its stretches there: base's <c>Agenda</c> draws a card with its month's name for each one, so a month is named once and is one card.</summary>
+    /// <summary>The first day after the month of <paramref name="day"/>: the list ends its stretches there, so a month is named once.</summary>
     public static DateOnly NextMonth(DateOnly day) => new DateOnly(day.Year, day.Month, 1).AddMonths(1);
 
     /// <summary>The entries the views draw: the person's own that are not hidden and the family's, without done and skipped blocks when the person chose so.</summary>
@@ -73,8 +73,9 @@ public sealed class SchedulePart(ReadViewSetup readSetup, ReadEntries readEntrie
             d => CalendarViews.Url(CalView.Day, d, asked));
         var next = to.Year <= 2099 ? CalendarViews.Url(CalView.Agenda, to, asked) : null;
         var parts = new List<IComponent>(2);
-        if (days.Count > 0) parts.Add(new Agenda("schedule.label", today, days));
-        parts.Add(new Pager(next) { Part = days.Count > 0 ? Schedule.Address(to, asked) : null, Into = Schedule.ListId });
+        // the rows go into the card that stands (no second card, no month named twice)
+        if (days.Count > 0) parts.Add(new Agenda("schedule.label", today, days) { After = from.AddDays(-1) });
+        parts.Add(new Pager(next) { Part = days.Count > 0 ? Schedule.Address(to, asked) : null });
         _rows = new El(Tag.Ul, [.. parts]);
     }
 

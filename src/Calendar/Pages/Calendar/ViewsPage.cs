@@ -324,6 +324,7 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         // the next stretch loads by itself near the end (the part); without script the link leads to the same start with more days, at the end of what one read holds to the next days
         var next = _to;
         var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: CalendarViews.Days((shown + CalendarViews.Step).ToString(CultureInfo.InvariantCulture))) : Url(CalView.Agenda, next);
-        return [new El(Tag.Div, list).Class("stack").Set(Attr.Id, Schedule.ListId), new Pager(more) { Part = days.Count > 0 ? Schedule.Address(next, _familyAsked) : null, Into = Schedule.ListId }];
+        // the pager stands right after the list's card: the next rows go into it
+        return [list, new Pager(more) { Part = days.Count > 0 ? Schedule.Address(next, _familyAsked) : null }];
     }
 }

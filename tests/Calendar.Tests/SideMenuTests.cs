@@ -213,11 +213,12 @@ public partial class SideMenuTests
         await EntryAsync(w.Db, w.Anna, "Later-entry", w.Plan, "2027-04-05T09:00");
         var html = await Page(w.Anna, "/?view=agenda&date=" + Day);
         Assert.Contains("data-part=\"/schedule/rows?date=2027-04-01", html);
-        Assert.Contains("id=\"sched-list\"", html);
         Assert.Contains("href=\"/?view=agenda&date=" + Day + "&n=28\"", html);
         var next = await Page(w.Anna, "/schedule/rows?date=2027-04-01");
         Assert.Contains("Later-entry", next);
         Assert.Contains("data-part=\"/schedule/rows?date=2027-05-01", next);
+        // rows only: they go into the card that stands
+        Assert.DoesNotContain("class=\"card sched", next);
         // nothing on a stretch: it stops by itself, the link stays; another person sees nothing of Anna's
         Assert.DoesNotContain("data-part", await Page(w.Anna, "/schedule/rows?date=2027-06-01"));
         Assert.DoesNotContain("Later-entry", await Page(w.Ben, "/schedule/rows?date=2027-04-01"));
