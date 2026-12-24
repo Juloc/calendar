@@ -22,8 +22,8 @@ namespace Calendar.Pages;
 // own connections and the entries read marks the Google connection as in use through the store's connection, so the page declares what it asks for, with the numbers the budget test holds.
 [Page("/", "entries.read")]
 // SIZE: the calendar list stands twice (the side menu, and the view sheet of a phone), about 2.5 kB a row in each for its small form and its menu; the budget test holds it with 200 calendars and 20 links, a person has a handful.
-[Budget(Calls = 4, Trips = 13, Kb = 1400)]
-public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, ReadYearDays readYear, ReadSyncHealth readSync, SetViewSettings saveChoices, TextCatalog texts, TimeProvider clock) : Page
+[Budget(Calls = 6, Trips = 17, Kb = 1400)]          // the overview also reads the chosen entry and its files
+public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, ReadEntry readChosen, ReadEntryFiles readFiles, ReadYearDays readYear, ReadSyncHealth readSync, SetViewSettings saveChoices, TextCatalog texts, TimeProvider clock) : Page
 {
     private const int MaxMonthChips = 3;
     private const string PlanForm = "plan-now";
@@ -44,6 +44,9 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private int? _now;
     private SyncHealth _sync = SyncHealth.Fine;
     private IReadOnlyList<EntryDto> _entries = [];
+    private EntryDto? _chosen;          // what the overview shows beside its list
+    private bool _chosenByPerson;
+    private IReadOnlyList<EntryFile> _chosenFiles = [];
     private Dictionary<(Guid, DateOnly?), EntryDto> _clashes = [];
     private IReadOnlyList<TodoDue> _todo = [];
     private IReadOnlyDictionary<DateOnly, IReadOnlyList<int>> _busy = new Dictionary<DateOnly, IReadOnlyList<int>>();         // the year's
@@ -102,6 +105,22 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
             _entries = shown;
         }
         _todo = view.Value.Todo;
+        if (_view == CalView.Agenda) await Choose(c);
+    }
+
+    /// <summary>The entry beside the list: the one of <c>sel</c> (and <c>on</c>), else the next one from now that the range holds (one with a time before an all-day one).</summary>
+    private async ValueTask Choose(PageContext c)
+    {
+        if (c.QueryGuid("sel") is { } id)
+        {
+            var on = Days.Parse(c.Query("on"));
+            _chosen = _entries.FirstOrDefault(e => e.Mine && e.Id == id && e.OccurrenceDate == on);
+            if (_chosen is null && await c.Run(readChosen, id) is { Ok: true, Value.Hidden: false } read) _chosen = EntryForm.Occurrence(read.Value, c.Query("on"), _zone);
+            _chosenByPerson = _chosen is not null;
+        }
+        var now = clock.GetUtcNow();
+        _chosen ??= _entries.Where(e => e.Mine && e.State != "cancelled" && e.End > now).OrderBy(e => e.AllDay).ThenBy(e => e.Start).FirstOrDefault();
+        if (_chosen is { Origin: not "fixed" } own && c.Allows("entries.write") && await c.Run(readFiles, own.Id) is { Ok: true } files) _chosenFiles = files.Value;
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -128,24 +147,27 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         AddActions(page);
         page.Add(Bar());
         // nothing ever stands between the bar and the calendar: the layout must not jump (the owner, 24 Dec). What is wrong is told by the mark in the calendar list, the bell and the page "Changes"
-        IComponent[] view = _view switch
+        if (_view == CalView.Agenda) page.Add(Overview());          // a direct part of the page: base's SplitView takes the window's height then
+        else
         {
-            CalView.Month => [new Card(null, Month())],
-            CalView.Year => [new YearMonths("cal.year", _date.Year, _today, _busy.Keys.ToHashSet(), d => Url(CalView.Day, d)) { Colours = _busy }],
-            CalView.Agenda => Overview(),
-            CalView.Day => [new Card(null, Day())],
-            _ => [new Card(null, Grid())],
-        };
-        page.Add(new SwapPart(ViewPart, view));
+            IComponent view = _view switch
+            {
+                CalView.Month => new Card(null, Month()),
+                CalView.Year => new YearMonths("cal.year", _date.Year, _today, _busy.Keys.ToHashSet(), d => Url(CalView.Day, d)) { Colours = _busy },
+                CalView.Day => new Card(null, Day()),
+                _ => new Card(null, Grid()),
+            };
+            page.Add(new SwapPart(ViewPart, view));
+        }
         page.SideSlot(new SidePanel(new SwapPart(MonthPart, SmallMonth()), List("cs")));
     }
 
-    private const string ViewPart = "cal-view", MonthPart = "cal-mini";
+    private const string ViewPart = "cal-view", MonthPart = "cal-mini", ListPart = "cal-list", ChosenPart = "cal-side";
 
     /// <summary>This page as it is, without the family of the address (a tick of the list says that itself).</summary>
     private string Back => Url(_view, _date, false, _days) + (_sideMonth == new DateOnly(_date.Year, _date.Month, 1) ? "" : "&m=" + _sideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture));
 
-    private CalendarList List(string id) => SideCalendars.List(id, _texts, _setup, _sync, _family, _canTick, Back, [ViewPart, MonthPart]);
+    private CalendarList List(string id) => SideCalendars.List(id, _texts, _setup, _sync, _family, _canTick, Back, _view == CalView.Agenda ? [ViewPart, ListPart, ChosenPart, MonthPart] : [ViewPart, MonthPart]);
 
     /// <summary>The small month: a day leads to that day in this view, the arrows turn only the month.</summary>
     private MiniMonth SmallMonth()
@@ -322,15 +344,55 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
         return bar ? chip with { Span = Rail.SpanKey(e, first) } : chip with { Time = EntryForm.Clock(e.Start, _zone) };
     }
 
-    private IComponent[] Overview()
+    /// <summary>The overview: from 1280 px a narrow list with the chosen entry beside it (base's <c>SplitView</c>), below that the list alone; both are written, the style shows one.</summary>
+    private IComponent Overview()
+    {
+        var chosen = _chosenByPerson ? _chosen : null;
+        var pane = new Schedule.Pane(e => CalendarViews.Url(CalView.Agenda, _date, _familyAsked, _days, e.Id, e.OccurrenceDate), _chosen?.Id, _chosen?.OccurrenceDate);
+        return new SplitView(new SplitPane(new SwapPart(ListPart, AgendaList(pane, chosen))), new SplitPane(new SwapPart(ChosenPart, Chosen()))) { Narrow = new SwapPart(ViewPart, AgendaList(null, null)) };
+    }
+
+    /// <summary>The list and its pager; with <paramref name="pane"/> the form beside the chosen entry.</summary>
+    private IComponent AgendaList(Schedule.Pane? pane, EntryDto? chosen)
     {
         var shown = _to.DayNumber - _from.DayNumber;
-        var days = Schedule.Days(_texts, _entries, [.. _todo.Where(t => !t.Done)], _from, shown, _zone, From, d => Url(CalView.Day, d));
-        IComponent list = days.Count == 0 ? new Muted("schedule.empty") : new Agenda("schedule.label", _today, days);
+        var days = Schedule.Days(_texts, _entries, [.. _todo.Where(t => !t.Done)], _from, shown, _zone, From, d => Url(CalView.Day, d), pane);
+        IComponent list = days.Count == 0 ? new Muted("schedule.empty") : new Agenda("schedule.label", _today, days) { Narrow = pane is not null };
         // the next stretch loads by itself near the end (the part); without script the link leads to the same start with more days, at the end of what one read holds to the next days
         var next = _to;
         var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: CalendarViews.Days((shown + CalendarViews.Step).ToString(CultureInfo.InvariantCulture))) : Url(CalView.Agenda, next);
+        var address = pane is null ? Schedule.Address(next, _familyAsked) : Schedule.PaneAddress(next, _familyAsked, _date, pane.Chosen, pane.On);
         // the pager stands right after the list's card: the next rows go into it
-        return [list, new Pager(more) { Part = days.Count > 0 ? Schedule.Address(next, _familyAsked) : null }];
+        return new Stack(list, new Pager(more) { Part = days.Count > 0 ? address : null });
+    }
+
+    /// <summary>The chosen entry: its title, the rows of its window as they are read, "Edit" (the window) and "Delete".</summary>
+    private IComponent Chosen()
+    {
+        if (_chosen is not { } e) return new Card(null, new Muted("schedule.empty"));
+        var day = EntryForm.LocalDay(e.Start, _zone);
+        var calendar = _setup.Sources.Calendars.FirstOrDefault(x => x.Id == e.CalendarId) is { } own ? (own.Name, own.Colour) : ((string, int)?)null;
+        var sheet = EntryForm.SheetOf(_texts, e, day, _zone, e.Foreign ? null : e.Recur, "");
+        var back = CalendarViews.Url(CalView.Agenda, _date, _familyAsked, _days, e.Id, e.OccurrenceDate);
+        var attached = _chosenFiles.Count > 0 ? EntryFileParts.FoldedRow(_chosenFiles, EntryFileParts.Page(e.Id, EntryForm.OnQuery(e), back)) : null;
+        var parts = new List<IComponent> { new BlockTitle(new Text(Rail.Title(_texts, e))) };
+        if (_clashes.TryGetValue((e.Id, e.OccurrenceDate), out var under)) parts.Add(new Muted(new Say("block.on_top", ("other", Rail.Plain(_texts, under)))));
+        parts.Add(EntryRead.Rows(_texts, e, sheet, day, _zone, calendar, EntryRead.IsSeries(e), attached));
+        if (_canAdd)
+        {
+            var keys = new List<IComponent>(2);
+            if (EntryRead.Editable(e)) keys.Add(EntryRead.Delete(e, From));
+            keys.Add(new LinkButton(Rail.Href(e, back), "common.edit", ButtonKind.Primary) { IconName = Ic.Edit, Dialog = true });
+            parts.Add(new El(Tag.Div, [.. keys]).Class("cluster"));
+        }
+        return new Card(null, new El(Tag.Div, [.. parts]).Class("stack"));
+    }
+
+    private sealed class Stack(params IComponent[] parts) : IComponent
+    {
+        public void Write(ref Html h)
+        {
+            foreach (var part in parts) part.Write(ref h);
+        }
     }
 }

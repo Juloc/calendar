@@ -23,10 +23,11 @@ public static class FromView
     public static string? Parse(string? raw)
     {
         if (raw == "/") return raw;
-        if (string.IsNullOrEmpty(raw) || raw.Length > 60 || !raw.StartsWith("/?", StringComparison.Ordinal)) return null;
+        if (string.IsNullOrEmpty(raw) || raw.Length > 140 || !raw.StartsWith("/?", StringComparison.Ordinal)) return null;
         var q = QueryHelpers.ParseQuery(raw[1..]);
         if (Days.Parse(q.TryGetValue("date", out var d) ? d.ToString() : null) is not { } date) return null;
-        var url = CalendarViews.Url(CalendarViews.Parse(q.TryGetValue("view", out var v) ? v.ToString() : null), date, q.ContainsKey("family"), CalendarViews.Days(q.TryGetValue("n", out var n) ? n.ToString() : null));
+        var url = CalendarViews.Url(CalendarViews.Parse(q.TryGetValue("view", out var v) ? v.ToString() : null), date, q.ContainsKey("family"), CalendarViews.Days(q.TryGetValue("n", out var n) ? n.ToString() : null),
+            q.TryGetValue("sel", out var sel) && Guid.TryParseExact(sel.ToString(), "D", out var chosen) ? chosen : null, Days.Parse(q.TryGetValue("on", out var on) ? on.ToString() : null));
         return url == raw ? url : null;          // only the address the app itself writes
     }
 
@@ -262,16 +263,7 @@ public sealed class EntryPage(ReadEntry read, ReadEntries readEntries, ReadEntry
         : facts.NoFollowing is null ? ["this", "following", "all"] : ["this", "all"];
 
     /// <summary>The window as it is opened: what "unchanged" means when the form comes back.</summary>
-    private Sheet Opened()
-    {
-        var e = _entry;
-        var (repeat, every, unit, until) = EntryForm.Describe(_texts, e.Foreign ? _facts?.Rule : e.Recur, _day);
-        // the entry's own first and last day: a single entry over several days opened from its second day keeps its start; an occurrence of a series is the shown day
-        var firstDay = e.SeriesId is not null ? _day : EntryForm.LocalDay(e.Start, _zone);
-        var length = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone).DayNumber - EntryForm.LocalDay(e.Start, _zone).DayNumber;
-        return new Sheet(e.Title ?? "", Days.Iso(firstDay), Days.Iso(firstDay.AddDays(length)), EntryForm.Clock(e.Start, _zone), EntryForm.Clock(e.End, _zone), e.AllDay, e.Busy, e.Kind, repeat, every, unit, until, e.Location ?? "",
-            string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "", EntryForm.StartCalendar(_calendars, e.CalendarId), ManyDays: length > 0);
-    }
+    private Sheet Opened() => EntryForm.SheetOf(_texts, _entry, _day, _zone, _entry.Foreign ? _facts?.Rule : _entry.Recur, EntryForm.StartCalendar(_calendars, _entry.CalendarId));
 
     /// <summary>What a post of a To-Do block says: its day and times, and for the rest what it has unless the post names something else.</summary>
     private static Sheet OnlyWhen(Sheet posted, Sheet was)
@@ -400,30 +392,8 @@ public sealed class EntryPage(ReadEntry read, ReadEntries readEntries, ReadEntry
         else if (e.Readonly) yield return new Muted("entry.read_only");
     }
 
-    /// <summary>What an entry that cannot be changed says: the rows of the window, fixed (nothing opens), only those that hold something. The place has its "Route" too.</summary>
-    private IComponent ReadOnlyRows()
-    {
-        var e = _entry;
-        var sheet = Opened();
-        var rows = new List<IComponent>(7);
-        void Row(string label, string? value, string? icon = null, int? cat = null, params IComponent[] end)
-        {
-            if (!string.IsNullOrWhiteSpace(value)) rows.Add(new FoldRow(label) { Fixed = true, Icon = icon, Cat = cat, Value = value, End = end });
-        }
-        var first = EntryForm.LocalDay(e.Start, _zone);
-        var last = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, _zone);
-        var from = DateWords.Long(_texts, _day) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.Start, _zone));
-        var to = first == last ? (e.AllDay ? "" : "–" + EntryForm.Clock(e.End, _zone)) : " – " + DateWords.Long(_texts, _day.AddDays(last.DayNumber - first.DayNumber)) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.End, _zone));
-        Row("entry.when_label", from + to, Ic.Clock);
-        Row("entry.calendar", _calendar?.Summary, cat: _calendar?.Colour ?? 0);
-        Row("entry.remind", EntryWords.Reminders(_texts, sheet.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries)), Ic.Bell);
-        Row("entry.repeat", EntryWords.Repeat(_texts, sheet) ?? (IsSeries ? DateWords.Plain(_texts, "entry.repeats") : null), Ic.Refresh);
-        Row("entry.location", e.Location, Ic.Globe, end: e.Location is { Length: > 0 } place ? [EntryForm.RouteButton(place)] : []);
-        Row("entry.notes", e.Notes, Ic.Draft);
-        if (Attached() is { } attached) rows.Add(attached);
-        Row("entry.look", EntryWords.Look(_texts, sheet), Ic.Sliders);
-        return new FoldRows([.. rows]);
-    }
+    /// <summary>What an entry that cannot be changed says (<see cref="EntryRead"/>).</summary>
+    private IComponent ReadOnlyRows() => EntryRead.Rows(_texts, _entry, Opened(), _day, _zone, _calendar is { } c ? (c.Summary, c.Colour ?? 0) : null, IsSeries, Attached());
 
     /// <summary>"Anhang": also on an entry that is only read, the files are the person's own and stay here. Without the right to write there is no way to the page.</summary>
     private IComponent? Attached() => _files is null || !_canWrite ? null : EntryFileParts.FoldedRow(_files, EntryFileParts.Page(_entry.Id, EntryForm.OnQuery(_entry), _from));
@@ -493,15 +463,54 @@ public sealed class EntryPage(ReadEntry read, ReadEntries readEntries, ReadEntry
     private static IComponent DuplicateButton(EntryDto e, string? from) => new LinkButton(
         FromView.Add("/entries/new?copy=" + e.Id.ToString("D") + (e.OccurrenceDate is { } on ? "&on=" + Days.Iso(on) : ""), from), "entry.duplicate", ButtonKind.Quiet) { IconName = Ic.Copy, IconOnly = true, Dialog = true };
 
-    /// <summary>A single entry without guests is deleted at once (a post, the toast has Undo, the bin keeps it 30 days: P4); one that repeats or has guests opens the small question as a dialog.</summary>
-    private IComponent DeleteButton(string here, string query, string? from) => IsSeries || _entry.Guests > 0
-        ? new LinkButton(FromView.Add(here + "/delete" + query, from), "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Dialog = true }
-        : new PostButton(here + "/delete", "common.delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
+    private IComponent DeleteButton(string here, string query, string? from) => EntryRead.Delete(_entry, from);
 
     private static IComponent[] StateButtons(EntryDto e, string next) => e.State == "planned"
         ? [new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.done") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check, Name = "state", Value = "done", Fields = [("next", next)] },
            new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.skip") { Kind = ButtonKind.Outline, Mini = false, Name = "state", Value = "skipped", Fields = [("next", next)] }]
         : [new PostButton("/entries/" + e.Id.ToString("D") + "/state", "block.reopen") { Kind = ButtonKind.Outline, Mini = false, IconName = Ic.Refresh, Name = "state", Value = "planned", Fields = [("next", next)] }];
+}
+
+/// <summary>What shows of an entry without changing it, for its window (when it cannot be changed) and beside the overview's list.</summary>
+internal static class EntryRead
+{
+    /// <summary>Whether the person may change it (and so delete it) with the right to write.</summary>
+    public static bool Editable(EntryDto e) => e.Mine && !e.Readonly && !(e.Foreign && e.Recur is not null);
+
+    /// <summary>A date of a series: of the app's own (expanded here) or of a Google calendar of the person's own (Google's dates).</summary>
+    public static bool IsSeries(EntryDto e) => e.SeriesId is not null || e.Foreign && e.GoogleSeries is not null;
+
+    /// <summary>The rows of the window, fixed (nothing opens), only those that hold something. The place has its "Route".</summary>
+    public static IComponent Rows(TextSet texts, EntryDto e, Sheet sheet, DateOnly day, TimeZoneInfo zone, (string Name, int Colour)? calendar, bool isSeries, IComponent? attached)
+    {
+        var rows = new List<IComponent>(7);
+        void Row(string label, string? value, string? icon = null, int? cat = null, params IComponent[] end)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) rows.Add(new FoldRow(label) { Fixed = true, Icon = icon, Cat = cat, Value = value, End = end });
+        }
+        var first = EntryForm.LocalDay(e.Start, zone);
+        var last = EntryForm.LocalDay(e.AllDay ? e.End.AddDays(-1) : e.End, zone);
+        var from = DateWords.Long(texts, day) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.Start, zone));
+        var to = first == last ? (e.AllDay ? "" : "–" + EntryForm.Clock(e.End, zone)) : " – " + DateWords.Long(texts, day.AddDays(last.DayNumber - first.DayNumber)) + (e.AllDay ? "" : ", " + EntryForm.Clock(e.End, zone));
+        Row("entry.when_label", from + to, Ic.Clock);
+        Row("entry.calendar", calendar?.Name, cat: calendar?.Colour ?? 0);
+        Row("entry.remind", EntryWords.Reminders(texts, sheet.Remind.Split(',', StringSplitOptions.RemoveEmptyEntries)), Ic.Bell);
+        Row("entry.repeat", EntryWords.Repeat(texts, sheet) ?? (isSeries ? DateWords.Plain(texts, "entry.repeats") : null), Ic.Refresh);
+        Row("entry.location", e.Location, Ic.Globe, end: e.Location is { Length: > 0 } place ? [EntryForm.RouteButton(place)] : []);
+        Row("entry.notes", e.Notes, Ic.Draft);
+        if (attached is not null) rows.Add(attached);
+        Row("entry.look", EntryWords.Look(texts, sheet), Ic.Sliders);
+        return new FoldRows([.. rows]);
+    }
+
+    /// <summary>A single entry without guests is deleted at once (a post, the toast has Undo, the bin keeps it 30 days: P4); one that repeats or has guests opens the small question as a dialog.</summary>
+    public static IComponent Delete(EntryDto e, string? from)
+    {
+        var here = "/entries/" + e.Id.ToString("D") + "/delete";
+        return IsSeries(e) || e.Guests > 0
+            ? new LinkButton(FromView.Add(here + EntryForm.OnQuery(e), from), "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Dialog = true }
+            : new PostButton(here, "common.delete") { Kind = ButtonKind.QuietDanger, Mini = false, IconName = Ic.Trash, IconOnly = true, Fields = from is null ? [] : [("from", from)] };
+    }
 }
 
 /// <summary>

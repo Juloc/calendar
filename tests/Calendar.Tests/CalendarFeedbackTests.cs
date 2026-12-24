@@ -68,7 +68,8 @@ public partial class CalendarFeedbackTests
         foreach (var view in new[] { "day", "week", "month", "agenda" })
         {
             var html = View(await Page(w.Anna, "/?view=" + view + "&date=2027-03-10"));
-            Assert.Equal((view, 1), (view, Count(html, "edged edge-4")));
+            // the overview is written twice: below 1280 px and beside the chosen entry
+            Assert.Equal((view, view == "agenda" ? 2 : 1), (view, Count(html, "edged edge-4")));
         }
     }
 
@@ -135,6 +136,36 @@ public partial class CalendarFeedbackTests
 
         await w.Db.Data.ExecAsync("update google_calendar set shown = false where id = $1", Ct, school);
         Assert.Equal("4,8,1", Dots(await Page(w.Anna, "/?view=year&date=2027-01-01"), "2027-03-10"));
+    }
+
+    [Fact]
+    public async Task The_overview_shows_the_next_or_the_chosen_entry_beside_its_list()
+    {
+        await using var w = await StartAsync();
+        var now = DateTime.UtcNow;
+        var day = DateOnly.FromDateTime(now).AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var later = DateOnly.FromDateTime(now).AddDays(3).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var first = await EntryAsync(w, w.Anna, "Sooner (example)", day + "T09:00", day + "T10:00");
+        var second = await EntryAsync(w, w.Anna, "Later (example)", later + "T09:00", later + "T10:00");
+        var today = DateOnly.FromDateTime(now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        static string Side(string html) => Regex.Match(html, "data-swap=\"cal-side\".*?data-swap=\"cal-mini\"", RegexOptions.Singleline).Value;
+
+        var plain = await Page(w.Anna, "/?view=agenda&date=" + today);
+        Assert.Contains("split-narrow", plain);
+        Assert.Contains("card sched narrow", plain);
+        Assert.Contains("Sooner (example)", Side(plain));
+        Assert.Contains("href=\"/?view=agenda&date=" + today + "&sel=" + second.ToString("D") + "\"", plain);
+        var chosen = await Page(w.Anna, "/?view=agenda&date=" + today + "&sel=" + second.ToString("D"));
+        Assert.Contains("Later (example)", Side(chosen));
+        Assert.DoesNotContain("Sooner (example)", Side(chosen));
+        Assert.Contains("aria-current=\"true\"", chosen);
+        Assert.Contains("action=\"/entries/" + second.ToString("D") + "/delete\"", chosen);
+        // the id of another person's entry is not shown
+        var theirs = await EntryAsync(w, w.Ben, "Bens (example)", day + "T09:00", day + "T10:00");
+        Assert.DoesNotContain("Bens (example)", await Page(w.Anna, "/?view=agenda&date=" + today + "&sel=" + theirs.ToString("D")));
+        Assert.NotEqual(first, second);
+        // the rows loaded later for the list beside the entry lead the same way
+        Assert.Contains("sel=" + second.ToString("D"), await Page(w.Anna, "/schedule/rows?date=" + today + "&pane=" + today));
     }
 
     [Fact]
