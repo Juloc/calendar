@@ -6,21 +6,3 @@
 #dialog-form:not(:has(select[name="repeat"] > option[value="custom"]:checked)) .fld-pair:has([name="every"]) { display: none; }
 #dialog-form:has(select[name="repeat"] > option[value="none"]:checked) .field:has([name="until"]) { display: none; }
 #dialog-form:not(:has(select[name="kind"] > option[value="break"]:checked)) .field:has([name="afterWorkMinutes"]) { display: none; }
-
-/* The overview loads on: the pieces read as one card, and a month that goes on is not named again (base's Agenda draws a card with a heading for every piece). */
-#sched-list { gap: 0; }
-#sched-list > .sched:has(+ .sched-on), #sched-list > .sched-on:has(+ .sched-on) > .sched { border-bottom-left-radius: 0; border-bottom-right-radius: 0; padding-bottom: 0; }
-#sched-list > .sched-on > .sched { border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 0; }
-#sched-list > .sched-same > .sched > .sm-title:first-child { display: none; }
-#sched-list > .sched-same > .sched > .sm-title:first-child + .srow { border-top: 1px solid var(--hair-2); }
-
-/* A link's two keys (read again, delete) stay beside its name on a phone. */
-#links .row.wrap { flex-wrap: nowrap; }
-#links .row > .g { flex: 1 1 0; min-width: 0; }
-
-/* Changes on a phone: a row's state ("taken back") stands under its words, not beside them. */
-@media (max-width: 899px) {
-  #changes-list .row:has(> .badge) { flex-wrap: wrap; }
-  #changes-list .row:has(> .badge) > .g { flex: 1 1 calc(100% - 60px); }
-  #changes-list .row > .badge { margin-inline-start: 48px; }
-}

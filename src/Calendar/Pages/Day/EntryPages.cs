@@ -69,7 +69,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
     }
 
     /// <summary>The sheet of a new entry with the values of one of the person's own (another person's is not found): all but the date.</summary>
-    private async ValueTask LoadCopyAsync(PageContext c, Guid id, TimeZoneInfo zone)
+    private async ValueTask LoadCopyAsync(PageContext c, Guid id, TimeZoneInfo zone, DateOnly? on)
     {
         var read_ = await c.Run(read, id);
         if (!read_.Ok) { c.Fail(read_.Error!); return; }
@@ -81,8 +81,8 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         _calendars = writable;
         _copy = id;
         _span = Math.Clamp(last.DayNumber - first.DayNumber, 0, EntryRules.MaxEntryDays);
-        _day = first;
-        _sheet = new Sheet(e.Title ?? "", Days.Iso(first), "", EntryForm.Clock(e.Start, zone), EntryForm.Clock(e.End, zone), e.AllDay, e.Busy, Rail.IsBlock(e) ? "event" : e.Kind, repeat, every, unit, until, e.Location ?? "",
+        _day = on ?? first;          // a day in the address is the one asked for, else the original's
+        _sheet = new Sheet(e.Title ?? "", Days.Iso(_day), "", EntryForm.Clock(e.Start, zone), EntryForm.Clock(e.End, zone), e.AllDay, e.Busy, Rail.IsBlock(e) ? "event" : e.Kind, repeat, every, unit, until, e.Location ?? "",
             string.Join(',', e.Reminders ?? []), e.Color ?? "", e.Notes ?? "", "this", EntryForm.StartCalendar(writable, e.CalendarId), Span: _span, ManyDays: _span > 0);
     }
 
@@ -102,7 +102,7 @@ public sealed class EntryNewPage(ReadPlanSettings readSettings, ReadEntry read, 
         _day = Days.Parse(c.Query("day")) ?? Days.Today(clock, here);
         _start = NewEntryTimes.Start(_day, clock.GetUtcNow(), here);
         await LoadCalendarsAsync(c);
-        if (Guid.TryParse(c.Query("copy"), out var of)) { await LoadCopyAsync(c, of, Days.Zone(settings.Value.Zone)); return; }
+        if (Guid.TryParse(c.Query("copy"), out var of)) { await LoadCopyAsync(c, of, Days.Zone(settings.Value.Zone), Days.Parse(c.Query("day"))); return; }
         if (c.Query("title") is { Length: > 0 } typed) _sheet = EntryForm.New(_texts, _day, _start) with { Title = typed.Length > 200 ? typed[..200] : typed };          // what was typed in the words field, when there is no AI
     }
 

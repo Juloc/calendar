@@ -241,8 +241,14 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         IComponent[] end = read.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
             : undoing ? [new Badge("change.undoing", BadgeKind.Wait)]
             : _canWrite ? [new PostButton("/changes", read.UndoStarted ? "change.undo_import_on" : "change.undo_import") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("do", "undoimport"), ("import", read.Id.ToString("D")), ("next", _here)] }] : [];
-        return new ListRow(new Lead(Ic.Download), new Text(head), new Text(string.Join(" · ", parts)), end) { Href = importing ? "/settings/calendar-import" : null };
+        return Row(new Lead(Ic.Download), head, string.Join(" · ", parts), end, importing ? "/settings/calendar-import" : null);
     }
+
+    /// <summary>A row of the list. Its state ("taken back") stands under the words, not at the end: beside them it squeezed them on a phone.</summary>
+    private static ListRow Row(Lead lead, string head, string sub, IComponent[] end, string? href = null) =>
+        end is [Badge state]
+            ? new ListRow(lead, new Text(head), new Text(sub)) { Href = href, Extra = [new El(Tag.Div, state)] }
+            : new ListRow(lead, new Text(head), new Text(sub), end) { Href = href };
 
     private string By(ChangeItem item) => item.By switch
     {
@@ -256,7 +262,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         var standing = !item.Undone && item.Standing > 0;
         IComponent[] end = item.Undone ? [new Badge("change.undone", BadgeKind.Wait)]
             : standing && _canPlan ? [new PostButton("/plan/runs/" + run.ToString("D") + "/undo", "change.undo_run") { Kind = ButtonKind.Outline, Mini = true, IconName = Ic.Reply, Fields = [("next", _here)] }] : [];
-        return new ListRow(new Lead(Ic.Spark), new Text(EntryForm.Clock(item.At, _zone) + " · " + By(item)), new Text(Say("change.n_changes", ("n", RunWords.N(item.Total)))), end);
+        return Row(new Lead(Ic.Spark), EntryForm.Clock(item.At, _zone) + " · " + By(item), Say("change.n_changes", ("n", RunWords.N(item.Total))), end);
     }
 
     private ListRow Line(ChangeItem item, ChangeLine line)
@@ -283,7 +289,7 @@ public sealed class ChangesPage(ReadChanges read, UndoChange undo, ImportRunner 
         var end2 = RowEnd(item, line);
         var icon = item.InBin ? Ic.Trash : line.Action switch { "create" => Ic.Plus, "delete" or "remove" => Ic.Trash, "restore" => Ic.Refresh, _ => Ic.Edit };
         var head = item.InBin ? title : Say("change.t." + (line.OldStart is not null && line.Action is "change" or "move" ? startMoved ? "move" : "change" : line.Action), ("title", title));
-        return new ListRow(new Lead(icon), new Text(head), new Text(string.Join(" · ", parts)), end2);
+        return Row(new Lead(icon), head, string.Join(" · ", parts), end2);
     }
 
     /// <summary>The button of a row: take back, bring back, or the badge of one taken back.</summary>

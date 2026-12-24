@@ -85,13 +85,14 @@ public sealed class FixedPage(ReadFixedSources readSources, ReadFixedBirthdays r
         {
             var id = s.Id.ToString("D");
             var failed = s.Error is { Length: > 0 };
+            // two keys in base's RowEnd: beside the name, also on a phone
             IComponent[] end = _canWrite
-                ? [new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
-                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true }]
+                ? [new RowEnd(new PostButton("/settings/fixed/links/" + id + "/refresh", "fixed.refresh") { Kind = ButtonKind.Quiet, IconOnly = true, IconName = Ic.Refresh },
+                   new LinkButton("/settings/fixed/links/" + id + "/delete", "common.delete", ButtonKind.Danger) { IconName = Ic.Trash, IconOnly = true, Mini = true, Dialog = true })]
                 : [];
             rows.Add(new ListRow(new Lead(failed ? Ic.Alert : Ic.Calendar, failed ? "d" : null), new Text(s.Title), new SourceLine(s), end) { Danger = failed, Extra = failed ? [new RowNote(new Text(FixedWords.Failure(_texts, s.Error!)))] : null });
         }
-        return new Card("fixed.title", rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows)) { Id = "links" };
+        return new Card("fixed.title", rows.Count == 0 ? new EmptyState(Ic.Calendar, "fixed.empty_title", "fixed.empty") : new RowList(rows));
     }
 
     /// <summary>Low rows with every second one tinted, so a long list stays readable: the name, its day at the end of the row.</summary>
