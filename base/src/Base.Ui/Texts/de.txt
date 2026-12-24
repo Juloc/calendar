@@ -727,6 +727,7 @@ notif.unread = ungelesen
 notif.read_all = Alle als gelesen markieren
 notif.close = Mitteilungen schließen
 notif.clear = Alle löschen
+notif.older = Ältere
 notif.mark_read = Als gelesen markieren
 notif.dismiss = Entfernen
 notif.toast_open = Öffnen
