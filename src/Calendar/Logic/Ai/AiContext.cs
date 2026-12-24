@@ -120,7 +120,7 @@ public sealed class AiContext(NpgsqlDataSource db, PlanSettingsStore plan, TimeP
         {
             var routines = await db.QueryAsync("""
                 select title, kind, minutes, per_period, times, days_of_week, to_char(window_from, 'HH24:MI'), to_char(window_to, 'HH24:MI')
-                from routine where user_id = $1 and active order by id limit 50
+                from routine where user_id = $1 and active and deleted_at is null order by id limit 50
                 """, r => (Title: r.GetString(0), Kind: r.GetString(1), Minutes: r.GetInt32(2), Per: r.GetString(3), Times: r.GetInt32(4), Mask: (int)r.GetInt16(5), From: r.GetString(6), To: r.GetString(7)), ct, userId);
             data.Append("# routines: title|kind|minutes|times|per|days|window\n");
             foreach (var r in routines)

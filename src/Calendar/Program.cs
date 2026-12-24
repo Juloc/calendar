@@ -71,7 +71,7 @@ builder.Services.AddSingleton<FeedFetcher>();
 builder.Services.AddSingleton<FixedStore>();
 builder.Services.AddSingleton<FixedService>();
 builder.Services.AddSingleton<FixedWorker>();
-builder.Services.AddBinPurge("entry");          // deleted entries stay 30 days (the Undo of the toast, P4), then base removes them (DATA-03: its rows are the owner's)
+builder.Services.AddBinPurge("entry", "routine");          // deleted entries stay 30 days (the Undo of the toast, P4), then base removes them (DATA-03: its rows are the owner's)
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FixedWorker>());
 builder.Services.AddSingleton<Calendar.Plans.RoutineStore>();
 builder.Services.AddSingleton<Calendar.Plans.PlanStore>();

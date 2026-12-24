@@ -107,23 +107,110 @@ public sealed class UpdateRoutine : Service<UpdateRoutineInput, RoutineRow>
 }
 
 /// <summary>
-/// Deletes a routine: its blocks that are still ahead and were not placed or decided by the person are removed first, as a run that can be taken back; what is done, skipped or placed by hand stays. stopgap: Execute, because that run is
-/// written by <see cref="PlanService.RemoveOwnersAsync"/> in a transaction of its own (see the note at the top of this file).
+/// Deletes a routine: its blocks that are still ahead and were not placed or decided by the person are removed, as a run that can be taken back; what is done, skipped or placed by hand stays. The routine is set aside for 30 days, so
+/// the person's page can bring it back whole (<see cref="UndoDeleteRoutine"/>); a tool cannot. stopgap: Execute, because that run is written by <see cref="PlanService.RemoveOwnersAsync"/> in a transaction of its own (see the note at the
+/// top of this file).
 /// </summary>
 [Tool]
-public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanService service, GoogleStore google) : Service<Guid, None>
+public sealed class DeleteRoutine(RoutineStore routines, PlanStore plans, PlanService service, GoogleStore google, TimeProvider clock) : Service<Guid, None>
 {
-    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true, GoesOut = false };          // the routine is gone for good: the tool door always asks and shows no undo
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { Danger = Danger.Dangerous, NoUndo = true, GoesOut = false };          // the tool door always asks and shows no undo (a tool cannot bring a routine back)
 
     protected override async ValueTask<Result<None>> Run(Call<Guid> c)
     {
         if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
         if (await AiFreed.RefusalAsync(c, google) is { } closed) return closed;
-        await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct, c.Caller.SeesAsAi() ? "ai" : "person");
-        if (!await routines.DeleteAsync(c.UserId, c.In, c.Ct)) return Error.NotFound();
+        if (!await routines.SetAsideAsync(c.UserId, c.In, clock.GetUtcNow(), c.Ct)) return Error.NotFound();
+        await routines.SetRemovedRunAsync(c.UserId, c.In, await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct, c.Caller.SeesAsAi() ? "ai" : "person"), c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         c.Wrote();
         return new None();
+    }
+}
+
+/// <summary>Brings a deleted routine back with the blocks the delete took, as they were. Within 30 days.</summary>
+[NoTool("the undo of a delete on the person's page")]
+public sealed class UndoDeleteRoutine(RoutineStore routines, PlanStore plans, PlanService service, TimeProvider clock) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        var (found, run) = await routines.TakeOutAsync(c.UserId, c.In, clock.GetUtcNow(), c.Ct);
+        if (!found) return Error.NotFound();
+        if (run is { } r) await service.RestoreRemovedAsync(Writers.By(c), r, c.Ct);
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        c.Wrote();
+        return new None();
+    }
+}
+
+/// <summary>Pauses a routine: its blocks that are still ahead and not placed or decided go at once, as a run. Its undo is <see cref="UndoPauseRoutine"/>. A paused one stays as it is.</summary>
+[NoTool("the pause of the routine page; the AI changes a routine with update_routine")]
+public sealed class PauseRoutine(RoutineStore routines, PlanStore plans, PlanService service) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
+        if ((await routines.SetActiveAsync(c.UserId, c.In, false, c.Ct)).Changed)
+        {
+            await routines.SetRemovedRunAsync(c.UserId, c.In, await service.RemoveOwnersAsync(c.UserId, [c.In], c.Ct), c.Ct);
+            await plans.MarkDirtyAsync(c.UserId, c.Ct);
+            c.Wrote();
+        }
+        return new None();
+    }
+}
+
+/// <summary>Takes a pause back: running again, with the blocks the pause took.</summary>
+[NoTool("the undo of a pause on the routine page")]
+public sealed class UndoPauseRoutine(RoutineStore routines, PlanStore plans, PlanService service) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        var (changed, run) = await routines.SetActiveAsync(c.UserId, c.In, true, c.Ct);
+        if (!changed) return await routines.FindAsync(c.UserId, c.In, c.Ct) is null ? Error.NotFound() : Error.Conflict("calendar.already_undone", "This change was taken back already.");
+        if (run is { } r) await service.RestoreRemovedAsync(Writers.By(c), r, c.Ct);
+        await plans.MarkDirtyAsync(c.UserId, c.Ct);
+        c.Wrote();
+        return new None();
+    }
+}
+
+/// <summary>Resumes a paused routine: the next plan run lays it again. Its undo is <see cref="PauseRoutine"/>.</summary>
+[NoTool("the resume of the routine page; the AI changes a routine with update_routine")]
+public sealed class ResumeRoutine(RoutineStore routines, PlanStore plans) : Service<Guid, None>
+{
+    public override ServiceInfo Info => new(Op.Execute, "plans.write") { GoesOut = false };
+
+    protected override async ValueTask<Result<None>> Run(Call<Guid> c)
+    {
+        if (await routines.FindAsync(c.UserId, c.In, c.Ct) is null) return Error.NotFound();
+        if ((await routines.SetActiveAsync(c.UserId, c.In, true, c.Ct)).Changed)
+        {
+            await plans.MarkDirtyAsync(c.UserId, c.Ct);
+            c.Wrote();
+        }
+        return new None();
+    }
+}
+
+/// <summary>Takes the last change of a routine back: every value as before it (also the mark). Once per change.</summary>
+[NoTool("the undo of a change on the routine page")]
+public sealed class UndoUpdateRoutine : Service<Guid, RoutineRow>
+{
+    public override ServiceInfo Info => new(Op.Write, "plans.write") { GoesOut = false, ForeignText = true };
+
+    protected override async ValueTask<Result<RoutineRow>> Run(Call<Guid> c)
+    {
+        if (await c.Tx.ExecAsync(RoutineStore.UndoUpdateSql, c.Ct, c.UserId, c.In) == 0)
+            return (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, c.In)).Count == 0 ? Error.NotFound() : Error.Conflict("calendar.already_undone", "This change was taken back already.");
+        await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);
+        return (await c.Tx.QueryAsync(RoutineStore.FindSql, RoutineStore.Read, c.Ct, c.UserId, c.In))[0];
     }
 }
 

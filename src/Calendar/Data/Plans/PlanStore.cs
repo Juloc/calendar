@@ -44,7 +44,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     /// <summary>The people the morning run is for: active, with an active routine or an open To-Do item.</summary>
     public Task<List<Guid>> MorningUsersAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active) or exists (select 1 from todo_item t where t.user_id = u.id))", r => r.GetGuid(0), ct);
+        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active and r.deleted_at is null) or exists (select 1 from todo_item t where t.user_id = u.id))", r => r.GetGuid(0), ct);
 
     /// <summary>Runs and their changes, and the journal's rows, older than ninety days go (the entries stay).</summary>
     public async Task PurgeOldRunsAsync(CancellationToken ct = default)
@@ -106,7 +106,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                     {
                         await using var alive = conn.Cmd(tx, c.Origin == "task"
                             ? "select exists (select 1 from todo_item where user_id = $1 and item_id = $2)"
-                            : "select exists (select 1 from routine where user_id = $1 and id = $2 and active)", userId, owner);
+                            : "select exists (select 1 from routine where user_id = $1 and id = $2 and active and deleted_at is null)", userId, owner);
                         if (!(bool)(await alive.ExecuteScalarAsync(ct))!) continue;
                     }
                     // a name that is taken already (by a block that is still active) is not made twice
@@ -201,7 +201,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     /// edited since is left alone. What the person takes back is their decision: moved or restored blocks are pinned, and a block that is taken back is "cancelled",
     /// so the planner does not lay it again that day.
     /// </summary>
-    public Task<(int Undone, int Kept)?> UndoAsync(Author by, Guid runId, CancellationToken ct = default) =>
+    public Task<(int Undone, int Kept)?> UndoAsync(Author by, Guid runId, CancellationToken ct = default, bool pin = true) =>
         db.InTransactionAsync<(int, int)?>(async (conn, tx) =>
         {
             var userId = by.UserId;
@@ -215,7 +215,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) changes.Add(PlanUndo.Read(r));
             foreach (var c in changes)
-                if (await TakeBackAsync(sql, by, c, ct)) undone++; else kept++;
+                if (await TakeBackAsync(sql, by, c, ct, pin)) undone++; else kept++;
             return (undone, kept);
         }, ct);
 
@@ -229,7 +229,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>
     /// Takes one change of a run back, only while the entry is still as the run left it, marks it (<c>undone</c>) and journals what the taking back did. False when the entry was changed since: nothing is touched. The caller holds the person's lock.
     /// </summary>
-    public static async ValueTask<bool> TakeBackAsync(SqlTx tx, Author by, PlanUndo c, CancellationToken ct)
+    public static async ValueTask<bool> TakeBackAsync(SqlTx tx, Author by, PlanUndo c, CancellationToken ct, bool pin = true)
     {
         var userId = by.UserId;
         var before = await EntryWrites.LockedAsync(tx, userId, c.Entry, ct);
@@ -255,7 +255,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                 break;
             case "remove":
                 // not when a later run has made the same name again (then the block is already there: this change counts as kept)
-                done = await tx.ExecAsync("update entry set deleted_at = null, pinned = true, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and deleted_at is not null and (origin not in ('routine', 'task') or routine_id is not null or todo_item_id is not null) and (todo_item_id is null or exists (select 1 from todo_item t where t.user_id = entry.user_id and t.item_id = entry.todo_item_id and t.occurrence = entry.todo_occurrence)) and not exists (select 1 from entry e2 where e2.user_id = entry.user_id and e2.plan_key = entry.plan_key and e2.deleted_at is null and e2.id <> entry.id)", ct, userId, c.Entry) == 1;
+                done = await tx.ExecAsync("update entry set deleted_at = null, pinned = pinned or $3, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and deleted_at is not null and not exists (select 1 from routine x where x.user_id = entry.user_id and x.id = entry.routine_id and x.deleted_at is not null) and (origin not in ('routine', 'task') or routine_id is not null or todo_item_id is not null) and (todo_item_id is null or exists (select 1 from todo_item t where t.user_id = entry.user_id and t.item_id = entry.todo_item_id and t.occurrence = entry.todo_occurrence)) and not exists (select 1 from entry e2 where e2.user_id = entry.user_id and e2.plan_key = entry.plan_key and e2.deleted_at is null and e2.id <> entry.id)", ct, userId, c.Entry, pin) == 1;
                 break;
         }
         await tx.ExecAsync("update plan_change set undone = $3 where user_id = $1 and id = $2", ct, userId, c.Id, done);

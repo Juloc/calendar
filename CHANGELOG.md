@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Pausing, deleting and changing a routine can be taken back; a deleted one is kept for 30 days.
 - A routine that does not fit says why and suggests a free place you can take (and take back).
 - The app tells a block it skipped itself from one you left out.
 - Routines can have a colour and a symbol; without one the app gives a fixed one.

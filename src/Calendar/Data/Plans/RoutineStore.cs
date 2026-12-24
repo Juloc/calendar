@@ -22,9 +22,9 @@ public sealed class RoutineStore(NpgsqlDataSource db)
     private const string Cols = "id, title, kind, minutes, per_period, times, days_of_week, to_char(window_from, 'HH24:MI'), to_char(window_to, 'HH24:MI'), flexible, min_gap_minutes, after_work_minutes, priority, active, starts_on, ends_on, colour, icon";
 
     /// <summary>The routines of a person, in the order the page shows them (for a read service: <c>c.Sql</c>).</summary>
-    public const string ListSql = $"select {Cols} from routine where user_id = $1 order by priority, lower(title), id";
-    public const string FindSql = $"select {Cols} from routine where user_id = $1 and id = $2";
-    public const string CountSql = "select count(*) from routine where user_id = $1";
+    public const string ListSql = $"select {Cols} from routine where user_id = $1 and deleted_at is null order by priority, lower(title), id";
+    public const string FindSql = $"select {Cols} from routine where user_id = $1 and id = $2 and deleted_at is null";
+    public const string CountSql = "select count(*) from routine where user_id = $1 and deleted_at is null";
     public const string LockSql = "select pg_advisory_xact_lock(hashtextextended($1::text, 8))";
     public const string InsertSql = """
         insert into routine (id, user_id, title, kind, minutes, per_period, times, days_of_week, window_from, window_to, flexible, min_gap_minutes, after_work_minutes, priority, active, starts_on, ends_on, colour, icon)
@@ -33,9 +33,19 @@ public sealed class RoutineStore(NpgsqlDataSource db)
     public const string UpdateSql = """
         update routine set title = $3, kind = $4, minutes = $5, per_period = $6, times = $7, days_of_week = $8, window_from = $9::time, window_to = $10::time, flexible = $11, min_gap_minutes = $12,
           after_work_minutes = $13, priority = $14, active = $15, starts_on = $16, ends_on = $17,
-          colour = case when $18 then $19::smallint else colour end, icon = case when $18 then $20 else icon end
-        where user_id = $1 and id = $2
+          colour = case when $18 then $19::smallint else colour end, icon = case when $18 then $20 else icon end,
+          changed_from = to_jsonb(routine) - 'changed_from' - 'ai_made'
+        where user_id = $1 and id = $2 and deleted_at is null
         """;
+    /// <summary>The values before the last change, back (a change is taken back once).</summary>
+    public const string UndoUpdateSql = """
+        update routine r set title = x.title, kind = x.kind, minutes = x.minutes, per_period = x.per_period, times = x.times, days_of_week = x.days_of_week, window_from = x.window_from, window_to = x.window_to,
+          flexible = x.flexible, min_gap_minutes = x.min_gap_minutes, after_work_minutes = x.after_work_minutes, priority = x.priority, active = x.active, starts_on = x.starts_on, ends_on = x.ends_on,
+          colour = x.colour, icon = x.icon, changed_from = null
+        from (select (jsonb_populate_record(null::routine, changed_from)).* from routine where user_id = $1 and id = $2) x
+        where r.user_id = $1 and r.id = $2 and r.deleted_at is null and r.changed_from is not null
+        """;
+
     /// <summary>What <see cref="RoutineMarks.Effective"/> needs: every routine of a person in the order of creation.</summary>
     public const string MarksSql = "select id, title, colour, icon from routine where user_id = $1 order by created_at, id";
     public static StoredMark ReadMark(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetInt16(2), r.IsDBNull(3) ? null : r.GetString(3));
@@ -63,12 +73,39 @@ public sealed class RoutineStore(NpgsqlDataSource db)
         r.IsDBNull(16) ? null : r.GetInt16(16), r.IsDBNull(17) ? null : r.GetString(17));
 
     public Task<List<RoutineRow>> ListAsync(Guid userId, bool activeOnly = false, CancellationToken ct = default) =>
-        db.QueryAsync($"select {Cols} from routine where user_id = $1 and (not $2 or active) order by priority, lower(title), id", Read, ct, userId, activeOnly);
+        db.QueryAsync($"select {Cols} from routine where user_id = $1 and deleted_at is null and (not $2 or active) order by priority, lower(title), id", Read, ct, userId, activeOnly);
 
-    public Task<RoutineRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) => db.FirstAsync($"select {Cols} from routine where user_id = $1 and id = $2", Read, ct, userId, id);
+    public Task<RoutineRow?> FindAsync(Guid userId, Guid id, CancellationToken ct = default) => db.FirstAsync($"select {Cols} from routine where user_id = $1 and id = $2 and deleted_at is null", Read, ct, userId, id);
     public async Task<bool> DeleteAsync(Guid userId, Guid id, CancellationToken ct = default) =>
         await db.ExecAsync("delete from routine where user_id = $1 and id = $2", ct, userId, id) == 1;
 
+    /// <summary>Deleted by the person or the AI: set aside for 30 days with the run that took its blocks (<c>removed_run</c>).</summary>
+    public async Task<bool> SetAsideAsync(Guid userId, Guid id, DateTimeOffset now, CancellationToken ct = default) =>
+        await db.ExecAsync("update routine set deleted_at = $3, removed_run = null where user_id = $1 and id = $2 and deleted_at is null", ct, userId, id, now) == 1;
+
+    /// <summary>A set aside routine is back. Answers the run that took its blocks.</summary>
+    public async Task<(bool Found, Guid? Run)> TakeOutAsync(Guid userId, Guid id, DateTimeOffset now, CancellationToken ct = default)
+    {
+        var rows = await db.QueryAsync("""
+            update routine r set deleted_at = null, removed_run = null from (select removed_run from routine where user_id = $1 and id = $2) old
+            where r.user_id = $1 and r.id = $2 and r.deleted_at is not null and r.deleted_at > $3 returning old.removed_run
+            """, x => x.IsDBNull(0) ? (Guid?)null : x.GetGuid(0), ct, userId, id, now - Base.Data.Bin.Keep);
+        return (rows.Count == 1, rows.FirstOrDefault());
+    }
+
+    /// <summary>Paused or running again, with the run that took its blocks; answers the run of before. False when it was in that state already (or is not there).</summary>
+    public async Task<(bool Changed, Guid? Run)> SetActiveAsync(Guid userId, Guid id, bool active, CancellationToken ct = default)
+    {
+        var rows = await db.QueryAsync("""
+            update routine r set active = $3, removed_run = null from (select removed_run from routine where user_id = $1 and id = $2) old
+            where r.user_id = $1 and r.id = $2 and r.deleted_at is null and r.active <> $3 returning old.removed_run
+            """, x => x.IsDBNull(0) ? (Guid?)null : x.GetGuid(0), ct, userId, id, active);
+        return (rows.Count == 1, rows.FirstOrDefault());
+    }
+
+    public Task SetRemovedRunAsync(Guid userId, Guid id, Guid? run, CancellationToken ct = default) =>
+        db.ExecAsync("update routine set removed_run = $3 where user_id = $1 and id = $2", ct, userId, id, run);
+
     public Task<List<Guid>> UsersWithActiveRoutinesAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select distinct r.user_id from routine r join users u on u.id = r.user_id where r.active and u.state = 'active'", r => r.GetGuid(0), ct);
+        db.QueryAsync("select distinct r.user_id from routine r join users u on u.id = r.user_id where r.active and r.deleted_at is null and u.state = 'active'", r => r.GetGuid(0), ct);
 }
