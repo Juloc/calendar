@@ -122,6 +122,8 @@ b-dropdown > .dd-button { position: absolute; inset: 0; width: 100%; height: 100
 .fb-f > .field { flex: 1 1 auto; }
 
 
+/* the search of a filter bar is as round as the keys beside it (decision 956) */
+.fbar .fb-search .list-bar-search .input { border-radius: var(--r-btn); }
 .fb-search:has(.fb-x) .list-bar-search .input { padding-right: var(--s6); }
 
 

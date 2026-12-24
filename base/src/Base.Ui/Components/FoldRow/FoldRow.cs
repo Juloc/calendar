@@ -81,7 +81,7 @@ public sealed class FoldRow(string labelKey, params IComponent[] fields) : IComp
     {
         if (Hex is { } hex)
         {
-            h.Open(Tag.Svg); h.Class("fr-dot"u8); h.Set(Attr.Viewbox, "0 0 16 16"); h.Set(Attr.Focusable, "false");
+            h.Open(Tag.Svg); h.Class("fr-dot"u8); h.Set(Attr.Viewbox, "0 0 16 16");
             h.Open(Tag.Circle); h.Set(Attr.Cx, "8"); h.Set(Attr.Cy, "8"); h.Set(Attr.R, "8"); h.Set(Attr.Fill, hex); h.Close(Tag.Circle);
             h.Close(Tag.Svg);
         }
