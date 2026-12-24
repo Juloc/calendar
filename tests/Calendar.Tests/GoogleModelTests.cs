@@ -36,6 +36,8 @@ public class GoogleModelTests
             (true, 1659), (true, 1803), (true, 1940), (true, 2131), (true, 2500), (true, 2574) }) seeds.Add(app, seed, false, false);
         foreach (var seed in new[] { 10532, 10661, 10763, 11527, 20493, 21730 }) seeds.Add(false, seed, true, false);
         foreach (var seed in new[] { 1023, 30574, 30763, 31757 }) seeds.Add(true, seed, true, true);
+        // two accounts with shared calendars: a delete after a move back dropped the write while the event still stood at home
+        foreach (var seed in new[] { 50001, 50360, 50394, 51074, 51274, 51428, 51495, 51774, 51987 }) seeds.Add(true, seed, true, true);
         return seeds;
     }
 

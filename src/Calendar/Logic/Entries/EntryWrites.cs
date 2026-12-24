@@ -64,8 +64,8 @@ public static partial class EntryWrites
     }
 
     /// <summary>
-    /// A deleted entry that was on its way to a calendar of another account: its event in the account it left is removed now, not after the new one has it (it never needs to). What was never tried in the new account is not sent at all, and a
-    /// given-up write does not bring the entry back.
+    /// A deleted entry that was on its way to a calendar of another account: its event in the account it left is removed now, not after the new one has it (it never needs to), and a given-up write does not bring the entry back. The delete for the
+    /// calendar it is in stays queued: that one looks there, also when the entry came back to it, and finds nothing when nothing was ever made.
     /// </summary>
     private static async ValueTask LeftNowAsync(SqlTx tx, Guid userId, Guid id, CancellationToken ct)
     {
@@ -84,11 +84,6 @@ public static partial class EntryWrites
         await tx.ExecAsync($"""
             update outbox o set removals = (select jsonb_agg(x) from jsonb_array_elements(o.removals) x where not ({Elsewhere})), google = o.google - 'home'
             where o.user_id = $1 and o.entry_id = $2 and o.removals is not null
-            """, ct, userId, id);
-        // nothing was ever sent to the new calendar: there is nothing to delete there
-        await tx.ExecAsync("""
-            delete from outbox o using entry e where e.id = o.entry_id and e.user_id = o.user_id and o.user_id = $1 and o.entry_id = $2 and o.removals is null and e.google_event_id is null
-              and (o.sent is null or o.sent->>'cal' is distinct from e.calendar_id::text or o.sent->'states' = '["cancelled"]'::jsonb)
             """, ct, userId, id);
     }
 
