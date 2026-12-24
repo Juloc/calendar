@@ -232,6 +232,7 @@ public sealed class MoveOccurrence(GoogleStore google, PlanStore plans) : Servic
         if (into != series.CalendarId && await google.FindCalendarAsync(c.UserId, into, c.Ct) is var target && target is not { IsOwn: true })
             return target is { Editable: true } ? WriteGate.SameCalendar : Error.NotFound();
         var row = await EntryWrites.CreateHandAsync(c.Tx, Writers.By(c), into, entry with { Recur = null }, series.Zone, c.Ct);
+        await EntryFiles.CopyAsync(c.Tx, c.UserId, series.Id, row.Id, c.Ct);
         await plans.MarkDirtyAsync(c.UserId, c.Ct);
         return EntryDtos.Own(row);
     }

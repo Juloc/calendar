@@ -188,8 +188,12 @@ public sealed class ChangeSeries(EntryStore entries, GoogleStore store, GoogleAc
             ["body"] = plan.Body.DeepClone(), ["new"] = plan.New?.DeepClone(), ["read"] = etag,          // the way back tells by these whether the step arrived
         };
         var write = new GoogleWrite { Kind = plan.New is null ? GoogleWrite.Series : GoogleWrite.Split, Target = target, Etag = etag, Body = plan.Body, Back = plan.Back, New = plan.New, NewId = newId, Fields = plan.Fields, Notify = c.In.Notify };
-        return await SeriesQueue.AddAsync(db, c, row, EntryJournal.Change,
+        var queued = await SeriesQueue.AddAsync(db, c, row, EntryJournal.Change,
             row with { Title = next.Title, StartsAt = next.Start, EndsAt = next.End, AllDay = next.AllDay, Busy = next.Busy, Location = next.Location, Notes = next.Notes, Color = next.Color, Reminders = next.Reminders }, keep, write);
+        // the attachments stay here; they follow the dates that get a new series (ARCHITECTURE 3.13)
+        if (queued is null && plan.New is not null && row.GSeries is { } old) await EntryFiles.SplitSeriesAsync(db, c.UserId, row.Id, row.CalendarId!.Value, old, newId!, c.Ct);
+        else if (queued is null && row.GSeries is null) await EntryFiles.BecameSeriesAsync(db, c.UserId, row.Id, target, c.Ct);
+        return queued;
     }
 }
 

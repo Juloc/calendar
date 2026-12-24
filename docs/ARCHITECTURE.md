@@ -557,6 +557,14 @@ Settings, "Google and calendars", card "As a file (.ics)".
 - **Google**: the writes carry `outbox.bulk` and wait behind every other write of the person; the worker's pace (25 per person and round of 10 s) is the limit, so 5000 entries take about 35 minutes. `outbox_stuck` does not count an import that has not failed.
 - **Base gaps**: the writer and reader have no colour field; the reader gives an e-mail alarm like any alarm (the app strips those first).
 
+### 3.13 Files of an entry (`037_entry_files.sql`)
+
+A person attaches up to 10 files to an entry of their own (also a read-only one of a calendar of theirs; not a subscription's or a fixed date, whose rows are made anew at each read). The bytes and their row are base's (FILE-01: sniffed type, `files.max_mb`, the person's space; no links, `Share = false`); `entry_file` says which entry shows them. A file is reached only as its owner (base's `/files/{id}`; html and every other type not on base's list is a download). The window of an entry lists them and leads to `/entries/{id}/files` (base's `FilePick`, which cannot stand in a dialog); "In Dateien speichern" is in a file's menu.
+
+**Attachments stay in this app: nothing of them goes to Google, to the AI's tools, to .ics files or to the family's view.**
+
+A deleted entry keeps them while it is in the bin; when the row goes (the purge after 30 days, a disconnect, a calendar no longer listed) a trigger puts a file no entry shows into base's bin, whose purge removes the bytes a day later. A date of a Google series shows the files of the other dates of it (`series`); the row that holds them hands them on when it goes. A changed single date of a series of the app's own calendars, and the new series of "this and all following", get the files the series had then (the same stored file). "Duplicate" copies none.
+
 ## 4. How a plan is laid (the planner)
 
 A **pure function**, namespace `Planner`, no clock, no DB, no network, no randomness (CODE-05: the time comes in as input). `Plan(PlanInput) → PlanOutput`.

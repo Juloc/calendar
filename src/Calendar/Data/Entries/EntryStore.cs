@@ -620,6 +620,9 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
             """, ct, Ids.New(), userId, calendarId, googleEventId, etag, updated, title, start, end, allDay, zone, busy, own, !own,
             extras?.Location, extras?.Notes, extras?.Color, extras?.Recur, extras?.Exdates ?? [], Smallints(extras?.Reminders), extras?.GoogleColor, extras?.RemindDefault ?? false, facts.Series, facts.Original, facts.Fixed, facts.Guests);
 
+    /// <summary>A date of a series changed at Google is an entry of its own: it shows the series' files.</summary>
+    public Task CopyFilesByEventAsync(Guid userId, Guid calendarId, string seriesEvent, string dateEvent, CancellationToken ct = default) => EntryFiles.CopyByEventAsync(db, userId, calendarId, seriesEvent, dateEvent, ct);
+
     /// <param name="keepExdates">Dates taken out here that Google's version does not name (an edited occurrence of the series, told by its own event) stay out.</param>
     public Task UpdateFromGoogleAsync(Guid id, string title, DateTimeOffset start, DateTimeOffset end, bool allDay, bool busy, string? etag, DateTimeOffset? updated, bool pin, EntryExtras? extras = null, CancellationToken ct = default) =>
         db.ExecAsync("""
