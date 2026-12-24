@@ -56,7 +56,7 @@ public class ChangeTests
         var one = Ok(await p.Run(w.Svc<AddEntry>(), Input("Swim (example)", 12)));
         Ok(await p.Run(w.Svc<MoveEntry>(), new MoveEntryInput(one.Id, "Swim (example)", Tomorrow(12).ToString("o"), Tomorrow(14).ToString("o"))));
         var html = await p.GetPageAsync("/changes");
-        Assert.Matches("Ende von [0-9:]+ auf [0-9:]+|end from [0-9:]+ to [0-9:]+", html);
+        Assert.Matches("(Ende von|end from) [^<]*?[0-9]{2}:[0-9]{2} (auf|to) [0-9]{2}:[0-9]{2}", html);          // with its day
         Assert.DoesNotMatch("Swim \\(example\\) (verschoben|moved)", html);
 
         var series = Ok(await p.Run(w.Svc<AddEntry>(), Input("Choir (example)", 11) with { Recur = "FREQ=WEEKLY" }));
