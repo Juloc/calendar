@@ -172,20 +172,12 @@ public static class OutsideProviders
         var asked = scopes.ToArray();
         return new(GoogleName, "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "https://oauth2.googleapis.com/revoke", asked, returnPath)
         {
-            GuideApis = guideApis is null ? GoogleApis(asked) : [.. guideApis],
+            GuideApis = guideApis is null ? [.. GoogleApis.Of(asked).Select(a => a.Id)] : [.. guideApis],
             AuthorizeParams = new Dictionary<string, string> { ["access_type"] = "offline", ["prompt"] = "consent select_account", ["include_granted_scopes"] = "false" },
             ReadAccount = readAccount,
             Permission = permission,
         };
     }
-
-    private const string GoogleScopePrefix = "https://www.googleapis.com/auth/";
-
-    /// <summary>The APIs of the Google scopes the base knows (<c>…/auth/tasks*</c> is <c>tasks.googleapis.com</c>, <c>…/auth/calendar*</c> is <c>calendar-json.googleapis.com</c>, <c>…/auth/drive*</c> is <c>drive.googleapis.com</c>); a scope it does not know adds nothing.</summary>
-    internal static IReadOnlyList<string> GoogleApis(IEnumerable<string> scopes) =>
-        [.. scopes.Where(s => s.StartsWith(GoogleScopePrefix, StringComparison.Ordinal)).Select(s => s[GoogleScopePrefix.Length..])
-            .Select(name => name.StartsWith("tasks", StringComparison.Ordinal) ? "tasks.googleapis.com" : name.StartsWith("calendar", StringComparison.Ordinal) ? "calendar-json.googleapis.com" : name.StartsWith("drive", StringComparison.Ordinal) ? "drive.googleapis.com" : null)
-            .OfType<string>().Distinct()];
 }
 
 /// <summary>What an app says about outside accounts (<see cref="BaseAppOptions.Outside"/>): its providers. Without a provider nothing is mapped (no door, no worker).</summary>

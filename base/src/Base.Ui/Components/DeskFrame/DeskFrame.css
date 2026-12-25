@@ -66,7 +66,7 @@ button.d-mb:hover, button.d-mb:focus-visible { background: color-mix(in oklab, v
 .d-icons .tl.pick, .d-icons .tl.drop-on { background: var(--g-strong); box-shadow: var(--g-edge); }
 /* the one menu of all wall icons (decision 554): no size and no place of its own, the list opens at the pointer (DeskIcons.js); without script it stays hidden */
 .d-icon-menu { position: absolute; top: 0; left: 0; width: 0; height: 0; }
-.d-icon-menu:not(:defined) { display: none; }
+@media (scripting: none) { .d-icon-menu { display: none; } }
 .d-icon-menu [hidden] { display: none; }
 .d-big { display: flex; flex-direction: column; gap: 4px; }
 .d-big > b { font: 300 44px/1 var(--font-head); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
@@ -81,7 +81,7 @@ button.d-mb:hover, button.d-mb:focus-visible { background: color-mix(in oklab, v
 .wg-link > span { color: var(--text-2); font-size: var(--text-s); }
 .wg-grip { display: none; position: absolute; top: -10px; right: -10px; z-index: 4; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; color: var(--text); --own: var(--surface); background: var(--own); box-shadow: var(--plate); cursor: pointer; opacity: 0; touch-action: none; }
 .wg-grip .icon { width: 14px; height: 14px; }
-b-widgets:defined .wg-grip { display: grid; place-items: center; }
+@media (scripting: enabled) { b-widgets .wg-grip.wg-grip { display: grid; place-items: center; } }
 .wg:hover .wg-grip, .wg-grip:focus-visible { opacity: 1; }
 .wg.dragging { z-index: 7; box-shadow: var(--lift-3); cursor: grabbing; pointer-events: none; }
 /* the editing of the widgets (Widgets.js): a cover over the frame takes the drag, a round X removes, the corner sizes; the tiles stay still otherwise */
@@ -95,7 +95,7 @@ b-widgets.editing .wg-grip { display: none; }
 .wg-size { position: absolute; z-index: 4; right: -10px; bottom: -10px; width: 28px; height: 28px; border-radius: 50%; --own: var(--surface); background: var(--own); box-shadow: var(--plate); color: var(--text); cursor: nwse-resize; touch-action: none; }
 .wg-size::before { content: ""; position: absolute; right: 9px; bottom: 9px; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; border-radius: 0 0 3px 0; }
 .d-widgets > .btn.wg-done { position: fixed; bottom: calc(var(--bar-room, 72px) + 14px); left: 50%; translate: -50% 0; z-index: 21; margin: 0; pointer-events: auto; }      /* "Done" of the wall's widget editing: over the taskbar, not one of the grid's items */
-@media (hover: none) { b-widgets:defined .wg-grip { display: none; } }      /* a finger holds the widget instead of a pencil */
+@media (hover: none) and (scripting: enabled) { b-widgets .wg-grip.wg-grip { display: none; } }      /* a finger holds the widget instead of a pencil */
 .wg:has(.menu-wrap[open]) { z-index: 6; }                 /* the open menu reaches over the tiles beside it (each tile is a stacking context of its own) */
 .wg.dragging .wg-frame { pointer-events: none; }
 .wg.drop-before, .wg.drop-after { box-shadow: var(--drop-target); }
@@ -160,7 +160,7 @@ html:has(.wg-page), body:has(.wg-page) { background: transparent; }
 .d-demo h2 { margin: 0 0 8px; font: 500 var(--text-l)/1.2 var(--font-head); letter-spacing: -0.015em; }
 /* the windows with script (Desk.js, decision 390): the controls, the edges, the snap preview and the program in its frame. Without script none of it shows. */
 .d-wctl { display: none; order: 9; margin-left: 4px; padding-right: 6px; gap: 2px; align-items: center; }
-b-desk:defined .d-wctl { display: flex; }
+@media (scripting: enabled) { b-desk .d-wctl.d-wctl { display: flex; } }
 .d-wc { display: grid; place-items: center; width: 32px; height: 28px; border-radius: var(--r-s); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .d-wc:hover, .d-wc:focus-visible { background: var(--surface-3); outline: none; }
 .d-wc .icon { width: 16px; height: 16px; }
@@ -243,7 +243,7 @@ b-desk.dragging iframe { pointer-events: none; }
 .d-dock:not(.inline) > .d-tray { grid-column: 5; justify-self: end; }
 .d-keys { position: relative; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: safe center; gap: 4px; padding-block: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-x; }      /* as wide as its keys, at most the room; when they do not fit it scrolls sideways (Desk.js: the wheel turns it, a soft fade at the ends) */
 .d-item[hidden] { display: none; }
-b-desk:defined .d-keys b-menu { display: none; }      /* with script a key's menu is the one Desk.js draws over it */
+@media (scripting: enabled) { b-desk .d-keys.d-keys b-menu { display: none; } }      /* with script a key's menu is the one Desk.js draws over it */
 .d-clockkey { height: 44px; padding: 0 var(--s2); gap: var(--s2); border-radius: var(--r-s); }
 .d-clockkey .d-clock { padding: 0; }
 .d-clockkey .d-rel:empty { display: none; }
@@ -331,7 +331,7 @@ b-desk:defined .d-keys b-menu { display: none; }      /* with script a key's men
 .d-tray-btn { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--text); cursor: pointer; align-items: center; justify-content: center; }
 .d-tray-btn:hover { background: color-mix(in oklab, var(--text) 8%, transparent); }
 .d-tray-btn .icon { width: 18px; height: 18px; }
-b-switch:defined ~ .d-dock .d-sw-btn, b-switch:defined ~ .d-start .d-sw-btn { display: inline-flex; }
+@media (scripting: enabled) { b-switch ~ .d-dock .d-sw-btn.d-sw-btn, b-switch ~ .d-start .d-sw-btn.d-sw-btn { display: inline-flex; } }
 .d-over-empty { display: none; }
 .d-altab { display: none; position: absolute; left: 50%; translate: -50% 0; top: 52px; z-index: 30; gap: 8px; max-width: calc(100% - 32px); padding: 14px; border-radius: 30px; background: var(--g-strong); backdrop-filter: var(--g-blur); -webkit-backdrop-filter: var(--g-blur); box-shadow: var(--g-edge), var(--lift-3); overflow-x: auto; scrollbar-width: none; }
 .d-desk.sw-strip .d-altab { display: flex; }

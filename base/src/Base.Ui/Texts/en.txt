@@ -93,6 +93,7 @@ markchoice.none = None
 
 # the pages that say something went wrong (403, 404, ...)
 error.home = Back to the start
+error.retry = Try again
 error.400.title = That did not work
 error.400.text = The request could not be understood. Go back and try again.
 error.401.title = Please sign in
@@ -1260,6 +1261,13 @@ outside.open = Open the service
 outside.new_tab = Open in a new tab
 outside.finishing = Connecting {name} …
 outside.finish = Connect {name}
+outside.almost_done = Almost done
+outside.api_off = {name} is still turned off in your Google project. After turning it on, Google sometimes needs a few minutes.
+outside.turn_on = Turn on at Google
+outside.try_again = Try again
+google.api.calendar = Google Calendar
+google.api.tasks = Google Tasks
+google.api.drive = Google Drive
 outside.need_right = {name} still needs a permission in JulOS.
 outside.allow = Allow in JulOS
 outside.ask_admin = Please ask the administrator.

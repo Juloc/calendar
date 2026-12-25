@@ -75,7 +75,8 @@ public static class BaseApp
             services.AddSingleton<OutsideStandInState>();
             services.AddHostedService<OutsideStandInCheck>();         // the start stops when a real client is stored
         }
-        services.TryAddSingleton(_ => OutsideHttp.Create());        // the one client that talks to the providers; a test registers its own first
+        services.TryAddSingleton(sp => new GoogleApiState(sp.GetService<TimeProvider>()));       // which Google APIs are off (decision 1058)
+        services.TryAddSingleton(sp => OutsideHttp.Create(sp.GetRequiredService<GoogleApiState>()));        // the one client that talks to the providers; a test registers its own first
         services.AddSingleton<OutsideClient>();
         services.AddSingleton<OutsideHubClient>();          // the Google client of the linked hub, asked only when no own client is stored (decision 857)
         services.AddSingleton<OutsideClientResolver>();     // the one read of an outside client: own first, else the hub's

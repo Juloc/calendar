@@ -665,7 +665,7 @@ internal static partial class CatalogueExamples
     private static IComponent ErrorCardExample()
     {
         // show
-        return new El(Tag.Div, new ErrorCard(404), new ErrorCard(429, retryAfter: 30), new ErrorCard(500)).Class("cat-grid");
+        return new El(Tag.Div, new ErrorCard(404), new ErrorCard(429, retryAfter: 30), new ErrorCard(500) { Retry = true }).Class("cat-grid");
         // end
     }
 

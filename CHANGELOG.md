@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- When JulOS allows Google later, the app notices by itself (base 2.0.1-dev.114).
 - Pausing, deleting and changing a routine can be taken back; a deleted one is kept for 30 days.
 - A routine that does not fit says why and suggests a free place you can take (and take back).
 - The app tells a block it skipped itself from one you left out.
