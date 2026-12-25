@@ -4,6 +4,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Month: a bar that goes on ends flush with the edge of its field, also in the first and the last week shown (there it looked finished).
+- Overview: an entry over several days is one wide band with its name written vertically, named once and running through its days, instead of standing on every day; days with nothing but such bands are one low line. Also when the list loads more.
 - **Connecting Google in one go:** also inside JulOS' window and in the phone app (Google opens in a window of its own that closes again), the last step happens by itself, your own calendars are there at once and one page asks which others to show.
 - When the app may not use JulOS' Google yet, the page says so and has one key "Allow in JulOS"; after that it works at once, no waiting.
 - Fix: whole-day entries stood one day too early in the week, three days and the day when an ad blocker was on (base 2.0.1-dev.105).
