@@ -5,6 +5,7 @@
 // posts the same way and replaces its history entry, so Back never returns to a form that was saved (A32). Focus goes into the dialog and back to what opened it.
 import { dialogUrl } from './DialogUrl.js';
 import { styled, onPage, inert } from './dom.js';
+import { placesFor, sent, before } from './Return.js';   // back means back (decision 1061)
 import './LeaveGuard.js';        // an edit in the dialog asks before it is closed unsaved
 import './DatePicker.js';        // the server writes the button of a date finished: without this script it would be dead in a dialog, a card brings none
 import './WhenRow.js';           // and the end of day, from and to follows the start there too
@@ -148,7 +149,18 @@ const done = async (to) => {
   if (await swapped(target || location.href)) return;
   let alive = false;
   try { alive = (await fetch(location.pathname + location.search, { credentials: 'same-origin', headers: { 'X-Base-Probe': '1' } })).ok; } catch { /* the page is not there */ }
-  if (alive) location.reload(); else location.replace(target || '/');
+  if (alive) { location.reload(); return; }
+  // the page under the window is gone (what it showed was deleted): the place before it, else where the server said
+  const place = await elsewhere();
+  sent();
+  location.replace(place ?? (target || '/'));
+};
+
+const elsewhere = async () => {
+  for (const { at } of before()) {
+    try { if ((await fetch(at, { credentials: 'same-origin', headers: { 'X-Base-Probe': '1' } })).ok) return at; } catch { /* the next one */ }
+  }
+  return null;
 };
 
 // links of the card: a dialog link loads into this dialog (Delete inside Edit); the cross and Cancel close it
@@ -171,6 +183,10 @@ async function post(e) {
   const data = new FormData(form, e.submitter);
   const multipart = (form.enctype || '').startsWith('multipart');
   const button = e.submitter || form.querySelector('button[type=submit], button:not([type])');
+  // a card that is the page: the post says where the person came from (a card over a page stays on it)
+  const places = own === host ? null : placesFor(form, e.submitter);
+  if (places?.text) data.set('_back', places.text);
+  if (places) sent();
   sending.add(form);
   form.setAttribute('aria-busy', 'true');
   button?.classList.add('busy');     // the kit's spinner on the button; it also takes no more taps

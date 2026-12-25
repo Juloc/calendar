@@ -84,6 +84,7 @@ public static class PageHost
         Assembly[] all = [typeof(Page).Assembly, .. appAssemblies];
         services.AddSingleton(new TextCatalog(Texts.Load(languages, all)));
         services.AddSingleton<InlineParts>();
+        services.AddSingleton<BackPlaces>();      // where a post may lead back to (decision 1061)
         services.AddSingleton(new Assets(all, MadeFiles()));
         services.AddSingleton(sp => new ErrorPages(sp.GetRequiredService<TextCatalog>(), sp.GetRequiredService<Assets>(), sp.GetService<ShellInfo>(), sp.GetService<AppId>()));
         services.AddResponseCompression(o =>
@@ -117,6 +118,7 @@ public static class PageHost
         var shell = sp.GetService<ShellInfo>();
         var errors = sp.GetRequiredService<ErrorPages>();
         var inline = sp.GetRequiredService<InlineParts>();
+        var backs = sp.GetRequiredService<BackPlaces>();
         MapAccent(endpoints);
         assemblies = [.. assemblies.Distinct()];
         var pageTypes = assemblies.SelectMany(a => a.GetTypes()).Where(t => !t.IsAbstract && t.IsAssignableTo(typeof(Page)) && include(t)).ToList();
@@ -128,6 +130,7 @@ public static class PageHost
         {
             var info = type.GetCustomAttribute<PageAttribute>() ?? throw new InvalidOperationException($"The page {type.Name} has no [Page(route, permission)].");
             var runner = new PageRunner(ActivatorUtilities.CreateFactory(type, Type.EmptyTypes), OwnFiles(assets, type), info, type.GetCustomAttribute<BudgetAttribute>() ?? new BudgetAttribute { IsDefault = true }, assets, texts, app, log, shell, errors, setup: sp.GetService<IShellSetup>(), inline: inline);
+            backs.Add(info);
             if (!info.PostOnly) endpoints.MapGet(info.Route, runner.GetAsync).ExcludeFromDescription();
             // a page takes a post only when it overrides Post: any other page answers 405 to it
             if (type.GetMethod(nameof(Page.Post))!.DeclaringType != typeof(Page)) endpoints.MapPost(info.Route, runner.PostAsync).ExcludeFromDescription();
@@ -254,6 +257,12 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         Base.Service.SecurityHeaders.Apply(ctx);
     }
 
+    // the desk a page names for dock.js: in a window of the app's own desk this server itself (decision 1065; the browser says the frame is of the same origin), else the hub of an app that opted in (decision 475)
+    private static string? DeskOrigin(HttpContext ctx, ShellInfo? shell, Caller? caller) =>
+        caller is null || shell is null ? null
+        : InDeskWindow(ctx) ? Base.Service.SecurityHeaders.FrameOrigin(ctx.Request.Scheme + "://" + ctx.Request.Host.Value)
+        : shell.Dock ? ctx.Items[Base.Service.SecurityHeaders.FrameKey] as string : null;
+
     /// <summary>
     /// Whether the page is shown in a window of the desk of its own app (decision 507): the app's desk shows its places as windows (<c>OwnPlaces</c>) and the browser says the page is in a frame of the same origin. Such a page has no navigation of places.
     /// </summary>
@@ -326,6 +335,8 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         try
         {
             await page.Load(pc);
+            // the place a finished post led back to is gone: on to the next one, the notice stays for the page that shows (decision 1061)
+            if (!isPart && StepBack(ctx, scope, pc.Error?.Status ?? pc.StatusCode ?? StatusCodes.Status200OK, t0, t1)) return;
             // a visit carries no press: a critical step run by a load is refused, never asked ("Really?" belongs to a post, decision 762)
             if (pc.StepUp is { } confirm) { await Plain(ctx, confirm, caller); return; }
             if (pc.Error is { } failed) { await Plain(ctx, failed, caller); return; }
@@ -337,6 +348,41 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             await RenderAsync(ctx, scope, caller, page, pc.StatusCode ?? StatusCodes.Status200OK, await ReadHintAsync(ctx, caller, ct), t0, t1, t2);
         }
         finally { await pc.DisposeFilesAsync(); }       // a file answer that lost to a failure, a redirect or a step-up, or that never ran, does not keep its stream open
+    }
+
+    /// <summary>
+    /// The landing of a post that went back (decision 1061): a GET of exactly the address the cookie was made for that finds nothing (404, 410) goes on to the next place, last to the page's own target; one that shows clears the cookie.
+    /// A probe of the dialog script reads and writes nothing. True when answered.
+    /// </summary>
+    private bool StepBack(HttpContext ctx, RequestScope scope, int status, long t0, long t1)
+    {
+        var request = ctx.Request;
+        var name = Cookies.Name(app, ReturnCookie, request.IsHttps);
+        if (!request.Cookies.TryGetValue(name, out var cookie) || request.Headers.ContainsKey(ProbeHeader)) return false;
+        if (status is not (StatusCodes.Status404NotFound or StatusCodes.Status410Gone))
+        {
+            if (status < 400 && BackPlaces.IsFor(cookie.Split('\n')[0], request)) ctx.Response.Cookies.Append(name, "", Cookies.Options(request, TimeSpan.Zero));
+            return false;
+        }
+        if (ctx.RequestServices.GetRequiredService<BackPlaces>().Next(cookie, request) is not { } next) return false;
+        ctx.Response.Cookies.Append(name, next.Cookie ?? "", Cookies.Options(request, next.Cookie is null ? TimeSpan.Zero : HintAge));
+        SeeOther(ctx, scope, next.To, t0, t1);
+        return true;
+    }
+
+    private const string ReturnCookie = "return";
+
+    /// <summary>
+    /// Where a post that finished something goes: the place the person came from (<c>_back</c>) instead of the page's own target, when <see cref="BackPlaces.Instead"/> allows it; else the target (decision 1061).
+    /// </summary>
+    private string Landing(HttpContext ctx, PageResult result, string back)
+    {
+        var to = result.To!;
+        if (result is not { Hint: not null, Onwards: false, SessionToken: null, StepToken: null, DeviceToken: null, EndSession: false } || info.IsPublic) return to;
+        var places = ctx.RequestServices.GetRequiredService<BackPlaces>();
+        if (places.Instead(to, ctx.Request.Path.ToUriComponent(), back, shell?.Places.Select(p => p.Path)) is not { } found) return to;
+        ctx.Response.Cookies.Append(Cookies.Name(app, ReturnCookie, ctx.Request.IsHttps), BackPlaces.Cookie(found[0], to, found.Skip(1)), Cookies.Options(ctx.Request, HintAge));
+        return found[0];
     }
 
     // ---- a part asked for by the loader ----
@@ -538,14 +584,16 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         if (caller is { Via: Via.Browser } && form.Get(StepUpRule.ButtonField) is { Length: > 0 and <= 60 } pressed && RequestChecks.TokenEquals(form.Get(RequestChecks.TokenField), caller.FormToken))
             scope.ConfirmByButton(pressed);
 
-        await FinishPostAsync(ctx, scope, caller, form, t0, t1);
+        // where the person came from (Return.js, decision 1061): taken out of the form, so no page sees it; a notification's button has its own _back
+        var back = form.Has(NoticeButtons.IdField) ? "" : form.Take(BackPlaces.Field);
+        await FinishPostAsync(ctx, scope, caller, form, back, t0, t1);
     }
 
     /// <summary>
     /// What the page does with a form that has passed the guard, and what the pipeline does with its answer. A critical step (<see cref="ServiceInfo.StepUp"/>) that no press confirmed is answered here, whatever the page did with the error:
     /// the same page is shown again with "Really?" over it (<see cref="ReallyStep"/>), whose button posts the same form once more with the confirm field (AUTH-15, decision 762). Nobody is asked to sign in again.
     /// </summary>
-    private async Task FinishPostAsync(HttpContext ctx, RequestScope scope, Caller? caller, FormData form, long t0, long t1)
+    private async Task FinishPostAsync(HttpContext ctx, RequestScope scope, Caller? caller, FormData form, string places, long t0, long t1)
     {
         var request = ctx.Request;
         var ct = ctx.RequestAborted;
@@ -555,7 +603,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         if (pc.StepUp is { } needed)
         {
             if (result.Answer is { } lostToStepUp) await lostToStepUp.DisposeAsync();
-            await ReallyAsync(ctx, scope, caller, page, pc, form, needed, t0, t1);
+            await ReallyAsync(ctx, scope, caller, page, pc, form, places, needed, t0, t1);
             return;
         }
         if (pc.Error is { } failed) { if (result.Answer is { } lostToFailure) await lostToFailure.DisposeAsync(); await Plain(ctx, failed, caller); return; }
@@ -625,7 +673,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
                 if (result.Hint is { } key && SetFor(ctx, caller).Has(key))
                     ctx.Response.Cookies.Append(Cookies.HintName(app, request.IsHttps), HintCookie.Encode(key, result.HintValues, result.HintAction, result.HintItem), Cookies.Options(request, HintAge));
                 if (back is not null) SeeOther(ctx, scope, back, t0, t1);
-                else if (RequestChecks.IsLocalPath(result.To!)) SeeOther(ctx, scope, result.To!, t0, t1);
+                else if (RequestChecks.IsLocalPath(result.To!)) SeeOther(ctx, scope, Landing(ctx, result, places), t0, t1);
                 else { SetCounts(ctx, scope, 0, t0, t1); await GoOn.WriteAsync(ctx, SetFor(ctx, caller), result.To!); }       // another server: a page that moves on, not a redirect a form-action would refuse
                 return;
 
@@ -661,7 +709,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
     /// The answer to a post whose critical step no press confirmed (AUTH-15, decision 762): the step did not run, the same page is shown again (its data loaded as for a visit, its form with what was typed) and "Really?" stands over it.
     /// The button of the question posts the same form once more to the same address with the confirm field; nobody is asked to sign in again.
     /// </summary>
-    private async Task ReallyAsync(HttpContext ctx, RequestScope scope, Caller? caller, Page page, PageContext pc, FormData form, Error needed, long t0, long t1)
+    private async Task ReallyAsync(HttpContext ctx, RequestScope scope, Caller? caller, Page page, PageContext pc, FormData form, string places, Error needed, long t0, long t1)
     {
         var request = ctx.Request;
         var purpose = needed.Fields is { } f && f.TryGetValue(StepUpRule.PurposeField, out var p) ? p : "";
@@ -675,6 +723,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         foreach (var (name, values) in form.Raw)
             if (name != RequestChecks.TokenField && name != StepUpRule.ButtonField)
                 foreach (var v in values) fields.Add(new(name, v ?? ""));
+        if (places.Length > 0) fields.Add(new(BackPlaces.Field, places));
         page.Really = new ReallyStep(purpose, here, info.PostOnly ? "/" : here, fields);
         await RenderAsync(ctx, scope, caller, page, StatusCodes.Status200OK, null, t0, t1, Stopwatch.GetTimestamp());
     }
@@ -747,6 +796,9 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             // the frame of every page of a signed-in person (SHELL-01): it reads nothing, everything it shows came with the caller
             var path = ctx.Request.Path.ToString();
             var inDesk = InDeskWindow(ctx);
+            uses.Add("c/Return.js");      // back means back (decision 1061): every page of the frame
+            // a window of the desk may draw the arrow itself: also a frame without one takes its way back out of the top bar then, before the first paint
+            if (inDesk || (shell.Dock && ctx.Items[Base.Service.SecurityHeaders.FrameKey] is string)) { uses.Add("c/Return.css"); uses.Add("c/Arrow.first.js"); }
             // the action bars of the page do not stay in the page: the frame writes them in its top bar (a phone) and in the page's head (a computer), see PageActions
             List<ActionBar>? bars = null;
             foreach (var c in body.Children) if (c is ActionBar bar) (bars ??= []).Add(bar);
@@ -766,7 +818,18 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             ctx.Request.Cookies.TryGetValue(fromName, out var fromCookie);
             if (!inDesk && ShellFrame.PlaceToRemember(shell, scope, path, body.NamedPlace) is { } remember && remember != fromCookie && ctx.Request.Method == "GET")
                 ctx.Response.Cookies.Append(fromName, remember, Cookies.FromOptions(ctx.Request));
-            ShellFrame.Begin(ref b, shell, scope, caller, path, body.BackHref, body.NoBarTitle || body.BarText is not null ? null : body.TitleKey, body.BarText ?? (body.NoBarTitle ? null : body.TitleText), body.Badges, body.TopSlot, headItems, inDesk: inDesk, place: body.NamedPlace, bars: bars, toolbar: toolbar, from: fromCookie, headSlot: body.HeadSlotWanted, ownHeading: body.OwnHeading, hubFramed: !inDesk && HubFramed(ctx), titleOnPhoneOnly: body.BarTitleOnPhoneOnly, searchInPage: body.SearchStays, fitTitle: body.FitTitle, sideSlot: body.SidePart, marks: MarksOf(body));
+            // the arrow before the heading (decision 1061): only where the side menu is. A page with no heading but a calendar's bar has it in that bar; a way back to the list of the settings leads nowhere new on a computer (the menu is the list)
+            var barTitle = body.NoBarTitle || body.BarText is not null ? null : body.TitleKey;
+            var barText = body.BarText ?? (body.NoBarTitle ? null : body.TitleText);
+            BackArrow? arrow = null;
+            if (!inDesk && shell.Frame != AppFrame.TopBar)
+            {
+                var list = ShellFrame.SettingsBack(shell, path);
+                var toList = list is not null && (body.BackHref is null || ShellFrame.WithoutFragment(body.BackHref) == list);
+                arrow = new BackArrow(toList ? null : body.BackHref);
+                if (((barTitle is null && barText is null) || body.BarTitleOnPhoneOnly) && body.Children.OfType<CalendarBar>().FirstOrDefault() is { } calendar) { calendar.HeadArrow = arrow; arrow = null; }
+            }
+            ShellFrame.Begin(ref b, shell, scope, caller, path, body.BackHref, barTitle, barText, body.Badges, body.TopSlot, headItems, inDesk: inDesk, place: body.NamedPlace, bars: bars, toolbar: toolbar, from: fromCookie, headSlot: body.HeadSlotWanted, ownHeading: body.OwnHeading, hubFramed: !inDesk && HubFramed(ctx), titleOnPhoneOnly: body.BarTitleOnPhoneOnly, searchInPage: body.SearchStays, fitTitle: body.FitTitle, sideSlot: body.SidePart, marks: MarksOf(body), arrow: arrow);
             if (body.Large || body.SearchStays || body.FitTitle || body.TabsInHead is not null) b.Use("c/PageOptions.css");
             if (ctx.Request.Query.ContainsKey(DeskPlaces.NoDesk)) b.Use("kit.js");     // kit.js takes ?nodesk=1 out of the address (decision 509); a plain page loads it only then (JulOS)
             Hint.Of(hint).Write(ref b);
@@ -809,7 +872,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
             if (frames.Count > 0) { ctx.Items[Base.Service.SecurityHeaders.FrameSrcKey] = frames; Base.Service.SecurityHeaders.Apply(ctx); }
         }
         PageDocument.WriteHead(new Html(head, set), body.TitleKey, body.TitleText, shell?.NameFor(set.Language), set, caller, assets, uses, (shell?.Installable ?? false) && !body.FramedBySelf, shell?.Look, ctx.Items[Base.Service.SecurityHeaders.StyleNonceKey] as string,
-            shell is { Dock: true } && caller is not null ? ctx.Items[Base.Service.SecurityHeaders.FrameKey] as string : null, shell?.DesignedIcons ?? false, body.Scheme, shell?.KeyboardResizes ?? false, shell?.AppTouch ?? false);
+            DeskOrigin(ctx, shell, caller), shell?.DesignedIcons ?? false, body.Scheme, shell?.KeyboardResizes ?? false, shell?.AppTouch ?? false);
         var t3 = Stopwatch.GetTimestamp();
 
         var bytes = head.WrittenCount + whole.WrittenCount;

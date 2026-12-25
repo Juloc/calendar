@@ -790,7 +790,12 @@ internal static partial class CatalogueExamples
     {
         // show
         Choice[] months = [.. Enumerable.Range(1, 12).Select(n => new Choice(n.ToString(System.Globalization.CultureInfo.InvariantCulture), "catalog.month." + n))];
+        // nothing said: from 8 real choices on the list has its search (40 names here), under it the browser's own list stays (7 days)
+        Choice[] colours = [.. "Amber Azure Beige Black Blue Bronze Brown Coral Cream Crimson Cyan Gold Grau Green Grün Indigo Ivory Jade Khaki Lavender Lilac Lime Magenta Maroon Mint Navy Ochre Olive Orange Peach Pink Plum Purple Red Rose Ruby Salmon Silver Teal Violet".Split(' ').Select(static n => new Choice(n, "", Ic.Bookmark, Text: n))];
+        Choice[] days = [.. "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".Split(' ').Select(static n => new Choice(n, "", Text: n))];
         return new Form(Here,
+            new FormSelect("colour", "catalog.entry.colour", FormState.Empty, colours, start: "Olive"),
+            new FormSelect("day", "catalog.entry.repeat", FormState.Empty, days, start: "Friday"),
             new FormSelect("month", "catalog.dd.month", FormState.Empty, months, start: "6") { Search = true }.Hint("catalog.dd.hint"),
             new FormSelect("view", "catalog.dd.view", FormState.Empty, [new("list", "catalog.field.list_view"), new("grid", "catalog.field.grid_view")], start: "list") { Dropdown = true },
             // a second line (Sub), a quiet tag (Badge) and headers (Group, equal groups next to each other); without script it is the native select with optgroups and the label alone

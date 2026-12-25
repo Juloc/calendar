@@ -6,7 +6,7 @@
 // policy allows (SEC-02). At most MAX windows (on a phone at most PHONE_MAX: the oldest leaves the recents like on Android). The switcher (Switch.js, decision 395) shows the windows as thumbnails and cards by classes of this element and
 // calls the few public methods below. An app in a window may ask for another window of its own origin or set its title (decision 501, D3) through ONE message listener that takes a message only from that window's own frame and exact origin
 // (DeskOpenFilter.js) and draws text only; a frame that moves in the document is loaded again, so no window is ever moved out of the work area.
-import { acceptOpen, allowOf, placeAllowed } from './DeskOpenFilter.js';
+import { acceptOpen, acceptBack, allowOf, placeAllowed } from './DeskOpenFilter.js';
 import { FrameKeys } from './FrameKeys.js';
 import { programBar } from './ProgramBar.js';
 import { FrameSessions } from './FrameSessions.js';
@@ -71,6 +71,8 @@ const BAR = 44;
 
 // the apps this device opened last, newest first (the start menu's row "Recently used"), kept in this browser
 const RECENT = 'base.desk.recent', RECENT_MAX = 6;
+// the arrow of a title bar (decision 1065): the apps whose last page had one (their new windows keep its room), how long a page may be silent after its load before the grey arrow goes, and how old a page's word may be at a load to be the new page's
+const ARROWS = 'base.desk.arrows', BACK_WAIT = 600, BACK_FRESH = 5000;
 function recentApps() {
   try { const v = JSON.parse(localStorage.getItem(RECENT) ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, RECENT_MAX) : []; } catch { return []; }
 }
@@ -116,6 +118,7 @@ class BDesk extends HTMLElement {
   #wid = 0;                     // the counter of the ids of this desk's windows in the taskbar's model
   #lastOpen = new WeakMap();    // window -> the time of its last request for a window (a flood of requests costs nothing more)
   #allKeys = new FrameKeys({ keyboard: navigator.keyboard, tell: (win, message) => this.#tell(win, message) });      // the keys of the program in front in full screen (base.desk.keys)
+  #backs = new WeakMap();      // window -> { said: when its page last spoke of going back, timer: the grey arrow's last wait }
   #frames = new FrameSessions();      // the sessions programs told from their frames (base.desk.session), each bound to its window: only that frame is asked about it
   #groups = null;               // the remote groups of the taskbar (DeskGroupsView.js, decision 969)
 
@@ -264,6 +267,7 @@ class BDesk extends HTMLElement {
   #adopt(win) {
     const bar = win.querySelector('.d-wbar');
     if (bar) bar.tabIndex = 0;
+    if (win.hasAttribute('data-frame') && !win.hasAttribute('data-own') && !matchMedia(PHONE).matches && this.#arrowApps().includes(win.dataset.app)) this.#arrow(win, false);      // its room before the page speaks
     if (!win.querySelector('.d-rs')) {
       for (const edge of EDGES) {
         const handle = document.createElement('span');
@@ -309,7 +313,7 @@ class BDesk extends HTMLElement {
     win.classList.add('live');
     // a page that loaded wants nothing until it says so (dock.js says it again after its load)
     frame.addEventListener('load', () => {
-      this.#allKeys.forget(win); this.#holdKeys(); this.#follow(win, frame);
+      this.#allKeys.forget(win); this.#holdKeys(); this.#follow(win, frame); this.#backLoaded(win);
       // decision 996: a desk without zoom asks every program it frames for the same (a pinch in a frame would zoom the whole desk); dock.js of the program checks the sender
       if (document.documentElement.classList.contains('app-touch')) this.#tell(win, { t: 'base.desk.nozoom' });
     });
@@ -1111,6 +1115,8 @@ class BDesk extends HTMLElement {
     // the window is found by the source of the message: the frame this desk made, never a name in the message
     const win = this.#all.find((w) => { const f = this.#frameOf(w); return f && f.contentWindow && f.contentWindow === e.source; });
     if (!win) return;
+    const back = acceptBack(e, this.#frameOf(win).contentWindow, this.#originOf(win));
+    if (back) { this.#backSaid(win, back.can); return; }
     const ask = acceptOpen(e, this.#frameOf(win).contentWindow, this.#originOf(win));
     if (!ask) return;
     if (ask.kind !== 'open' && ask.kind !== 'title') { this.#fromProgram(win, ask); return; }      // a session, its front window, the bar: these come right after one another, no pause between them
@@ -1120,6 +1126,49 @@ class BDesk extends HTMLElement {
     if (ask.kind === 'title') this.#retitle(win, ask.title);
     else this.#openUrl(win, ask.url, ask.title);
   };
+
+  // ---- back means back: the arrow in the title bar (decision 1065) ----
+
+  // the page says whether it can go back: the window shows the arrow and the page hears that it may hide its own. No address either way
+  #backSaid(win, can) {
+    const state = this.#backs.get(win) ?? { said: -Infinity, timer: 0 };
+    this.#backs.set(win, state);
+    if (state.timer) { clearTimeout(state.timer); state.timer = 0; }      // the word of the page that just loaded
+    else state.said = performance.now();                                 // the word of a page about to load, or of the one shown
+    this.#arrow(win, can);
+    this.#keepArrow(win.dataset.app, true);
+    this.#tell(win, { t: 'base.desk.backbar' });
+  }
+
+  // a page loaded: one that said nothing gets a grey arrow at once, and none when it stays silent
+  #backLoaded(win) {
+    const state = this.#backs.get(win) ?? { said: -Infinity, timer: 0 };
+    this.#backs.set(win, state);
+    clearTimeout(state.timer);
+    state.timer = 0;
+    const heard = performance.now() - state.said < BACK_FRESH;
+    state.said = -Infinity;
+    const button = win.querySelector(':scope > .d-wbar > .d-wback');
+    if (heard || !button || button.hidden) return;
+    this.#arrow(win, false);
+    state.timer = setTimeout(() => { state.timer = 0; button.hidden = true; this.#keepArrow(win.dataset.app, false); }, BACK_WAIT);
+  }
+
+  // one button for the life of the window, only switched: it keeps the keyboard's focus. Off is aria-disabled, not disabled, for the same reason
+  #arrow(win, can) {
+    const button = win.querySelector(':scope > .d-wbar > .d-wback');
+    if (!button) return;
+    button.hidden = false;
+    button.setAttribute('aria-disabled', String(!can));
+  }
+
+  #arrowApps() { try { const v = JSON.parse(localStorage.getItem(ARROWS) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
+
+  #keepArrow(app, has) {
+    const list = this.#arrowApps();
+    if (!app || list.includes(app) === has) return;
+    try { localStorage.setItem(ARROWS, JSON.stringify(has ? [...list, app] : list.filter((a) => a !== app))); } catch { /* storage is off: the room comes with the page's word */ }
+  }
 
   // ---- a page of this server asks for an app of this desk (decision 1049, OpenInDesk.js) ----
 
@@ -1166,7 +1215,7 @@ class BDesk extends HTMLElement {
 
   // what the frame of <win> told: hello (a new page in the window: what the old one told is forgotten, and the desk says what it takes), a session with its windows (or its end), its front window, its bar
   #fromProgram(win, ask) {
-    if (ask.kind === 'hello') { this.#forgetFrame(win); this.#tell(win, { t: 'base.desk.hello', can: ['session', 'bar', 'launch', 'groups'] }); return; }
+    if (ask.kind === 'hello') { this.#forgetFrame(win); this.#tell(win, { t: 'base.desk.hello', can: ['session', 'bar', 'launch', 'groups', 'title', 'tray', 'meter', 'give', 'sizing'] }); return; }
     if (ask.kind === 'bar') { this.#programBar(win, ask.tools); return; }
     if (ask.kind === 'keys') { this.#allKeys.want(win, ask.all); this.#holdKeys(); if (document.activeElement === document.body || win.contains(document.activeElement)) this.#typeInto(win); return; }
     if (ask.kind === 'front') {
@@ -1306,6 +1355,7 @@ class BDesk extends HTMLElement {
   #close(win) {
     const wasFront = win.classList.contains('focus');
     const had = wasFront || win.contains(document.activeElement);
+    if (this.#drag?.win === win) this.#drag.gesture.cancel();      // while its frame is still there to hear that the drag ended
     if (win.hasAttribute('data-own') && win.dataset.app) { win.classList.remove('focus'); this.#closedOwn.set(win.dataset.app, win); }
     this.#forgetFrame(win);
     win.remove();
@@ -1432,6 +1482,7 @@ class BDesk extends HTMLElement {
       else if (act.dataset.act === 'min') { this.#setState(win, 'min'); win.classList.remove('focus'); this.#next(); }
       else if (act.dataset.act === 'max') { this.#closePicker(); this.#toggleMax(win); }
       else if (act.dataset.act === 'reload') this.#reload(win);
+      else if (act.dataset.act === 'back') { if (act.getAttribute('aria-disabled') !== 'true') this.#tell(win, { t: 'base.desk.back' }); }
       return;
     }
     // the icons on the wall (decision 506): one click opens (the owner, 21 Dec: a drag is a press held, so a plain click can open); without this script an icon is a plain link
@@ -1630,6 +1681,7 @@ class BDesk extends HTMLElement {
       onStart: () => {
         this.classList.add('dragging');
         win.classList.add('moving');
+        if (mode === 'resize') this.#tell(win, { t: 'base.desk.sizing', on: true });      // a program may hold its own picture back while its window changes size (decision 1047)
       },
       onMove: (p) => {
         // a snapped or filling window is taken out under the pointer, by the same share of its width where it was held (at the first move: a long press alone changes nothing)
@@ -1667,6 +1719,7 @@ class BDesk extends HTMLElement {
         this.classList.remove('dragging');
         this.#show(null);
         this.#drag = null;
+        if (mode === 'resize') this.#tell(win, { t: 'base.desk.sizing', on: false });      // also when the drag is broken off: a lost pointer, Escape, the window closed
         // written back: a cancelled move goes back to where it was
         if (cancelled) { win.style.translate = ''; this.#setState(win, was); this.#place(win, start); win.classList.remove('moving'); }
         else if (mode === 'move') {

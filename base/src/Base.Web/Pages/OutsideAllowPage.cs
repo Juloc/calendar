@@ -21,13 +21,13 @@ internal static class OutsideAllow
         ctx.Response.Cookies.Append(Name(app, ctx.Request.IsHttps), window ? provider + WindowMark : provider, Options(ctx.Request));
 
     /// <summary>Reads the cookie and takes it away: null when there is none or it names no provider of this app.</summary>
-    public static (OutsideProvider Provider, bool Window)? Take(HttpContext ctx, AppId app, OutsideRegistry registry)
+    public static (OutsideProvider Provider, bool Window)? Take(HttpContext ctx, AppId app, OutsideRegistry registry, bool ai)
     {
         var name = Name(app, ctx.Request.IsHttps);
         if (!ctx.Request.Cookies.TryGetValue(name, out var value)) return null;
         Forget(ctx, app);
         var window = value.EndsWith(WindowMark, StringComparison.Ordinal);
-        return registry.Find(window ? value[..^WindowMark.Length] : value) is { } provider ? (provider, window) : null;
+        return AiLink.Find(registry, window ? value[..^WindowMark.Length] : value, ai) is { } provider ? (provider, window) : null;
     }
 
     public static void Forget(HttpContext ctx, AppId app)
@@ -38,7 +38,7 @@ internal static class OutsideAllow
 }
 
 /// <summary>
-/// "Allow in JulOS" (decision 1054): the app is linked to its hub but holds no right for Google there. One press asks the stored hub for the rights the connection already has plus <c>google</c>, with the same service and the same proof as the connect page
+/// "Allow in JulOS" (decision 1054): the app is linked to its hub but holds no right for Google (or, decision 1059, for the AI) there. One press asks the stored hub for the rights the connection already has plus <c>google</c> (<c>ai</c>), with the same service and the same proof as the connect page
 /// (<see cref="BeginConnectAsk"/>, <c>connect.ask</c>); in a frame or an installed app it runs in a window of its own (<see cref="OutsideWindow"/>). The way back (<see cref="ConnectBackPage"/>) then leads to the provider's landing page with
 /// <c>result=allowed</c>.
 /// </summary>
@@ -53,8 +53,8 @@ internal sealed class OutsideAllowPage(OutsideRegistry registry, ReadConnectAsk 
 
     private async ValueTask<bool> ReadAsync(PageContext c)
     {
-        // only Google's client can come from a hub
-        if (registry.Find(c.Route("provider")) is not { Name: OutsideProviders.GoogleName } p) { c.Fail(Error.NotFound()); return false; }
+        // only Google's client and the AI can come from a hub
+        if (AiLink.Find(registry, c.Route("provider"), options.BaseApp.HasFlag(BasePageSet.Ai)) is not { Name: OutsideProviders.GoogleName or AiLink.Name } p) { c.Fail(Error.NotFound()); return false; }
         var view = await c.Run(read, default);
         if (!view.Ok) { c.Fail(view.Error!); return false; }
         (_provider, _hub) = (p, view.Value.Connections.FirstOrDefault(r => r.Kind == ConnectionKind.Hub));
@@ -72,9 +72,9 @@ internal sealed class OutsideAllowPage(OutsideRegistry registry, ReadConnectAsk 
     {
         if (!await ReadAsync(c)) return PageResult.Fail(Error.NotFound());
         if (_hub is null) return PageResult.Redirect(ConnectAskPage.Address);
-        // what the connection holds and is still asked for in this app, plus Google; the right to report errors is added by the start itself
+        // what the connection holds and is still asked for in this app, plus Google or the AI (the name of the right is the name here); the right to report errors is added by the start itself
         var allowed = AskRules.HubAllowed(options).Where(s => s != AskRules.ReportScope).ToHashSet(StringComparer.Ordinal);
-        string[] scopes = [.. _hub.Scopes.Append(OutsideHubClient.Scope).Where(allowed.Contains).Distinct(StringComparer.Ordinal)];
+        string[] scopes = [.. _hub.Scopes.Append(_provider!.Name == AiLink.Name ? AiLink.Name : OutsideHubClient.Scope).Where(allowed.Contains).Distinct(StringComparer.Ordinal)];
         var started = await c.Run(begin, new ConnectStartInput(_hub.Origin, ConnectionKind.Hub, scopes, c.Origin));
         if (!started.Ok) return PageResult.Again(started.Error!);
         OutsideAllow.Remember(c.Request.HttpContext, app, _provider!.Name, form.Get("window") == "1");
@@ -88,7 +88,7 @@ internal sealed class OutsideAllowPage(OutsideRegistry registry, ReadConnectAsk 
         SettingsBack.Apply(page, shell);
         var address = "/settings/outside/" + _provider.Name + "/allow";
         page.Add(new Card(null,
-            new Muted("outside.allow_text"),
+            new Muted(_provider.Name == AiLink.Name ? "outside.ai_allow_text" : "outside.allow_text"),
             new ProblemNotice(Form.Problem),
             _framed ? new LinkButton(address, "outside.new_tab", ButtonKind.Primary) { NewTab = true, Wide = true } : new OutsideWindow(_provider.Name, new Form(address, new Button("outside.allow", ButtonKind.Primary)) { Confirms = "connect.ask" })));
     }

@@ -35,7 +35,7 @@ export function cleanUrl(url, appOrigin) {
 // Every id is plain text of a fixed shape; titles and names go through cleanTitle; lists have a cap; a list with one entry of the wrong shape drops the whole message (no half-read list).
 export const MAX_ID = 64, MAX_WINDOWS = 64, MAX_PINS = 32, MAX_TOOLS = 12, MAX_NAME = 80;
 /** the icons a bar tool may name: names of the kit's sprite, nothing else */
-export const TOOL_ICONS = ['grid', 'keyboard', 'monitor', 'clipboard', 'folder', 'key', 'volume', 'volume-off', 'more', 'wifi', 'terminal', 'plus', 'mic', 'mic-off'];
+export const TOOL_ICONS = ['grid', 'keyboard', 'monitor', 'clipboard', 'folder', 'key', 'volume', 'volume-off', 'more', 'wifi', 'terminal', 'plus', 'mic', 'mic-off', 'cpu', 'memory', 'disk', 'plug'];
 export const DOTS = ['ok', 'warn', 'off', 'rec'], TONES = ['warn', 'bad'];
 const ID = /^[A-Za-z0-9._:-]{1,64}$/;
 const TOOL_ID = /^[a-z0-9-]{1,32}$/;
@@ -70,6 +70,8 @@ export function cleanPins(list) {
 /**
  * the tools of a program's bar in the title bar: [{id, icon?, label, text?, count?, dot?, chevron?, pill?, go?, on?, end?, tone?, part?, mark?}] or null. go: the main button; on: its word in the accent colour; end: at the right (the numbers);
  * tone: how the numbers stand; part: a transfer, 0 to 100; mark: the machine's mark before the name. A picture this desk does not know falls away alone, the tool stays (decision 971): a newer program keeps its bar.
+ * Since decision 1047 also tray (a name of the shape of an id: neighbours with the same one stand in one set-in bar), open (its menu is open), meter (0 to 100: the bar beside the words), give (1 to 9: the desk may leave the tool out when
+ * the bar is full, the smallest first) and, on a tool with go, colour (0 to 9 of the fixed row). One of these that is wrong falls away alone; a field this desk does not know is dropped, never the bar.
  */
 export function cleanTools(list) {
   if (!Array.isArray(list) || list.length > MAX_TOOLS) return null;
@@ -91,6 +93,11 @@ export function cleanTools(list) {
     for (const k of ['go', 'on', 'end']) if (x[k]) t[k] = true;
     if (x.tone) t.tone = x.tone;
     if (x.part !== undefined) t.part = x.part;
+    if (typeof x.tray === 'string' && TOOL_ID.test(x.tray)) t.tray = x.tray;
+    if (x.open === true) t.open = true;
+    if (typeof x.meter === 'number' && x.meter >= 0 && x.meter <= 100) t.meter = x.meter;
+    if (Number.isInteger(x.give) && x.give >= 1 && x.give <= 9) t.give = x.give;
+    if (t.go && Number.isInteger(x.colour) && x.colour >= 0 && x.colour <= 9) t.colour = x.colour;
     if (x.mark !== undefined) { const mark = cleanMark(x.mark); if (mark) t.mark = mark; }
     out.push(t);
   }
@@ -214,3 +221,15 @@ export const allowOf = (named) => ['fullscreen', 'clipboard-write', ...String(na
 
 // Whether the desk names "keys" for this app: then it holds all keys for its program in full screen when the program says that it wants them (FrameKeys.js, decision 967).
 export const wantsKeys = (named) => String(named ?? '').split(/\s+/).includes('keys');
+
+/**
+ * The page in a window says whether it can go back (decision 1061, Return.js): {kind: 'back', can}, or null (drop it). The same rule of window and origin as {@link acceptOpen}, a function of its own so that a desk that does not
+ * draw the arrow yet takes nothing of it. The message is exactly {t: "base.desk.back", can}: no address, nothing else. The desk answers {t: "base.desk.backbar"} (it draws the arrow) and {t: "base.desk.back"} (go back).
+ */
+export function acceptBack(event, frameWindow, appOrigin) {
+  if (!event || !frameWindow || event.source !== frameWindow) return null;
+  if (typeof appOrigin !== 'string' || appOrigin === '' || appOrigin === 'null' || event.origin !== appOrigin) return null;
+  const data = event.data;
+  if (!plain(data) || data.t !== 'base.desk.back' || typeof data.can !== 'boolean' || Object.keys(data).length !== 2) return null;
+  return { kind: 'back', can: data.can };
+}
