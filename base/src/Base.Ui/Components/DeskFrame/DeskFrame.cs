@@ -78,7 +78,7 @@ public sealed class DeskWin(AppEntry app, DeskWindow place, IComponent body) : I
             w.Open(Tag.B); if (Bar is not null) w.Class("sr-only"u8); w.Text(Title is { Length: > 0 } ? Title : a.Name); w.Close(Tag.B);
             if (Bar is { } bar) { w.Open(Tag.Span); w.Class("d-wtools"u8); bar.Write(ref w); w.Close(Tag.Span); }
             else { w.Open(Tag.Span); w.Class("d-grow"u8); w.Close(Tag.Span); }
-            // minimise, maximise and close: buttons that only the script of the desk shows (b-desk:defined), a window without script is where the desk left it
+            // minimise, maximise and close: buttons that only the script of the desk shows (scripting: enabled), a window without script is where the desk left it
             w.Open(Tag.Span); w.Class("d-wctl"u8);
             Control(ref w, "reload", "desk.reload", Ic.Refresh);      // reload the program in this window (the owner, 21 Dec: the layouts stay on the maximise button and in the menu)
             if (a.Href is { Length: > 0 } href && href[0] != '#') Apart(ref w, href);
@@ -397,7 +397,7 @@ public sealed class DeskFrame(DeskState state, IReadOnlyList<AppEntry> apps, str
 
     /// <summary>
     /// The app switcher (decision 395, <c>Switch.js</c>): the strip of Alt+Tab (filled by the script from the windows), the line of an overview without a window and "close all" (the phone's three navigation buttons are <see cref="WritePhoneBars"/>). It stands BEFORE the menu bar, so that
-    /// <c>b-switch:defined ~</c> shows the overview button only where the script runs (PAGE-01); every word is written here, the script makes no text. Every part is hidden until the script gives the desk a mode.
+    /// <c>@media (scripting: enabled)</c> shows the overview button only where the script runs (PAGE-01); every word is written here, the script makes no text. Every part is hidden until the script gives the desk a mode.
     /// </summary>
     private static void WriteSwitch(ref Html h)
     {

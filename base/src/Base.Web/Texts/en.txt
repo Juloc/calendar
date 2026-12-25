@@ -1192,6 +1192,7 @@ err.outside.flow = There is nothing to finish. The connection ran out or was sta
 err.outside.exchange_failed = The other service did not accept the sign-in. Please connect again.
 err.outside.scope = The other service granted other permissions than the ones asked for, so nothing was kept. Please connect again.
 err.outside.account_unknown = The other service did not say which account this is, so nothing was kept.
+err.outside.api_off = A Google service is still turned off in your Google project, so nothing was kept. After turning it on, Google sometimes needs a few minutes.
 err.outside.account_in_use = This account is connected by another person here.
 err.outside.account_gone = That account is not connected any more.
 err.outside.too_many = You cannot connect more accounts of this service here. Disconnect one first.

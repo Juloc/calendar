@@ -93,6 +93,7 @@ markchoice.none = Keine
 
 # the pages that say something went wrong (403, 404, ...)
 error.home = Zur Startseite
+error.retry = Noch einmal
 error.400.title = Das hat nicht geklappt
 error.400.text = Die Anfrage wurde nicht verstanden. Geh zurück und versuch es noch einmal.
 error.401.title = Bitte anmelden
@@ -1260,6 +1261,13 @@ outside.open = Dienst öffnen
 outside.new_tab = In neuem Tab öffnen
 outside.finishing = {name} wird verbunden …
 outside.finish = {name} verbinden
+outside.almost_done = Fast fertig
+outside.api_off = {name} ist in deinem Google-Projekt noch aus. Nach dem Einschalten braucht Google manchmal ein paar Minuten.
+outside.turn_on = Bei Google einschalten
+outside.try_again = Noch einmal versuchen
+google.api.calendar = Google Kalender
+google.api.tasks = Google Tasks
+google.api.drive = Google Drive
 outside.need_right = Für {name} fehlt noch eine Freigabe in JulOS.
 outside.allow = In JulOS erlauben
 outside.ask_admin = Bitte den Verwalter.

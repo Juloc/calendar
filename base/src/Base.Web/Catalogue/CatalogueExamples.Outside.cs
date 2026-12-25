@@ -13,7 +13,7 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Actions", "Finish a connect", "The last step of a connect on the app's landing page (decision 1054): it says that the account is being connected and presses its own button, a post with the session's token; without script it is one big button. After a post (a finish that failed) nothing starts by itself. Paused here, so this page does not leave.", typeof(OutsideFinish))]
+    [Example("Actions", "Finish a connect", "The last step of a connect on the app's landing page (decision 1054): it presses its own button, a post with the session's token, and says from then on that the account is being connected; while it waits for a press it says \"almost done\", and without script it is one big button. After a post (a finish that failed) nothing starts by itself. Paused here, so this page does not leave.", typeof(OutsideFinish))]
     private static IComponent OutsideFinishExample()
     {
         // show
@@ -21,13 +21,14 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Messages", "What is missing to connect", "One sentence and one key for what stands before a connect (decision 1054, ReadOutsideWay): the right at the hub (the key to allow it for who holds the settings, else the word to ask them), a hub that gives no client (a link to it), or no set up at all (the guide). Nothing when all is there.", typeof(OutsideMissing), typeof(OutsideWay), typeof(OutsideWayKind))]
+    [Example("Messages", "What is missing to connect", "One sentence and one key for what stands before a connect (decision 1054, ReadOutsideWay): the right at the hub (the key to allow it for who holds the settings, else the word to ask them), a hub that gives no client (a link to it), no set up at all (the guide), or a Google API that is still off (decision 1058: the key to Google for who holds the settings, and a key to try again). Nothing when all is there.", typeof(OutsideMissing), typeof(OutsideWay), typeof(OutsideWayKind))]
     private static IComponent OutsideMissingExample()
     {
         // show
         return new El(Tag.Div,
             new OutsideMissing(new OutsideWay(OutsideWayKind.NeedsHubRight, MayAllow: true), "google"),
-            new OutsideMissing(new OutsideWay(OutsideWayKind.HubHasNone, MayAllow: false, "Hub", "https://hub.example.com"), "google")).Class("stack");
+            new OutsideMissing(new OutsideWay(OutsideWayKind.HubHasNone, MayAllow: false, "Hub", "https://hub.example.com"), "google"),
+            new OutsideMissing(new OutsideWay(OutsideWayKind.ApiOff, MayAllow: true) { ApiNameKey = GoogleApis.Drive.NameKey, EnableUrl = GoogleApis.EnableUrl(GoogleApis.Drive) }, "google")).Class("stack");
         // end
     }
 }

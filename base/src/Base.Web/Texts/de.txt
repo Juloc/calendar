@@ -1192,6 +1192,7 @@ err.outside.flow = Es gibt nichts abzuschließen. Die Verbindung ist abgelaufen 
 err.outside.exchange_failed = Der andere Dienst hat die Anmeldung nicht angenommen. Bitte verbinde noch einmal.
 err.outside.scope = Der andere Dienst hat andere Rechte erteilt als die erfragten, darum wurde nichts gespeichert. Bitte verbinde noch einmal.
 err.outside.account_unknown = Der andere Dienst hat nicht gesagt, welches Konto das ist, darum wurde nichts gespeichert.
+err.outside.api_off = Eine Schnittstelle ist in deinem Google-Projekt noch aus, darum wurde nichts gespeichert. Nach dem Einschalten braucht Google manchmal ein paar Minuten.
 err.outside.account_in_use = Dieses Konto ist hier schon von einer anderen Person verbunden.
 err.outside.account_gone = Dieses Konto ist nicht mehr verbunden.
 err.outside.too_many = Mehr Konten dieses Dienstes kannst du hier nicht verbinden. Trenne zuerst eines.

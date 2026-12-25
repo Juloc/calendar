@@ -255,7 +255,7 @@ public sealed class DisconnectOutsideAccount(OutsideRegistry registry, OutsideCo
 /// Whether an account can be connected at a provider and, when not, what is missing (decision 1054): the part <see cref="OutsideMissing"/> shows it. It asks the hub only when a call is due, as every read of the client does, and never returns a key or a secret.
 /// </summary>
 [NoTool("Only the page of the connect asks it.")]
-public sealed class ReadOutsideWay(OutsideRegistry registry, OutsideClientResolver clients, AppConnectionStore connections, HubKeyStore hubKeys, Permissions permissions, OutsideStandInGuard standIn) : Service<OutsideProviderInput, OutsideWay>
+public sealed class ReadOutsideWay(OutsideRegistry registry, OutsideClientResolver clients, AppConnectionStore connections, HubKeyStore hubKeys, Permissions permissions, OutsideStandInGuard standIn, GoogleApiState google) : Service<OutsideProviderInput, OutsideWay>
 {
     // Execute: the resolver may call the hub and the stores own their connections
     public override ServiceInfo Info => new(Op.Execute, Permissions.Session);
@@ -266,7 +266,10 @@ public sealed class ReadOutsideWay(OutsideRegistry registry, OutsideClientResolv
     {
         var provider = registry.Find(c.In.Provider)!;
         var may = permissions.Has(c.Caller.Role, BasePermissions.Settings);
-        if (await clients.ResolveAsync(provider.Name, c.Ct) is { Client: var client } && !standIn.Refuses(client.ClientId)) return new OutsideWay(OutsideWayKind.Ready, may);
+        if ((await clients.ResolveAsync(provider.Name, c.Ct) ?? await clients.ResolveForWayAsync(provider.Name, c.Ct)) is { Client: var client } && !standIn.Refuses(client.ClientId))
+            return Off(provider) is { } off
+                ? new OutsideWay(OutsideWayKind.ApiOff, may) { ApiNameKey = off.Api.NameKey, EnableUrl = may ? off.EnableUrl : null }          // the address holds the project number: only who may set it up gets it
+                : new OutsideWay(OutsideWayKind.Ready, may);
         var guide = provider.HasGuide ? OutsidePaths.Guide(provider.Name) : OutsideClientsPage.Address;
         // only Google's client can come from a hub
         if (provider.Name != OutsideProviders.GoogleName) return new OutsideWay(OutsideWayKind.NoHub, may, GuidePath: guide);
@@ -276,4 +279,9 @@ public sealed class ReadOutsideWay(OutsideRegistry registry, OutsideClientResolv
         var kind = AskRules.HoldsHubScope(row, hub, OutsideHubClient.Scope) ? OutsideWayKind.HubHasNone : OutsideWayKind.NeedsHubRight;
         return new OutsideWay(kind, may, row.Name, row.Origin, guide);
     }
+
+    /// <summary>The first API of this provider (the ones it turns on and the ones of its scopes) that Google refused as off and that has not worked since; null for another provider.</summary>
+    private GoogleApiOff? Off(OutsideProvider provider) => provider.Name != OutsideProviders.GoogleName ? null
+        : GoogleApis.All.Where(a => provider.GuideApis.Contains(a.Id) || GoogleApis.Of(provider.Scopes.Concat(provider.ScopeSets.Values.SelectMany(x => x))).Contains(a))
+            .Select(google.Off).FirstOrDefault(x => x is not null);
 }
