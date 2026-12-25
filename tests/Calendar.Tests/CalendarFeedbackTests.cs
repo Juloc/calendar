@@ -206,5 +206,11 @@ public partial class CalendarFeedbackTests
         Assert.Contains("mg-time\">22:00", month);
         await EntryAsync(w, w.Anna, "Long (example)", "2027-03-22T10:00", "2027-03-23T10:00");
         Assert.Matches("mg-bar[^\"]*\">Long \\(example\\)<", View(await Page(w.Anna, "/?view=month&date=2027-03-01")));
+        // the last week drawn ends on Sunday 4 April, the first begins on Monday 1 March: a bar that goes on there says so
+        await EntryAsync(w, w.Anna, "Over (example)", "2027-04-02T00:00", "2027-04-08T00:00", allDay: true);
+        await EntryAsync(w, w.Anna, "Since (example)", "2027-02-26T00:00", "2027-03-03T00:00", allDay: true);
+        month = View(await Page(w.Anna, "/?view=month&date=2027-03-01"));
+        Assert.Matches("mg-bar[^\"]* mg-cr\">Over \\(example\\)<", month);
+        Assert.Matches("mg-bar[^\"]* mg-cl\">Since \\(example\\)<", month);
     }
 }

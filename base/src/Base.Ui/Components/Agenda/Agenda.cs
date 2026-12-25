@@ -183,6 +183,9 @@ public sealed class Agenda(string labelKey, DateOnly today, IReadOnlyList<Agenda
         public bool Month;
         public bool Dated;
         public readonly List<AgendaEntry> RunEntries = [];
+
+        /// <summary>The first day of a band with nothing else on it: when the band is, for its name stands alone.</summary>
+        public string? When;
     }
 
     private sealed class Band
@@ -229,6 +232,7 @@ public sealed class Agenda(string labelKey, DateOnly today, IReadOnlyList<Agenda
                 var both = run.Title + " · " + run.When;
                 band.Name = both.Length * Letter <= room ? both : run.Title.Length * Letter <= room ? run.Title : null;
                 if (band.Name is null) rows[top].RunEntries.Add(entry);
+                else if (band.Name != both && run.From >= RunsFrom) rows[top].When ??= run.When;
             }
             bands.Add(band);
         }
@@ -318,6 +322,7 @@ public sealed class Agenda(string labelKey, DateOnly today, IReadOnlyList<Agenda
                 h.Open(Tag.Div); h.Class("se-list"u8);
                 foreach (var e in row.RunEntries) WriteEntry(ref h, e);
                 if (row.Day is { } day) { foreach (var e in day.Entries) WriteEntry(ref h, e); WriteRest(ref h, day); }
+                else if (row is { When: { } when, RunEntries.Count: 0 }) { h.Open(Tag.P); h.Class("sa-still"u8); h.Text(when); h.Close(Tag.P); }
                 h.Close(Tag.Div);
             }
             // the bands are colour and a name: each day says in words what runs

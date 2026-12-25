@@ -18,6 +18,7 @@ internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin,
 
     private AskView _view = new([]);
     private string? _result;
+    private IReadOnlyList<string> _missing = [];
 
     private static readonly Choice[] Kinds = [new(ConnectionKind.Hub, "linkto.kind_hub"), new(ConnectionKind.App, "linkto.kind_app")];
 
@@ -40,6 +41,8 @@ internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin,
     {
         var word = c.Query("r");
         _result = word is not null && ConnectOutcome.All.Contains(word) ? word : null;
+        // the codes of what the connect could not give (decision 1057): words of a fixed shape only, and only beside "connected"; each known code has its sentence, every other one the general one
+        _missing = _result == ConnectOutcome.Ok && c.Query("m") is { Length: <= 400 } codes ? [.. codes.Split(',').Where(ConnectRules.MissingCodeOk).Distinct(StringComparer.Ordinal).Take(ConnectOptions.MaxScopes)] : [];
         var view = await c.Run(read, default);
         if (!view.Ok) { c.Fail(view.Error!); return; }
         _view = view.Value;
@@ -96,6 +99,11 @@ internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin,
         {
             var kind = _result is ConnectOutcome.Ok or ConnectOutcome.Unlinked or ConnectOutcome.Forgotten ? NoticeKind.Ok : NoticeKind.Warn;
             page.Add(new Notice(kind, new T("linkto.r." + _result)));
+            if (_missing.Count > 0)
+            {
+                var lines = _missing.Select(code => code is "no_ai" or "no_address" ? "linkto.missing." + code : "linkto.missing.other").Distinct(StringComparer.Ordinal);
+                page.Add(Notice.Info(new El(Tag.Span, [new T("linkto.missing"), .. lines.SelectMany(key => new IComponent[] { new Text(" "), new T(key) }), new Text(" "), new T("linkto.missing.rest")])));
+            }
             // the AI may live at another origin than the hub (the system app): say where its traffic goes now
             if (_result == ConnectOutcome.Ok && _view.Connections.FirstOrDefault(r => r.AiBase is not null) is { } withAi)
                 page.Add(Notice.Info(new Say("linkto.r.ok_ai", ("host", AskRules.NameOf(withAi.AiBase!)))));
@@ -124,9 +132,11 @@ internal sealed class ConnectBackPage(FinishConnectAsk finish, OutsideRegistry o
     {
         string? One(string name) => c.QueryOnce(name);
         var done = await c.Run(finish, new ConnectBackInput(One("code"), One("state"), One("iss"), One("error"), c.Origin));
-        // a connect that was started to allow Google at the hub (decision 1054) goes back to that provider's landing page, when it worked
-        if (OutsideAllow.Take(c.Request.HttpContext, app, outside) is { } back && done.Ok) { c.Redirect(OutsideDoors.End(back.Provider, "allowed", back.Window)); return; }
-        c.Redirect(ConnectAskPage.Address + "?r=" + (done.Ok ? ConnectOutcome.Ok : ConnectOutcome.Of(done.Error!)));
+        // a connect that was started to allow Google at the hub (decision 1054) goes back to that provider's landing page, when it worked and nothing is missing
+        var missing = done.Ok ? done.Value.Missing : null;
+        if (OutsideAllow.Take(c.Request.HttpContext, app, outside) is { } back && done.Ok && missing is null) { c.Redirect(OutsideDoors.End(back.Provider, "allowed", back.Window)); return; }
+        c.Redirect(ConnectAskPage.Address + "?r=" + (done.Ok ? ConnectOutcome.Ok : ConnectOutcome.Of(done.Error!))
+            + (missing is null ? "" : "&m=" + string.Join(',', missing.Select(m => m.Code).Distinct(StringComparer.Ordinal))));
     }
 
     public override void Define(PageBody page) { }

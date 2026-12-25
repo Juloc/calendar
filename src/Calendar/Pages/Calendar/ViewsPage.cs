@@ -318,7 +318,8 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
 
     private IComponent Month()
     {
-        var shown = ScheduleDays.Group(_entries, _from, _to.DayNumber - _from.DayNumber, _zone, [.. _todo.Where(t => !t.Done)]);
+        // one day more on each side, not drawn: the grid sees there that a bar of its first or last week goes on
+        var shown = ScheduleDays.Group(_entries, _from.AddDays(-1), _to.DayNumber - _from.DayNumber + 2, _zone, [.. _todo.Where(t => !t.Done)]);
         var days = new Dictionary<DateOnly, MonthDay>(shown.Count);
         foreach (var d in shown)
         {
