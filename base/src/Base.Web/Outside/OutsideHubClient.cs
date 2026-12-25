@@ -301,7 +301,6 @@ public sealed class OutsideHubClient : IDisposable
                 if (Parse(body) is not { } fresh) { Failed(now, "shape"); return; }
                 _failures = 0;
                 _none = false;
-                _nextCall = now + RefreshEvery;
                 var held = await _store.GetHubClientAsync(provider, link, ct);
                 // the version tells that nothing changed: the copy is then not touched; a new version (or no copy) replaces it, sealed
                 if (held is null || _version != fresh.Version || held.ClientId != fresh.ClientId || held.ClientSecret != fresh.ClientSecret)
@@ -311,6 +310,7 @@ public sealed class OutsideHubClient : IDisposable
                     _log.LogInformation("OutsideHubClient: the client of the hub was kept (version {Version})", fresh.Version);
                 }
                 _version = fresh.Version;
+                _nextCall = now + RefreshEvery;          // only now, with the copy kept: a page that is left in between (its request ends here) must not leave "asked a moment ago" and no client
                 await _store.MarkHubConnectionsAsync(provider, fresh.ClientId, ct);          // what was connected with this very client id stays protected also when the copy goes (decision 892)
                 return;
             }

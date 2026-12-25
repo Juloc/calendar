@@ -15,7 +15,7 @@ public sealed record ConnectStarted(string Url);
 public sealed record ConnectBackInput(string? Code, string? State, string? Iss, string? Error, string Origin);
 
 /// <summary>What a connect made, for the page that says so.</summary>
-public sealed record ConnectDone(string Name, string Kind, string[] Scopes, bool SignIn, bool Ai, string? AiHost = null);
+public sealed record ConnectDone(string Name, string Kind, string[] Scopes, bool SignIn, bool Ai, string? AiHost = null, IReadOnlyList<ConnectMissing>? Missing = null);
 
 /// <summary>What the page of the asking half shows: the connections of this app.</summary>
 public sealed record AskView(IReadOnlyList<ConnectionRow> Connections);
@@ -236,6 +236,8 @@ public sealed class FinishConnectAsk(DataSources data, AppConnectionStore store,
         // what is kept is what was asked AND granted: the granter may list more or less, and neither widens what this app uses
         var granted = answer.Scopes.Intersect(ask.Want, StringComparer.Ordinal).ToArray();
         if (granted.Length == 0) return await Failed(ConnectOutcome.BadAnswer, "The answer of the other app is not valid.", "none of the asked rights granted");
+        // what was asked for and the granter could not give now (decision 1057): told to the person, never more than what was asked and is not granted
+        var missing = answer.Missing?.Where(m => ask.Want.Contains(m.Scope, StringComparer.Ordinal) && !granted.Contains(m.Scope, StringComparer.Ordinal)).ToList();
         var hub = ask.Kind == ConnectionKind.Hub;
         var signin = hub && granted.Contains("signin", StringComparer.Ordinal) ? answer.SignIn : null;
         var askedAi = hub && granted.Contains("ai", StringComparer.Ordinal);
@@ -285,9 +287,9 @@ public sealed class FinishConnectAsk(DataSources data, AppConnectionStore store,
             if (!await ConnectWriter.WriteAsync(store, hubKeys, hubSettings, tx, new ConnectWrite(ask.Granter, ask.Kind, name, answer, scopes, issuer, clientId, aiBase, keyHash, aiKeyHash, signin, ai, askedAi, previous, current, own, cfg, c.UserId), done))
             { await tx.RollbackAsync(); return await Failed(ConnectOutcome.OtherKind, "This address is connected in another way. Unlink it first.", "another kind of connection is stored"); }
             var aiHost = ai is null ? null : AskRules.NameOf(ai.Base);
-            await audit.AddAsync(tx, who, "connect.link.done", ip, $"{ask.Kind} {ask.Granter} scopes={string.Join(",", scopes)}{(signin is null ? "" : " signin")}{(aiHost is null ? "" : " ai=" + aiHost)}{(answer.KeyKept ? " key kept" : " new key")}", done);
+            await audit.AddAsync(tx, who, "connect.link.done", ip, $"{ask.Kind} {ask.Granter} scopes={string.Join(",", scopes)}{(signin is null ? "" : " signin")}{(aiHost is null ? "" : " ai=" + aiHost)}{(answer.KeyKept ? " key kept" : " new key")}{(missing is { Count: > 0 } ? " missing=" + string.Join(",", missing.Select(m => m.Scope + ":" + m.Code)) : "")}", done);
             await tx.CommitAsync(done);
-            result = new ConnectDone(name, ask.Kind, scopes, signin is not null, ai is not null, aiHost);
+            result = new ConnectDone(name, ask.Kind, scopes, signin is not null, ai is not null, aiHost, missing is { Count: > 0 } ? missing : null);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

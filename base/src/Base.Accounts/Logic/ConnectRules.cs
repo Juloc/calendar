@@ -51,6 +51,9 @@ public static partial class ConnectRules
     /// <summary>The id an asking app says the hub knows it by (<c>client_id</c> of the connect request): the plain id of an app (kebab-case, C-18), at most 64 characters. A claim only, see <see cref="ConnectedApp.ClientId"/>.</summary>
     public static bool ClientIdOk(string? id) => id is { Length: >= 1 and <= 64 } && id[0] != '-' && id[^1] != '-' && !id.Contains("--", StringComparison.Ordinal) && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
 
+    /// <summary>The shape of the code of a right that could not be given (decision 1057): a to z, digits and underscore, at most 40. The asking app reads nothing else.</summary>
+    public static bool MissingCodeOk(string? code) => code is { Length: >= 1 and <= 40 } && code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_');
+
     public static bool ScopeNameOk(string? name) => name is { Length: >= 1 and <= 40 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
     public static bool TokenShape(string? s) => s is { Length: >= 22 and <= 128 } && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '~' or '-');

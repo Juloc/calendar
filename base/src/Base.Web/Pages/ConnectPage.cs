@@ -23,6 +23,7 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
     private ConnectRequest? _request;
     private string? _problem;
     private ConnectedApp? _existing;
+    private IReadOnlyDictionary<string, ConnectUnavailable> _off = new Dictionary<string, ConnectUnavailable>();
     private bool _insecure;
     private string _appName = "";
     private string _here = "/connect";
@@ -42,6 +43,7 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
         if (_request is null) { c.Respond(StatusCodes.Status400BadRequest); return; }
         var existing = await c.Run(readApp, _request.Origin);
         if (existing.Ok) _existing = existing.Value;
+        _off = await options.UnavailableAsync(_request.Want, _request.Origin, c.Request.HttpContext.RequestAborted);
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
@@ -65,7 +67,7 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
                 var done = await c.Run(grant, new ConnectGrantInput(request, scopes, form.Get("replace") == "1", iss));
                 if (!done.Ok)
                     // a step that no press confirmed shows "Really?" on this page (the pipeline); anything else shows the consent again with the words of the error
-                    return done.Error!.Code is "return_changed" or "connect.no_scope" ? PageResult.Again(done.Error) : PageResult.From(done.Error);
+                    return done.Error!.Code is "return_changed" or "connect.no_scope" or "connect.nothing" ? PageResult.Again(done.Error) : PageResult.From(done.Error);
                 return PageResult.GoOn(ConnectRules.WithQuery(request.Return, ("code", done.Value.Code), ("state", request.State), ("iss", iss)));
 
             default:
@@ -103,15 +105,23 @@ internal sealed class ConnectPage(ReadConnectedApp readApp, GrantConnect grant, 
         }
         var form = new List<IComponent> { new El(Tag.P, new T("connect.scopes")).Class("muted") };
         foreach (var key in _request.Want)
-            form.Add(new FormCheck("scope_" + key, options.Scopes.First(s => s.Key == key).TextKey, Form, start: true));
+        {
+            var text = options.Scopes.First(s => s.Key == key).TextKey;
+            // a right that cannot be given now (decision 1057): no tick, greyed, with the one sentence why
+            form.Add(_off.TryGetValue(key, out var why)
+                ? new El(Tag.Div, new FormCheck("scope_" + key, text, Form) { Disabled = true }, new El(Tag.P, new T("connect.off"), new Text(" "), new T(why.TextKey)).Class("muted")).Class("connect-off")
+                : new FormCheck("scope_" + key, text, Form, start: true));
+        }
         // another page of the SAME origin than last time (another origin is another app: the row is found by the origin), unless it is the family's own fixed one: the person says that they expect it, above the buttons
         if (_existing is { ReturnUri.Length: > 0 } last && ConnectRules.ReturnNeedsTick(last.ReturnUri, _request.Return))
         {
             form.Add(Notice.Warn(new Say("connect.return_was", ("was", ConnectRules.ReturnPath(last.ReturnUri)), ("now", ConnectRules.ReturnPath(_request.Return)))));
             form.Add(new FormSwitch("replace", "connect.replace", Form, false));
         }
+        var nothing = _request.Want.All(_off.ContainsKey);
+        if (nothing) form.Add(Notice.Warn("connect.nothing"));
         form.Add(new El(Tag.Div,
-            new Button("connect.allow", ButtonKind.Primary) { Name = "do", Value = "allow", IconName = Ic.Check },
+            new Button("connect.allow", ButtonKind.Primary) { Name = "do", Value = "allow", IconName = Ic.Check, Disabled = nothing },
             new Button("connect.deny", ButtonKind.Quiet) { Name = "do", Value = "deny", IconName = Ic.X }).Class("form-actions").Class("reverse"));
         // posts to this very address, query and all: the request is read again from it, and a step-up that comes back lands on the same page
         items.Add(new Form(_here, [.. form]) { Confirms = "connect.grant" });

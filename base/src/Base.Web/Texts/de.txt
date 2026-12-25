@@ -802,6 +802,19 @@ own.remove_text = Adresse und Schlüssel der KI werden gelöscht. Die KI nutzt d
 
 # connect: die Zustimmungsseite einer App, mit der sich andere Apps verbinden dürfen (CONTRACT-03)
 connect.title = App verbinden
+connect.off = Geht gerade nicht:
+connect.off.no_ai = Es ist keine KI-App verbunden.
+connect.off.no_address = Die Zentrale hat noch keine Adresse.
+connect.nothing = Verbinden geht gerade nicht: Keines dieser Rechte kann jetzt gegeben werden.
+linkto.missing = Noch nicht alles ist dabei.
+linkto.missing.no_ai = Die KI: Dort ist noch keine KI-App verbunden.
+linkto.missing.no_address = Die Anmeldung über die Zentrale: Sie hat noch keine Adresse.
+linkto.missing.other = Etwas, worum diese App gebeten hat, geht dort gerade nicht.
+linkto.missing.rest = Alles andere geht. Wenn das erledigt ist, verbinde einmal neu.
+linkto.r.unavailable = Die andere App kann gerade nichts davon freigeben. Es wurde nichts gespeichert. Versuche es später noch einmal.
+err.unavailable = Davon geht gerade nichts. Versuche es später noch einmal.
+err.connect.unavailable = Die andere App kann gerade nichts davon freigeben.
+err.connect.nothing = Keines der angehakten Rechte kann gerade gegeben werden.
 connect.wants = {app} möchte sich mit {here} verbinden.
 connect.wants_unnamed = Diese App möchte sich mit {here} verbinden.
 connect.details = Einzelheiten

@@ -802,6 +802,19 @@ own.remove_text = Address and key of the AI are deleted. The AI then uses the co
 
 # connect: the consent page of an app that lets other apps connect to it (CONTRACT-03)
 connect.title = Connect an app
+connect.off = Not possible now:
+connect.off.no_ai = No AI app is connected.
+connect.off.no_address = The centre has no address yet.
+connect.nothing = You cannot connect right now: none of these rights can be given.
+linkto.missing = Not everything is in yet.
+linkto.missing.no_ai = The AI: no AI app is connected there yet.
+linkto.missing.no_address = Signing in through the centre: it has no address yet.
+linkto.missing.other = Something this app asked for is not possible there right now.
+linkto.missing.rest = Everything else works. When that is done, connect once more.
+linkto.r.unavailable = The other app can give none of this right now. Nothing was stored. Try again later.
+err.unavailable = None of this can be given right now. Try again later.
+err.connect.unavailable = The other app can give none of this right now.
+err.connect.nothing = None of the ticked rights can be given now.
 connect.wants = {app} wants to connect to {here}.
 connect.wants_unnamed = This app wants to connect to {here}.
 connect.details = Details
