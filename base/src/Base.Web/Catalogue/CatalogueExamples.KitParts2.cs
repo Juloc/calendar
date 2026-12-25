@@ -210,6 +210,23 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Calendar", "Agenda with entries over several days", "Runs turn the list into a table with two lanes: an entry over several days is one soft band down its rows, its name written vertically once and kept in sight while scrolling. A band too short for its name, and a third one at the same time, is an entry of its first day. Days that only hold bands are one low row. A list that loads more carries the lanes (LanesOf, Lanes) and the band goes on as one.", typeof(Agenda), typeof(AgendaRun))]
+    private static IComponent KitAgendaRunsExample()
+    {
+        // show
+        static DateOnly D(int day) => new(2026, 12, day);
+        AgendaDay[] days = [
+            new AgendaDay(D(21), [new AgendaEntry("Dentist", "10:00–11:00", 2, "/base/catalog")], "/base/catalog"),
+            new AgendaDay(D(24), [new AgendaEntry("Family dinner", "18:00–20:00", 3, "/base/catalog")], "/base/catalog"),
+            new AgendaDay(D(28), [new AgendaEntry("Run", "08:00–08:45", 2, "/base/catalog")], "/base/catalog")];
+        AgendaRun[] runs = [
+            new("holiday", "Holiday", "to 6 Jan", 5, D(21), new DateOnly(2027, 1, 6), "/base/catalog"),
+            new("visit", "Grandma visits", "24 to 28 Dec", 6, D(24), D(28), "/base/catalog") { Selected = true },
+            new("fair", "Trade fair", "29 to 30 Dec", 1, D(29), D(30), "/base/catalog")];
+        return new Agenda("catalog.agenda.label", D(21), days) { Runs = runs, RunsFrom = D(21), RunsTo = D(31), Id = "cat-runs" };
+        // end
+    }
+
     [Example("Lists", "Week-square year grid", "A year as one square for each week, in five shades by how much there was that week (a habit kept, a backup made), the week of today ringed. The picture is one image for a screen reader.", typeof(YearGrid))]
     private static IComponent KitYearExample()
     {

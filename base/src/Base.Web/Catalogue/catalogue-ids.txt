@@ -6,6 +6,7 @@ action-bar-with-selection-and-save
 actions-that-fit-their-card--and-the-keys-at-a-row-s-end
 add-bar
 agenda--schedule-view
+agenda-with-entries-over-several-days
 ai-card
 an-opened-task
 app-grid-with-a-folder

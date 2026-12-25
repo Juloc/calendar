@@ -49,6 +49,7 @@ internal sealed class OutsideAllowPage(OutsideRegistry registry, ReadConnectAsk 
 
     private OutsideProvider? _provider;
     private ConnectionRow? _hub;
+    private bool _framed;
 
     private async ValueTask<bool> ReadAsync(PageContext c)
     {
@@ -62,6 +63,8 @@ internal sealed class OutsideAllowPage(OutsideRegistry registry, ReadConnectAsk 
 
     public override async ValueTask Load(PageContext c)
     {
+        // the session of a frame of another site is its own (partitioned): a window has not got it, so the way on is this page in a tab
+        _framed = Cookies.ReadSession(app, c.Request).Framed;
         if (await ReadAsync(c) && _hub is null) c.Redirect(ConnectAskPage.Address);
     }
 
@@ -87,6 +90,6 @@ internal sealed class OutsideAllowPage(OutsideRegistry registry, ReadConnectAsk 
         page.Add(new Card(null,
             new Muted("outside.allow_text"),
             new ProblemNotice(Form.Problem),
-            new OutsideWindow(_provider.Name, new Form(address, new Button("outside.allow", ButtonKind.Primary)) { Confirms = "connect.ask" })));
+            _framed ? new LinkButton(address, "outside.new_tab", ButtonKind.Primary) { NewTab = true, Wide = true } : new OutsideWindow(_provider.Name, new Form(address, new Button("outside.allow", ButtonKind.Primary)) { Confirms = "connect.ask" })));
     }
 }
