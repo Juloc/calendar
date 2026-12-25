@@ -1,4 +1,4 @@
-# Pages the walkthrough looks at besides the places (base/tools/walkthrough.sh): every view of the calendar and both views of the routines.
+# Pages the walkthrough looks at besides the places (base/tools/walkthrough.sh): every view of the calendar and the routines and their windows.
 /?view=day
 /?view=3day
 /?view=week
@@ -7,7 +7,6 @@
 /?view=agenda
 /?view=day&family=1
 /plan
-/plan?view=tiles
 # the date of the bar, and the entry sheet with its date field
 /date?view=day
 /entries/quick

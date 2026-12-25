@@ -742,7 +742,7 @@ public sealed class EntryStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>Blocks that were never decided and whose day is over become "skipped": counted, not dropped (ARCHITECTURE.md 4.6).</summary>
     public async Task<int> SkipPastBlocksAsync(Guid userId, DateTimeOffset before, CancellationToken ct = default)
     {
-        return await db.ExecAsync("update entry set state = 'skipped', updated_at = now() where user_id = $1 and origin in ('routine', 'task') and state = 'planned' and deleted_at is null and ends_at < $2", ct, userId, before);
+        return await db.ExecAsync("update entry set state = 'skipped', lapsed = true, updated_at = now() where user_id = $1 and origin in ('routine', 'task') and state = 'planned' and deleted_at is null and ends_at < $2", ct, userId, before);
     }
 
     /// <summary>

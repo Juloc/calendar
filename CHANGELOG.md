@@ -4,6 +4,11 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Pausing, deleting and changing a routine can be taken back; a deleted one is kept for 30 days.
+- A routine that does not fit says why and suggests a free place you can take (and take back).
+- The app tells a block it skipped itself from one you left out.
+- Routines can have a colour and a symbol; without one the app gives a fixed one.
+- Routines are a week: a row for each, a sign for each day that you tick; what does not fit says why and offers a free place. Saving in a window no longer loads the page.
 - Month: a bar that goes on ends flush with the edge of its field, also in the first and the last week shown (there it looked finished).
 - Overview: an entry over several days is one wide band with its name written vertically, named once and running through its days, instead of standing on every day; days with nothing but such bands are one low line. Also when the list loads more.
 - **Connecting Google in one go:** also inside JulOS' window and in the phone app (Google opens in a window of its own that closes again), the last step happens by itself, your own calendars are there at once and one page asks which others to show.

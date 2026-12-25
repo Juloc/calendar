@@ -1,6 +1,4 @@
 class	src/Calendar/Components/Parts.cs	rm
-class	src/Calendar/Pages/Plan/RoutinePages.cs	field
-class	src/Calendar/Pages/Plan/RoutinePages.cs	field-label
 css	src/Calendar/Assets/app.css	#dialog-form:has(select[name="repeat"] > option[value="none"]:checked) .field:has([name="until"])
 css	src/Calendar/Assets/app.css	#dialog-form:not(:has(select[name="kind"] > option[value="break"]:checked)) .field:has([name="afterWorkMinutes"])
 css	src/Calendar/Assets/app.css	#dialog-form:not(:has(select[name="repeat"] > option[value="custom"]:checked)) .fld-pair:has([name="every"])

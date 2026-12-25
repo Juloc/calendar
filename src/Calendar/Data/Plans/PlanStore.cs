@@ -29,11 +29,12 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     // ---------- input of a run ----------
 
-    public Task<List<ExistingRow>> ExistingAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default) =>
+    /// <summary><paramref name="standsFrom"/>: also a routine block the person placed that lies earlier but stands for this day or a later one (<see cref="DayPlanner.StandsFor"/>).</summary>
+    public Task<List<ExistingRow>> ExistingAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default, DateOnly? standsFrom = null) =>
         db.QueryAsync("""
             select id, plan_key, coalesce(routine_id, todo_item_id, task_id), starts_at, ends_at, state, pinned, calendar_id, title from entry
-            where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, todo_item_id, task_id) is not null and plan_key is not null and starts_at < $3 and ends_at > $2 and (deleted_at is null or state = 'cancelled')
-            """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.Time(3), r.Time(4), r.GetString(5), r.GetBoolean(6), r.IsDBNull(7) ? null : r.GetGuid(7), r.GetString(8)), ct, userId, from, to);
+            where user_id = $1 and origin in ('routine', 'task') and coalesce(routine_id, todo_item_id, task_id) is not null and plan_key is not null and starts_at < $3 and (ends_at > $2 or (origin = 'routine' and pinned and split_part(plan_key, '|', 2) >= $4)) and (deleted_at is null or state = 'cancelled')
+            """, r => new ExistingRow(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.Time(3), r.Time(4), r.GetString(5), r.GetBoolean(6), r.IsDBNull(7) ? null : r.GetGuid(7), r.GetString(8)), ct, userId, from, to, standsFrom?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? "9999");
 
     /// <summary>Blocks whose routine or former own task is gone (the foreign key was set to null): they have no owner and are swept away by the next run (owner id: empty).</summary>
     public Task<List<ExistingRow>> OrphansAsync(Guid userId, DateTimeOffset from, CancellationToken ct = default) =>
@@ -44,7 +45,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     /// <summary>The people the morning run is for: active, with an active routine or an open To-Do item.</summary>
     public Task<List<Guid>> MorningUsersAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active) or exists (select 1 from todo_item t where t.user_id = u.id))", r => r.GetGuid(0), ct);
+        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active and r.deleted_at is null) or exists (select 1 from todo_item t where t.user_id = u.id))", r => r.GetGuid(0), ct);
 
     /// <summary>Runs and their changes, and the journal's rows, older than ninety days go (the entries stay).</summary>
     public async Task PurgeOldRunsAsync(CancellationToken ct = default)
@@ -53,22 +54,26 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
         await db.ExecAsync(EntryJournal.PurgeSql, ct);          // the journal of the person's and the AI's changes is kept as long
     }
 
+    /// <summary>The dates of the person that block time ($1 person, $2 from, $3 to, $4 through the AI's eyes): busy, with a time of day, not made by the planner. Read with <see cref="ReadBusy"/>, spread with <see cref="Expand"/>.</summary>
+    public static readonly string BusySql = $"""
+        select e.starts_at, e.ends_at, e.kind, e.all_day, e.recur, e.exdates, e.zone, e.title from entry e left join google_calendar g on g.id = e.calendar_id
+        where e.user_id = $1 and e.origin not in ('routine', 'task') and e.busy and not e.all_day and e.deleted_at is null and e.state in ('planned', 'done') and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
+          and (not $4 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
+        """;
+
+    public sealed record BusyRow(DateTimeOffset Start, DateTimeOffset End, string Kind, string? Recur, DateOnly[] Exdates, string Zone, string? Title);
+
+    public static BusyRow ReadBusy(NpgsqlDataReader r) => new(r.Time(0), r.Time(1), r.GetString(2) == "appointment" ? "appointment" : "event", r.TextOrNull(4), r.GetFieldValue<DateOnly[]>(5), r.GetString(6), r.TextOrNull(7));
+
+    /// <summary>The times a row blocks: a repeat blocks time on every one of its days.</summary>
+    public static IEnumerable<(BusySpan Span, string? Title)> Expand(BusyRow e, DateTimeOffset from, DateTimeOffset to) =>
+        e.Recur is null
+            ? [(new BusySpan(e.Start, e.End, e.Kind), e.Title)]
+            : Calendar.Entries.Recurrence.Expand(e.Start, e.End, false, e.Zone, e.Recur, e.Exdates, from, to).Select(o => (new BusySpan(o.Start, o.End, e.Kind), e.Title));
+
     /// <summary>The person's own dates in the range that block time: busy, with a time of day, not made by the planner (those are the "existing" blocks). With <paramref name="aiEyes"/> a calendar the AI may see nothing of does not count.</summary>
-    public async Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default, bool aiEyes = false)
-    {
-        var rows = await db.QueryAsync($"""
-            select e.starts_at, e.ends_at, e.kind, e.all_day, e.recur, e.exdates, e.zone from entry e left join google_calendar g on g.id = e.calendar_id
-            where e.user_id = $1 and e.origin not in ('routine', 'task') and e.busy and not e.all_day and e.deleted_at is null and e.state in ('planned', 'done') and e.starts_at < $3 and (e.ends_at > $2 or e.recur is not null)
-              and (not $4 or {Calendar.Google.GoogleStore.AiLoose} or {Calendar.Google.GoogleStore.AiAny})
-            """, r => (Start: r.Time(0), End: r.Time(1), Kind: r.GetString(2) == "appointment" ? "appointment" : "event", Recur: r.TextOrNull(4), Ex: r.GetFieldValue<DateOnly[]>(5), Zone: r.GetString(6)), ct, userId, from, to, aiEyes);
-        var spans = new List<BusySpan>();
-        foreach (var e in rows)
-        {
-            if (e.Recur is null) { spans.Add(new BusySpan(e.Start, e.End, e.Kind)); continue; }
-            foreach (var o in Calendar.Entries.Recurrence.Expand(e.Start, e.End, false, e.Zone, e.Recur, e.Ex, from, to)) spans.Add(new BusySpan(o.Start, o.End, e.Kind));          // a repeat blocks time on every one of its days
-        }
-        return spans;
-    }
+    public async Task<List<BusySpan>> BusyAsync(Guid userId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default, bool aiEyes = false) =>
+        [.. (await db.QueryAsync(BusySql, ReadBusy, ct, userId, from, to, aiEyes)).SelectMany(r => Expand(r, from, to)).Select(x => x.Span)];
 
     // ---------- applying a run ----------
 
@@ -102,7 +107,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                     {
                         await using var alive = conn.Cmd(tx, c.Origin == "task"
                             ? "select exists (select 1 from todo_item where user_id = $1 and item_id = $2)"
-                            : "select exists (select 1 from routine where user_id = $1 and id = $2 and active)", userId, owner);
+                            : "select exists (select 1 from routine where user_id = $1 and id = $2 and active and deleted_at is null)", userId, owner);
                         if (!(bool)(await alive.ExecuteScalarAsync(ct))!) continue;
                     }
                     // a name that is taken already (by a block that is still active) is not made twice
@@ -197,7 +202,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     /// edited since is left alone. What the person takes back is their decision: moved or restored blocks are pinned, and a block that is taken back is "cancelled",
     /// so the planner does not lay it again that day.
     /// </summary>
-    public Task<(int Undone, int Kept)?> UndoAsync(Author by, Guid runId, CancellationToken ct = default) =>
+    public Task<(int Undone, int Kept)?> UndoAsync(Author by, Guid runId, CancellationToken ct = default, bool pin = true) =>
         db.InTransactionAsync<(int, int)?>(async (conn, tx) =>
         {
             var userId = by.UserId;
@@ -211,7 +216,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
             await using (var r = await cmd.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) changes.Add(PlanUndo.Read(r));
             foreach (var c in changes)
-                if (await TakeBackAsync(sql, by, c, ct)) undone++; else kept++;
+                if (await TakeBackAsync(sql, by, c, ct, pin)) undone++; else kept++;
             return (undone, kept);
         }, ct);
 
@@ -225,7 +230,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
     /// <summary>
     /// Takes one change of a run back, only while the entry is still as the run left it, marks it (<c>undone</c>) and journals what the taking back did. False when the entry was changed since: nothing is touched. The caller holds the person's lock.
     /// </summary>
-    public static async ValueTask<bool> TakeBackAsync(SqlTx tx, Author by, PlanUndo c, CancellationToken ct)
+    public static async ValueTask<bool> TakeBackAsync(SqlTx tx, Author by, PlanUndo c, CancellationToken ct, bool pin = true)
     {
         var userId = by.UserId;
         var before = await EntryWrites.LockedAsync(tx, userId, c.Entry, ct);
@@ -251,7 +256,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
                 break;
             case "remove":
                 // not when a later run has made the same name again (then the block is already there: this change counts as kept)
-                done = await tx.ExecAsync("update entry set deleted_at = null, pinned = true, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and deleted_at is not null and (origin not in ('routine', 'task') or routine_id is not null or todo_item_id is not null) and (todo_item_id is null or exists (select 1 from todo_item t where t.user_id = entry.user_id and t.item_id = entry.todo_item_id and t.occurrence = entry.todo_occurrence)) and not exists (select 1 from entry e2 where e2.user_id = entry.user_id and e2.plan_key = entry.plan_key and e2.deleted_at is null and e2.id <> entry.id)", ct, userId, c.Entry) == 1;
+                done = await tx.ExecAsync("update entry set deleted_at = null, pinned = pinned or $3, updated_at = now() where user_id = $1 and id = $2 and state = 'planned' and deleted_at is not null and not exists (select 1 from routine x where x.user_id = entry.user_id and x.id = entry.routine_id and x.deleted_at is not null) and (origin not in ('routine', 'task') or routine_id is not null or todo_item_id is not null) and (todo_item_id is null or exists (select 1 from todo_item t where t.user_id = entry.user_id and t.item_id = entry.todo_item_id and t.occurrence = entry.todo_occurrence)) and not exists (select 1 from entry e2 where e2.user_id = entry.user_id and e2.plan_key = entry.plan_key and e2.deleted_at is null and e2.id <> entry.id)", ct, userId, c.Entry, pin) == 1;
                 break;
         }
         await tx.ExecAsync("update plan_change set undone = $3 where user_id = $1 and id = $2", ct, userId, c.Id, done);

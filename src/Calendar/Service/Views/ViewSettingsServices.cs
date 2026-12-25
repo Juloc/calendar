@@ -47,7 +47,7 @@ public sealed class ReadViewSetup : Service<None, ViewSetup>
     private const string FeedsSql = "select id, kind, title, shown from fixed_source where user_id = $1 order by kind = 'birthdays', lower(title), id";
 
     private const string HasSql = """
-        select exists (select 1 from routine where user_id = $1) or exists (select 1 from entry where user_id = $1 and origin = 'routine' and deleted_at is null),
+        select exists (select 1 from routine where user_id = $1 and deleted_at is null) or exists (select 1 from entry where user_id = $1 and origin = 'routine' and deleted_at is null),
                exists (select 1 from entry where user_id = $1 and origin = 'task' and deleted_at is null),
                exists (select 1 from google_calendar where user_id <> $1 and shared_with_family and family_visibility <> 'none' and chosen and hidden_at is null)
         """;

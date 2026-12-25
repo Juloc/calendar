@@ -351,14 +351,20 @@ public sealed class SetBlockState(Calendar.TodoLine.TodoTicks ticks) : Service<B
         return v.Error;
     }
 
-    protected override async ValueTask<Result<EntryDto>> Run(Call<BlockStateInput> c)
+    protected override ValueTask<Result<EntryDto>> Run(Call<BlockStateInput> c) => BlockStates.SetAsync(c, ticks, c.In.Id, c.In.State);
+}
+
+/// <summary>The one way the state of a block changes, for <see cref="SetBlockState"/> and the routine week's tick.</summary>
+internal static class BlockStates
+{
+    public static async ValueTask<Result<EntryDto>> SetAsync<T>(Call<T> c, Calendar.TodoLine.TodoTicks ticks, Guid id, string state)
     {
-        if (await AiCalendar.RefusalAsync(c, c.In.Id, AiCalendar.UseMove) is { } refused) return refused;
-        var before = c.Recording ? await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct) : null;
-        if (await ticks.BlockAsync(c.UserId, c.In.Id, c.In.State, c.Ct) is { } todo) return todo;
-        if (!await EntryWrites.SetStateAsync(c.Tx, Writers.By(c), c.In.Id, c.In.State, c.Ct)) return Error.NotFound();
-        if (c.In.State != "done") await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);                          // time came free (or was taken back): the plan is made again
-        var row = await EntryWrites.FirstAsync(c.Tx, c.UserId, c.In.Id, c.Ct);
+        if (await AiCalendar.RefusalAsync(c, id, AiCalendar.UseMove) is { } refused) return refused;
+        var before = c.Recording ? await EntryWrites.FirstAsync(c.Tx, c.UserId, id, c.Ct) : null;
+        if (await ticks.BlockAsync(c.UserId, id, state, c.Ct) is { } todo) return todo;
+        if (!await EntryWrites.SetStateAsync(c.Tx, Writers.By(c), id, state, c.Ct)) return Error.NotFound();
+        if (state != "done") await c.Tx.ExecAsync(PlanStore.MarkDirtySql, c.Ct, c.UserId);                          // time came free (or was taken back): the plan is made again
+        var row = await EntryWrites.FirstAsync(c.Tx, c.UserId, id, c.Ct);
         if (row is null) return Error.NotFound();
         if (before is not null) c.Changed("update", AiRecords.EntryEntity, row.Id.ToString("D"), AiRecords.Shown(before), AiRecords.Shown(row));          // TOOL-06 (no undo: it would need the before state, the base's undo has an id only)
         return EntryDtos.Own(row);

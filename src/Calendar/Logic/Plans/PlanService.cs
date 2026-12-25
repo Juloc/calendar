@@ -32,7 +32,7 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
             r.Flexible, r.MinGapMinutes, r.AfterWorkMinutes, r.Priority, r.StartsOn, r.EndsOn)).ToList();
         var openTasks = await todoStore.PlannableAsync(userId, ct);          // To-Do's open items (ARCHITECTURE.md, "To-Do blocks")
         var taskSpecs = openTasks.Select((t, i) => new TaskSpec(t.Id, t.Title, Math.Max(0, t.Minutes - t.DoneMinutes), t.MinPart, t.Splittable, t.DueOn, t.NotBefore, t.Priority, t.Skips, i, Repeats: t.Occurrence != "-")).Where(t => t.MinutesLeft > 0).ToList();
-        var existing = await plans.ExistingAsync(userId, from.AddDays(-1), to.AddDays(1), ct);
+        var existing = await plans.ExistingAsync(userId, from.AddDays(-1), to.AddDays(1), ct, standsFrom: today);
         existing = [.. existing, .. await plans.OrphansAsync(userId, started, ct)];        // blocks of a routine or task that is gone are swept away by this run
         var mine = await plans.BusyAsync(userId, from.AddDays(-1), to.AddDays(1), ct);
         var others = (await entries.ListFamilyAsync(userId, from.AddDays(-1), to.AddDays(1), 1000, ct)).Where(e => !e.AllDay).Select(e => new BusySpan(e.Start, e.End, "event", Other: true));
@@ -76,14 +76,22 @@ public sealed class PlanService(PlanStore plans, RoutineStore routines, Calendar
     /// Routines are deleted: their blocks that are still ahead and were not placed or decided by the person are removed in one run that can be taken back (one read, one run). What is done,
     /// skipped or placed by hand stays as an entry of its own.
     /// </summary>
-    public async Task RemoveOwnersAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct, string by = "person")
+    public async Task<Guid?> RemoveOwnersAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken ct, string by = "person")
     {
-        if (ids.Count == 0) return;
+        if (ids.Count == 0) return null;
         var now = clock.GetUtcNow();
         var existing = await plans.ExistingAsync(userId, now, now.AddYears(1), ct);
         var removed = existing.Where(e => ids.Contains(e.RoutineId) && e.State == "planned" && !e.Pinned && e.Start >= now).Select(e => new PlanStore.Removed(e, "routine_gone")).ToList();
-        if (removed.Count == 0) return;
-        await plans.ApplyAsync(userId, by, "UTC", null, [], [], removed, null, now, ct);
+        if (removed.Count == 0) return null;
+        var run = await plans.ApplyAsync(userId, by, "UTC", null, [], [], removed, null, now, ct);
+        worker.Nudge();
+        return run;
+    }
+
+    /// <summary>Puts back exactly what <see cref="RemoveOwnersAsync"/> took (pause or delete of a routine): the blocks are as they were, not pinned.</summary>
+    public async Task RestoreRemovedAsync(Calendar.Entries.Author by, Guid runId, CancellationToken ct)
+    {
+        await plans.UndoAsync(by, runId, ct, pin: false);
         worker.Nudge();
     }
 

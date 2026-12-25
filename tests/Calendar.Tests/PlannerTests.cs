@@ -60,6 +60,25 @@ public class PlannerTests
         Assert.Equal(5, o.Blocks.Count);
     }
 
+    [Fact]
+    public void A_block_the_person_placed_counts_for_the_day_it_stands_for_not_the_day_it_lies_on()
+    {
+        // Monday did not fit and was placed on Wednesday: Wednesday keeps its own block, Monday gets no second one
+        var placed = new ExistingBlock($"{Walk:N}|{Mon:yyyy-MM-dd}|pabc", Walk, L(2, 19), L(2, 19, 30), "planned", true);
+        var o = DayPlanner.Plan(Input([Routine()], existing: [placed], days: 4));
+        Assert.Equal([Mon.AddDays(1), Mon.AddDays(2), Mon.AddDays(3)], o.Blocks.Select(DayOf));
+    }
+
+    [Fact]
+    public void A_placed_block_counts_for_its_week_also_when_it_lies_in_the_week_before()
+    {
+        var next = Mon.AddDays(7);
+        var placed = new ExistingBlock($"{Walk:N}|{next:yyyy-MM-dd}|pabc", Walk, L(6, 19), L(6, 19, 30), "planned", true);
+        var o = DayPlanner.Plan(Input([Routine(per: "week", mask: 31)], existing: [placed], days: 14));
+        Assert.Equal(Mon, DayPlanner.Monday(DayOf(Assert.Single(o.Blocks))));
+        Assert.Empty(o.Unplaced);
+    }
+
     // ---------- buffers, dates and the people's busy times ----------
 
     [Fact]
