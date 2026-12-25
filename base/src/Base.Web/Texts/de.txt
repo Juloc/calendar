@@ -812,6 +812,7 @@ linkto.missing.no_address = Die Anmeldung über die Zentrale: Sie hat noch keine
 linkto.missing.other = Etwas, worum diese App gebeten hat, geht dort gerade nicht.
 linkto.missing.rest = Alles andere geht. Wenn das erledigt ist, verbinde einmal neu.
 linkto.r.unavailable = Die andere App kann gerade nichts davon freigeben. Es wurde nichts gespeichert. Versuche es später noch einmal.
+err.unavailable = Davon geht gerade nichts. Versuche es später noch einmal.
 err.connect.unavailable = Die andere App kann gerade nichts davon freigeben.
 err.connect.nothing = Keines der angehakten Rechte kann gerade gegeben werden.
 connect.wants = {app} möchte sich mit {here} verbinden.
