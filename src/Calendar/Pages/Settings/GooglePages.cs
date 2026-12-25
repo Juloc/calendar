@@ -22,6 +22,8 @@ public sealed class GoogleFinishPage(FinishGoogle finish, ReadGoogleAccounts rea
         var before = await c.Run(readAccounts, new None());
         if (!before.Ok) return PageResult.Fail(before.Error!);
         var result = await c.Run(finish, new None());
+        // the page of the connection says which part of Google is still off, with the key that turns it on
+        if (result is { Ok: false, Error.Code: "outside.api_off" }) return PageResult.Redirect("/settings/google");
         if (!result.Ok)
             // "back" in the browser presses a finish that is done a second time (or one that ran out): with an account there the person goes back to it and is told that nothing new came
             return result.Error!.Code == "outside.flow" && before.Value.Accounts.Count > 0 ? PageResult.Redirect("/settings/google", "google.nothing_new") : PageResult.Again(result.Error);
