@@ -158,6 +158,11 @@ class BSwap extends HTMLElement {
 }
 
 // a window over the page saved something and the page named its parts (DialogHost.js, SwapPart.AfterDialog)
-document.addEventListener('base:swap-parts', (event) => { event.detail.ok = swapIn(event.detail.next, event.detail.names, document.body); });
+// A named part the new page does not have any more (and that did not say it may go, data-swap-gone) is a page that changed more than its parts: nothing is swapped, the page loads.
+document.addEventListener('base:swap-parts', (event) => {
+  const { next, names } = event.detail;
+  const whole = names.every((name) => next.querySelector(PART(name)) || document.querySelector(PART(name))?.hasAttribute('data-swap-gone'));
+  event.detail.ok = whole && swapIn(next, names, document.body, null, true, true);
+});
 
 customElements.define('b-swap', BSwap);

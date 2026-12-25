@@ -36,9 +36,18 @@ public sealed class ErrorPages(TextCatalog texts, Assets assets, ShellInfo? shel
         }
 
         caller ??= await SignedInAsync(ctx);
+        await WriteCardAsync(ctx, status, "error." + ErrorCard.Look(status).Key + ".title", new ErrorCard(status, retryAfter), caller);
+    }
 
+    /// <summary>
+    /// One card in the middle of an empty page, as the answers above: for a door that must say something in the app's look and is no page (the frame's way to a provider, decision 1054). Status 200 unless named; never kept.
+    /// </summary>
+    public async Task WriteCardAsync(HttpContext ctx, int status, string titleKey, IComponent card, Caller? caller = null)
+    {
+        var response = ctx.Response;
+        response.StatusCode = status;
+        response.Headers.CacheControl = "no-store";
         var set = texts.For(caller?.Language, ctx.Request.Headers.AcceptLanguage);
-        var key = ErrorCard.Look(status).Key;
         using var content = new PooledBuffer(4 * 1024);
         using var head = new PooledBuffer(1024);
         var uses = new PageUses();
@@ -46,11 +55,11 @@ public sealed class ErrorPages(TextCatalog texts, Assets assets, ShellInfo? shel
         var h = new Html(content, set, null, icons, uses);
         h.Open(Tag.Body);
         h.Open(Tag.Main); h.Class("auth"u8);
-        new ErrorCard(status, retryAfter).Write(ref h);
+        card.Write(ref h);
         h.Close(Tag.Main);
         h.Close(Tag.Body);
         h.Close(Tag.Html);
-        PageDocument.WriteHead(new Html(head, set), "error." + key + ".title", null, shell?.NameFor(set.Language), set, caller, assets, uses, look: shell?.Look, keyboardResizes: shell?.KeyboardResizes ?? false, appTouch: shell?.AppTouch ?? false);
+        PageDocument.WriteHead(new Html(head, set), titleKey, null, shell?.NameFor(set.Language), set, caller, assets, uses, look: shell?.Look, keyboardResizes: shell?.KeyboardResizes ?? false, appTouch: shell?.AppTouch ?? false);
 
         response.ContentType = "text/html; charset=utf-8";
         response.ContentLength = head.WrittenCount + content.WrittenCount;

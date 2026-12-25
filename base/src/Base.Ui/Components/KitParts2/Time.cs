@@ -273,7 +273,7 @@ public static class TimeGrid
 
     // the rows of the all-day row where a way to the rest is given: three on a wide screen, two on a phone; what has no room is counted in "+n"
     private const int WideRows = 3, PhoneRows = 2;
-    private static readonly string[] BarClasses = [.. Enumerable.Range(0, 8).Select(i => "ad-w" + i.ToString(CultureInfo.InvariantCulture))];
+    private static readonly string[] BarClasses = [.. Enumerable.Range(0, 8).Select(i => "wd-w" + i.ToString(CultureInfo.InvariantCulture))];
 
     /// <summary>
     /// The all-day row: the label in the gutter and, for each day, a cell of small plates and task chips, one below the other. Entries with the same <see cref="AllDayItem.Span"/> on days that follow each other are one bar
@@ -287,11 +287,11 @@ public static class TimeGrid
         if (!any) return;
         IReadOnlyList<AllDayItem> Of(int d) => d < perDay.Count && perDay[d] is { } items ? items : [];
         var lanes = SpanLanes.Place([.. Enumerable.Range(0, days).Select(d => (IReadOnlyList<string?>)[.. Of(d).Select(i => i.Span)])]);
-        h.Open(Tag.Div); h.Class("ad"u8);
-        h.Open(Tag.Span); h.Class("ad-label"u8); h.T("time.allday"); h.Close(Tag.Span);
+        h.Open(Tag.Div); h.Class("wd"u8);
+        h.Open(Tag.Span); h.Class("wd-label"u8); h.T("time.allday"); h.Close(Tag.Span);
         for (var d = 0; d < days; d++)
         {
-            h.Open(Tag.Div); h.Class("ad-cell"u8);
+            h.Open(Tag.Div); h.Class("wd-cell"u8);
             var hiddenWide = 0; var hiddenPhone = 0;
             for (var lane = 0; lane < lanes[d].Length; lane++)
             {
@@ -299,12 +299,12 @@ public static class TimeGrid
                 string? over = null;
                 if (more is not null)
                 {
-                    if (lane >= WideRows) over = "ad-x"; else if (lane >= PhoneRows) over = "ad-p";
+                    if (lane >= WideRows) over = "wd-x"; else if (lane >= PhoneRows) over = "wd-p";
                     if (index >= 0) { if (lane >= WideRows) hiddenWide++; if (lane >= PhoneRows) hiddenPhone++; }
                 }
                 if (index < 0 || width == 0)
                 {
-                    h.Open(Tag.Div); h.Class("ad-chip"u8); h.Class("ad-gap"u8); if (over is not null) h.Class(over);
+                    h.Open(Tag.Div); h.Class("wd-chip"u8); h.Class("wd-gap"u8); if (over is not null) h.Class(over);
                     if (index < 0) h.Set(Attr.AriaHidden, "true");
                     else { h.Open(Tag.Span); h.Class("sr-only"u8); h.Text(Of(d)[index].Title); h.Close(Tag.Span); }
                     h.Close(Tag.Div);
@@ -313,8 +313,8 @@ public static class TimeGrid
             }
             if (more is not null)
             {
-                More(ref h, more, d, hiddenWide, "ad-more-w"u8);
-                More(ref h, more, d, hiddenPhone, "ad-more-p"u8);
+                More(ref h, more, d, hiddenWide, "wd-more-w"u8);
+                More(ref h, more, d, hiddenPhone, "wd-more-p"u8);
             }
             h.Close(Tag.Div);
         }
@@ -324,7 +324,7 @@ public static class TimeGrid
     private static void More(ref Html h, Func<int, string> href, int day, int n, ReadOnlySpan<byte> cls)
     {
         if (n < 1) return;
-        h.Open(Tag.A); h.Class("ad-more"u8); h.Class(cls); h.Set(Attr.Href, href(day)); h.AttrT(Attr.AriaLabel, "time.more", ("n", n)); h.T("month.more", ("n", n)); h.Close(Tag.A);
+        h.Open(Tag.A); h.Class("wd-more"u8); h.Class(cls); h.Set(Attr.Href, href(day)); h.AttrT(Attr.AriaLabel, "time.more", ("n", n)); h.T("month.more", ("n", n)); h.Close(Tag.A);
     }
 
     // the classes of a plate that is a bar and of one in a line that has no room
@@ -332,34 +332,34 @@ public static class TimeGrid
     {
         if (over is not null) h.Class(over);
         if (item.Span is null) return;
-        h.Class("ad-bar"u8); if (width > 1) h.Class(BarClasses[Math.Min(width, 7)]); if (item.Before) h.Class("ad-cl"u8); if (item.After) h.Class("ad-cr"u8);
+        h.Class("wd-bar"u8); if (width > 1) h.Class(BarClasses[Math.Min(width, 7)]); if (item.Before) h.Class("wd-cl"u8); if (item.After) h.Class("wd-cr"u8);
     }
 
     private static void AllDayChip(ref Html h, in AllDayItem item, int width, string? over)
     {
         if (item.TickAction is { } action)
         {
-            h.Open(Tag.Div); h.Class("ad-chip"u8); h.Class("ad-task"u8); if (item.Done) h.Class("is-done"u8); Lane(ref h, item, width, over); TimeGrid.EdgeClass(ref h, item.Edge);
-            Form.Begin(ref h, action, "ad-form");
+            h.Open(Tag.Div); h.Class("wd-chip"u8); h.Class("wd-task"u8); if (item.Done) h.Class("is-done"u8); Lane(ref h, item, width, over); TimeGrid.EdgeClass(ref h, item.Edge);
+            Form.Begin(ref h, action, "wd-form");
             if (item.TickFields is { } fields)
                 foreach (var f in fields) { h.Open(Tag.Input); h.Set(Attr.Type, "hidden"); h.Set(Attr.NameOf, f.Name); h.Set(Attr.Value, f.Value); }
             h.Open(Tag.Input); h.Set(Attr.Type, "hidden"); h.Set(Attr.NameOf, TickButton.Field); h.Set(Attr.Value, item.Done ? "false" : "true");
-            h.Open(Tag.Button); h.Class("ad-tick"u8); h.Set(Attr.Type, "submit"); h.Set(Attr.AriaPressed, item.Done ? "true" : "false");
+            h.Open(Tag.Button); h.Class("wd-tick"u8); h.Set(Attr.Type, "submit"); h.Set(Attr.AriaPressed, item.Done ? "true" : "false");
             var tickKey = "time.tick"; if (item.Done) tickKey = "time.untick";
             h.AttrT(Attr.AriaLabel, tickKey, ("title", item.Title));
             if (item.Done) Icon.WriteSmall(ref h, Ic.Check);
             h.Close(Tag.Button);
             h.Close(Tag.Form);
-            h.Open(item.Href is null ? Tag.Span : Tag.A); h.Class("ad-t"u8); if (item.Href is not null) h.Set(Attr.Href, item.Href); if (item is { Href: not null, Dialog: true }) TimeGrid.OpensDialog(ref h);
+            h.Open(item.Href is null ? Tag.Span : Tag.A); h.Class("wd-t"u8); if (item.Href is not null) h.Set(Attr.Href, item.Href); if (item is { Href: not null, Dialog: true }) TimeGrid.OpensDialog(ref h);
             h.Text(item.Title);
             h.Close(item.Href is null ? Tag.Span : Tag.A);
             h.Close(Tag.Div);
             return;
         }
-        h.Open(item.Href is null ? Tag.Div : Tag.A); h.Class("ad-chip"u8); if (item.Early) h.Class("ad-early"u8); h.Class(PartWords.Category(item.Cat)); Lane(ref h, item, width, over); TimeGrid.EdgeClass(ref h, item.Edge);
+        h.Open(item.Href is null ? Tag.Div : Tag.A); h.Class("wd-chip"u8); if (item.Early) h.Class("wd-early"u8); h.Class(PartWords.Category(item.Cat)); Lane(ref h, item, width, over); TimeGrid.EdgeClass(ref h, item.Edge);
         if (item.Href is not null) h.Set(Attr.Href, item.Href);
         if (item is { Href: not null, Dialog: true }) TimeGrid.OpensDialog(ref h);
-        h.Open(Tag.Span); h.Class("ad-t"u8); h.Text(item.Title); h.Close(Tag.Span);
+        h.Open(Tag.Span); h.Class("wd-t"u8); h.Text(item.Title); h.Close(Tag.Span);
         h.Close(item.Href is null ? Tag.Div : Tag.A);
     }
 

@@ -81,11 +81,11 @@ public partial class CalendarFeedbackTests
         foreach (var n in new[] { 1, 2, 3, 4, 5 }) await EntryAsync(w, w.Anna, "Extra " + n + " (example)", "2027-03-10T00:00", "2027-03-11T00:00", allDay: true);
 
         var week = View(await Page(w.Anna, "/?view=week&date=2027-03-10"));
-        Assert.Equal(1, Count(week, "class=\"ad-t\">Trip "));
+        Assert.Equal(1, Count(week, "class=\"wd-t\">Trip "));
         Assert.Contains("href=\"/?view=day&date=2027-03-10\"", week);
         Assert.Matches("\\+\\d", week);
         var three = View(await Page(w.Anna, "/?view=3day&date=2027-03-10"));
-        Assert.Equal(1, Count(three, "class=\"ad-t\">Trip "));
+        Assert.Equal(1, Count(three, "class=\"wd-t\">Trip "));
     }
 
     [Fact]
@@ -101,8 +101,8 @@ public partial class CalendarFeedbackTests
             var html = View(await Page(w.Anna, "/?view=" + view + "&date=2027-03-10"));
             Assert.Contains("data-from=\"300\"", html);                                   // 05:00, for the early entry; not 00:00
             Assert.DoesNotContain(">04:00<", html);
-            Assert.Matches("ad-early[^>]*>\\s*<span class=\"ad-t\">Shift \\(example\\) (bis|until) 04:30<", html);
-            Assert.Contains("<span class=\"ad-t\">03:00 Taxi (example)<", html);
+            Assert.Matches("wd-early[^>]*>\\s*<span class=\"wd-t\">Shift \\(example\\) (bis|until) 04:30<", html);
+            Assert.Contains("<span class=\"wd-t\">03:00 Taxi (example)<", html);
             Assert.Equal(view == "week" ? 2 : 1, Count(html, "class=\"tg-block"));          // the shift's evening on the 9th and the early entry
         }
     }
@@ -206,5 +206,11 @@ public partial class CalendarFeedbackTests
         Assert.Contains("mg-time\">22:00", month);
         await EntryAsync(w, w.Anna, "Long (example)", "2027-03-22T10:00", "2027-03-23T10:00");
         Assert.Matches("mg-bar[^\"]*\">Long \\(example\\)<", View(await Page(w.Anna, "/?view=month&date=2027-03-01")));
+        // the last week drawn ends on Sunday 4 April, the first begins on Monday 1 March: a bar that goes on there says so
+        await EntryAsync(w, w.Anna, "Over (example)", "2027-04-02T00:00", "2027-04-08T00:00", allDay: true);
+        await EntryAsync(w, w.Anna, "Since (example)", "2027-02-26T00:00", "2027-03-03T00:00", allDay: true);
+        month = View(await Page(w.Anna, "/?view=month&date=2027-03-01"));
+        Assert.Matches("mg-bar[^\"]* mg-cr\">Over \\(example\\)<", month);
+        Assert.Matches("mg-bar[^\"]* mg-cl\">Since \\(example\\)<", month);
     }
 }

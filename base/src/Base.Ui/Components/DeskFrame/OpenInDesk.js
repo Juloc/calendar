@@ -29,7 +29,12 @@ document.addEventListener('click', (e) => {
   const link = e.target instanceof Element ? e.target.closest('a[data-in-desk][href]') : null;
   if (!link || !inDesk()) return;
   e.preventDefault();
-  const menu = link.closest('[popover]');
-  if (menu?.matches(':popover-open')) menu.hidePopover();      // the line was chosen: its menu does not stay open behind the new window
+  // the line was chosen: its menu does not stay open behind the new window. A <b-menu> closes by its <details>, as Menu.js closes it (that also takes a row's list out of the top layer); else it is a popover
+  const details = link.closest('b-menu > details[open]');
+  if (details) details.open = false;
+  else {
+    const menu = link.closest('[popover]');
+    if (menu?.matches(':popover-open')) menu.hidePopover();
+  }
   ask(link);
 });

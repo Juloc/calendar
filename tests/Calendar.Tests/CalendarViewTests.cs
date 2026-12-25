@@ -110,7 +110,7 @@ public class CalendarViewTests
 
         var week = (await GetAsync(anna, "/?view=week&date=2026-12-14")).Html;
         Assert.Contains("All day thing (example)", week);
-        Assert.Contains("ad-cell", week);
+        Assert.Contains("wd-cell", week);
         Assert.DoesNotContain("is-busy", week);
         var family = (await GetAsync(anna, "/?view=week&date=2026-12-14&family=1")).Html;
         Assert.Contains("is-busy", family);

@@ -18,17 +18,17 @@ namespace Calendar.Services;
 /// leaves the account connected (the sync reads it again); the answer is then its error.
 /// </summary>
 [NoTool("Connecting an account needs the person's own browser session.")]
-public sealed class FinishGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google) : Service<None, None>
+public sealed class FinishGoogle(OutsideConnect connect, OutsideRegistry registry, GoogleService google) : Service<None, Guid>
 {
     // Execute: a call to Google must not sit inside an open transaction
     public override ServiceInfo Info => new(Op.Execute, "plans.write") { Secret = true };
 
-    protected override async ValueTask<Result<None>> Run(Call<None> c)
+    protected override async ValueTask<Result<Guid>> Run(Call<None> c)
     {
         var done = await connect.FinishAsync(c.Caller, registry.Find(GoogleProvider.Name)!, c.Client, c.Ct);
         if (!done.Ok) return done.Error!;
         var listed = await google.AfterConnectAsync(c.UserId, done.Value.Account, c.Ct);
-        return listed.Ok ? new None() : listed.Error!;
+        return listed.Ok ? done.Value.Account : listed.Error!;
     }
 }
 
@@ -148,6 +148,66 @@ public sealed class SyncGoogleNow(GoogleStore store, GoogleSyncWorker worker, Th
         catch (Exception e) when (e is not OperationCanceledException) { return Error.Conflict("google.unreachable", "Google is not reachable."); }
         c.Wrote();
         return new SyncNowResult(await store.RoundWorkedAsync(c.UserId, start, c.Ct));
+    }
+}
+
+/// <summary>The calendars to read; every other one that can be chosen is not read any more.</summary>
+public sealed record ChooseCalendarsInput(IReadOnlyList<Guid> Chosen);
+
+/// <summary>
+/// The ticks of "Which calendars to show?" in one go: only what changed is written (un-ticking forgets what was read, as <see cref="UpdateCalendar"/> does); the ticked ones are due at once.
+/// An id that is not one of the person's calendars is refused before anything changes.
+/// </summary>
+[NoTool("the page right after a connect; the AI has choose_calendar for one")]
+public sealed class ChooseGoogleCalendars(GoogleStore store) : Service<ChooseCalendarsInput, None>
+{
+    // Execute: the store of the Google connection works on its own connections
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<None>> Run(Call<ChooseCalendarsInput> c)
+    {
+        var me = c.UserId;
+        var open = (await store.ListCalendarsAsync(me, c.Ct)).Where(x => !x.IsOwn && !x.IsAi).ToList();
+        var wanted = c.In.Chosen.ToHashSet();
+        if (wanted.Any(id => open.All(x => x.Id != id))) return Error.NotFound();
+        var off = open.Where(x => x.Chosen && !wanted.Contains(x.Id)).ToList();
+        foreach (var cal in off) if (await store.WritesWaitAsync(me, cal.Id, c.Ct)) return CalendarNames.WritesPending;
+        foreach (var cal in off)
+        {
+            await store.SetCalendarFlagsAsync(me, cal.Id, false, "none", false, null, c.Ct);
+            await store.ForgetCalendarContentAsync(me, cal.Id, c.Ct);
+        }
+        var on = open.Where(x => !x.Chosen && wanted.Contains(x.Id)).ToList();
+        foreach (var cal in on) await store.SetCalendarFlagsAsync(me, cal.Id, true, null, null, null, c.Ct);
+        if (off.Count + on.Count > 0) c.Wrote();
+        return new None();
+    }
+}
+
+/// <summary>Whether what was ticked is read already, or comes with the next round.</summary>
+public sealed record ChosenCalendars(bool Read);
+
+/// <summary>Reads what is due for the person now. The page does not wait longer than <see cref="Patience"/>: a large calendar goes on being read behind it.</summary>
+[NoTool("the page right after the ticks; the AI has sync_google_now")]
+public sealed class ReadChosenCalendars(GoogleSyncWorker worker) : Service<None, ChosenCalendars>
+{
+    internal static readonly TimeSpan Patience = TimeSpan.FromSeconds(12);
+
+    // Execute: the round calls Google and writes through connections of its own
+    public override ServiceInfo Info => new(Op.Execute, "plans.write");
+
+    protected override async ValueTask<Result<ChosenCalendars>> Run(Call<None> c)
+    {
+        var round = ReadAsync(c.UserId);          // not the request's own end: the round goes on when the person has moved on
+        var read = await Task.WhenAny(round, Task.Delay(Patience, c.Ct)) == round && await round;
+        c.Wrote();
+        return new ChosenCalendars(read);
+    }
+
+    private async Task<bool> ReadAsync(Guid me)
+    {
+        try { return await worker.SyncPersonAsync(me, CancellationToken.None, wait: true); }
+        catch (Exception) { return false; }          // the calendars are ticked and due: the worker reads them with its next round and says what is wrong
     }
 }
 

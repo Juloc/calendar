@@ -35,15 +35,10 @@ internal static class SyncWords
         return DateWords.Say(set, calendars.Count == 1 ? "sync.cal" : DateWords.Form("sync.cal_more", calendars.Count - 1), ("name", first.Name), ("n", more), ("since", Since(set, at, today, zone)));
     }
 
-    /// <summary>The connect form of the base's door (the session's token and the own origin are checked there); with <paramref name="account"/> exactly that account is connected again.</summary>
+    /// <summary>The connect form of the base's door (the session's token and the own origin are checked there; in a frame or an installed app it opens a window of its own); with <paramref name="account"/> exactly that account is connected again.</summary>
     public static IComponent Connect(string labelKey, Guid? account = null) => new El(Tag.Div, ConnectForm(labelKey, account)).Class("cluster");
 
-    private static Form ConnectForm(string labelKey, Guid? account)
-    {
-        var button = new Button(labelKey, ButtonKind.Primary) { IconName = Ic.Calendar };
-        IComponent[] content = account is { } id ? [new HiddenField("account", id.ToString("D")), button] : [button];
-        return new Form(OutsidePaths.Connect(GoogleProvider.Name), content) { Layout = "" };
-    }
+    private static OutsideConnectForm ConnectForm(string labelKey, Guid? account) => new(GoogleProvider.Name, labelKey) { Account = account, IconName = Ic.Calendar };
 
     /// <summary>At most one notice, whatever is wrong: what is not up to date, since when, and what to do. "Try again" comes back to <paramref name="here"/>.</summary>
     public static IComponent Notice(TextSet set, SyncHealth health, DateOnly today, TimeZoneInfo zone, string here, bool canWrite)
