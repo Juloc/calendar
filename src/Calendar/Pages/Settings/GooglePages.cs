@@ -91,7 +91,7 @@ public sealed class GoogleChoosePage(ReadCalendars read, ChooseGoogleCalendars c
             foreach (var (title, group) in new[] { ("google.choose_mine", account.Where(Mine)), ("google.choose_others", account.Where(x => !Mine(x))) })
             {
                 var rows = group.Select(cal => (IComponent)new FormCheck(Name(cal), "", Form, cal.Chosen || (Mine(cal) && fresh.Contains(cal.AccountId))) { PlainLabel = cal.Summary }).ToArray();
-                if (rows.Length > 0) body.Add(new El(Tag.Div, [new El(Tag.P, new T(title)).Class("muted"), .. rows]).Class("stack"));
+                if (rows.Length > 0) body.Add(new El(Tag.Div, [new Muted(title), .. rows]).Class("stack"));
             }
         }
         body.Add(new Button("google.choose_go", ButtonKind.Primary) { IconName = Ic.Check, Wide = true });
