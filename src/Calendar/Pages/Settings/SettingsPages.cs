@@ -111,8 +111,8 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
         var accounts = await c.Run(readAccounts, new None());
         if (!accounts.Ok) { c.Fail(accounts.Error!); return; }
         _view = accounts.Value;
-        // no account yet: what stands before the connect is said at once, with the key that settles it, not only after a press that leads nowhere
-        if ((_view.Accounts.Count == 0 || _outcome == "noclient") && (await c.Run(readWay, new OutsideProviderInput(GoogleProvider.Name))) is { Ok: true } way) _way = way.Value;
+        // what stands before the connect is said at once, with the key that settles it, not only after a press that leads nowhere; with an account too: JulOS may have taken its Google away since
+        if ((await c.Run(readWay, new OutsideProviderInput(GoogleProvider.Name))) is { Ok: true } way) _way = way.Value;
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _calendars = calendars.Value;
