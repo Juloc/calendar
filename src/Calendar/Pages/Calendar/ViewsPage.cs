@@ -362,15 +362,16 @@ public sealed class ViewsPage(ReadViewSetup readSetup, ReadEntries readEntries, 
     private IComponent AgendaList(Schedule.Pane? pane, EntryDto? chosen)
     {
         var shown = _to.DayNumber - _from.DayNumber;
-        var days = Schedule.Days(_texts, _entries, [.. _todo.Where(t => !t.Done)], _from, shown, _zone, From, d => Url(CalView.Day, d), pane);
-        IComponent list = days.Count == 0 ? new Muted("schedule.empty") : new Agenda("schedule.label", _today, days) { Narrow = pane is not null };
+        var stretch = Schedule.Read(_texts, _entries, [.. _todo.Where(t => !t.Done)], _from, shown, _today, _zone, From, d => Url(CalView.Day, d), pane);
+        var id = pane is null ? Schedule.ListId : Schedule.PaneListId;
+        IComponent list = stretch.IsEmpty ? new Muted("schedule.empty") : Schedule.List(stretch, _from, shown, _today, id, pane is not null);
         // the next stretch loads by itself near the end (the part); without script the link leads to the same start with more days, at the end of what one read holds to the next days
         var next = _to;
         var more = _days < CalendarViews.MaxDays ? Url(CalView.Agenda, _date, days: CalendarViews.Days((shown + CalendarViews.Step).ToString(CultureInfo.InvariantCulture))) : Url(CalView.Agenda, next);
-        var address = pane is null ? Schedule.Address(next, _familyAsked) : Schedule.PaneAddress(next, _familyAsked, _date, pane.Chosen, pane.On);
+        var address = (pane is null ? Schedule.Address(next, _familyAsked) : Schedule.PaneAddress(next, _familyAsked, _date, pane.Chosen, pane.On)) + Schedule.LanesParam(stretch.Runs, null, next);
         // the pager stands right after the list's card: the next rows go into it. Beside the chosen entry the list keeps its place through choosing, editing and deleting (its own name, as the chosen entry is in the address)
         var keep = pane is not null;
-        return new Stack(list, new Pager(more) { Part = days.Count > 0 ? address : null, Keep = keep, Back = keep ? "agenda:" + Days.Iso(_date) + (_familyAsked ? ":family" : "") : null });
+        return new Stack(list, new Pager(more) { Into = stretch.IsEmpty ? null : id, Part = stretch.IsEmpty ? null : address, Keep = keep, Back = keep ? "agenda:" + Days.Iso(_date) + (_familyAsked ? ":family" : "") : null });
     }
 
     /// <summary>The chosen entry under its heading: the rows of its window as they are read, "Edit" (the window) and "Delete".</summary>
