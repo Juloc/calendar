@@ -112,7 +112,7 @@ public sealed class GoogleReadPage(ReadChosenCalendars read) : Page
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var done = await c.Run(read, new None());
-        return PageResult.Redirect("/", done is { Ok: true, Value.Read: true } ? "google.chosen_ok" : "google.chosen_soon");
+        return PageResult.Onward("/", done is { Ok: true, Value.Read: true } ? "google.chosen_ok" : "google.chosen_soon");          // on to the calendar, not back into the steps of the connect
     }
 
     public override void Define(PageBody page)

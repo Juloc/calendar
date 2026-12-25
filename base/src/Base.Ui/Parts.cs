@@ -670,6 +670,9 @@ public sealed class LinkButton(string href, string labelKey, ButtonKind kind) : 
     /// <summary>The address is a dialog page (a <see cref="DialogCard"/>): with script the link opens that card as a dialog over the page the person is on (<c>DialogHost.js</c>, decision 483); without script it is a page of the shell.</summary>
     public bool Dialog { get; init; }
 
+    /// <summary>The link leads back (the head's Back, the cross of a card that is the page): written with <c>data-back</c>, so Return.js takes it to the place the person came from (decision 1061).</summary>
+    internal bool Back { get; init; }
+
     /// <summary>Extra data attributes on the link for an app's script (<c>("data-x", "v")</c>; each name must start with <c>data-</c>); values are escaped. Null writes nothing.</summary>
     public (string Name, string Value)[]? Data { get; init; }
 
@@ -705,6 +708,7 @@ public sealed class LinkButton(string href, string labelKey, ButtonKind kind) : 
         }
         if (Rel is { } rel && !NewTab && !OwnWindow) h.Set(Attr.Rel, rel);
         PartWords.Data(ref h, Data);
+        if (Back) h.Flag(BackMark);
         if (InDesk) DeskLink.Mark(ref h);
         if (Dialog) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); }
         if (menu) { ButtonLook.MenuInside(ref h, labelKey, IconName, Words); h.Close(Tag.A); return; }
@@ -713,6 +717,8 @@ public sealed class LinkButton(string href, string labelKey, ButtonKind kind) : 
         ButtonLook.Inside(ref h, labelKey, IconName, iconOnly, Words, slot, ButtonLook.Large(iconOnly, Mini ? ButtonSize.Small : Size, extra));
         h.Close(Tag.A);
     }
+
+    private static readonly Attr BackMark = Attr.Data("back");
 
     public void Write(ref Html h) => WriteSlot(ref h, IconOnly, null);
 }
@@ -852,7 +858,7 @@ public sealed class PageHead(string? titleKey, string? titleText, string? subKey
         if (back is not null)
         {
             h.Open(Tag.Span); h.Class("page-back"u8); if (BackIsList) h.Class("page-back-list"u8);
-            new LinkButton(back, "common.back", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true }.Write(ref h);
+            new LinkButton(back, "common.back", ButtonKind.Quiet) { IconName = Ic.Left, IconOnly = true, Back = true }.Write(ref h);
             h.Close(Tag.Span);
         }
         h.Open(Tag.Div); h.Class("page-head-text"u8);
@@ -914,7 +920,7 @@ public sealed class DialogCard(string titleKey, string closeHref, IComponent[] b
         h.Set(Attr.AriaLabelledBy, "sheet-title"); h.Flag(Attr.Open);
         h.Open(Tag.Div); h.Class("sheet-head"u8);
         h.Open(Tag.H1); h.Class("sheet-title"u8); h.Set(Attr.Id, "sheet-title"); if (TitleValues is { } tv) h.T(titleKey, tv); else h.T(titleKey); h.Close(Tag.H1);
-        new LinkButton(closeHref, "common.close", ButtonKind.Quiet) { IconName = Ic.X, IconOnly = true, Dialog = CrossGoesBack }.Write(ref h);
+        new LinkButton(closeHref, "common.close", ButtonKind.Quiet) { IconName = Ic.X, IconOnly = true, Dialog = CrossGoesBack, Back = !Over && !CrossGoesBack }.Write(ref h);
         h.Close(Tag.Div);
         h.Open(Tag.Div); h.Class("sheet-body"u8);
         foreach (var b in body) b.Write(ref h);

@@ -39,7 +39,7 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Forms", "Date, month and time fields, and a choice of three", "A date, a month and a time of day (ControlKind.Date, Month, Time). A date has the base's own date picker (with script: the day in the page's language with a calendar icon, a month calendar as a popover or a sheet on a phone, keys, the value stays ISO under the same name); a month and a time use the browser's own pickers. Below, a choice of three (any, yes, no) posted as an empty value, 1 or 0; TriState.Parse reads it.", typeof(FormControl), typeof(ControlKind), typeof(TriState))]
+    [Example("Forms", "Date, month and time fields, and a choice of three", "A date, a month and a time of day (ControlKind.Date, Month, Time). A date has the base's own date field (with script: a text to type into in the page's language with a calendar, a popover or a sheet on a phone, keys, the value stays ISO under the same name); a month and a time use the browser's own pickers. Below, a choice of three (any, yes, no) posted as an empty value, 1 or 0; TriState.Parse reads it.", typeof(FormControl), typeof(ControlKind), typeof(TriState))]
     private static IComponent KitPickersExample()
     {
         // show
@@ -50,6 +50,17 @@ internal static partial class CatalogueExamples
                 new FormControl("at", "catalog.kp.time", state, ControlKind.Time, start: "14:30")),
             new FormControl("month", "catalog.kp2.month", state, ControlKind.Month, start: "2026-12"),
             new TriState("late", "catalog.kp2.tri", state, true)).Class("stack");
+        // end
+    }
+
+    [Example("Forms", "A day to type or to pick, and a range of days", "The date field is a text to type into (24.12.2026, 24.12.26, 24.12., 24122026, 2026-12-24, 24 Dec 2026) with a key that opens the calendar; its title leads to the months and the years, and all three have one size. With limits (Range) nothing outside can be chosen, and a typed day outside, or a text that is no day, stays as typed with a sentence at the field. A range has two texts and one calendar.", typeof(FormControl), typeof(DateRange))]
+    private static IComponent KitDatesExample()
+    {
+        // show
+        var state = FormState.Empty;
+        return new El(Tag.Div,
+            new FormControl("born", "catalog.kp2.born", state, ControlKind.Date).Range("1900-01-01", "2026-12-31"),
+            new DateRange("away_from", "away_to", "catalog.kp2.range", "2026-12-24", "2027-01-06")).Class("stack");
         // end
     }
 

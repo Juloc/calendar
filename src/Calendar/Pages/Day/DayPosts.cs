@@ -98,6 +98,6 @@ public sealed class NoticeSeenPage(WriteNoticeSeen seen) : Page
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var result = await c.Run(seen, c.RouteGuid("id") ?? Guid.Empty);
-        return result.Ok || result.Error!.Kind == ErrorKind.NotFound ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? "/") : PageResult.From(result.Error!);
+        return result.Ok || result.Error!.Kind == ErrorKind.NotFound ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? "/", "notice.seen_ok") : PageResult.From(result.Error!);
     }
 }

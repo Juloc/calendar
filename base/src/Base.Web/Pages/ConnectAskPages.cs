@@ -124,7 +124,7 @@ internal sealed class ConnectAskPage(ReadConnectAsk read, BeginConnectAsk begin,
 // Budget: the exchange is a call to another server and the stores own their statements (the ask, the settings, the history), PERF-02.
 [Budget(Calls = 3, Trips = 3)]
 [Page(ConnectBackPage.Address, BasePermissions.Settings, BounceCrossSite = true)]
-internal sealed class ConnectBackPage(FinishConnectAsk finish, OutsideRegistry outside, AppId app) : Page
+internal sealed class ConnectBackPage(FinishConnectAsk finish, OutsideRegistry outside, AppId app, BaseAppOptions options) : Page
 {
     public const string Address = "/connect/back";
 
@@ -132,9 +132,9 @@ internal sealed class ConnectBackPage(FinishConnectAsk finish, OutsideRegistry o
     {
         string? One(string name) => c.QueryOnce(name);
         var done = await c.Run(finish, new ConnectBackInput(One("code"), One("state"), One("iss"), One("error"), c.Origin));
-        // a connect that was started to allow Google at the hub (decision 1054) goes back to that provider's landing page, when it worked and nothing is missing
+        // a connect that was started to allow Google (decision 1054) or the AI (decision 1059) at the hub goes back to that provider's landing page, when it worked and nothing is missing
         var missing = done.Ok ? done.Value.Missing : null;
-        if (OutsideAllow.Take(c.Request.HttpContext, app, outside) is { } back && done.Ok && missing is null) { c.Redirect(OutsideDoors.End(back.Provider, "allowed", back.Window)); return; }
+        if (OutsideAllow.Take(c.Request.HttpContext, app, outside, options.BaseApp.HasFlag(BasePageSet.Ai)) is { } back && done.Ok && missing is null) { c.Redirect(OutsideDoors.End(back.Provider, "allowed", back.Window)); return; }
         c.Redirect(ConnectAskPage.Address + "?r=" + (done.Ok ? ConnectOutcome.Ok : ConnectOutcome.Of(done.Error!))
             + (missing is null ? "" : "&m=" + string.Join(',', missing.Select(m => m.Code).Distinct(StringComparer.Ordinal))));
     }

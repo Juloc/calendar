@@ -1051,3 +1051,4 @@ cal.list.colour = Farbe ändern
 cal.list.only_done = Nur noch dieser eine wird gezeigt.
 err.routine.slot_taken = Der Platz ist inzwischen belegt
 err.routine.changed_since = Inzwischen wieder geändert
+notice.seen_ok = Hinweis ausgeblendet.

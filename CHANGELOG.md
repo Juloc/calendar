@@ -4,6 +4,9 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Back means back: the cross, Cancel, Save and Delete lead to where you came from, with its filter and scroll place; on a computer an arrow before the heading does the same (base).
+- When JulOS takes its Google away while an account is connected, the page says so and what to do.
+- Hiding a notice says so.
 - When JulOS allows Google later, the app notices by itself (base 2.0.1-dev.114).
 - Pausing, deleting and changing a routine can be taken back; a deleted one is kept for 30 days.
 - A routine that does not fit says why and suggests a free place you can take (and take back).

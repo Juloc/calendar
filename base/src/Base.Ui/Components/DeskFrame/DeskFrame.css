@@ -166,6 +166,11 @@ html:has(.wg-page), body:has(.wg-page) { background: transparent; }
 .d-wc .icon { width: 16px; height: 16px; }
 .d-wc.max i { width: 10px; height: 10px; border-radius: 2px; box-shadow: var(--ring-current); }
 .d-wc.close:hover, .d-wc.close:focus-visible { background: var(--danger); color: var(--on-danger); }
+/* the arrow before the app's sign (decision 1065): the other keys' size and looks, grey while there is nothing to go back to; never squeezed, the title gives way */
+.d-wback { flex: none; }
+.d-wback[hidden] { display: none; }
+.d-wback[aria-disabled="true"] { color: var(--text-3); cursor: default; }
+.d-wback[aria-disabled="true"]:hover { background: none; }
 .d-wbar.d-wmc > .d-wctl > .d-wopen, .d-win.d-narrow .d-wopen { display: none; }      /* a program's own bar leaves it out as it leaves out reload, a narrow window so that its title stays; the window menu has it (decision 1051) */
 b-desk:defined .d-wbar { cursor: grab; touch-action: none; }      /* a finger drags the window by a long press (Drag.js), so the bar does not scroll */
 .d-wbar:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
@@ -373,7 +378,7 @@ b-desk.dragging iframe { pointer-events: none; }
 .d-desk.sw-over .d-win > .d-wbar > b-menu, .d-desk.sw-cards .d-win > .d-wbar > b-menu, .d-desk.sw-over .d-win .d-wbar .d-grow, .d-desk.sw-cards .d-win .d-wbar .d-grow, .d-desk.sw-over .d-win > .d-rs, .d-desk.sw-cards .d-win > .d-rs { display: none; }
 .d-desk.sw-over .d-win .d-wbar b, .d-desk.sw-cards .d-win .d-wbar b { font-size: calc(var(--text-m) / var(--k)); }
 .d-desk.sw-over .d-win .d-wbar .ico, .d-desk.sw-cards .d-win .d-wbar .ico { --i: calc(26px / var(--k)); }
-.d-desk.sw-cards .d-win .d-wbar .d-wctl { display: none; }
+.d-desk.sw-cards .d-win .d-wbar .d-wctl, .d-desk.sw-cards .d-win .d-wbar .d-wback, .d-desk.sw-over .d-win .d-wbar .d-wback { display: none; }
 .d-desk.sw-over .d-win .d-wbar .d-wctl { display: flex; position: absolute; right: 0; top: 50%; translate: 0 -50%; }
 .d-desk.sw-over .d-win .d-wbar .d-wc:not([data-act="close"]) { display: none; }
 .d-desk.sw-over .d-win .d-wbar .d-wc[data-act="close"] { width: calc(34px / var(--k)); height: calc(34px / var(--k)); border-radius: 50%; background: var(--g-strong); }

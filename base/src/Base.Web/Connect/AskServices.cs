@@ -326,7 +326,7 @@ public sealed class ConnectionForgetter(DataSources data, ISessionGate gate, Hub
                 var rows = (await tx.QueryAsync(Base.Web.Settings.SettingsStore.InstanceSql, r => (Key: r.GetString(0), Json: r.GetString(1)), ct)).ToDictionary(r => r.Key, r => r.Json);
                 var hub = hubKeys.From(rows);
                 if (row.KeyHash is not null && hub.Url == row.BaseUrl && hub.Key is not null && ConnectRules.Hash(hub.Key) == row.KeyHash)
-                { await DeleteAsync(tx, ct, HubKeyStore.UrlKey, HubKeyStore.InnerUrlKey, HubKeyStore.KeyKey); removed.Add("key"); }
+                { await DeleteAsync(tx, ct, HubKeyStore.UrlKey, HubKeyStore.InnerUrlKey, HubKeyStore.KeyKey, HubKeyStore.HubAiKey); removed.Add("key"); }
                 var cfg = hubSettings.From(rows);
                 if (row.SigninIssuer is not null && cfg.Url == row.SigninIssuer && cfg.ClientId is not null && cfg.ClientId == row.SigninClientId)
                 { await DeleteAsync(tx, ct, HubSettingsStore.UrlKey, HubSettingsStore.ClientKey, HubSettingsStore.SecretKey, HubSettingsStore.EnabledKey, HubSettingsStore.NameKey); removed.Add("signin"); }
