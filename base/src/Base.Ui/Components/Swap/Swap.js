@@ -28,7 +28,7 @@ const take = (node) => {
   return inert(document.importNode(node, true));
 };
 
-function showToast(next) {
+export function showToast(next) {
   document.querySelector(TOAST)?.remove();
   const toast = next.querySelector(TOAST);
   if (!toast) return;

@@ -22,7 +22,14 @@ public sealed class DeskDock(IReadOnlyList<AppEntry> pinned, string action) : IC
     {
         if (dock || app.Frame) h.Set(DataApp, app.Id);
         if (app.Frame) h.Flag(DataFrame);
-        if (app.Frame && app.Dock) h.Flag(DataDock);        // the app says in its manifest that it sends sub-items to the dock (decision 475): its window may be heard, no other
+        if (app.Frame) MarkDock(ref h, app);
+    }
+
+    // what the desk knows of the app's manifest (decisions 475 and 1069), three states: data-dock it says Dock, data-dock="no" it was read and says not, nothing while it is not known
+    internal static void MarkDock(ref Html h, AppEntry app)
+    {
+        if (app.Dock) h.Flag(DataDock);
+        else if (app.NoDock) h.Set(DataDock, "no");
     }
 
     /// <summary>The picture of the start button (decision 850): a path of this server; null (or any other address) keeps the kit's grid symbol, which also stands under the picture while it loads.</summary>

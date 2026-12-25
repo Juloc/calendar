@@ -1,5 +1,7 @@
 // <b-gallery>: the large picture of a gallery (CODE-06). Without this script every card and preview is a link to the full picture. Form A: a tap on a card shows it large in a popover. Form B: arrows, a tap on a preview and a swipe change the large picture.
-// The arrow keys step in both.
+// The arrow keys step in both. In form A, Back closes the large picture first (Step.js, decision 1067).
+
+import { opened } from './Step.js';
 
 const SWIPE_PX = 40;
 
@@ -11,6 +13,13 @@ class BGallery extends HTMLElement {
   connectedCallback() {
     this.#events = new AbortController();
     const on = { signal: this.#events.signal };
+    const box = this.querySelector('.gal-lb');
+    let step = null;
+    // toggle, not the click: a press beside the large picture and Escape close it too
+    box?.addEventListener('toggle', (e) => {
+      if (e.newState === 'open') step ??= opened({ el: box, close: () => box.hidePopover() });
+      else { step?.done(); step = null; }
+    }, on);
     this.addEventListener('click', (e) => this.#click(e), on);
     this.addEventListener('keydown', (e) => {
       if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || (!this.classList.contains('f-b') && !this.querySelector('.gal-lb:popover-open'))) return;

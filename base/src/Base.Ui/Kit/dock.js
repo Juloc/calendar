@@ -13,6 +13,7 @@
 //   baseDesk.front(id, win)                        // the window <win> of session <id> is in front on its machine (taken only while this window is the desk's front one)
 //   baseDesk.keys(all)                             // true: this program wants ALL keys (a remote computer), also Ctrl+W, Alt+Tab, the Windows key and Esc; the desk holds them for it while its window is in front and in full screen, false gives them back
 //   baseDesk.back(can)                             // back means back (decision 1061, Return.js): whether this page can go back; the desk may answer on('back') (go back now) and on('backbar') (the desk draws the arrow, the page hides its own). Never an address
+// An app without BaseAppOptions.Dock has only baseDesk.back and baseDesk.on('back' | 'backbar') (decision 1069), and only on a page in the hub's frame.
 //   baseDesk.bar(tools)                            // the tools of this window's bar, drawn by the desk in the title bar (fields: DeskOpenFilter.js cleanTools); [] gives the plain title back
 // What comes back is taken only from window.parent at the desk origin and with the fixed shapes below; anything else is dropped. The desk binds a session to the window that told it,
 // and asks only that window; the program still checks that an ask is for its current session and a window it told last (no action on a machine it no longer shows).
@@ -28,6 +29,9 @@ const desk = (() => {
   try { const o = new URL(meta?.content ?? '').origin; return o === meta.content && /^https?:$/.test(new URL(o).protocol) ? o : ''; } catch { return ''; }
 })();
 const framed = window.parent !== window && desk !== '';
+// an app without BaseAppOptions.Dock takes part for the arrow of the title bar alone (decision 1069): the server says so in the same element; then nothing else is offered, sent or heard
+const backOnly = meta?.getAttribute?.('data-only') === 'back';
+const BACK_TYPES = ['back', 'backbar'];
 
 const MAX_TITLE = 120, MAX_URL = 2000;
 const cutTitle = (s) => { if (s.length > 4 * MAX_TITLE) s = s.slice(0, 4 * MAX_TITLE); const c = Array.from(s.trim()); return c.length > MAX_TITLE ? c.slice(0, MAX_TITLE).join('') : s.trim(); };
@@ -103,7 +107,7 @@ if (framed) {
   addEventListener('message', (e) => {
     if (e.source !== window.parent || e.origin !== desk) return;      // only the desk that frames this page, at the origin the server named
     const m = fromDesk(e.data);
-    if (!m) return;
+    if (!m || (backOnly && !BACK_TYPES.includes(m.type))) return;
     if (m.type === 'nozoom') { noZoom(); return; }
     for (const fn of listeners[m.type]) { try { fn(m); } catch { /* one listener does not stop the others */ } }
   });
@@ -131,5 +135,8 @@ export const baseDock = {
   onPick() { return () => {}; },
 };
 
-window.baseDesk = baseDesk;
-window.baseDock = baseDock;
+window.baseDesk = !backOnly ? baseDesk : Object.freeze({
+  back: baseDesk.back,
+  on: (type, fn) => (BACK_TYPES.includes(type) ? baseDesk.on(type, fn) : () => {}),
+});
+if (!backOnly) window.baseDock = baseDock;

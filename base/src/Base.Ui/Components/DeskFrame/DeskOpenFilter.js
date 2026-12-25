@@ -203,6 +203,14 @@ export function acceptOpen(event, frameWindow, appOrigin, own) {
   return null;
 }
 
+/**
+ * {@link acceptOpen} for a window of the desk (decision 1069): every frame says whether it can go back ({@link acceptBack}); anything else is refused from an app whose manifest is known not to opt in (<c>dock</c> false, decision 475), unless
+ * the page is the desk's own server's (<c>ownOrigin</c>). While the manifest is not known (<c>dock</c> null) the window is heard.
+ */
+export function acceptAsk(event, frameWindow, appOrigin, dock, ownOrigin) {
+  return dock === false && appOrigin !== ownOrigin ? null : acceptOpen(event, frameWindow, appOrigin);
+}
+
 // whether a path of this server may be shown as a window of its own place (the server refuses the same, DeskPlaces.OpenPath): it is decoded first, so %73ign-out is sign-out, and compared without case;
 // not the desk itself, no //, backslash or control character, and no door or API by whole segment (/connect and /connect/x, not /connections)
 export function placeAllowed(pathname, deskPath) {

@@ -3,7 +3,7 @@
 // its source when the stream names its region, and every second only while the stream is lost or there is none; one request per source address at a time, whatever the number of keys. A server that is away is asked again quietly.
 import { styled, inert } from './dom.js';
 import { subscribe } from './stream.js';
-import { swapIn, syncBadges } from './Swap.js';
+import { swapIn, syncBadges, showToast } from './Swap.js';
 import { postable, swappable, partNames } from './SwapPlan.js';
 import { POLL_MS, GONE_AFTER_MS, asks, pressable, active, retryMs, announces, ended } from './JobKeyPlan.js';
 
@@ -71,6 +71,7 @@ function takeOver(doc, names) {
   }
   const parts = changed(doc, names ?? [...doc.querySelectorAll('[data-swap]')].map((n) => n.getAttribute('data-swap')).filter((n) => partNames(n).length));
   if (parts.length) swapIn(doc, parts, document.body, undefined, !!names);      // the body, not the key: a sheet around the key stays open
+  else if (names) showToast(doc);                                              // nothing on the page differs: what the server said about the press is said all the same
 }
 
 async function read(url, headers) {

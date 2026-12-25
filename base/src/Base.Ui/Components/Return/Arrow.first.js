@@ -7,7 +7,7 @@
     const nav = window.navigation, now = nav?.currentEntry?.index ?? -1;
     if (now > 0 && nav.entries().slice(0, now).some((entry) => {
       const s = entry.getState()?.baseBack;
-      return s?.u && !s.posted && !s.auto && s.u.split(/[?#]/)[0] !== location.pathname;
+      return s?.u && !s.posted && !s.auto && !s.step && s.u.split(/[?#]/)[0] !== location.pathname;
     })) root.classList.add('can-back');
   } catch { /* storage or history is off: the arrow is as the server wrote it */ }
 })();
