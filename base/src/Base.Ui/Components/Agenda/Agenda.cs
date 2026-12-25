@@ -220,7 +220,7 @@ public sealed class Agenda(string labelKey, DateOnly today, IReadOnlyList<Agenda
                 if (!named) rows[top].RunEntries.Add(entry);
                 continue;
             }
-            var band = new Band { Run = run, First = RunsFrom, Last = RunsTo, Lane = lanes[run.Key], Top = run.From < RunsFrom && top > 0 && rows[top - 1].Month ? top - 1 : top };
+            var band = new Band { Run = run, First = RunsFrom, Last = RunsTo, Lane = lanes[run.Key], Top = After is not null && run.From < RunsFrom && top > 0 && rows[top - 1].Month ? top - 1 : top };
             band.Span = end - band.Top + 1;
             if (!named)
             {
@@ -235,7 +235,7 @@ public sealed class Agenda(string labelKey, DateOnly today, IReadOnlyList<Agenda
 
         if (After is null)
         {
-            h.Open(Tag.Section); h.Class("card"u8); h.Class("sched"u8); h.Class("has-runs"u8); if (Narrow) h.Class("narrow"u8); h.AttrT(Attr.AriaLabel, labelKey);
+            h.Open(Tag.Section); h.Class("card"u8); h.Class("sched"u8); if (Narrow) h.Class("narrow"u8); h.Class("has-runs"u8); h.AttrT(Attr.AriaLabel, labelKey);
             if (Title is { Length: > 0 }) { h.Open(Tag.H2); h.Class("sm-title"u8); h.Text(Title); h.Close(Tag.H2); }
             h.Open(Tag.BRuns);
         }
