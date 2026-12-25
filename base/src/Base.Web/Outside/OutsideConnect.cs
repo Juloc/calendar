@@ -56,7 +56,7 @@ public sealed class OutsideConnect(OutsideStore store, OutsideClientResolver cli
         else if (kind == OutsideFlowKind.Add && (await store.ListAsync(caller.UserId, provider.Name, ct)).Count >= provider.MaxAccounts) return TooMany;          // the save counts again, under a lock
         if (provider.AskedScopes(held, ask.ScopeSet) is not { } scopes) return notThat;
         if (ConnectRules.OriginOf(origin) is not { } own || ConnectRules.IssProblem(own) is not null) return Error.Invalid("outside.insecure", "Connecting an outside account needs this app to be reached over https.");
-        var used = await clients.ResolveAsync(provider.Name, ct);          // the own client first, else the one of the linked hub (decision 857)
+        var used = await clients.ResolveAsync(provider.Name, ct) ?? await clients.ResolveForPressAsync(provider.Name, ct);          // the own client first, else the one of the linked hub (decision 857)
         if (used is not { Client: var cl } || standIn.Refuses(cl.ClientId)) return Error.Invalid("outside.no_client", "This provider is not set up for this installation.");
         var state = ConnectRules.NewState();
         var verifier = ConnectRules.NewVerifier();

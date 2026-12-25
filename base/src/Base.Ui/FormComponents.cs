@@ -586,12 +586,15 @@ public sealed class FormCheck(string name, string labelKey, FormState state, boo
     /// <summary>The id of the form this box belongs to when it stands outside it (the <c>form</c> attribute), like <see cref="Button.FormId"/>; null: the form around it.</summary>
     public string? FormId { get; init; }
 
+    /// <summary>The box cannot be ticked now: never ticked, <c>disabled</c>, so it posts nothing (decision 1057). Why belongs beside it.</summary>
+    public bool Disabled { get; init; }
+
     public void Write(ref Html h)
     {
-        var on = state.Owns(FormId ?? h.FormId) ? state.ValueIn(FormId ?? h.FormId, name) == "1" : start;
+        var on = !Disabled && (state.Owns(FormId ?? h.FormId) ? state.ValueIn(FormId ?? h.FormId, name) == "1" : start);
         FieldFrame.Begin(ref h, state.Error(name));
         h.Open(Tag.Label); h.Class("check"u8);
-        h.Open(Tag.Input); h.Set(Attr.Type, "checkbox"); h.Set(Attr.NameOf, name); h.Set(Attr.Value, "1"); if (FormId is not null) h.Set(Attr.FormId, FormId); if (on) h.Flag(Attr.Checked); state.WhenAttr(ref h, name, "1");
+        h.Open(Tag.Input); h.Set(Attr.Type, "checkbox"); h.Set(Attr.NameOf, name); h.Set(Attr.Value, "1"); if (FormId is not null) h.Set(Attr.FormId, FormId); if (Disabled) h.Flag(Attr.Disabled); if (on) h.Flag(Attr.Checked); state.WhenAttr(ref h, name, "1");
         h.Open(Tag.Span); if (PlainLabel is null) h.T(labelKey); else h.Text(PlainLabel); h.Close(Tag.Span);
         h.Close(Tag.Label);
         FieldFrame.End(ref h, "f-" + name, null, state.Error(name));

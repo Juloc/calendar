@@ -273,6 +273,7 @@ public static class BaseApp
         if (route == "/connect/back") return shown.HasFlag(BasePageSet.Settings);           // the way back of a connect this app asked for (the asking half) belongs to the settings pages
         if (route == "/connect" || route.StartsWith("/settings/connected-apps", StringComparison.Ordinal)) return options.Connect is { Enabled: true };       // the consent page and the list of connected apps exist only for an app that offers connect (CONTRACT-03)
         if (route == OutsideClientsPage.Address || route.StartsWith(OutsideClientsPage.Address + "/", StringComparison.Ordinal)) return shown.HasFlag(BasePageSet.Settings) && options.Outside is { Enabled: true };       // the clients of the outside providers exist only for an app that names one (decision 367)
+        if (route == OutsideWindow.DonePath) return options.Outside is { Enabled: true };       // the end of a connect in a window of its own (decision 1054)
         if (route == "/administration") return shown.HasFlag(BasePageSet.Settings) || shown.HasFlag(BasePageSet.People);       // the list of the administration areas (decision 859)
         bool Under(string prefix) => route == prefix || route.StartsWith(prefix + "/", StringComparison.Ordinal);
         if (Under("/account")) return shown.HasFlag(BasePageSet.Account);

@@ -4,6 +4,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- **Connecting Google in one go:** also inside JulOS' window and in the phone app (Google opens in a window of its own that closes again), the last step happens by itself, your own calendars are there at once and one page asks which others to show.
+- When the app may not use JulOS' Google yet, the page says so and has one key "Allow in JulOS"; after that it works at once, no waiting.
 - Fix: whole-day entries stood one day too early in the week, three days and the day when an ad blocker was on (base 2.0.1-dev.105).
 - The app is called "Kalender" in German.
 - On a phone a week shows an all-day entry of one day on one line.

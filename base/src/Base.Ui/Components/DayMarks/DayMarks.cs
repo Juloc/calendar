@@ -52,6 +52,9 @@ public sealed record MarkRow(string Id, string Title)
     /// <summary>The page behind <see cref="Href"/> opens as a dialog over this one.</summary>
     public bool Dialog { get; init; }
 
+    /// <summary>From 2000 px of window the title leads here instead (a page that shows the row in a panel beside, <see cref="MainSide.WideOnly"/>); null: <see cref="Href"/> at every width.</summary>
+    public string? WideHref { get; init; }
+
     /// <summary>A symbol of the icon set (<see cref="Ic"/>) on a small tile in the colour of the category; null: no tile.</summary>
     public string? Icon { get; init; }
 
@@ -83,6 +86,10 @@ public sealed class DayMarks(string labelKey, IReadOnlyList<DayHead> days, IRead
 {
     private const string Prefix = "dm-";
 
+    /// <summary>The small form (decision 1053): signs of 20 px beside a short title ("week 49"), without the head of days, the words under the signs, the ends and a card, for a look back in a window. Its signs only say, they do not tick; a
+    /// row may be another week, so the spoken words name the weekday and not the date.</summary>
+    public bool Small { get; init; }
+
     private static readonly string[] Long = ["", "fmt.weekday_long.1", "fmt.weekday_long.2", "fmt.weekday_long.3", "fmt.weekday_long.4", "fmt.weekday_long.5", "fmt.weekday_long.6", "fmt.weekday_long.7"];
     private static readonly string[] States = ["daymarks.done", "daymarks.planned", "daymarks.skipped", "daymarks.missed", "daymarks.none", "daymarks.conflict"];
     private static readonly string[] Classes = ["dm-done", "dm-planned", "dm-skipped", "dm-missed", "dm-none", "dm-conflict"];
@@ -100,13 +107,21 @@ public sealed class DayMarks(string labelKey, IReadOnlyList<DayHead> days, IRead
             if (row.Cells.Count != days.Count) throw new ArgumentException("A row has one cell for each day.", nameof(rows));
             if (row.Cells.Any(static c => c.Action is not null && c.Href is not null)) throw new ArgumentException("A cell posts or links, not both.", nameof(rows));
         }
-        h.Use("c/TimeGrid.css");           // the head of the days
+        if (Small && rows.Any(static r => r.Cells.Any(static c => c.Action is not null || c.Href is not null))) throw new ArgumentException("The signs of the small form only say.", nameof(rows));
+        if (!Small) h.Use("c/TimeGrid.css");           // the head of the days
         h.Use("c/DayMarks.css");
         var today = -1;
         for (var i = 0; i < days.Count; i++) if (days[i].Today) today = i;
 
         h.Open(Tag.Div); h.Class("dm-box"u8);
-        h.Open(Tag.Div); h.Class("card"u8); h.Class("dm"u8); h.Class(Columns[days.Count - 1]); h.Set(Attr.Role, "table"); h.AttrT(Attr.AriaLabel, labelKey);
+        h.Open(Tag.Div); if (Small) h.Class("dm-small"u8); else { h.Class("card"u8); h.Class("dm"u8); } h.Class(Columns[days.Count - 1]); h.Set(Attr.Role, "table"); h.AttrT(Attr.AriaLabel, labelKey);
+        if (Small)
+        {
+            foreach (var row in rows) SmallRow(ref h, row);
+            h.Close(Tag.Div);
+            h.Close(Tag.Div);
+            return;
+        }
         h.Open(Tag.Div); h.Class("dm-head"u8); h.Set(Attr.Role, "rowgroup");
         h.Open(Tag.Div); h.Class("dm-line"u8); h.Set(Attr.Role, "row");
         Gap(ref h, "daymarks.name");
@@ -121,6 +136,21 @@ public sealed class DayMarks(string labelKey, IReadOnlyList<DayHead> days, IRead
         h.Close(Tag.Div);
         foreach (var row in rows) Row(ref h, row, today);
         h.Close(Tag.Div);
+        h.Close(Tag.Div);
+    }
+
+    private void SmallRow(ref Html h, MarkRow row)
+    {
+        h.Open(Tag.Div); h.Class("dm-small-row"u8); h.Class(PartWords.Category(row.Cat)); h.Set(Attr.Role, "row");
+        h.Open(Tag.Span); h.Class("dm-sub"u8); h.Set(Attr.Role, "rowheader"); h.Text(row.Title); h.Close(Tag.Span);
+        for (var i = 0; i < days.Count; i++)
+        {
+            var mark = row.Cells[i];
+            h.Open(Tag.Span); h.Class("dm-small-cell"u8); h.Set(Attr.Role, "cell");
+            h.Open(Tag.Span); h.Class("sr-only"u8); h.Text(string.Join(", ", new[] { h.Plain(Long[Math.Clamp(days[i].Weekday, 1, 7)]), h.Plain(States[(int)mark.State]), mark.Words ?? mark.Note }.Where(static w => !string.IsNullOrEmpty(w)))); h.Close(Tag.Span);
+            Sign(ref h, mark.State);
+            h.Close(Tag.Span);
+        }
         h.Close(Tag.Div);
     }
 
@@ -139,15 +169,8 @@ public sealed class DayMarks(string labelKey, IReadOnlyList<DayHead> days, IRead
         h.Open(Tag.Div); h.Class("dm-line"u8); h.Set(Attr.Role, "row");
 
         h.Open(Tag.Div); h.Class("dm-name"u8); h.Set(Attr.Role, "rowheader");
-        h.Open(row.Href is null ? Tag.Span : Tag.A); h.Class("dm-who"u8);
-        if (row.Href is not null) { h.Set(Attr.Href, row.Href); if (row.Dialog) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); } }
-        if (row.Selected) h.Set(Attr.AriaCurrent, "true");
-        if (row.Icon is { } icon) { h.Open(Tag.Span); h.Class("dm-sym"u8); h.Set(Attr.AriaHidden, "true"); Icon.WriteSmall(ref h, icon); h.Close(Tag.Span); }
-        h.Open(Tag.Span); h.Class("dm-words"u8);
-        h.Open(Tag.B); h.Text(row.Title); h.Close(Tag.B);
-        if (row.Sub is { } sub) { h.Open(Tag.Span); h.Class("dm-sub"u8); h.Text(sub); h.Close(Tag.Span); }
-        h.Close(Tag.Span);
-        h.Close(row.Href is null ? Tag.Span : Tag.A);
+        Who(ref h, row, row.Href, row.Dialog, row.WideHref is null ? null : "dm-not-wide");
+        if (row.WideHref is { } wide) Who(ref h, row, wide, dialog: false, "dm-wide");
         h.Close(Tag.Div);
 
         for (var i = 0; i < days.Count; i++) Cell(ref h, row, row.Cells[i], i, part);
@@ -172,6 +195,19 @@ public sealed class DayMarks(string labelKey, IReadOnlyList<DayHead> days, IRead
             h.Close(Tag.Div);
         }
         h.Close(Tag.Div);
+    }
+
+    private static void Who(ref Html h, MarkRow row, string? href, bool dialog, string? width)
+    {
+        h.Open(href is null ? Tag.Span : Tag.A); h.Class("dm-who"u8); if (width is not null) h.Class(width);
+        if (href is not null) { h.Set(Attr.Href, href); if (dialog) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); } }
+        if (row.Selected && width != "dm-not-wide") h.Set(Attr.AriaCurrent, "true");          // beside a panel it is the way to the panel that is current
+        if (row.Icon is { } icon) { h.Open(Tag.Span); h.Class("dm-sym"u8); h.Set(Attr.AriaHidden, "true"); Icon.WriteSmall(ref h, icon); h.Close(Tag.Span); }
+        h.Open(Tag.Span); h.Class("dm-words"u8);
+        h.Open(Tag.B); h.Text(row.Title); h.Close(Tag.B);
+        if (row.Sub is { } sub) { h.Open(Tag.Span); h.Class("dm-sub"u8); h.Text(sub); h.Close(Tag.Span); }
+        h.Close(Tag.Span);
+        h.Close(href is null ? Tag.Span : Tag.A);
     }
 
     private void Cell(ref Html h, MarkRow row, DayMark mark, int i, string part)

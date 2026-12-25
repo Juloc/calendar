@@ -68,7 +68,7 @@ public sealed class SettingsPage : Page
 {
     public override ValueTask Load(PageContext c)
     {
-        if (c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient")
+        if (c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" or "allowed")
             c.Redirect(GoogleProvider.ReturnPath + "?outside=" + GoogleProvider.Name + "&result=" + c.Query("result"));
         return ValueTask.CompletedTask;
     }
@@ -88,29 +88,31 @@ public sealed class SettingsPage : Page
 // BUDGET (PERF-02): five reads (the accounts, the calendars, the time zone, what is wrong with the sync, what did not reach Google). The accounts and calendar reads open connections of the Google store (docs/migration-1.0.md, package 7); so the page
 // declares what it asks for, with the numbers the budget test holds.
 [Page("/settings/google", "plans.read")]
-[Budget(Calls = 5, Trips = 10, Kb = 200)]          // the size: a row for each of up to 200 calendars in up to five cards
-public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCalendars readCalendars, ReadSendFailures readFailures, ReadPlanSettings readSettings, ReadSyncHealth readSync, TextCatalog texts, TimeProvider clock) : Page
+[Budget(Calls = 6, Trips = 16, Kb = 200)]          // the size: a row for each of up to 200 calendars in up to five cards
+public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCalendars readCalendars, ReadSendFailures readFailures, ReadPlanSettings readSettings, ReadSyncHealth readSync, ReadOutsideWay readWay, TextCatalog texts, TimeProvider clock) : Page
 {
     private TextSet _texts = TextSet.Empty;
+    private OutsideWay? _way;
     private GoogleAccountsView _view = new([], new Dictionary<Guid, int>(), [], null);
     private string? _outcome;
     private IReadOnlyList<CalendarDto> _calendars = [];
     private SendFailures _failures = new(0, false);
     private SyncHealth _sync = SyncHealth.Fine;
     private PlanSettings _plan = PlanSettingsStore.Defaults;
-    private bool _canWrite, _canOutside, _canImport;
+    private bool _canWrite, _canImport;
 
     public override async ValueTask Load(PageContext c)
     {
         _texts = texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage);
         _canWrite = c.Allows("plans.write");
-        _canOutside = c.Allows(BasePermissions.Settings);      // the base's page for the keys of outside accounts asks for this one
         _canImport = c.Allows("entries.write");
-        // the base's callback sends the person back here with one of four words (a fixed set, never a word of Google's)
-        _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" ? c.Query("result") : null;
+        // the base's callback sends the person back here with one of five words (a fixed set, never a word of Google's)
+        _outcome = c.Query("outside") == GoogleProvider.Name && c.Query("result") is "ready" or "denied" or "failed" or "noclient" or "allowed" ? c.Query("result") : null;
         var accounts = await c.Run(readAccounts, new None());
         if (!accounts.Ok) { c.Fail(accounts.Error!); return; }
         _view = accounts.Value;
+        // no account yet: what stands before the connect is said at once, with the key that settles it, not only after a press that leads nowhere
+        if ((_view.Accounts.Count == 0 || _outcome == "noclient") && (await c.Run(readWay, new OutsideProviderInput(GoogleProvider.Name))) is { Ok: true } way) _way = way.Value;
         var calendars = await c.Run(readCalendars, new None());
         if (!calendars.Ok) { c.Fail(calendars.Error!); return; }
         _calendars = calendars.Value;
@@ -145,14 +147,21 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
         return new Card("files.card", new RowList(rows));
     }
 
+    /// <summary>A press of "connect" can work: nothing is missing, or only the hub's answer of a moment ago (the press asks it again).</summary>
+    private bool Connectable => _way is null or { Kind: OutsideWayKind.Ready or OutsideWayKind.HubHasNone };
+
     private bool AnyConnected => _view.Accounts.Any(a => a.Connected);
 
     /// <summary>What the base's callback said, one step left after Google sent the person back, and where the own calendar is to be made.</summary>
     private IEnumerable<IComponent> Said()
     {
-        if (_outcome == "ready") yield return new Notice("ok", new El(Tag.B, new T("google.finish_title")), new Text(" "), new T("google.finish_text"), new El(Tag.Div, new PostButton("/settings/google/finish", "google.finish_go") { Kind = ButtonKind.Primary, Mini = false, IconName = Ic.Check }).Class("cluster"));
-        else if (_outcome is "denied" or "failed" or "noclient") yield return new Notice("warn", new T(_outcome switch { "denied" => "google.denied", "noclient" => "google.not_set", _ => "google.failed" }));
-        if (_outcome == "noclient" && _canOutside) yield return new RowList(new ListRow(new Lead(Ic.External), new T("google.open_outside"), new T("google.open_outside_sub"), []) { Href = "/settings/outside" });
+        if (_outcome == "ready") { yield return new OutsideFinish("/settings/google/finish"); yield break; }          // the last step presses itself; without script it is one button
+        if (_outcome is "denied" or "failed") yield return new Notice("warn", new T(_outcome == "denied" ? "google.denied" : "google.failed"));
+        if (_outcome == "allowed" && Connectable) yield return new Notice("ok", new T("google.allowed"));
+        if (_way is { Kind: not OutsideWayKind.Ready } way) yield return new OutsideMissing(way, GoogleProvider.Name);
+        // connected and nothing ticked: the one thing to do next
+        if (_canWrite && AnyConnected && GoogleChoosePage.Open(_calendars) is { Count: > 0 } open && !open.Any(x => x.Chosen))
+            yield return new Notice("info", new T("google.none_chosen"), new El(Tag.Div, new LinkButton(GoogleChoosePage.Address, "google.choose_title", ButtonKind.Primary) { IconName = Ic.Calendar }).Class("cluster"));
         // the own calendar left with an account: nothing is made a second time by itself, the person says where
         if (_view.OwnWas is { } was && (_view.Accounts.FirstOrDefault(a => a.Connected && a.IsDefault) ?? _view.Accounts.FirstOrDefault(a => a.Connected)) is { } here)
         {
@@ -178,7 +187,7 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
     private static IComponent Syncing() => new El(Tag.Div, new PostButton("/settings/google/sync", "google.sync_now") { Mini = false, IconName = Ic.Refresh }, new PostButton("/settings/google/calendars", "google.refresh_calendars") { Mini = false, IconName = Ic.Refresh }).Class("cluster");
 
     /// <summary>One more account, at the base's door (<c>add=1</c>: the provider shows its account chooser).</summary>
-    private static IComponent AddAccount() => new El(Tag.Div, new Form(OutsidePaths.Connect(GoogleProvider.Name), new HiddenField("add", "1"), new Button("google.add_account") { IconName = Ic.Plus }) { Layout = "" }).Class("cluster");
+    private static IComponent AddAccount() => new El(Tag.Div, new OutsideConnectForm(GoogleProvider.Name, "google.add_account") { Add = true, Kind = ButtonKind.Tonal, IconName = Ic.Plus }).Class("cluster");
 
     private IComponent Disconnect(AccountRow account)
     {
@@ -205,7 +214,7 @@ public sealed class GoogleSettingsPage(ReadGoogleAccounts readAccounts, ReadCale
         body.AddRange(Said());
         if (account is null)
         {
-            if (_outcome != "ready" && _canWrite) body.Add(SyncWords.Connect("google.connect"));
+            if (_outcome != "ready" && _canWrite && Connectable) body.Add(SyncWords.Connect("google.connect"));
         }
         else if (account.Connected)
         {

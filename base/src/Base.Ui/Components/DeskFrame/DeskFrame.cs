@@ -50,6 +50,14 @@ public sealed class DeskWin(AppEntry app, DeskWindow place, IComponent body) : I
         h.Close(Tag.Button);
     }
 
+    // the sign for a tab of its own (decision 1051): a real link to the same address as the window menu's line; the script keeps both current (Desk.js #apartAt)
+    private static void Apart(ref Html h, string href)
+    {
+        h.Open(Tag.A); h.Class("d-wc"u8); h.Class("d-wopen"u8); h.Set(Attr.Href, href); h.Set(Attr.Target, "_blank"); h.Set(Attr.Rel, "noopener noreferrer"); h.AttrT(Attr.AriaLabel, "desk.open_tab"); h.AttrT(Attr.Title, "desk.open_tab");
+        Icon.WriteSmall(ref h, Ic.External);
+        h.Close(Tag.A);
+    }
+
     /// <param name="framed">The host lists the origin of this window's address (SEC-02): the script shows the program in the window; else the window keeps what the page wrote.</param>
     internal void Write(ref Html h, bool framed)
     {
@@ -73,6 +81,7 @@ public sealed class DeskWin(AppEntry app, DeskWindow place, IComponent body) : I
             // minimise, maximise and close: buttons that only the script of the desk shows (b-desk:defined), a window without script is where the desk left it
             w.Open(Tag.Span); w.Class("d-wctl"u8);
             Control(ref w, "reload", "desk.reload", Ic.Refresh);      // reload the program in this window (the owner, 21 Dec: the layouts stay on the maximise button and in the menu)
+            if (a.Href is { Length: > 0 } href && href[0] != '#') Apart(ref w, href);
             Control(ref w, "min", "desk.minimize", Ic.Minus);
             Control(ref w, "max", "desk.maximize", null);
             Control(ref w, "close", "common.close", Ic.X);

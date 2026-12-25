@@ -36,6 +36,19 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Calendar", "Day marks, small", "The last weeks of one thing: a row for each week with seven small signs that only say. No card, no head, no keys; each sign has its day and its state as words for a screen reader.", typeof(DayMarks))]
+    private static IComponent DayMarksSmallExample()
+    {
+        // show
+        static MarkRow Week(string id, string title, params MarkState[] states) => new(id, title) { Cat = 8, Cells = [.. states.Select(s => new DayMark(s))] };
+        return new DayMarks("catalog.daymarks.label", MarkDays(),
+        [
+            Week("w50", "Week 50", MarkState.Done, MarkState.Done, MarkState.Missed, MarkState.Done, MarkState.Done, MarkState.Skipped, MarkState.Done),
+            Week("w51", "Week 51", MarkState.Done, MarkState.Missed, MarkState.Done, MarkState.Done, MarkState.Done, MarkState.None, MarkState.None),
+        ]) { Small = true };
+        // end
+    }
+
     // Monday 21 to Sunday 27 December, today is Thursday
     private static DayHead[] MarkDays() => [.. Enumerable.Range(1, 7).Select(i => new DayHead(i, 20 + i, i == 4))];
 

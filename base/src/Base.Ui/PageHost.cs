@@ -283,12 +283,22 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         var scope = ctx.RequestServices.GetRequiredService<RequestScope>();
         scope.Enter();
 
+        // the second visit of a bounce. Our page between made the browser say "same-origin", but the visit still came from another site: the reading of the session (never the framed cookie, decision 759), the page and every guard in it are told so,
+        // and see the address without the mark (pwa.js takes it out of the address bar). A page that asked for the bounce itself takes the marked address as it is
+        var bounced = !info.IsPublic && !info.BounceCrossSite && ctx.Request.Query.ContainsKey(PageAttribute.BounceMark);
+        if (bounced)
+        {
+            ctx.Request.QueryString = new QueryString(WithoutBounceMark(ctx.Request));
+            ctx.Request.Headers["Sec-Fetch-Site"] = "cross-site";
+        }
+
         // the shell: the caller, one trip; then the permission, in memory. Only a top-level page load renews the session's cookie (decision 750)
         var caller = await ResolveAsync(ctx, scope, renew: RequestChecks.IsTopLevelNavigation(ctx.Request));
         if (caller is null && !info.IsPublic)
         {
-            if (info.BounceCrossSite && await BounceAsync(ctx, scope, t0)) return;
-            ToSignIn(ctx, info.BounceCrossSite);
+            // a visit from another site carries no cookie even of a signed-in person: once over a page of ours, then it does (decision 1052)
+            if (!bounced && (info.BounceCrossSite || (!isPart && RequestChecks.IsVisitFromAnotherSite(ctx.Request))) && await BounceAsync(ctx, scope, t0)) return;
+            ToSignIn(ctx);
             return;
         }
         if (caller is not null && !info.IsPublic && !scope.Allows(info.Permission)) { await Plain(ctx, Error.Forbidden(), caller); return; }
@@ -507,6 +517,14 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         }
         catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge) { await Plain(ctx, TooLarge); return; }
         catch (Exception e) when (e is BadHttpRequestException or InvalidDataException) { await Plain(ctx, Error.Invalid("invalid", "The form could not be read.")); return; }
+
+        // the sign-in form of a person who has a session after all (the browser had withheld its cookie when the form was drawn): nothing of it is used, they go on and are told, for it may be another person's session
+        if (caller is not null && info.SignedOutOnly)
+        {
+            ctx.Response.Cookies.Append(Cookies.HintName(app, request.IsHttps), HintCookie.Encode("auth.already_in", [], null, null), Cookies.Options(request, HintAge));
+            SeeOther(ctx, scope, RequestChecks.LocalOrNull(form.Get("next")) ?? "/", t0, t1);
+            return;
+        }
 
         // SEC-04 (c): the header of a script, or the session's token in the form. A page without a session (a public one) has no token to hold.
         if (caller is not null && request.Headers[RequestChecks.Header] != "1" && !RequestChecks.TokenEquals(form.Get(RequestChecks.TokenField), caller.FormToken))
@@ -871,6 +889,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
     private async ValueTask<HintData?> ReadHintAsync(HttpContext ctx, Caller? caller, CancellationToken ct)
     {
         var name = Cookies.HintName(app, ctx.Request.IsHttps);
+        if (ctx.Request.Path == OutsideWindow.DonePath) return null;          // the window of a connect only passes on: the hint is for the page that waits (decision 1054)
         if (ctx.Request.Headers.ContainsKey(ProbeHeader)) return null;        // the dialog script only asks whether the page is still there; the hint stays for the page it reloads
         if (!ctx.Request.Cookies.TryGetValue(name, out var raw)) return null;
         ctx.Response.Cookies.Append(name, "", Cookies.Options(ctx.Request, TimeSpan.Zero));
@@ -894,17 +913,18 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         var here = RequestChecks.LocalOrNull(request.Path.ToUriComponent() + request.QueryString.ToUriComponent());
         if (here is null) return false;
         SetCounts(ctx, scope, 0, t0, Stopwatch.GetTimestamp());
-        await GoOn.WriteAsync(ctx, SetFor(ctx, null), here + (here.Contains('?') ? "&" : "?") + PageAttribute.BounceMark + "=1");
+        await GoOn.WriteAsync(ctx, SetFor(ctx, null), here + (here.Contains('?') ? "&" : "?") + PageAttribute.BounceMark + "=" + (info.BounceCrossSite ? "1" : PageAttribute.BounceFromOutside));
         return true;
     }
 
-    private static void ToSignIn(HttpContext ctx, bool dropBounceMark = false)
+    private static string WithoutBounceMark(HttpRequest request) => !request.Query.ContainsKey(PageAttribute.BounceMark)
+        ? request.QueryString.ToUriComponent()
+        : QueryString.Create(request.Query.Where(q => !string.Equals(q.Key, PageAttribute.BounceMark, StringComparison.OrdinalIgnoreCase))).ToUriComponent();      // the query finds a name in any case
+
+    private static void ToSignIn(HttpContext ctx)
     {
         // where to come back to: this page and its query; only a path of this server (an odd request path is dropped, never passed on)
-        var query = ctx.Request.QueryString.ToUriComponent();
-        if (dropBounceMark && ctx.Request.Query.ContainsKey(PageAttribute.BounceMark))
-            query = QueryString.Create(ctx.Request.Query.Where(q => q.Key != PageAttribute.BounceMark)).ToUriComponent();
-        var next = RequestChecks.LocalOrNull(ctx.Request.Path.ToUriComponent() + query);
+        var next = RequestChecks.LocalOrNull(ctx.Request.Path.ToUriComponent() + WithoutBounceMark(ctx.Request));
         ctx.Response.StatusCode = StatusCodes.Status303SeeOther;
         ctx.Response.Headers.Location = next is null ? "/sign-in" : "/sign-in?next=" + Uri.EscapeDataString(next);
         ctx.Response.Headers.CacheControl = "no-store";
