@@ -19,7 +19,7 @@ internal static class NoticeEntries
 /// field <c>do</c> (<c>read</c>, <c>dismiss</c>, <c>all</c>, <c>clear</c>) and come back here. Any signed-in person; every app has it.
 /// </summary>
 [Page(Bell.Address, Permissions.Session, MaxBody = 4096)]
-internal sealed class NotificationsPage(ReadNotifications read, MarkNotificationRead mark, MarkAllNotificationsRead markAll, DismissNotification dismiss, ClearNotifications clear, BaseAppOptions options, AppId app, ShellInfo info) : Page
+internal sealed class NotificationsPage(ReadNotifications read, MarkNotificationRead mark, MarkAllNotificationsRead markAll, DismissNotification dismiss, ClearNotifications clear, BaseAppOptions options, AppId app, ShellInfo info, Base.Web.LiveHub live) : Page
 {
     private string _app = "";
     private const int PageSize = 50;
@@ -52,6 +52,9 @@ internal sealed class NotificationsPage(ReadNotifications read, MarkNotification
             "clear" => (await c.Run(clear, default)).Error,
             _ => Invalid(),
         };
+        // the person's other open pages follow (the list of this page in a window, the bells): the event carries the unread number only (decision 1055)
+        if (failed is null && c.Caller is { } who && await c.Run(read, new NotificationQuery(null, null, 1)) is { Ok: true } now)
+            live.Publish(Notifier.Topic(who.UserId), Notifier.EventName, Notifier.Changed(now.Value.Unread));
         return failed is null ? PageResult.Redirect(RequestChecks.LocalOrNull(form.Get("next")) ?? Bell.Address) : PageResult.From(failed);
     }
 

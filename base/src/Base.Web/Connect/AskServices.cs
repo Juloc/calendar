@@ -108,7 +108,7 @@ public sealed class BeginConnectAsk(AppConnectionStore store, AppInfo info, AppR
     private const string ReportScopeName = AskRules.ReportScope;
 
     /// <summary>The path the granter sends the person back to: fixed for the app, so a granter that remembers a return address (CONTRACT-03) never sees it change.</summary>
-    public const string ReturnPath = "/connect/back";
+    public const string ReturnPath = ConnectRules.OwnReturnPath;
 
     protected override Error? Validate(ConnectStartInput input)
     {

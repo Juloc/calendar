@@ -34,13 +34,21 @@ public sealed class GrantConnect(ConnectStore store, ConnectOptions options, Aud
     {
         var req = c.In.Request;
         var existing = (await c.Tx.QueryAsync(ConnectStore.ByOriginSql, ConnectStore.Read, c.Ct, req.Origin)).FirstOrDefault();
-        // an origin known with ANOTHER return address needs the person's tick (else a page of the same origin could send the keys to another path)
-        if (existing is not null && existing.ReturnUri != req.Return && !c.In.ReplaceReturn)
+        // an origin known with ANOTHER return address needs the person's tick (else a page of the same origin could send the keys to another path). The one exception is the family's own fixed path (decision 1055)
+        if (existing is not null && ConnectRules.ReturnNeedsTick(existing.ReturnUri, req.Return) && !c.In.ReplaceReturn)
             return Error.Conflict("return_changed", "This app was connected with another return address.");
         var code = ConnectRules.NewCode();
         await store.IssueCodeAsync(c.Tx, c.In, c.UserId, ConnectRules.Hash(code), c.Ct);
-        await audit.AddAsync(c.Tx, c.Caller.Name, "connect.grant", c.Client.Address, $"{req.Name} ({req.Origin}) scopes={string.Join(",", c.In.Scopes)}{(existing is null ? "" : " again")}{(req.NewKey ? " newKey" : "")}", c.Ct);
+        var moved = existing is { ReturnUri.Length: > 0 } && existing.ReturnUri != req.Return ? $" return {Short(req.Return)} was {Short(existing.ReturnUri)}" : "";
+        await audit.AddAsync(c.Tx, c.Caller.Name, "connect.grant", c.Client.Address, $"{req.Name} ({req.Origin}){moved} scopes={string.Join(",", c.In.Scopes)}{(existing is null ? "" : " again")}{(req.NewKey ? " newKey" : "")}", c.Ct);
         return new ConnectGranted(code, existing is not null);
+    }
+
+    /// <summary>A path in the history line, cut in the middle so that two long ones never push the rights off the line.</summary>
+    private static string Short(string uri)
+    {
+        var path = ConnectRules.ReturnPath(uri);
+        return path.Length <= 80 ? path : path[..50] + "…" + path[^29..];
     }
 }
 

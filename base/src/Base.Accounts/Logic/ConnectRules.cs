@@ -18,6 +18,9 @@ public static partial class ConnectRules
 
     public const string KeyPrefix = "cak_";
 
+    /// <summary>The one path every app of base answers on (the asking half builds its return address with it). A known origin whose new return address has exactly this path (no query, nothing after it) needs no tick at the consent page (decision 1055).</summary>
+    public const string OwnReturnPath = "/connect/back";
+
     /// <summary>The longest return address: the one given and, since non-ASCII is percent-encoded, the canonical form that is stored and checked again at Allow.</summary>
     public const int MaxReturn = 300;
 
@@ -102,6 +105,9 @@ public static partial class ConnectRules
 
     /// <summary>Path and query of a canonical return address (shown under the origin).</summary>
     public static string ReturnPath(string canonical) => Uri.TryCreate(canonical, UriKind.Absolute, out var u) ? u.PathAndQuery : "";
+
+    /// <summary>A stored return address that differs from the one of this request needs the person's tick, unless the new one is the family's own fixed path (<see cref="OwnReturnPath"/>, compared exactly).</summary>
+    public static bool ReturnNeedsTick(string stored, string now) => stored != now && !string.Equals(ReturnPath(now), OwnReturnPath, StringComparison.Ordinal);
 
     /// <summary>The name an app gives itself: 1 to 60 characters, no control character and none that reorders or hides text (Unicode format characters such as U+202E and U+200B, line and paragraph separators).</summary>
     public static string? NameProblem(string? name) => string.IsNullOrWhiteSpace(name) || name.Trim().Length > 60 || name.Any(IsHidden) ? "app: 1 to 60 characters, no control or format character." : null;

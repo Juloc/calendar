@@ -4,6 +4,7 @@
 // and goes to the address the SERVER wrote into this part, with that word. A message never carries an address. Without script, or in a browser tab, the form posts as ever.
 const WORDS = ['ready', 'denied', 'failed', 'noclient', 'allowed'];
 const TAKEN = 'taken';
+const BEGUN = 'begun';          // another page of this app started a connect: whoever waited before waits no more
 const channelName = (outside) => 'b-outside-' + outside;
 const needsWindow = () => window.top !== window
   || ['standalone', 'minimal-ui', 'fullscreen'].some((m) => matchMedia(`(display-mode: ${m})`).matches) || navigator.standalone === true;
@@ -26,10 +27,12 @@ class BOutWindow extends HTMLElement {
       form.target = opened ? name : '_blank';
       // the form is sent after this handler; then the page is as before
       setTimeout(() => { field.remove(); form.removeAttribute('target'); });
-      if (channel) return;
+      if (channel) { channel.postMessage(BEGUN); return; }
       try {
         channel = new BroadcastChannel(channelName(this.dataset.outside));
+        channel.postMessage(BEGUN);
         channel.addEventListener('message', (m) => {
+          if (m.data === BEGUN) { channel.close(); channel = null; return; }
           if (!WORDS.includes(m.data)) return;
           channel.postMessage(TAKEN);
           channel.close();
