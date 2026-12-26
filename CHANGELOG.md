@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The newest shared base (2.0.1-dev.135): when JulOS refuses a permission, the page says why instead of showing the same page again.
 - Back closes the window over the page first: the button of the browser, a swipe or the phone's key; an entry you have begun asks, as with the cross. In a window of JulOS the arrow stands in the title bar (base 2.0.1-dev.125).
 - Back means back: the cross, Cancel, Save and Delete lead to where you came from, with its filter and scroll place; on a computer an arrow before the heading does the same (base).
 - When JulOS takes its Google away while an account is connected, the page says so and what to do.
