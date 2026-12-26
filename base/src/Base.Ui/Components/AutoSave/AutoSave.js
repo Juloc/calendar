@@ -10,6 +10,17 @@ const LIMIT_MS = 15000;
 /** Whether the server's answer means "saved": nothing else does (a redirect to the sign-in, a refusal, a page shown again, a network fault). */
 export function saved(status, header) { return status === 204 && header === '1'; }
 
+// a form's own body, with its token and these fields, to its own address on this origin, in the background; the page it leads to is not asked for (TickRows.js)
+export async function sendForm(form, fields) {
+  const url = new URL(form.getAttribute('action') || location.href, location.href);
+  if (url.origin !== location.origin) throw new Error('another origin');
+  const body = new URLSearchParams(new FormData(form));
+  for (const [name, value] of Object.entries(fields)) body.set(name, value);
+  const answer = await fetch(url, { method: 'POST', body, credentials: 'same-origin', redirect: 'manual', headers: { 'X-Base-Autosave': '1' }, signal: AbortSignal.timeout(20000) });
+  // only the server's own word counts (decision 877): the way to the sign-in and a page that says no are no save
+  if (!saved(answer.status, answer.headers.get('X-Base-Saved'))) throw new Error('not saved, status ' + answer.status);
+}
+
 /** The values of every control of a form, to put back after a failed save. */
 export function remember(form) {
   return [...form.elements].filter((e) => e.name && e.type !== 'submit').map((e) => ({

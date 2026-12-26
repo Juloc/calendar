@@ -36,6 +36,16 @@ public sealed class ShelfApp(string name, string href)
     /// <summary>The app's "⋮", the second place of a shelf with <see cref="AppShelf.TwoPlaces"/>, or the end of a row with <see cref="AppShelf.Menus"/>.</summary>
     public Menu? More { get; init; }
 
+    private readonly MenuItem[] _actions = [];
+
+    /// <summary>What else can be done with the app, in place of <see cref="More"/> (not both): the same <see cref="MenuItem.Link"/> and <see cref="MenuItem.Post"/> as <see cref="RowKeys"/> takes, without its main key (that is <see cref="Action"/>).
+    /// Each stands as a key beside the main key once the PLATE is wide enough, else as a line of the "⋯", never both (decision 1072); all plates of a shelf keep their keys in columns. A dangerous action stays in the "⋯" when there is more
+    /// than one other (<see cref="DangerInMenu"/>); one that is <see cref="MenuItem.Off"/> or has very long words stays there too.</summary>
+    public MenuItem[] Actions { get => _actions; init => _actions = RowKeys.Columns.Checked(value, nameof(Actions)); }
+
+    /// <summary>As <see cref="RowKeys.DangerInMenu"/>, for <see cref="Actions"/>.</summary>
+    public bool? DangerInMenu { get; init; }
+
     private static string? Own(string? path, string what) =>
         path is null || RequestChecks.IsOwnImagePath(path) ? path : throw new ArgumentException("The picture is a path of this server (KIT-04).", what);
 
@@ -84,6 +94,10 @@ public sealed class AppShelf(string title, IReadOnlyList<ShelfApp> apps) : IComp
     public void Write(ref Html h)
     {
         h.Use("c/AppShelf.css"); h.Use("c/ShelfBadge.css"); if (TwoPlaces || Menus) h.Use("c/RowKeys.css");
+        foreach (var app in apps)
+            if (app.Actions.Length > 0 && app.More is not null) throw new ArgumentException("An app of a shelf has a menu (More) or actions (Actions), not both.", nameof(apps));
+        // what stands in a plate beside the columns (rem): padding and gaps 5.5, the name 14, the key's place
+        var columns = RowKeys.Columns.Of(h.Texts, apps.Select(a => (a.Actions, a.DangerInMenu)), 5.5 + 14 + (TwoPlaces || apps.Any(a => a.Action is not null) ? 10.5 : 0));
         h.Open(Tag.Section); h.Class("as-shelf"u8); if (TwoPlaces) h.Class("as-two"u8); if (OneColumn) h.Class("as-one"u8); if (Menus) h.Class("as-menus"u8);
         h.Open(Tag.Div); h.Class("as-head"u8);
         h.Open(Tag.Div);
@@ -115,7 +129,8 @@ public sealed class AppShelf(string title, IReadOnlyList<ShelfApp> apps) : IComp
             if (app.Line is not null) { h.Open(Tag.Span); h.Class("as-line"u8); h.Text(app.Line); h.Close(Tag.Span); }
             h.Close(Tag.Div);
             if (app.Action is not null || TwoPlaces) { h.Open(Tag.Div); h.Class("as-do"u8); app.Action?.Write(ref h); h.Close(Tag.Div); }
-            if ((TwoPlaces || Menus) && app.More is { } more) { h.Open(Tag.Div); h.Class("as-more"u8); more.Write(ref h); h.Close(Tag.Div); }
+            if (columns is not null) columns.Write(ref h, app.Name, app.Actions, app.DangerInMenu, TwoPlaces || Menus ? app.More : null);
+            else if ((TwoPlaces || Menus) && app.More is { } more) { h.Open(Tag.Div); h.Class("as-more"u8); more.Write(ref h); h.Close(Tag.Div); }
             h.Close(Tag.Div);
             h.Close(Tag.Li);
         }

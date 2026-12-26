@@ -327,6 +327,22 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Lists", "Table with switches", "Things with a few switches each. Wide: column heads and the switches under them; narrow: each switch says its own word at the right edge and a missing one takes no line. A cell is a switch, a pale one that cannot be pressed, a key, \"loading\" or nothing.", typeof(SwitchTable), typeof(SwitchRow), typeof(SwitchCell))]
+    private static IComponent SwitchTableExample()
+    {
+        // show
+        static SwitchCell Toggle(string name, string label, bool on) => SwitchCell.Switch(new FormSwitch(name, label, FormState.New(), on));
+        return new SwitchTable("catalog.table.name", ["catalog.switches.use", "catalog.switches.act"],
+        [
+            new("Calendar", [Toggle("a", "catalog.switches.use", true), Toggle("b", "catalog.switches.act", false)]),
+            new("Finance", [SwitchCell.None, Toggle("c", "catalog.switches.act", false)]) { NoteKey = "catalog.switches.note" },
+            new("Health", [SwitchCell.Pale, SwitchCell.Pale]) { NoteKey = "catalog.switches.silent", Danger = true, Key = new Button("catalog.switches.again", ButtonKind.Tonal) { Size = ButtonSize.Small } },
+            new("Machines", [SwitchCell.Key(new Button("catalog.switches.allow", ButtonKind.Tonal) { Size = ButtonSize.Small }), Toggle("d", "catalog.switches.act", false)]),
+            new("Mail", [SwitchCell.Waiting, SwitchCell.Waiting]),
+        ], "catalog.empty.title");
+        // end
+    }
+
     private sealed record RuleRow(string Name, string Title, bool On, bool Switchable);
 
     private static readonly RuleRow[] RuleRows =

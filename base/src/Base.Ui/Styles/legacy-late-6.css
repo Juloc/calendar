@@ -67,8 +67,9 @@ button.person { cursor: pointer; color: inherit; font: inherit; }
 @media (max-width: 599px) {
   :is(.t-explorer .t-more, .row-more) .menu-wrap[open] > .menu { position: fixed; inset: auto 0 0 0 !important; width: auto; max-width: none; margin: 0; z-index: 60; translate: none !important; padding: var(--s3) var(--s3) calc(var(--s4) + env(safe-area-inset-bottom)); border-radius: var(--r-xl) var(--r-xl) 0 0; animation: sheet-in var(--dur-m) var(--ease-out); }
   .t-explorer:has(.t-more .menu-wrap[open]) { position: relative; z-index: 70; }
-  .row-more .menu-wrap[open]::after { content: ""; position: fixed; inset: 0; z-index: 59; background: var(--scrim); }     /* above the pill: the table is a stacking context of its own */
-  .t-explorer .t-more .menu-wrap[open]::after { content: ""; position: fixed; inset: 0; z-index: 59; background: var(--scrim); }
+  .row-more .menu-wrap[open]:not(:has(> [popover]))::after { content: ""; position: fixed; inset: 0; z-index: 59; background: var(--scrim); }     /* above the pill: the table is a stacking context of its own */
+  .t-explorer .t-more .menu-wrap[open]:not(:has(> [popover]))::after { content: ""; position: fixed; inset: 0; z-index: 59; background: var(--scrim); }
+  .menu-scrim { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--scrim); }     /* the sheet's ground in the top layer (menu-at.js): the whole screen, whatever box holds the row, and a press on it lands nowhere else; the ::after above is for a sheet without script */
 }
 
 /* a page in a window of the desk (decision 507): no places to go to, so the phone head loses the brand and the person too; the way back and the page's own "..." stay */
@@ -120,6 +121,7 @@ input[type="color"] { min-height: 40px; }
 @media (pointer: coarse), (max-width: 899px) { .drop .drop-title, .drop .drop-hint { display: none; } }
 /* 7. the row-menu sheet at 375 names its row (Table.js writes the title as its first line) */
 .menu-row-name { display: none; }
+@media (min-width: 600px) { .menu-scrim { display: none; } }
 @media (max-width: 599px) { :is(.t-explorer .t-more, .row-more) .menu-wrap[open] > .menu > .menu-row-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; text-align: start; padding: var(--s1) var(--s3) var(--s2); color: var(--text); font-weight: 650; font-size: var(--text-m); text-transform: none; letter-spacing: 0; } }
 
 /* Round 2b, Calendar b/c/d */

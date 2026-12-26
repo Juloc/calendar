@@ -435,6 +435,24 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Building blocks", "Lessons of a day", "A day of lessons: the time as the lead, ListRow.State for the running lesson (Now, soft accent ground), a finished one (Past) and a cancelled one (Off, title struck through), always with a tag as well, and a CoverThumb at the end; under it the next test with a CountTile as the lead and the things to learn from, a CoverThumb stack as a lead.", typeof(CoverThumb), typeof(CountTile), typeof(RowState))]
+    private static IComponent LessonsExample()
+    {
+        // show
+        const string one = "/base/catalog/sample/doc-1.svg", two = "/base/catalog/sample/doc-2.svg", three = "/base/catalog/sample/doc-3.svg";
+        IComponent Time(string at) => new El(Tag.B, new Text(at));
+        return new El(Tag.Div,
+            new RowList(
+                new ListRow(Time("08:00"), new T("catalog.lessons.german"), new T("catalog.lessons.room"), new CoverThumb(one)) { Href = Here, State = RowState.Past },
+                new ListRow(Time("09:45"), new T("catalog.lessons.math"), new T("catalog.lessons.room"), Badge.Info("catalog.lessons.now"), new CoverThumb(two)) { Href = Here, State = RowState.Now },
+                new ListRow(Time("11:30"), new T("catalog.lessons.music"), new T("catalog.lessons.cancelled"), Badge.Gone("catalog.lessons.cancelled"), new CoverThumb(three)) { Href = Here, State = RowState.Off },
+                new ListRow(Time("12:15"), new T("catalog.lessons.art"), new T("catalog.lessons.room"), new CoverThumb(one)) { Href = Here }),
+            new RowList(
+                new ListRow(new CountTile(17, "catalog.lessons.days"), new T("catalog.lessons.test"), new T("catalog.lessons.when")),
+                new ListRow(new CoverThumb(one, two, three) { Large = true }, new T("catalog.lessons.books"), new T("catalog.lessons.pages")) { Href = Here })).Class("stack");
+        // end
+    }
+
     [Example("Forms", "Marked field", "A text field whose recognised words an app's script can mark (a quiet highlight under the typed text), with an empty chip row under it for the same script (Chips). The script answers the event \"marks\" on the field: detail = { text, marks: [] }, a listener pushes { from, length }; the base paints the ranges, and the app fills the row with button.chip. Without a listener, as here (the catalogue has no place for an example's own script), it is a plain field; Rows above 1 makes a textarea.", typeof(MarkedField))]
     private static IComponent MarkedFieldExample()
     {

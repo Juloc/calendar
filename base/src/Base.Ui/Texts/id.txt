@@ -262,3 +262,4 @@ board.added = {name} ditambahkan
 outside.ai_missing = {name} belum terhubung ke AI.
 outside.ai_link = Hubungkan ke JulOS
 outside.ai_allow_text = Setelah itu aplikasi ini boleh memakai AI. Konfirmasi dilakukan di JulOS.
+switchtable.waiting = memuat

@@ -130,6 +130,7 @@
   /* media: a title that is there, and one that is partly there: clear fills with a dark ink (7:1), the green a friendly, light one (owner, 23 Dec) */
   --have: oklch(0.84 0.14 152);
   --on-have: oklch(0.32 0.075 155);
+  --sign-have: oklch(0.72 0.16 152);
   --sign-gone: oklch(0.55 0 0);
   --partly: oklch(0.82 0.165 77);
   --on-partly: oklch(0.31 0.075 62);
@@ -321,6 +322,12 @@
   --set-in-fill: var(--set-in-fill-deep);     /* the same ground, an older name */
   --set-in-fill-deep: light-dark(oklch(from var(--accent-base) 0.955 min(c, 0.01) h), oklch(0 0 0 / 0.3));     /* THE set-in ground (owner, 22 Dec): fields, trays, tracks, grooves */
   --tray-fill: var(--set-in-fill-deep);     /* a TRAY: a set-in plate that holds raised rows */
+  /* a slider (.rng) and the range with two knobs (FormRange): the groove, its thin inner shadow, the white knob with the small hollow in its middle, the fine line round it, and the same in use */
+  --slider-rail: var(--set-in-fill-deep);
+  --slider-dent: inset 0 1px 1px light-dark(oklch(0 0 0 / 0.18), oklch(0 0 0 / 0.5));
+  --slider-knob: radial-gradient(circle, light-dark(oklch(from var(--accent-base) 0.885 min(c, 0.022) h), oklch(from var(--accent-base) 0.825 min(c, 0.022) h)) 0 1.5px, light-dark(oklch(from var(--accent-base) 0.937 min(c, 0.014) h), oklch(from var(--accent-base) 0.877 min(c, 0.014) h)) 3px, light-dark(oklch(1 0 0), oklch(0.94 0 0)) 3.6px);
+  --slider-line: 0 0 0 1px light-dark(oklch(from var(--accent-base) 0.84 min(c, 0.012) h), oklch(0 0 0 / 0.5));
+  --slider-focus: var(--slider-line), 0 0 0 5px color-mix(in oklab, var(--accent) 38%, transparent);
   --set-in-notch: inset 0 5px 3px -3px var(--m-sink-dark);
   --key-fill: light-dark(var(--surface), oklch(0.36 0 0));                          /* a white key: the chosen part of a segment, a side list, the pill */
   --switch-off: light-dark(oklch(from var(--accent-base) 0.9 min(c, 0.02) h), oklch(0 0 0 / 0.4));     /* the track of a switch that is off: set in, clearly darker than the card */
@@ -423,7 +430,6 @@
   --tag-fill: light-dark(color-mix(in oklab, var(--tone, var(--accent)) 20%, var(--surface)), color-mix(in oklab, var(--tone, var(--accent)) 30%, var(--surface)));     /* a tag and a banner: its tone (--tone: a status colour or the accent) thinned out over the surface, clearly coloured */
   --tag-ink: light-dark(oklch(from var(--tone, var(--accent)) 0.38 min(c, 0.17) h), oklch(from var(--tone, var(--accent)) 0.9 min(c, 0.12) h));     /* its text: the same tone, dark enough (light) or light enough (dark) to read at 4.5:1 */
   --ring-tone: inset 0 0 0 1px color-mix(in oklab, var(--tone, var(--accent)) 60%, transparent);     /* the thin border of a tag or a banner, in its tone */
-  --raised-halo: var(--raised), 0 0 0 6px var(--accent-soft);                          /* a slider knob in use */
   --raised-chosen: 0 0 0 2px var(--accent), var(--raised);                            /* a chosen choice card */
   --raised-swatch: var(--raised-small), 0 0 0 2px var(--surface), 0 0 0 3px var(--line-strong);     /* a colour swatch, and the chosen one */
   --raised-swatch-on: var(--raised-small), 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
@@ -491,7 +497,7 @@
 
 /* elevation: none has no shadow at all; soft is the look as it stands above; strong gives the coloured shadows more weight (the same materials, deeper falls) */
 :root[data-elevation="none"] { --sh: none; --shadow-1: none; --shadow-field: none; --shadow-float: none; --shadow-card: none; --shadow-3: none; --shadow-window: none; --plate: none; --plate-float: none; --set-in: none; --raised-glass: none; --glass-down: none; --set-in-glass: none; }
-:root[data-elevation="none"] :is(*, ::before, ::after) { --raised: none; --raised-small: none; --raised-down: none; --raised-line: none; --raised-tag: var(--ring-tone); --raised-halo: 0 0 0 6px var(--accent-soft); --raised-chosen: 0 0 0 2px var(--accent); --raised-swatch: 0 0 0 2px var(--surface), 0 0 0 3px var(--line-strong); --raised-swatch-on: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); --raised-small-filled: inset 0 0 0 100vmax var(--own); --raised-step-glow: 0 0 0 5px color-mix(in oklab, var(--accent) 16%, transparent); --raised-step-run: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 45%, transparent); --raised-step-fail: inset 0 0 0 1.5px color-mix(in oklab, var(--danger) 50%, transparent); --raised-result-ok: inset 0 0 0 1.5px color-mix(in oklab, var(--tile-ok) 55%, transparent); --raised-result-fail: inset 0 0 0 1.5px color-mix(in oklab, var(--danger) 50%, transparent); }     /* a tag keeps its thin border: it is no shadow */
+:root[data-elevation="none"] :is(*, ::before, ::after) { --raised: none; --raised-small: none; --raised-down: none; --raised-line: none; --raised-tag: var(--ring-tone); --raised-chosen: 0 0 0 2px var(--accent); --raised-swatch: 0 0 0 2px var(--surface), 0 0 0 3px var(--line-strong); --raised-swatch-on: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); --raised-small-filled: inset 0 0 0 100vmax var(--own); --raised-step-glow: 0 0 0 5px color-mix(in oklab, var(--accent) 16%, transparent); --raised-step-run: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 45%, transparent); --raised-step-fail: inset 0 0 0 1.5px color-mix(in oklab, var(--danger) 50%, transparent); --raised-result-ok: inset 0 0 0 1.5px color-mix(in oklab, var(--tile-ok) 55%, transparent); --raised-result-fail: inset 0 0 0 1.5px color-mix(in oklab, var(--danger) 50%, transparent); }     /* a tag keeps its thin border: it is no shadow */
 :root[data-elevation="soft"] { --shadow-1: none; }
 :root[data-elevation="strong"] {
   --m-lift: 1.4;

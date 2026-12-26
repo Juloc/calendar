@@ -1312,3 +1312,4 @@ board.added = {name} added
 outside.ai_missing = {name} is not connected to the AI yet.
 outside.ai_link = Connect to JulOS
 outside.ai_allow_text = Then this app may use the AI. It is confirmed in JulOS.
+switchtable.waiting = loading

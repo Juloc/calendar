@@ -41,6 +41,7 @@
 .d-wbar.d-measure > b, .d-wbar.d-wfit > b { flex: none; }      /* a name is whole or away, never cut */
 .d-wtools[data-program] > .capsule { display: flex; flex: none; align-self: center; width: max-content; min-width: 0; max-width: none; margin: 0 6px; overflow: visible; }
 .d-wtools[data-program] > .capsule > .d-wtool.capsule-item { flex: none; gap: 6px; min-height: 0; height: 30px; padding: 0 12px; border: 0; font: 600 13px/1.4 var(--font); }
+.d-wtools[data-program] > .capsule > .d-wtool.capsule-item:where(:not([aria-expanded="true"], [aria-pressed="true"], [aria-current])) { color: var(--text-2); }      /* the words are softer than the name, as in the approved bar */
 .d-wtools[data-program] .capsule-item:focus-visible, .d-wfit > .d-wtools[data-program] > .d-wtool:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .d-wtools[data-program] > .d-wtool[aria-expanded="true"]:not(.d-wgo) { background: var(--key-fill); box-shadow: var(--raised); }
 .d-wtools[data-program] > .capsule > .d-wtool.capsule-item:not(.d-wtext) { width: 40px; padding: 0; }

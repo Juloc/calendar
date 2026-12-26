@@ -120,6 +120,7 @@ public static class BaseApp
         services.AddSingleton<IClientReader, WebClientReader>();
         services.AddSingleton(sp => new ProxyTrust(cfg[ProxyTrust.EnvName], sp.GetRequiredService<ILoggerFactory>().CreateLogger("Base.ProxyTrust")));       // the trusted proxies: the setting proxy.trusted and BASE_PROXY_TRUSTED (read once, here)
         services.AddSingleton<LiveHub>();                // the live channel (step 7d): topics in this process
+        services.AddSingleton<MenuCountsLive>();         // the app says the numbers of its menu changed (decision 1040)
         services.AddSingleton(sp => ActivityLive.Wire(new ActivityList(), sp.GetRequiredService<LiveHub>()));      // what the app runs: the ring at the person button (decision 775), told over the person's own live stream
         services.AddSingleton<LiveStreams>();
         services.AddSingleton<Base.Web.Catalogue.CatalogueJobs>();      // the made-up jobs of the catalogue's job keys (decision 995): in memory, bounded

@@ -135,3 +135,6 @@ export function clockFormat(el) {
   const make = (l, z) => { try { return new Intl.DateTimeFormat(l, z ? { ...opts, timeZone: z } : opts); } catch { return null; } };
   return make(lang, zone) ?? make(lang, undefined) ?? make(undefined, zone) ?? new Intl.DateTimeFormat(undefined, opts);
 }
+
+// the header of a get that asks for one part, never of a post
+export const PART_ASK = { 'X-Base-Part': '1' };

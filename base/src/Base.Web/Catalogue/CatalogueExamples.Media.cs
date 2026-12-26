@@ -395,6 +395,17 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Media", "App shelf with actions", "A shelf whose apps have more to do than the one key (ShelfApp.Actions with TwoPlaces): the width of the PLATE, not of the window, decides how many of them stand as keys beside it; the rest is in the \"⋯\", and nothing stands in both places. The keys and the \"⋯\" of all plates stand under each other, also where a plate has fewer. In several columns a plate is narrow, so it stays the key and the \"⋯\".", typeof(AppShelf), typeof(ShelfApp))]
+    private static IComponent AppShelfActionsExample()
+    {
+        // show
+        MenuItem open = MenuItem.Link("table.open", "/base/catalog", Ic.External), edit = MenuItem.Link("common.edit", "/base/catalog", Ic.Edit), delete = MenuItem.Link("common.delete", "/base/catalog", Ic.Trash, danger: true);
+        ShelfApp App(string name, params MenuItem[] actions) => new(name, "/base/catalog") { Line = "One line of what it is for", Actions = actions, Action = new LinkButton("/base/catalog", "catalog.media.details") { Mini = true, IconName = Ic.Info, PhoneRound = true } };
+        return new AppShelf("Installed", [App("Lantern", open, edit, delete), App("Harbour", open), App("Quill")]) { TwoPlaces = true, OneColumn = true };
+        // an app: new ShelfApp(app.Name, page) { Action = theKey, Actions = [MenuItem.Link("store.open_tab", at, Ic.External) with { NewTab = true }, ...] } in place of More = new Menu(...)
+        // end
+    }
+
     [Example("Media", "App pictures", "The pictures of an app on its page (AppGallery): large, 16:10, side by side in a well that is swiped, scrolled or, with the focus on it, moved with the arrow keys; each opens in full in a new tab. At most 12, each a path of this server with a caption.", typeof(AppGallery))]
     private static IComponent AppGalleryExample()
     {

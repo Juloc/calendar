@@ -325,12 +325,19 @@ class BDesk extends HTMLElement {
     });
   }
 
+  #read = new WeakMap();      // per window the title read from its page, unlike one the app said itself (baseDesk.title)
+
   // the title of a window follows the title of the page it shows (decision 508): read on every load and when the page's <title> changes; a frame of another origin cannot be read and keeps what baseDesk.title says
   #follow(win, frame) {
     let doc = null;
-    try { doc = frame.contentDocument; } catch { return; }
-    if (!doc) return;
-    const read = () => { const t = (doc.title ?? '').trim(); if (t && t !== win.dataset.title) this.#retitle(win, t); };
+    try { doc = frame.contentDocument; } catch { /* another origin */ }
+    if (!doc) {
+      // the title of a page of our own on the way there (the short sign-in page) is not the app's: the window has its name again
+      if (win.dataset.title && win.dataset.title === this.#read.get(win)) this.#retitle(win, '');
+      this.#read.delete(win);
+      return;
+    }
+    const read = () => { const t = (doc.title ?? '').trim(); if (!t) return; this.#read.set(win, t); if (t !== win.dataset.title) this.#retitle(win, t); };
     read();
     const node = doc.querySelector('title');
     if (node) new MutationObserver(read).observe(node, { childList: true, characterData: true, subtree: true });

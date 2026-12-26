@@ -64,6 +64,9 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
     /// <summary>The size or look of the button that opens the menu, as classes of the button (<c>tbl</c> in a row of a table, <c>dot chrome</c> on the desk); null: the normal size.</summary>
     public string? KeyClasses { get; internal set; }
 
+    /// <summary>A class for a box round each entry, by its place (null: none): <see cref="RowKeys"/> leaves out of its "⋯" what stands as a key at the row's width.</summary>
+    internal string?[]? LineClasses { get; init; }
+
     /// <summary>The entries, for a frame that shows them in another place (a page's toolbar on a phone: they move into the top bar's one "⋮").</summary>
     internal MenuItem[] Entries => items;
 
@@ -79,7 +82,14 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
         h.Close(Tag.Summary);
         h.Open(Tag.Div); h.Class("menu"u8);
         if (RowName is not null) { h.Open(Tag.Div); h.Class("menu-label"u8); h.Class("menu-row-name"u8); h.Text(RowName); h.Close(Tag.Div); }
-        Lines(ref h, items);
+        if (LineClasses is null) Lines(ref h, items);
+        else
+            for (var i = 0; i < items.Length; i++)
+            {
+                if (LineClasses[i] is { } at) { h.Open(Tag.Div); h.Class("rks-at"u8); h.Class(at); }
+                Lines(ref h, [items[i]]);
+                if (LineClasses[i] is not null) h.Close(Tag.Div);
+            }
         h.Close(Tag.Div);
         h.Close(Tag.Details);
         h.Close(Tag.BMenu);

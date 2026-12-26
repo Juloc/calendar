@@ -39,6 +39,21 @@ internal static partial class CatalogueExamples
         // end
     }
 
+    [Example("Frame", "Rows that decide which keys stand", "RowKeys: the main key and further actions at the end of a list row. The width of the row (not of the window) decides how many stand as keys; the rest is in the \"⋯\", and nothing stands in both places. One action is always a key. On a phone: the main key, round, and the \"⋯\" as a sheet with the row's name.", typeof(RowKeys))]
+    private static IComponent KitRowKeysExample()
+    {
+        // show
+        const string Here = "/base/catalog";
+        return new Card(null, new RowList(
+            new ListRow(new Lead(Ic.Globe), new Text("One action"), new Text("Always a key"),
+                new RowKeys("One action", MenuItem.Link("table.open", Here, Ic.External))),
+            new ListRow(new Lead(Ic.Key), new Text("Two actions"), new Text("The second joins when there is room"),
+                new RowKeys("Two actions", MenuItem.Link("table.open", Here, Ic.External), MenuItem.Link("common.edit", Here, Ic.Edit))),
+            new ListRow(new Lead(Ic.Shield), new Text("Four actions"), new Text("The dangerous one stays in the menu"),
+                new RowKeys("Four actions", MenuItem.Link("table.open", Here, Ic.External), MenuItem.Link("common.edit", Here, Ic.Edit), MenuItem.Link("table.add", Here, Ic.Plus), MenuItem.Link("common.delete", Here, Ic.Trash, danger: true))))) { Flush = true };
+        // end
+    }
+
     [Example("Forms", "Date, month and time fields, and a choice of three", "A date, a month and a time of day (ControlKind.Date, Month, Time). A date has the base's own date field (with script: a text to type into in the page's language with a calendar, a popover or a sheet on a phone, keys, the value stays ISO under the same name); a month and a time use the browser's own pickers. Below, a choice of three (any, yes, no) posted as an empty value, 1 or 0; TriState.Parse reads it.", typeof(FormControl), typeof(ControlKind), typeof(TriState))]
     private static IComponent KitPickersExample()
     {

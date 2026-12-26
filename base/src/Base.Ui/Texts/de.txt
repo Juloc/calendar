@@ -1312,3 +1312,4 @@ board.added = {name} hinzugefügt
 outside.ai_missing = {name} ist noch nicht mit der KI verbunden.
 outside.ai_link = Mit JulOS verbinden
 outside.ai_allow_text = Danach darf diese App die KI benutzen. Bestätigt wird das in JulOS.
+switchtable.waiting = wird geholt

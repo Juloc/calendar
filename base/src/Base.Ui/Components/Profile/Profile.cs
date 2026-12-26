@@ -149,9 +149,9 @@ internal static class Profile
         h.Open(Tag.Span); h.Class("pr-line"u8); if (tone != "") h.Class(tone); h.Text(line); h.Close(Tag.Span);
     }
 
-    private static void Entry(ref Html h, string href, string icon, string textKey, bool chev = false, string? cls = null, int count = 0, MenuBadge? badge = null)
+    private static void Entry(ref Html h, string href, string icon, string textKey, bool chev = false, string? cls = null, int count = 0, MenuBadge? badge = null, string? alarm = null)
     {
-        h.Open(Tag.A); h.Class("menu-item"u8); if (cls is not null) h.Class(cls); h.Set(Attr.Href, href);
+        h.Open(Tag.A); h.Class("menu-item"u8); if (cls is not null) h.Class(cls); h.Set(Attr.Href, href); if (alarm is not null) h.Set(Attr.Data("alarm"), alarm);
         Icon.WriteSmall(ref h, icon);
         h.Open(Tag.Span); h.Class("grow"u8); h.T(textKey); h.Close(Tag.Span);
         if (count > 0) { h.Open(Tag.Span); h.Class("nav-badge"u8); h.Class("count"u8); if (count > 99) h.Text("99+"); else h.Number(count); h.Close(Tag.Span); }
@@ -213,7 +213,7 @@ internal static class Profile
             h.Close(Tag.Div);
         }
         h.Open(Tag.Div); h.Class("menu-sep"u8); h.Close(Tag.Div);
-        foreach (var (href, icon, key, badge) in bar ?? []) Entry(ref h, href, icon, key, cls: "phone-only", badge: badge);
+        foreach (var (href, icon, key, badge) in bar ?? []) Entry(ref h, href, icon, key, cls: "phone-only", badge: badge, alarm: key == "shell.admin" ? "admin" : "settings");
         Theme(ref h, theme, next);
         h.Open(Tag.Div); h.Class("menu-sep"u8); h.Close(Tag.Div);
         Form.Begin(ref h, "/sign-out", "");

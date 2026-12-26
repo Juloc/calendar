@@ -17,8 +17,9 @@ public sealed record BoardCard(string Id, string Name, IComponent? Body)
 }
 
 /// <summary>
-/// The cards of a start page on the page itself (decision 1066): one markup for computer and phone, the place and the width by classes. A computer has 4 columns (a card 1 to 4 wide, filled densely, the cards of a row equally high),
-/// between 900 and 1240 px 2 columns (1 and 2 wide take one, 3 and 4 wide both), a phone 2 columns (1 or 2 wide). A card whose body writes nothing takes no room. No script. Arranged by the person: <see cref="WidgetBoardEdit"/>.
+/// The cards of a start page on the page itself (decision 1066): one markup for computer and phone, the place and the width by classes. A window of 900 px or more shows the computer's cards, a smaller one the phone's; the columns follow the board's own room (decision 1073):
+/// the computer's cards in 4 columns from 1000 px (a card 1 to 4 wide, filled densely, the cards of a row equally high), below in 2 (1 and 2 wide take one, 3 and 4 wide both), the phone's in 2 (1 or 2 wide), under 330 px in 1.
+/// A card whose body writes nothing takes no room. No script. Arranged by the person: <see cref="WidgetBoardEdit"/>.
 /// </summary>
 public sealed class WidgetBoard(params BoardCard[] cards) : IComponent
 {
@@ -50,6 +51,7 @@ public sealed class WidgetBoard(params BoardCard[] cards) : IComponent
         var phone = shown.Where(c => c.Phone is not null).OrderBy(c => c.Phone!.Value.Place).ToList();
         // the markup stands in the order of the computer; the phone's own order is a class
         var order = shown.Where(c => c.Wide is not null).OrderBy(c => c.Wide!.Value.Place).Concat(phone.Where(c => c.Wide is null));
+        h.Open(Tag.Div); h.Class("wb-room"u8);
         h.Open(Tag.Div); h.Class("wb-board"u8);
         foreach (var c in order)
         {
@@ -59,6 +61,7 @@ public sealed class WidgetBoard(params BoardCard[] cards) : IComponent
             c.Body!.Write(ref h);
             h.Close(Tag.Div);
         }
+        h.Close(Tag.Div);
         h.Close(Tag.Div);
     }
 

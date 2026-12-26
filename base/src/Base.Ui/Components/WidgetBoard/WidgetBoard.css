@@ -1,15 +1,18 @@
-/* WidgetBoard (decision 1066): the cards of a start page. One markup for both devices: the columns here, the width by the class wb-w (computer) and wb-n (phone), the phone's own order by wb-b. No style attribute. */
+/* WidgetBoard (decision 1066, 1073): the cards of a start page. One markup for both devices: which cards stand is the window's (900 px), how many columns there are is the board's own room (wb-room), the width by the class wb-w (computer) and wb-n (phone), the phone's own order by wb-b. No style attribute. */
+.wb-room, .wb-root { container: wb-board / inline-size; }
 .wb-board { display: grid; gap: var(--s4); grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-flow: row dense; align-items: stretch; }
-.wb-board > .wb-card { display: grid; position: relative; min-width: 0; }
+.wb-board > .wb-card { display: grid; grid-template-columns: minmax(0, 1fr); position: relative; min-width: 0; }
 .wb-board > .wb-card > * { min-width: 0; }
 .wb-board > .wb-card:empty { display: none; }
 .wb-board > .wb-w2 { grid-column: span 2; }
 .wb-board > .wb-w3 { grid-column: span 3; }
 .wb-board > .wb-w4 { grid-column: span 4; }
-@media (min-width: 900px) and (max-width: 1240px) {
-  .wb-board:not(.wb-as-phone) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wb-board:not(.wb-as-phone) > .wb-card { grid-column: span 1; }
-  .wb-board:not(.wb-as-phone) > :is(.wb-w3, .wb-w4) { grid-column: span 2; }
+@media (min-width: 900px) {
+  @container wb-board (max-width: 999.98px) {
+    .wb-board:not(.wb-as-phone) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wb-board:not(.wb-as-phone) > .wb-card { grid-column: span 1; }
+    .wb-board:not(.wb-as-phone) > :is(.wb-w3, .wb-w4) { grid-column: span 2; }
+  }
 }
 @media (min-width: 900px) {
   .wb-board > .wb-card.wb-nowide { display: none; }
@@ -69,7 +72,13 @@
   .wb-board > .wb-b48 { order: 48; }
 }
 
-/* arranging (WidgetBoardEdit): the bar stays, every card of the chosen device stands in a dashed frame, its content out of reach, the keys at the top right. Without script the keys "back" and "forward" replace dragging. */
+/* less room than a small phone gives: one column */
+@container wb-board (max-width: 329.98px) {
+  .wb-board.wb-board { grid-template-columns: minmax(0, 1fr); }
+  .wb-board.wb-board > .wb-card.wb-card { grid-column: span 1; }
+}
+
+/* arranging (WidgetBoardEdit): the bar stays, every card of the chosen device stands in a dashed frame, its content out of reach, the keys in a row of their own at the top of each card (never on its content). Without script the keys "back" and "forward" replace dragging. */
 .wb-bar { position: sticky; top: var(--sticky-top, var(--s3)); z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-bottom: var(--s4); padding: var(--s3); border-radius: calc(28px * var(--r-k)); background: var(--surface); box-shadow: var(--sh); }
 .wb-bar > .wb-devices { flex: 0 0 auto; width: auto; margin: 0; }
 .wb-devices > .capsule-item { min-width: 96px; border: 0; font: inherit; }
@@ -78,18 +87,18 @@
 .wb-hint { color: var(--text-2); font-size: var(--text-s); }
 .wb-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-inline-start: auto; }
 .wb-board.wb-edit > .wb-card:empty { display: grid; }
-.wb-edit > .wb-card { cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.wb-edit > .wb-card { grid-template-rows: auto 1fr; row-gap: var(--s2); cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .wb-edit > .wb-card > .wb-body { display: grid; min-width: 0; pointer-events: none; }
 .wb-edit > .wb-card > .wb-body:empty { display: none; }
 .wb-edit > .wb-card > .wb-body > * { min-width: 0; }
 .wb-edit > .wb-card > .wb-body > .card { outline: 2px dashed var(--line-strong); outline-offset: 2px; }
 .wb-edit > .wb-card > .wb-body:not(:has(> .card)) { border-radius: var(--r-card); outline: 2px dashed var(--line-strong); outline-offset: 2px; }
-.wb-name { display: grid; place-items: center; min-height: 96px; padding: var(--s6) var(--s4) var(--s4); border-radius: var(--r-card); color: var(--text-2); outline: 2px dashed var(--line-strong); outline-offset: 2px; }
+.wb-name { display: grid; place-items: center; min-height: 96px; padding: var(--s4); overflow-wrap: anywhere; text-align: center; border-radius: var(--r-card); color: var(--text-2); outline: 2px dashed var(--line-strong); outline-offset: 2px; }
 .wb-body:not(:empty) + .wb-name { display: none; }
 .wb-edit > .wb-card:focus-visible { border-radius: var(--r-card); outline: 2px solid var(--accent-ink); outline-offset: 6px; }
 .wb-edit > .wb-card.wb-lifted { opacity: .45; cursor: grabbing; }
 .wb-edit > .wb-card[hidden] { display: none; }
-.wb-tools { position: absolute; z-index: 5; top: 8px; right: 8px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: calc(100% - 16px); }
+.wb-tools { display: flex; order: -1; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; gap: 10px; min-width: 0; }
 .wb-key { position: relative; display: grid; place-items: center; flex: none; width: 34px; height: 34px; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: var(--r-full); background: var(--surface); box-shadow: var(--sh); color: var(--text); cursor: pointer; }
 .wb-key .icon { width: 18px; height: 18px; }
 .wb-key:disabled { opacity: .4; cursor: default; }
@@ -99,7 +108,7 @@
 .wb-pool-title { margin: 0; font: 700 var(--text-s)/1.4 var(--font); color: var(--text-2); }
 .wb-pool-in { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); margin-top: var(--s3); }
 .wb-pool-in > form { display: grid; min-width: 0; }
-.wb-pool-in .btn { justify-content: flex-start; width: 100%; min-width: 0; }
+.wb-pool-in .btn { justify-content: flex-start; width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 /* the computer's frame of the phone's board */
 .wb-board.wb-as-phone { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); width: 375px; max-width: 100%; box-sizing: border-box; margin-inline: auto; padding: var(--s3); border-radius: calc(36px * var(--r-k)); outline: 6px solid var(--surface-2); box-shadow: var(--sh); }
 .wb-board.wb-as-phone > .wb-card { grid-column: span 1; }
@@ -116,15 +125,8 @@
 }
 @media (scripting: enabled) {
   .wb-tools > .wb-move { display: none; }
-  /* a card one column wide on a phone is narrower than its keys: its content stands below them */
-  .wb-board.wb-as-phone > .wb-n1 > .wb-body > .card { padding-top: 48px; }
-}
-@media (scripting: enabled) and (max-width: 599px) {
-  .wb-edit > .wb-n1 > .wb-body > .card { padding-top: 48px; }
 }
 @media (scripting: none) {
   .wb-hint { display: none; }
-  .wb-edit > .wb-card { cursor: auto; grid-template-rows: auto 1fr; row-gap: var(--s2); }
-  /* five keys do not lie on the content: they stand above the card */
-  .wb-edit > .wb-card > .wb-tools { position: static; order: -1; max-width: 100%; }
+  .wb-edit > .wb-card { cursor: auto; }
 }

@@ -85,9 +85,9 @@ internal sealed class AccountPage(ReadAccount read, Base.Web.Files.ReadFileUse r
             else if (_noAuthenticator)
                 rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new T("account.totp_none"), new LinkButton("/account/authenticator", "account.totp_add", ButtonKind.Outline)));
             else if (options.SecondFactorOptional)
-                rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new RecoveryLeft(_recoveryLeft), new Menu("file.actions",
-                    MenuItem.Link("account.totp_replace", "/account/authenticator"),
-                    MenuItem.Link("account.totp_remove", "/account/authenticator?remove=1", danger: true))));
+                rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new RecoveryLeft(_recoveryLeft), new RowKeys(null,
+                    MenuItem.Link("account.totp_replace", "/account/authenticator", Ic.Refresh),
+                    MenuItem.Link("account.totp_remove", "/account/authenticator?remove=1", Ic.Trash, danger: true)) { NameKey = "account.totp" }));
             else
                 rows.Add(new ListRow(new Lead(Ic.Shield), new T("account.totp"), new RecoveryLeft(_recoveryLeft), new LinkButton("/account/authenticator", "account.totp_replace", ButtonKind.Outline)));
         }
@@ -142,7 +142,7 @@ internal sealed class RememberedRow(RememberedDevice d) : IComponent
 
     public void Write(ref Html h) =>
         new ListRow(new Lead(d.Label.EndsWith("Android", StringComparison.Ordinal) || d.Label.EndsWith("iOS", StringComparison.Ordinal) ? Ic.Phone : Ic.Laptop), new RememberedName(d.Label), new Sub(d),
-            new Menu("file.actions", MenuItem.Link("remembered.forget", $"/account/remembered/{d.Id}/forget", danger: true))).Write(ref h);
+            new RowKeys(d.Label, MenuItem.Link("remembered.forget", $"/account/remembered/{d.Id}/forget", Ic.Trash, danger: true))).Write(ref h);
 }
 
 /// <summary>"3 recovery codes left": the number, never the codes (AUTH-07).</summary>
@@ -172,7 +172,7 @@ internal sealed class DeviceRow(SessionListItem d) : IComponent
 
     public void Write(ref Html h)
     {
-        IComponent end = d.Current ? Badge.Wait("devices.this") : new Menu("file.actions", MenuItem.Link("devices.end", $"/account/devices/{d.Id}/end", danger: true));
+        IComponent end = d.Current ? Badge.Wait("devices.this") : new RowKeys(null, MenuItem.Link("devices.end", $"/account/devices/{d.Id}/end", Ic.Logout, danger: true));
         new ListRow(new Lead(DeviceName.Of(d.UserAgent).Icon), new DeviceLabel(d.UserAgent), new Sub(d), end).Write(ref h);
     }
 }

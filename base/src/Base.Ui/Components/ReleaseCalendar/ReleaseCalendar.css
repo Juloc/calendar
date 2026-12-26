@@ -24,7 +24,7 @@
 .rk-sign { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; --own: var(--surface-3); background: var(--own); box-shadow: var(--raised-small); color: var(--text); }
 .rk-sign .icon { width: 13px; height: 13px; stroke-width: 2.6; }
 .rk-sign .media-ring { display: none; }
-.rk-sign:is(.have, .partial) { --own: color-mix(in oklab, var(--have) 86%, black); color: var(--chart-white); }
+.rk-sign:is(.have, .partial) { --own: var(--sign-have); color: var(--chart-white); }
 .rk-sign:is(.searching, .busy) { --own: var(--accent-fill); color: var(--chart-white); }
 .rk-sign.gone { --own: var(--sign-gone); color: var(--chart-white); }
 .rk-big { --rk-kw: 62px; --rk-kh: 109px; }

@@ -29,8 +29,7 @@ internal sealed class PasskeysCard(IReadOnlyList<PasskeyRow> passkeys, bool avai
         var body = new List<IComponent>();
         if (passkeys.Count > 0)
             body.Add(new RowList(passkeys.Select(p => (IComponent)new ListRow(new Lead(Ic.Key), new Text(p.Name), new Sub(p),
-                new LinkButton($"/account/passkeys/{p.Id}/rename", "passkey.rename", ButtonKind.Quiet),
-                new Menu("file.actions", MenuItem.Link("passkey.remove", $"/account/passkeys/{p.Id}/remove", danger: true)))) ) { Variant = ListVariant.Dense });
+                new RowKeys(p.Name, MenuItem.Link("passkey.rename", $"/account/passkeys/{p.Id}/rename", Ic.Edit), MenuItem.Link("passkey.remove", $"/account/passkeys/{p.Id}/remove", Ic.Trash, danger: true)) { Kind = ButtonKind.Quiet })) ) { Variant = ListVariant.Dense });
         else body.Add(new Muted("passkey.none"));
 
         if (!available) body.Add(new Muted(installationPage ? "passkey.no_address" : "passkey.no_address_plain"));

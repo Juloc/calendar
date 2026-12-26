@@ -2,7 +2,7 @@
 // inside the element (or of the undo button of a toast, which stands outside) posts the SAME body, with the session's token in it, to this origin; the browser follows the redirect; the answer must be a page of this one;
 // each part named in data-parts (data-swap="name") that the answer and the page both carry is put in place of the old one, the scroll place and the focus stay, the toast the answer carries is shown, the counts of the menu are
 // taken over and the toast is said in a polite live region. A fault before the post is sent: the form is sent as it is. After it (the post is done): the page the post led to is opened, never a second post.
-import { styled, announce, inert } from './dom.js';
+import { styled, announce, inert, fragment, PART_ASK } from './dom.js';
 import { partNames, swappable, postable, fallback, replaceTarget, ledTo, pathTo, nodeAt } from './SwapPlan.js';
 
 const TOAST = '.toasts:not(b-notify)';        // the toast of a redirect (b-notify.toasts is the live region of the notifications)
@@ -15,12 +15,63 @@ let left = false;                               // a part went away (data-swap-g
 export function syncBadges(next) {
   for (const link of document.querySelectorAll('nav a[href], .tab[href]')) {
     const fresh = [...next.querySelectorAll('nav a[href], .tab[href]')].find((a) => a.getAttribute('href') === link.getAttribute('href') && a.className === link.className);
-    if (!fresh) continue;
-    const was = link.querySelector('.nav-badge'), now = fresh.querySelector('.nav-badge');
-    if (was && now) was.replaceWith(document.importNode(now, true));
-    else if (was) was.remove();
-    else if (now) (link.querySelector('.tab-pill') ?? link).append(document.importNode(now, true));
+    if (fresh) putBadge(link, fresh.querySelector('.nav-badge'));
   }
+  // which badges the page gave itself belongs to the answer too: the live counts leave those alone (decision 1040)
+  const here = document.querySelector('b-notify'), there = next.querySelector('b-notify');
+  if (here && there) {
+    if (there.dataset.ownBadges) here.dataset.ownBadges = there.dataset.ownBadges;
+    else delete here.dataset.ownBadges;
+  }
+}
+
+// the badges of the menu from the base's part (decision 1040, Notify.js): one element per place this person may open, empty when it has none. A link shows the badge of where it leads, unless an element inside it names another (data-badge-of, empty for none); the link to the administration has none;
+// a place the answer does not name stays as it is, and so does one whose badge the page gave itself (`own`: PageBody.Badge wins)
+export function syncMenuBadges(next, own) {
+  const fresh = new Map([...next.querySelectorAll('[data-place]')].map((place) => [place.dataset.place, place.querySelector('.nav-badge')]));
+  for (const link of document.querySelectorAll('nav a[data-nav]:not(.nav-admin)')) {
+    const key = link.querySelector('[data-badge-of]')?.dataset.badgeOf ?? link.dataset.nav;
+    if (fresh.has(key) && !own.has(key.replace(/^head:/, ''))) putBadge(link, fresh.get(key));
+  }
+  // on a phone the administration and the settings are lines of the profile's menu, and their sum stands on the picture that opens it
+  for (const sum of next.querySelectorAll('[data-alarm]')) {
+    if (sum.dataset.of.split(' ').some((place) => own.has(place))) continue;
+    // the picture has no mark of its own: it shows the sum only where the menu has those lines
+    const name = sum.dataset.alarm;
+    const targets = name !== 'both' ? `[data-alarm="${name}"]` : document.querySelector('a[data-alarm]') ? '[data-profile="avatar"]' : null;
+    if (targets) for (const target of document.querySelectorAll(targets)) putBadge(target, sum.querySelector('.nav-badge'));
+  }
+}
+
+// one link's badge: the same stays untouched, none takes the old one away, a new one stands where the frame writes it (in the pill of a tab, before the arrow of an area)
+function putBadge(link, now) {
+  const was = link.querySelector('.nav-badge');
+  if (!now) { was?.remove(); return; }
+  if (was?.isEqualNode(now)) return;
+  const badge = document.importNode(now, true);
+  if (was) was.replaceWith(badge);
+  else if (link.classList.contains('nav-area')) link.insertBefore(badge, link.lastElementChild);
+  else (link.querySelector('.tab-pill') ?? link).append(badge);
+}
+
+const HERE = (address) => { const url = new URL(address, location.href); return url.origin === location.origin ? url : null; };
+const get = async (url, headers) => {
+  const answer = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html', ...headers }, redirect: 'error', signal: AbortSignal.timeout(20000) });
+  if (!answer.ok) throw new Error('status ' + answer.status);
+  await styled(answer);
+  return answer.text();
+};
+
+// one part of this server as a fragment (TriPane.js, SumBar.js); null for an address of another origin
+export async function askPart(address) {
+  const url = HERE(address);
+  return url ? fragment(await get(url, PART_ASK)) : null;
+}
+
+// a page of this server, read, never run (SumBar.js takes its named parts)
+export async function askPage(address) {
+  const url = HERE(address);
+  return url ? new DOMParser().parseFromString(await get(url, {}), 'text/html') : null;
 }
 
 // a script of the answer never runs (a part is markup); a node of another document is taken over

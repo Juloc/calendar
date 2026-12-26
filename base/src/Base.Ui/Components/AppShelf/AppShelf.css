@@ -55,6 +55,10 @@
 .as-two .as-do > form, .as-two .as-do .btn { width: 100%; justify-content: center; }
 .as-more { position: relative; z-index: 2; flex: none; }
 .as-two .as-app:has(details[open]), .as-menus .as-app:has(details[open]) { z-index: 5; }
+/* ShelfApp.Actions (decision 1072): the PLATE's width decides which stand as keys (RowFit.css); the columns and the "⋯" sit above the plate's link */
+.as-app:has(.rks-cols) { container-type: inline-size; }
+.as-foot > .rks-cols { position: relative; z-index: 2; }
+.as-app:has(.rks-cols details[open]) { z-index: 5; }
 /* AppShelf.OneColumn: one row below the other at every width (as specific as the two-places grid above, and after it) */
 .as-shelf.as-one .as-list, .as-shelf.as-one .as-well.large .as-list { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 599px) {

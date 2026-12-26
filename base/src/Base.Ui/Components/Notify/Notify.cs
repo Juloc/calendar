@@ -243,11 +243,19 @@ public static class NotifyHost
 {
     public const string Stream = "/api/live/notifications", ToastAt = "/notifications/toast", PanelAt = "/notifications/panel", ProfileAt = "/notifications/profile", TrayAt = "/notifications/tray", ActivitiesAt = "/activities/tray", ActivitiesPageAt = "/activities";
 
-    public static void Write(ref Html h)
+    /// <summary>The part that answers with the badges of the caller's menu (decision 1040), asked for after the live event <c>menu</c>.</summary>
+    public const string MenuAt = "/notifications/menu";
+
+    public static void Write(ref Html h) => Write(ref h, null);
+
+    /// <summary>The same, naming the places whose badge the page gave itself (<c>PageBody.Badge</c>): the script leaves those as the page wrote them (decision 1040).</summary>
+    internal static void Write(ref Html h, List<(string Path, MenuBadge Badge)>? own)
     {
         h.Use("c/Notify.js"); h.Use("c/Toast.css");
         h.Open(Tag.BNotify); h.Class("toasts"u8); h.Set(Attr.Role, "region"); h.Set(Attr.AriaLive, "polite"); h.AttrT(Attr.AriaLabel, "toast.region");
         h.Set(Attr.UrlOf("data-stream"), Stream); h.Set(Attr.UrlOf("data-toast"), ToastAt); h.Set(Attr.UrlOf("data-profile"), ProfileAt); h.Set(Attr.UrlOf("data-tray"), TrayAt);
+        h.Set(Attr.UrlOf("data-menu"), MenuAt);
+        if (own is { Count: > 0 }) h.Set(Attr.Data("own-badges"), string.Join(' ', own.Select(b => b.Path).Distinct()));
         h.Close(Tag.BNotify);
     }
 }
