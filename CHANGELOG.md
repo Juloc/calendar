@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Pages no longer move while they load on a slow connection, and no page goes through a service worker any more; notifications stay.
 - The app keeps its bar of places inside JulOS on a phone; wide windows on a computer.
 - The newest shared base (2.0.1-dev.135): when JulOS refuses a permission, the page says why instead of showing the same page again.
 - Back closes the window over the page first: the button of the browser, a swipe or the phone's key; an entry you have begun asks, as with the cross. In a window of JulOS the arrow stands in the title bar (base 2.0.1-dev.125).
