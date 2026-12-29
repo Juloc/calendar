@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Language, light or dark, colour, density and time zone come from JulOS; each may still be set here
 - In JulOS on a phone a reload brings back this page, pulling down reloads only this app; a search in a list starts with Enter or the magnifier
 - New framework: calmer pages that no longer move while they load, and the next page can be used at once
 - Every page has one list of actions at every width, no press changes a page by script, dialogs are windows over the page, phone messages arrive at once
