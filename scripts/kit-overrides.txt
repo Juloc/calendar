@@ -1,0 +1,3 @@
+src/Calendar/Assets/app.css	#dialog-form:has(select[name=""] > option[value=""]:checked) .field:has([name=""])
+src/Calendar/Assets/app.css	#dialog-form:not(:has(select[name=""] > option[value=""]:checked)) .field:has([name=""])
+src/Calendar/Assets/app.css	#dialog-form:not(:has(select[name=""] > option[value=""]:checked)) .fld-pair:has([name=""])
