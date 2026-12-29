@@ -28,5 +28,5 @@ public sealed class ReminderStore(NpgsqlDataSource db)
 
     /// <summary>The person's language (<c>de</c> or <c>en</c>) as they chose it, else null.</summary>
     public Task<string?> LanguageAsync(Guid userId, CancellationToken ct) =>
-        db.ScalarAsync<string?>("select value #>> '{}' from user_settings where user_id = $1 and key = 'language'", ct, userId);
+        db.ScalarAsync<string?>("select value #>> '{}' from person_settings where user_id = $1 and key = 'lang'", ct, userId);
 }
