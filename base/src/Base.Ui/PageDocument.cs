@@ -66,7 +66,7 @@ internal static class PageDocument
         // an installable app (the default) names its manifest, its icons, and registers its worker with one small module: the only script a page without scripted parts has (1.0 step 6a). Only for a signed-in person's pages.
         if (installable && caller is not null)
         {
-            h.Open(Tag.Link); h.Set(Attr.Rel, "manifest"); h.Set(Attr.Href, "/manifest.webmanifest");
+            h.Open(Tag.Link); h.Set(Attr.Rel, "manifest"); h.Set(Attr.Href, "/manifest.webmanifest"); h.Set(Attr.Crossorigin, "use-credentials");      // fetched with the cookies: behind a proxy with its own sign-in it is redirected without them
             if (designedIcons)
             {
                 // the hand-drawn small favicons of the designed set: the svg for browsers that take it, the 32 px png and the ico for the others
@@ -102,6 +102,8 @@ internal static class PageDocument
         {
             h.Open(Tag.Link); h.Set(Attr.Rel, "stylesheet"); h.Set(Attr.Href, "/accent/" + accent + ".css");
         }
+        // the mark of a pull to refresh (decision 1132): a page that names a desk may stand in the phone shell's frame, where dock.js loads FramePull.js
+        if (deskOrigin is not null && assets.Has("dock.js")) Style(ref h, assets, "c/FramePull.css");
         // the look of the printed page (decision 951), last, so it wins on paper. Its rules stand in "@media print" and the file is linked like the others (decision 1086): with media="print" it arrived after the first
         // paint, and the browser then laid the page out again with the font that had come meanwhile
         if (assets.Has("print.css")) Style(ref h, assets, "print.css");
