@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- In JulOS on a phone a reload brings back this page, pulling down reloads only this app; a search in a list starts with Enter or the magnifier
 - New framework: calmer pages that no longer move while they load, and the next page can be used at once
 - Every page has one list of actions at every width, no press changes a page by script, dialogs are windows over the page, phone messages arrive at once
 - Pages no longer move while they load on a slow connection, and no page goes through a service worker any more; notifications stay.
