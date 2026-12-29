@@ -182,8 +182,8 @@ public partial class CalendarFeedbackTests
         var theirs = await EntryAsync(w, w.Ben, "Bens (example)", day + "T09:00", day + "T10:00");
         Assert.DoesNotContain("Bens (example)", await Page(w.Anna, "/?view=agenda&date=" + today + "&sel=" + theirs.ToString("D")));
         Assert.NotEqual(first, second);
-        // the rows loaded later for the list beside the entry lead the same way
-        Assert.Contains("sel=" + second.ToString("D"), await Page(w.Anna, "/schedule/rows?date=" + today + "&pane=" + today));
+        // the rows loaded later for the list beside the entry lead the same way; asked from the entry's own day, as one piece ends with its month
+        Assert.Contains("href=\"/?view=agenda&date=" + today + "&sel=" + second.ToString("D"), await Page(w.Anna, "/schedule/rows?date=" + later + "&pane=" + today));
     }
 
     [Fact]
