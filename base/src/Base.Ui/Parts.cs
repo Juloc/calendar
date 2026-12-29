@@ -170,10 +170,10 @@ public sealed class Badge : IComponent
     };
 
     /// <summary>Straight into the writer, for a cell of a row.</summary>
-    public static void Write(ref Html h, string textKey, BadgeKind kind, string? icon = null) => Write(ref h, textKey, Name(kind), icon);
+    public static void Write(ref Html h, string textKey, BadgeKind kind, string? icon = null, bool fixedWidth = false) => Write(ref h, textKey, Name(kind), icon, fixedWidth);
 
     /// <summary>Straight into the writer, for a cell of a row; the kind as text (the names of 0.x too). Stays: a cell often picks its kind from a value.</summary>
-    public static void Write(ref Html h, string textKey, string kind, string? icon = null) => Write(ref h, textKey, null, kind, icon, false);
+    public static void Write(ref Html h, string textKey, string kind, string? icon = null, bool fixedWidth = false) => Write(ref h, textKey, null, kind, icon, fixedWidth);
 
     /// <summary>Straight into the writer, for a cell of a row: a badge with a ready text (data of the page, encoded when written) instead of a text key.</summary>
     public static void Text(ref Html h, string text, string kind, string? icon = null) => Write(ref h, null, text ?? throw new ArgumentNullException(nameof(text)), kind, icon, false);
@@ -1049,8 +1049,7 @@ public sealed class ColorChoice(string labelKey, string hintKey, FormState state
         h.Open(Tag.Input); h.Set(Attr.Type, "hidden"); h.Set(Attr.NameOf, CustomWas); h.Set(Attr.Value, preset ? FreeStart : shown);
         if (HubText is not null)
         {
-            h.Use("c/MaybeChoice.css");
-            h.Open(Tag.Label); h.Class("maybe-none"u8);
+            h.Open(Tag.Label); h.Class("as-hub"u8);
             h.Open(Tag.Input); h.Set(Attr.Type, "radio"); h.Set(Attr.NameOf, Name); h.Set(Attr.Value, Hub); if (shown == Hub) h.Flag(Attr.Checked);
             h.Open(Tag.Span); h.Text(HubText); h.Close(Tag.Span);
             h.Close(Tag.Label);

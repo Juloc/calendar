@@ -50,7 +50,7 @@ public sealed class AppearanceCard(FormState state, string scheme, string langua
             string Own(string key) => hub.Own.GetValueOrDefault(key) ?? AtHub;
             Choice Hubs(string key, Func<string, string> word) => new(AtHub, "", Text: As(key, word));
             new FormSelect("scheme", "settings.scheme", state, [Hubs("scheme", v => Text("settings.scheme_" + v)), .. Schemes], Own("scheme")).Write(ref h);
-            new ColorChoice("settings.accent", "settings.accent_hint", state, Own("accent") == "app" ? "" : Own("accent")) { HubText = As("accent", v => v) }.Write(ref h);
+            new ColorChoice("settings.accent", "settings.accent_hint", state, Own("accent") == "app" ? "" : Own("accent")) { HubText = hub.Sent.ContainsKey("accent") ? PersonTexts.Plain(set, "settings.as_hub_plain", ("hub", hub.Name)) : As("accent", v => v) }.Write(ref h);
             new FormSelect("density", "settings.density", state, [Hubs("density", v => Text("settings.density_" + v)), .. Densities], Own("density")).Write(ref h);
             new FormSelect("lang", "settings.language", state, [Hubs("lang", v => Text("lang." + v)), .. LanguageChoices(set.Offered)], Own("lang")) { Dropdown = true }.Write(ref h);
             new ZoneChoice(Zones.Key, "settings.zone", state, Own(Zones.Key)) { HintKey = "settings.zone_hint", WithDevice = true, DeviceZone = deviceZone, HubText = As(Zones.Key, v => ZoneChoice.CityOf(set, v)) }.Write(ref h);
