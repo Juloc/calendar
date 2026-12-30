@@ -1,19 +1,20 @@
-# Calendar: start here
+# Calendar: rules of this repository
 
-Plans the person's day: dates, walk, breaks and tasks, written as a realistic plan into a calendar of its own in their Google account.
+Plans the person's day: dates, walk, breaks and tasks, written as a realistic plan into a calendar of its own in their Google account. Built on the shared framework.
 
-Built on the shared framework. base version: **2.0.1-dev.186** (the copy in `base/`, never edited here).
-
-**Read first:** [base/START.md](base/START.md) (how an app is built; until this copy has it, [base/RULES-INDEX.md](base/RULES-INDEX.md)), then [docs/STATE.md](docs/STATE.md) (what runs, what is open).
+`base/` is a copy and is never edited here; a fault or a missing part is mended in the base repository. How an app is built: [base/START.md](base/START.md). What runs and what is open: [docs/STATE.md](docs/STATE.md).
 
 ## Special here
 
-- It writes the person's real Google calendars: look before writing (`outbox.sent`), keep every change undoable, never write calendars of others.
+- It works on the person's real Google calendars: look before writing (`outbox.sent`) and keep every change undoable.
+- It writes its own calendar and the calendars the person owns (`docs/DECISIONS.md`); all others are only read. Never delete an entry the person made by hand on your own.
 - A write that waits follows the rules of the latest actor (`docs/ARCHITECTURE.md` 2.2).
+- Each person connects their own Google account and sees only their own; disconnecting deletes the token.
 - The AI sees and changes only calendars switched on for it (default off).
 - Tasks belong to To-Do: Calendar shows them as blocks and ticks back (`docs/DATES-WITH-TODO.md`).
-- Develop against stand-ins (`BASE_OUTSIDE_STANDIN=1`, `CALENDAR_GOOGLE_STANDIN=1`), not the real Google.
+- Develop against stand-ins (`BASE_OUTSIDE_STANDIN`, `CALENDAR_GOOGLE_STANDIN`), never the real Google.
 - Google values and the AI key are typed into the app and stored encrypted, never into files.
+- Nothing private in the repository: no real calendar name, event, address or account.
 
 ## Where things are
 
@@ -25,11 +26,10 @@ Built on the shared framework. base version: **2.0.1-dev.186** (the copy in `bas
 | `src/Calendar/Integrations/Todo` | To-Do's door |
 | `src/Calendar/Workers` | sync, plan, reminders |
 
-## Look up when needed
+[ARCHITECTURE](docs/ARCHITECTURE.md) (design, read by section), [DECISIONS](docs/DECISIONS.md), [DEVELOPMENT](docs/DEVELOPMENT.md), [DEPLOY](docs/DEPLOY.md), [FIRST-RUN](docs/FIRST-RUN.md), [LESSONS](docs/LESSONS.md). Code comments also point to [MILESTONE-4](docs/MILESTONE-4.md), [MILESTONE-5](docs/MILESTONE-5.md) and [migration-1.0](docs/migration-1.0.md) (built, kept as reference).
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design; read by section
-- [docs/DECISIONS.md](docs/DECISIONS.md): why things are as they are
-- [docs/DEPLOY.md](docs/DEPLOY.md), [docs/FIRST-RUN.md](docs/FIRST-RUN.md): deploy and first set-up
-- [docs/DATES-WITH-TODO.md](docs/DATES-WITH-TODO.md): contract with To-Do
-- [docs/MILESTONE-4.md](docs/MILESTONE-4.md), [docs/MILESTONE-5.md](docs/MILESTONE-5.md), [docs/migration-1.0.md](docs/migration-1.0.md), [docs/BASE-MOVE.md](docs/BASE-MOVE.md): older plans the code points to
-- [docs/LESSONS.md](docs/LESSONS.md): mishaps
+## Run and check
+
+- Run with stand-ins: `docker compose -f docker-compose.yml -f docker-compose.standin.yml up -d --build`.
+- Test what you changed: `devq nice -n 10 dotnet test --project tests/Calendar.Tests/Calendar.Tests.csproj -- --filter-class "*<Name>*"` with `BASE_TEST_DB` set. All checks run on GitHub on every push to `dev`.
+- Quick to the dev server, tests run beside it on GitHub; only what touches data, database, sign-in or rights, and a release, waits for green.
