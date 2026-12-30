@@ -1,6 +1,6 @@
 # Architecture (read by the orchestrator 2026-11-25; the decisions of section 11 are worked in)
 
-Scope: [SCOPE.md](SCOPE.md). No code yet. All names, calendars and events below are made up (`example.com`, "Anna", "Ben").
+Written before the code. All names, calendars and events below are made up (`example.com`, "Anna", "Ben").
 Words: **the own calendar** = the calendar this app creates at Google for one person. **Read calendars** = the calendars a person chose for the app to read. **Entry** = one block or date in the app. **Block** = an entry the planner made.
 
 ## 0. Shape and the choices that carry the rest

@@ -1,6 +1,6 @@
 # Milestone 4: tasks from every area (plan, nothing built yet)
 
-Status: **draft for the orchestrator's read-through, 2026-11-25.** Builds on [ARCHITECTURE.md](ARCHITECTURE.md) sections 1.3, 1.8, 4 and 7 and on what milestones 1 to 3 built. Scope line from [SCOPE.md](SCOPE.md): *a small inbox of tasks with a duration, an area and, if there is one, a date it is due; the owner's Google Tasks can be read in once (read only) and are sorted into areas with the AI's help, he confirms the sorting; tasks are planned into blocks like routines; other apps deliver tasks and dates through one small interface.*
+Status: **draft for the orchestrator's read-through, 2026-11-25.** Builds on [ARCHITECTURE.md](ARCHITECTURE.md) sections 1.3, 1.8, 4 and 7 and on what milestones 1 to 3 built. The scope line: *a small inbox of tasks with a duration, an area and, if there is one, a date it is due; the owner's Google Tasks can be read in once (read only) and are sorted into areas with the AI's help, he confirms the sorting; tasks are planned into blocks like routines; other apps deliver tasks and dates through one small interface.*
 
 Done when (for the owner): **I put things into one inbox, each with a size, an area and maybe a due date; the planner gives the next steps a place in the free time, and what does not fit is listed; my old Google Tasks are read in once and sorted into areas with a proposal I confirm; `notes` can send exams and hand-in dates.** Nothing of this writes to Google Tasks, ever.
 

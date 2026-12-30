@@ -2,7 +2,7 @@
 
 One container plus PostgreSQL, built on the shared base (a copy in `base/`, its version in `base/VERSION`).
 
-- Rules: [CLAUDE.md](../CLAUDE.md) and [base/RULES.md](../base/RULES.md). What is built now: [SCOPE.md](SCOPE.md); where it stands: [STATE.md](STATE.md); the design: [ARCHITECTURE.md](ARCHITECTURE.md); decisions: [DECISIONS.md](DECISIONS.md).
+- Rules: [CLAUDE.md](../CLAUDE.md) and [base/RULES.md](../base/RULES.md). Where it stands: [STATE.md](STATE.md); the design: [ARCHITECTURE.md](ARCHITECTURE.md); decisions: [DECISIONS.md](DECISIONS.md).
 - The app's own code is in `src/Calendar/`; `base/` is a copy of the base and is not edited here.
 - The parts of the interface with their code: `http://localhost:8080/base/catalog.html`.
 - Development never talks to the real Google: `docker compose -f docker-compose.yml -f docker-compose.standin.yml up -d --build` starts the app with stand-ins for Google and for the hub's AI.
