@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A page no longer fails now and then right after somebody clicked on; the newest shared parts
 - A turned phone keeps the phone view, ways out of an app stay inside the desk, an open page notices a new version
 - Language, light or dark, colour, density and time zone come from JulOS; each may still be set here
 - In JulOS on a phone a reload brings back this page, pulling down reloads only this app; a search in a list starts with Enter or the magnifier
