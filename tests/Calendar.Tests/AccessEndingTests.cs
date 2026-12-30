@@ -47,6 +47,7 @@ public class AccessEndingTests
         await using var w = await PlanWorld.StartAsync();
         var key = PlanWorld.Ok(await w.Anna.Run(w.Svc<AddAppKey>(), new("notes"))).Key;
         var accounts = w.App.Services.GetRequiredService<GoogleStore>();
+        await w.Db.Data.ExecAsync("insert into outside_accounts (user_id, provider, account_label, scopes) values ($1, 'google', 'anna@example.com', '')", Ct, w.Anna.Id);
         Assert.Contains(await accounts.ConnectedAccountsAsync(Ct), a => a.UserId == w.Anna.Id);
         await w.Db.Data.ExecAsync("insert into plan_state (user_id, dirty_at) values ($1, now() - interval '1 hour') on conflict (user_id) do update set dirty_at = excluded.dirty_at", Ct, w.Anna.Id);
         Assert.Contains(w.Anna.Id, await w.App.Services.GetRequiredService<PlanStore>().DueUsersAsync(Ct));
