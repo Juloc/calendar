@@ -94,6 +94,7 @@ builder.Services.AddSingleton<Base.Web.IPersonCard, Calendar.Pages.CalendarPerso
 builder.Services.AddSingleton<Calendar.Plans.PlanWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Calendar.Plans.PlanWorker>());
 builder.Services.AddSingleton<Calendar.Tasks.AppKeys>();
+builder.Services.AddSingleton<Base.Accounts.IAccessEnding, Calendar.Tasks.CalendarAccessEnding>();          // the keys for other apps end with the access (C-32)
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<Calendar.Tasks.AppDoor>();                  // who stands behind the key of a request to /api/v1 (set by the check of the door)
 builder.Services.AddSingleton<Calendar.Ai.AiContext>();

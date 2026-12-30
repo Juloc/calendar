@@ -45,7 +45,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
 
     /// <summary>The people the morning run is for: active, with an active routine or an open To-Do item.</summary>
     public Task<List<Guid>> MorningUsersAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select u.id from users u where u.state = 'active' and (exists (select 1 from routine r where r.user_id = u.id and r.active and r.deleted_at is null) or exists (select 1 from todo_item t where t.user_id = u.id))", r => r.GetGuid(0), ct);
+        db.QueryAsync("select u.id from users u where u.state = 'active' and u.hub_ended_at is null and (exists (select 1 from routine r where r.user_id = u.id and r.active and r.deleted_at is null) or exists (select 1 from todo_item t where t.user_id = u.id))", r => r.GetGuid(0), ct);
 
     /// <summary>Runs and their changes, and the journal's rows, older than ninety days go (the entries stay).</summary>
     public async Task PurgeOldRunsAsync(CancellationToken ct = default)
@@ -178,7 +178,7 @@ public sealed class PlanStore(NpgsqlDataSource db, TimeProvider clock)
         await db.ScalarAsync<bool?>("select dirty_at is not null from plan_state where user_id = $1", ct, userId) == true;
 
     public Task<List<Guid>> DueUsersAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select s.user_id from plan_state s join users u on u.id = s.user_id where s.dirty_at is not null and s.dirty_at <= $1 and u.state = 'active' order by s.dirty_at limit 10", r => r.GetGuid(0), ct, clock.GetUtcNow() - Debounce);
+        db.QueryAsync("select s.user_id from plan_state s join users u on u.id = s.user_id where s.dirty_at is not null and s.dirty_at <= $1 and u.state = 'active' and u.hub_ended_at is null order by s.dirty_at limit 10", r => r.GetGuid(0), ct, clock.GetUtcNow() - Debounce);
 
     /// <summary>The column is a <c>date</c>: Npgsql gives a DateOnly (reading it as DateTime threw every round).</summary>
     public async Task<DateOnly?> LastMorningAsync(Guid userId, CancellationToken ct = default) =>

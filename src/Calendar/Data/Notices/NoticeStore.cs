@@ -6,7 +6,7 @@ namespace Calendar.Notices;
 /// <summary>Who is told what, and what was told (table <c>day_notice</c>).</summary>
 public sealed class NoticeStore(NpgsqlDataSource db)
 {
-    public Task<List<Guid>> ActiveUsersAsync(CancellationToken ct) => db.QueryAsync("select id from users where state = 'active'", r => r.GetGuid(0), ct);
+    public Task<List<Guid>> ActiveUsersAsync(CancellationToken ct) => db.QueryAsync("select id from users where state = 'active' and hub_ended_at is null", r => r.GetGuid(0), ct);
 
     /// <summary>Marks a notice as told; false when it already was. Marked before it is sent: a crash loses one, it never doubles it.</summary>
     public async Task<bool> MarkAsync(Guid userId, string kind, string key, CancellationToken ct) =>
@@ -20,7 +20,7 @@ public sealed class NoticeStore(NpgsqlDataSource db)
         db.QueryAsync("""
             select a.user_id, a.id, a.account_label, (select count(*) from outside_accounts x where x.user_id = a.user_id and x.provider = 'google')::int
             from outside_accounts a join users u on u.id = a.user_id
-            where a.provider = 'google' and a.state = 'needs_reconnect' and u.state = 'active'
+            where a.provider = 'google' and a.state = 'needs_reconnect' and u.state = 'active' and u.hub_ended_at is null
               and not exists (select 1 from day_notice n where n.user_id = a.user_id and n.kind = 'google' and n.key = a.id::text)
             """, r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3)), ct);
 
@@ -32,7 +32,7 @@ public sealed class NoticeStore(NpgsqlDataSource db)
     public Task<List<(Guid User, Guid Notice, string Kind, string Title)>> LostEditsAsync(CancellationToken ct) =>
         db.QueryAsync("""
             select n.user_id, n.id, n.kind, coalesce(n.lost ->> 'title', '') from sync_notice n join users u on u.id = n.user_id
-            where n.seen_at is null and u.state = 'active' and n.created_at > now() - interval '30 days'
+            where n.seen_at is null and u.state = 'active' and u.hub_ended_at is null and n.created_at > now() - interval '30 days'
               and not exists (select 1 from day_notice d where d.user_id = n.user_id and d.kind = 'lost' and d.key = replace(n.id::text, '-', ''))
             order by n.created_at limit 100
             """, r => (r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3)), ct);

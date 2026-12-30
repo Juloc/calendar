@@ -144,7 +144,7 @@ public sealed partial class GoogleStore(NpgsqlDataSource db, TimeProvider clock)
 
     /// <summary>The accounts the sync works for: connected (not "needs_reconnect") and of an active person; each person's default one first.</summary>
     public Task<List<AccountKey>> ConnectedAccountsAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select a.user_id, a.id from outside_accounts a join users u on u.id = a.user_id where a.provider = 'google' and a.state = 'connected' and u.state = 'active' order by a.user_id, a.is_default desc, a.connected_at, a.id",
+        db.QueryAsync("select a.user_id, a.id from outside_accounts a join users u on u.id = a.user_id where a.provider = 'google' and a.state = 'connected' and u.state = 'active' and u.hub_ended_at is null order by a.user_id, a.is_default desc, a.connected_at, a.id",
             r => new AccountKey(r.GetGuid(0), r.GetGuid(1)), ct);
 
     public Task TouchActiveAsync(Guid userId, TimeSpan span, CancellationToken ct = default) =>

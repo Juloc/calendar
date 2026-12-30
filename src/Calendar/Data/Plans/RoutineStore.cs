@@ -113,5 +113,5 @@ public sealed class RoutineStore(NpgsqlDataSource db)
         db.ExecAsync("update routine set removed_run = $3 where user_id = $1 and id = $2", ct, userId, id, run);
 
     public Task<List<Guid>> UsersWithActiveRoutinesAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select distinct r.user_id from routine r join users u on u.id = r.user_id where r.active and r.deleted_at is null and u.state = 'active'", r => r.GetGuid(0), ct);
+        db.QueryAsync("select distinct r.user_id from routine r join users u on u.id = r.user_id where r.active and r.deleted_at is null and u.state = 'active' and u.hub_ended_at is null", r => r.GetGuid(0), ct);
 }

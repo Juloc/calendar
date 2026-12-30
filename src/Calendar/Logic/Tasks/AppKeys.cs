@@ -87,7 +87,7 @@ public sealed class AppKeys(NpgsqlDataSource db, TimeProvider clock)
         var dot = key.IndexOf('.');
         if (!key.StartsWith("ck_", StringComparison.Ordinal) || dot != 3 + 32 || dot == key.Length - 1 || key.Length > 200 || !Guid.TryParseExact(key[3..dot], "N", out var id)) return null;
         var secret = key[(dot + 1)..];
-        var row = (await db.QueryAsync("select k.id, k.user_id, k.app, k.key_hash, k.last_used_at, k.calls, k.created_at from app_key k join users u on u.id = k.user_id where k.id = $1 and u.state = 'active'", Read, ct, id)).FirstOrDefault();   // a person who is no longer active has no working key
+        var row = (await db.QueryAsync("select k.id, k.user_id, k.app, k.key_hash, k.last_used_at, k.calls, k.created_at from app_key k join users u on u.id = k.user_id where k.id = $1 and u.state = 'active' and u.hub_ended_at is null", Read, ct, id)).FirstOrDefault();   // a person who is no longer active has no working key
         var expected = row is null ? Dummy : Convert.FromHexString(row.KeyHash);
         var given = SHA256.HashData(Encoding.UTF8.GetBytes(secret));
         var same = CryptographicOperations.FixedTimeEquals(expected, given);                 // the same work for a key that does not exist

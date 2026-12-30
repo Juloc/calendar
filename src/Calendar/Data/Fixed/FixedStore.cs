@@ -60,10 +60,10 @@ public sealed class FixedStore(NpgsqlDataSource db, SecretBox box, TimeProvider 
 
     /// <summary>Links that are due, for people who are active (a blocked person's links are not fetched).</summary>
     public Task<List<SourceRow>> DueAsync(int limit, CancellationToken ct = default) =>
-        db.QueryAsync($"select {SourceCols} from fixed_source s join users u on u.id = s.user_id where s.kind = 'ics' and s.next_fetch_at <= $1 and u.state = 'active' order by s.next_fetch_at limit $2", ReadSource, ct, clock.GetUtcNow(), limit);
+        db.QueryAsync($"select {SourceCols} from fixed_source s join users u on u.id = s.user_id where s.kind = 'ics' and s.next_fetch_at <= $1 and u.state = 'active' and u.hub_ended_at is null order by s.next_fetch_at limit $2", ReadSource, ct, clock.GetUtcNow(), limit);
 
     public Task<List<Guid>> DueBirthdayUsersAsync(CancellationToken ct = default) =>
-        db.QueryAsync("select s.user_id from fixed_source s join users u on u.id = s.user_id where s.kind = 'birthdays' and s.next_fetch_at <= $1 and u.state = 'active'", r => r.GetGuid(0), ct, clock.GetUtcNow());
+        db.QueryAsync("select s.user_id from fixed_source s join users u on u.id = s.user_id where s.kind = 'birthdays' and s.next_fetch_at <= $1 and u.state = 'active' and u.hub_ended_at is null", r => r.GetGuid(0), ct, clock.GetUtcNow());
 
     public Task SaveResultAsync(Guid userId, Guid id, string? error, DateTimeOffset next, int streak, CancellationToken ct = default) =>
         db.ExecAsync("update fixed_source set fetch_error = $2::text, next_fetch_at = $3, fail_streak = $4, fetched_at = case when $2::text is null then $5 else fetched_at end where id = $1 and user_id = $6", ct, id, error, next, streak, clock.GetUtcNow(), userId);
