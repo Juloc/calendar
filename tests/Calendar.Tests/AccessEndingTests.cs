@@ -46,15 +46,15 @@ public class AccessEndingTests
     {
         await using var w = await PlanWorld.StartAsync();
         var key = PlanWorld.Ok(await w.Anna.Run(w.Svc<AddAppKey>(), new("notes"))).Key;
-        var accounts = w.Svc<GoogleStore>();
+        var accounts = w.App.Services.GetRequiredService<GoogleStore>();
         Assert.Contains(await accounts.ConnectedAccountsAsync(Ct), a => a.UserId == w.Anna.Id);
         await w.Db.Data.ExecAsync("insert into plan_state (user_id, dirty_at) values ($1, now() - interval '1 hour') on conflict (user_id) do update set dirty_at = excluded.dirty_at", Ct, w.Anna.Id);
-        Assert.Contains(w.Anna.Id, await w.Svc<PlanStore>().DueUsersAsync(Ct));
+        Assert.Contains(w.Anna.Id, await w.App.Services.GetRequiredService<PlanStore>().DueUsersAsync(Ct));
 
         await w.Db.Data.ExecAsync("update users set hub_ended_at = now() where id = $1", Ct, w.Anna.Id);
 
         Assert.Equal(HttpStatusCode.Unauthorized, await Deliver(w, key, "198.51.100.9"));
         Assert.DoesNotContain(await accounts.ConnectedAccountsAsync(Ct), a => a.UserId == w.Anna.Id);
-        Assert.DoesNotContain(w.Anna.Id, await w.Svc<PlanStore>().DueUsersAsync(Ct));
+        Assert.DoesNotContain(w.Anna.Id, await w.App.Services.GetRequiredService<PlanStore>().DueUsersAsync(Ct));
     }
 }
