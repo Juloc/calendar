@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Whoever loses access loses it here at once: devices, keys, links and what runs in the background
 - A person whose access ends keeps no key for another app, and nothing is read or sent for them
 
 - Several accounts on one computer: switch between them from the desk; every app shows only the person at the desk
