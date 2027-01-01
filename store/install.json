@@ -1,6 +1,9 @@
 {
   "label": "Calendar",
-  "labels": { "de": "Kalender", "en": "Calendar" },
+  "labels": {
+    "de": "Calendar",
+    "en": "Calendar"
+  },
   "image": "ghcr.io/juloc/calendar",
   "compose": "services:\n  calendar:\n    image: {{image}}\n    pull_policy: missing\n    restart: unless-stopped\n    environment:\n      BASE_PROXY_TRUSTED: caddy\n      BASE_DB: Host=db;Database=postgres;Username=postgres\n    volumes:\n      - data:/data\n    networks:\n      - default\n      - proxy\n    depends_on:\n      - db\n  db:\n    image: postgres:18.7\n    restart: unless-stopped\n    environment:\n      POSTGRES_HOST_AUTH_METHOD: trust\n    volumes:\n      - db:/var/lib/postgresql\n    networks:\n      - default\nvolumes:\n  data:\n  db:\nnetworks:\n  proxy:\n    external: true\n",
   "service": "calendar",
@@ -13,5 +16,56 @@
     "google"
   ],
   "data_volume": "data",
-  "data_user": 1654
+  "data_user": 1654,
+  "category": "Alltag",
+  "icon": "docs/pictures/icon.svg",
+  "homepage": "https://github.com/Juloc/calendar",
+  "description": {
+    "de": "Dein Tag, mit Platz für das, was du vorhast.",
+    "en": "Your day, with room for the things you want to do."
+  },
+  "features": [
+    {
+      "de": "Findet Lücken für Sport, Pausen und Spaziergänge",
+      "en": "Finds gaps for sport, breaks and walks"
+    },
+    {
+      "de": "Arbeitet mit deinem Google Kalender",
+      "en": "Works with your Google calendar"
+    },
+    {
+      "de": "Müll, Ferien und Geburtstage kommen mit hinein",
+      "en": "Bins, holidays and birthdays are in there too"
+    },
+    {
+      "de": "„Zahnarzt Freitag 15 Uhr“ reicht",
+      "en": "\"Dentist Friday 3 pm\" is enough"
+    },
+    {
+      "de": "Zeigt auch deine Aufgaben",
+      "en": "Shows your tasks too"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "store/pictures/woche.webp",
+      "caption": "Deine Woche"
+    },
+    {
+      "src": "store/pictures/tag-handy.webp",
+      "caption": "Dein Tag am Handy"
+    },
+    {
+      "src": "store/pictures/monat.webp",
+      "caption": "Der Monat"
+    },
+    {
+      "src": "store/pictures/eingabe.webp",
+      "caption": "Einfach eintippen"
+    },
+    {
+      "src": "store/pictures/woche-dunkel.webp",
+      "caption": "Im Dunkeln"
+    }
+  ]
 }

@@ -1,15 +1,16 @@
 # Calendar: the app and its PostgreSQL (OPS-01, OPS-02). No variables and no .env file: what can be set is set in the app.
 #
-#   docker compose up -d --build        start
+#   docker compose up -d                start
 #   docker compose logs app             read the setup code for the first account
 #   open http://localhost:8080
 #
 # Two volumes: "data" (the server's key file) and "db" (the database). Back up both.
+# To build it from the source instead: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 name: calendar
 
 services:
   app:
-    build: .
+    image: ghcr.io/juloc/calendar:latest
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"

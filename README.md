@@ -1,59 +1,65 @@
-# Calendar
+<p align="center"><img src="docs/pictures/head.webp" alt="Calendar: your day, with room for the things you want to do"></p>
 
-**Your day, planned for you: your dates, your walk, your breaks and your tasks, in your Google calendar.**
-Calendar reads the calendars of your family and writes a realistic plan of the day into a calendar of its own, so the things you want to do actually happen. It runs on your own server.
-
-![The day on a wide screen: the timeline with the dates of the day, the "+ New" button and the places on the left](docs/screenshots/day-wide-light.png)
-
-## What it does
-
-- **Works with your Google calendar.** It reads the calendars you choose and writes its plan into one calendar of its own, so you see everything in the Google app you already use. Your other calendars are only read, never changed.
-- **The dates that are always there.** Rubbish collection, public and school holidays and birthdays come in by themselves, each in its own colour.
-- **Routines that find their place.** A walk every day, training three times a week, a break after a long stretch of meetings: Calendar puts them where they fit and tells you what did not fit.
-- **Your tasks next to your dates.** With the family's To-Do app connected, its open tasks are laid as time blocks, the ones due on a day show on that day, one tap away in To-Do, and a tick here counts there. A line typed without a time can go to To-Do as a task instead.
-- **Your days at a glance.** A schedule of what is coming, a month with the titles in it, a week and a day with a line for now, on the phone as well as on a wide screen. Day and week add hints: two things at the same time, too little time between dates, what did not fit.
-- **Entries the way you know them.** Repeat an entry every week or month, add a place, a note and a colour, and get a reminder on your phone. Type "Dentist Fri 3 pm" in one line and the fields fill themselves.
-- **Just say it.** Type a sentence like "dentist on Friday at 3" and Calendar proposes the entry; nothing happens until you confirm. (Optional, with the AI of the family's hub.)
-- **For two.** Each person signs in with their own account and connects their own Google calendar.
-
-<p>
-  <img src="docs/screenshots/week-wide-light.png" alt="The week: seven days with their dates and today marked" width="49%">
-  <img src="docs/screenshots/settings-wide-light.png" alt="The settings: one page with the personal and administration sections, the Google card and the time of the day" width="49%">
-</p>
 <p align="center">
-  <img src="docs/screenshots/day-phone-dark.png" alt="The day on a phone, dark: the timeline and the bar with Overview, Day, Week, Month and More" width="24%">
-  &nbsp;
-  <img src="docs/screenshots/month-phone-light.png" alt="The month on a phone: the titles of the entries in the days" width="24%">
+  <a href="https://github.com/Juloc/calendar/releases"><img src="https://img.shields.io/github/v/release/Juloc/calendar?include_prereleases&display_name=release&label=release&color=0a66ff" alt="Newest release"></a>
+  <img src="https://img.shields.io/badge/.NET-10-512bd4?logo=dotnet&logoColor=white" alt=".NET 10">
+  <img src="https://img.shields.io/badge/PostgreSQL-18-4169e1?logo=postgresql&logoColor=white" alt="PostgreSQL 18">
+  <img src="https://img.shields.io/badge/Docker-ready-2496ed?logo=docker&logoColor=white" alt="Runs in Docker">
+  <a href="https://github.com/Juloc/JulOS"><img src="https://img.shields.io/badge/part_of-JulOS-8b6fe0" alt="Part of JulOS"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-2ea44f" alt="MIT licence"></a>
 </p>
 
-## Install
+<p align="center">
+  <a href="#install-it">Install</a> ·
+  <a href="https://github.com/Juloc/calendar/releases">What is new</a> ·
+  <a href="https://github.com/Juloc/JulOS">JulOS</a> ·
+  <a href="https://github.com/Juloc/calendar/issues">Something is wrong?</a>
+</p>
 
-You need Docker with Compose, a public address with HTTPS for the app (Google requires it), and a Google project of your own, which takes about 15 minutes once: [docs/FIRST-RUN.md](docs/FIRST-RUN.md) walks you through it.
+## It plans the day around your appointments
 
-In the folder of this repository:
+A walk, training three times a week, a real lunch break: Calendar finds the gaps and puts them in.
+
+![A week with appointments in blue and the planned routines in green](docs/pictures/week.webp)
+
+## Your Google calendar stays as it is
+
+Calendar reads it and writes its plan into a calendar of its own. Delete that one, and nothing else is gone.
+
+<img src="docs/pictures/day-phone.webp" width="49%" alt="A day on a phone"> <img src="docs/pictures/month-phone-dark.webp" width="49%" alt="A month on a phone in the dark">
+
+## Bins, holidays and birthdays are in there too
+
+Add your bin and holiday calendar once, and your birthdays. You never have to type them again.
+
+![A month with bins, holidays and birthdays](docs/pictures/month.webp)
+
+## Just type it
+
+"Dentist Friday 3 pm" is enough.
+
+![A typed line that became an appointment on Friday at 15:00](docs/pictures/quick.webp)
+
+## At home in JulOS
+
+<a href="https://github.com/Juloc/JulOS"><img src="docs/pictures/julos.webp" alt="Part of JulOS: your own desk in the browser, one sign-in for all your apps"></a>
+
+Calendar opens in a window on your JulOS desk, next to your mail, your files and everything else. You sign in once. It also runs fine on its own.
+
+## Install it
+
+Open the store in [JulOS](https://github.com/Juloc/JulOS), choose Calendar and press Install.
+
+Without JulOS, all you need is Docker and one file:
 
 ```bash
-docker compose up -d --build
-```
-
-```bash
+curl -O https://raw.githubusercontent.com/Juloc/calendar/main/docker-compose.yml
+docker compose up -d
 docker compose logs app
 ```
 
-Open the app, enter the setup code from the log and create the first account (password, authenticator app, recovery codes). Then enter the Google client in the settings and connect your calendar. There is nothing to configure in files: the settings live in the app. Behind your reverse proxy, set its address in the app (Settings, Installation, trusted proxies).
+Open `http://localhost:8080` and type in the setup code from the last command.
 
-**Update:** get the new version of the repository and run `docker compose up -d --build` again; the database is brought up to date at the start.
+To update, run `docker compose pull` and then `docker compose up -d` again.
 
-**Backup:** everything worth keeping is in the two volumes `data` (the server's key file) and `db` (the database). Back up both, and keep the previous version's tag for the way back ([docs/DEPLOY.md](docs/DEPLOY.md)).
-
-## More
-
-- The first run on your server, step by step: [docs/FIRST-RUN.md](docs/FIRST-RUN.md)
-- Working on Calendar: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
-- How it is built: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- What changed in each version: [CHANGELOG.md](CHANGELOG.md)
-- The rules of the app family: [base/RULES.md](base/RULES.md)
-
-## Licence
-
-MIT, see [LICENSE](LICENSE).
+Google, a reverse proxy and backups: [docs/INSTALL.md](docs/INSTALL.md).
